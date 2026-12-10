@@ -166,6 +166,57 @@ module operation_residual_operator
   end type projection
 
   !-------------------------------------------------------------------!
+  ! Type that models the incidence of the instances of a projection
+  ! and the rows they state: for instance n and equation f, the entries
+  ! first(m) to first(m + 1) - 1, m = (n - 1) nf + f, each the row of
+  ! the coefficient k of node i, in the order of i and then k, a node
+  ! another part states (a negative point) left out. Formed once with
+  ! the rows, it is read both ways: a site's value scattered into its
+  ! rows by the test functions, and its rows' multipliers gathered by
+  ! the same test functions into the multiplier at the site.
+  !
+  !      row(e) = at(p_i) + coefficient_row(k, f) + 1,
+  !      node(e) = i, coefficient(e) = k
+  !-------------------------------------------------------------------!
+
+  type :: tested_rows
+     integer, allocatable :: first(:)
+     integer, allocatable :: row(:)
+     integer, allocatable :: node(:)
+     integer, allocatable :: coefficient(:)
+  end type tested_rows
+
+  interface tested_rows
+     module procedure tested_rows_of
+  end interface tested_rows
+
+  !-------------------------------------------------------------------!
+  ! Type that models the incidence of the components of the tuple at a
+  ! site and the coefficients of the nodes that form it: for component
+  ! c, the entries first(c) to first(c + 1) - 1, each the coefficient k
+  ! of node i and the component of the node's tuple, offset, that the
+  ! basis reads, in the order of i and then k, a coefficient that forms
+  ! none (formed(k + 1, c) < 0) left out. The same for every instance,
+  ! it is read both ways: the nodes' columns gathered by the basis into
+  ! the component at a site, and a value at the site scattered by the
+  ! same basis into the nodes' columns.
+  !
+  !      column = at(|p_i|) + offset + 1,
+  !      node(e) = i, coefficient(e) = k, offset(e) = formed(k + 1, c)
+  !-------------------------------------------------------------------!
+
+  type :: formed_coefficients
+     integer, allocatable :: first(:)
+     integer, allocatable :: node(:)
+     integer, allocatable :: coefficient(:)
+     integer, allocatable :: offset(:)
+  end type formed_coefficients
+
+  interface formed_coefficients
+     module procedure formed_coefficients_of
+  end interface formed_coefficients
+
+  !-------------------------------------------------------------------!
   ! Type that models the place of a part in a join: the joined unknown
   ! of each of the part's unknowns, whether each of the part's rows
   ! enters the joined row of its unknown and with what weight, and
@@ -260,6 +311,11 @@ module operation_residual_operator
      ! and the position of each
      type(projection)           , allocatable           :: projected
      type(product_graph)                                :: sites
+     ! The rows each instance of the projection states, of each
+     ! equation, and the nodes' coefficients that form each component
+     ! of the tuple at a site
+     type(tested_rows)          , allocatable           :: tested
+     type(formed_coefficients)  , allocatable           :: forming
      real(dp)                   , allocatable           :: site_positions(:,:)
      ! Each site onto the point of its instance's first node, along
      ! which a site reads that point's design and position
@@ -365,6 +421,10 @@ module operation_residual_operator
      procedure, private :: zero_prescribed_rows
      procedure          :: formed_at_sites
      procedure, private :: tested_into
+     procedure          :: scatters_tested
+     procedure          :: gathers_tested
+     procedure          :: gathers_formed
+     procedure          :: scatters_formed
      procedure, private :: projected_count
      procedure, private :: rule_reads
      procedure, private :: projected_columns
@@ -950,6 +1010,10 @@ contains
                   & projected % elements % position(:, q, projected % element_cell(n))
           end do
        end do
+    end if
+    if (present(projected)) then
+       this % tested  = tested_rows(projected, this % at)
+       this % forming = formed_coefficients(projected)
     end if
     call this % declare_arguments(2, [contract(FIELD_REAL, 1), contract(FIELD_REAL, this % designs)])
 
@@ -3839,8 +3903,7 @@ contains
     integer                 , intent(in), optional :: along
     real(dp), allocatable                          :: y(:)
 
-    integer  :: width, nq, n, q, s, c, i, k, p, d, offset, e
-    real(dp) :: b
+    integer :: width, nq, n, q, s, c, e
 
     associate (pr => this % projected, el => this % projected % elements)
       width = size(pr % formed, 2)
@@ -3851,20 +3914,7 @@ contains
          do q = 1, nq
             s = this % sites % vertex_of(n, q)
             do c = 1, width
-               d = pr % formed(0, c)
-               do i = 1, size(pr % element_point, 1)
-                  p = abs(pr % element_point(i, n))
-                  do k = 0, el % num_coefficients() - 1
-                     offset = pr % formed(k + 1, c)
-                     if (offset < 0) cycle
-                     if (present(along)) then
-                        b = el % basis_rate(d, k, i, q, e, along)
-                     else
-                        b = el % basis(d, k, i, q, e)
-                     end if
-                     y((s - 1) * width + c) = y((s - 1) * width + c) + b * x(this % at(p) + offset + 1)
-                  end do
-               end do
+               call this % gathers_formed(n, c, q, e, x, y((s - 1) * width + c), along)
             end do
          end do
       end do
@@ -3887,7 +3937,7 @@ contains
     real(dp)                , intent(in)    :: governing(:,:)
     real(dp)                , intent(inout) :: r(:)
 
-    integer  :: j, f, d, n, e, q, s, i, p, k, nq
+    integer  :: j, f, d, n, e, q, s, nq
     real(dp) :: value
 
     associate (pr => this % projected, el => this % projected % elements)
@@ -3901,20 +3951,219 @@ contains
                s = this % sites % vertex_of(n, q)
                if (.not. tested_at(el, d, q, e)) cycle
                value = governing(s, j)
-               do i = 1, size(pr % element_point, 1)
-                  p = pr % element_point(i, n)
-                  if (p < 1) cycle
-                  do k = 0, el % num_coefficients() - 1
-                     r(this % at(p) + pr % coefficient_row(k, f) + 1) = &
-                          & r(this % at(p) + pr % coefficient_row(k, f) + 1) + value * el % test(d, k, i, q, e)
-                  end do
-               end do
+               call this % scatters_tested(f, n, d, q, e, value, r)
             end do
          end do
       end do
     end associate
 
   end subroutine tested_into
+
+  !===================================================================!
+  ! Returns the incidence of the instances of a projection and the
+  ! rows they state, the rows numbered by the points' offsets at
+  !===================================================================!
+
+  pure function tested_rows_of(projected, at) result(incidence)
+
+    type(projection), intent(in) :: projected
+    integer         , intent(in) :: at(:)
+    type(tested_rows)            :: incidence
+
+    integer :: nf, nk, n, f, i, k, p, e
+
+    nf = size(projected % coefficient_row, 2)
+    nk = size(projected % coefficient_row, 1)
+    e  = count(projected % element_point >= 1) * nk * nf
+    allocate(incidence % first(nf * size(projected % element_cell) + 1))
+    allocate(incidence % row(e), incidence % node(e), incidence % coefficient(e))
+    e = 0
+    do n = 1, size(projected % element_cell)
+       do f = 1, nf
+          incidence % first((n - 1) * nf + f) = e + 1
+          do i = 1, size(projected % element_point, 1)
+             p = projected % element_point(i, n)
+             if (p < 1) cycle
+             do k = 0, nk - 1
+                e = e + 1
+                incidence % row(e)         = at(p) + projected % coefficient_row(k, f) + 1
+                incidence % node(e)        = i
+                incidence % coefficient(e) = k
+             end do
+          end do
+       end do
+    end do
+    incidence % first(nf * size(projected % element_cell) + 1) = e + 1
+
+  end function tested_rows_of
+
+  !===================================================================!
+  ! Adds a site's value, times the test function of each row of the
+  ! equation f that instance n states, to that row: the site the
+  ! quadrature point q of element e, the test the basis's derivative d.
+  ! A fixed row (is_fixed, where given) receives nothing.
+  !
+  !      r(row) += value test(d, k, i, q, e)
+  !===================================================================!
+
+  pure subroutine scatters_tested(this, f, n, d, q, e, value, r, is_fixed)
+
+    class(point_residual), intent(in)           :: this
+    integer              , intent(in)           :: f, n, d, q, e
+    real(dp)             , intent(in)           :: value
+    real(dp)             , intent(inout)        :: r(:)
+    logical              , intent(in), optional :: is_fixed(:)
+
+    integer :: m, slot
+
+    slot = (n - 1) * size(this % projected % coefficient_row, 2) + f
+    associate (t => this % tested, el => this % projected % elements)
+      if (present(is_fixed)) then
+         do m = t % first(slot), t % first(slot + 1) - 1
+            if (is_fixed(t % row(m))) cycle
+            r(t % row(m)) = r(t % row(m)) + value * el % test(d, t % coefficient(m), t % node(m), q, e)
+         end do
+      else
+         do m = t % first(slot), t % first(slot + 1) - 1
+            r(t % row(m)) = r(t % row(m)) + value * el % test(d, t % coefficient(m), t % node(m), q, e)
+         end do
+      end if
+    end associate
+
+  end subroutine scatters_tested
+
+  !===================================================================!
+  ! Adds to the multiplier at a site the multipliers of the rows of the
+  ! equation f that instance n states, each times its test function:
+  ! the transpose of the scatter (scatters_tested), each column of mu
+  ! one derivative of the multipliers. A fixed row (is_fixed, where
+  ! given) adds nothing.
+  !
+  !      lambda += test(d, k, i, q, e) mu(row, :)
+  !===================================================================!
+
+  pure subroutine gathers_tested(this, f, n, d, q, e, mu, lambda, is_fixed)
+
+    class(point_residual), intent(in)           :: this
+    integer              , intent(in)           :: f, n, d, q, e
+    real(dp)             , intent(in)           :: mu(:,0:)
+    real(dp)             , intent(inout)        :: lambda(0:)
+    logical              , intent(in), optional :: is_fixed(:)
+
+    real(dp) :: tau
+    integer  :: m, slot
+
+    slot = (n - 1) * size(this % projected % coefficient_row, 2) + f
+    associate (t => this % tested, el => this % projected % elements)
+      do m = t % first(slot), t % first(slot + 1) - 1
+         if (present(is_fixed)) then
+            if (is_fixed(t % row(m))) cycle
+         end if
+         tau    = el % test(d, t % coefficient(m), t % node(m), q, e)
+         lambda = lambda + tau * mu(t % row(m), :)
+      end do
+    end associate
+
+  end subroutine gathers_tested
+
+  !===================================================================!
+  ! Returns the incidence of the components of the tuple at a site and
+  ! the coefficients of the nodes that form them, from the offsets the
+  ! projection states (formed)
+  !===================================================================!
+
+  pure function formed_coefficients_of(projected) result(incidence)
+
+    type(projection), intent(in) :: projected
+    type(formed_coefficients)    :: incidence
+
+    integer :: width, nodes, nk, c, i, k, e
+
+    width = size(projected % formed, 2)
+    nodes = size(projected % element_point, 1)
+    nk    = projected % elements % num_coefficients()
+    e     = nodes * count(projected % formed(1:nk, :) >= 0)
+    allocate(incidence % first(width + 1))
+    allocate(incidence % node(e), incidence % coefficient(e), incidence % offset(e))
+    e = 0
+    do c = 1, width
+       incidence % first(c) = e + 1
+       do i = 1, nodes
+          do k = 0, nk - 1
+             if (projected % formed(k + 1, c) < 0) cycle
+             e = e + 1
+             incidence % node(e)        = i
+             incidence % coefficient(e) = k
+             incidence % offset(e)      = projected % formed(k + 1, c)
+          end do
+       end do
+    end do
+    incidence % first(width + 1) = e + 1
+
+  end function formed_coefficients_of
+
+  !===================================================================!
+  ! Returns into value the component c of the tuple at a site, formed
+  ! from the columns of instance n's nodes by the basis: the site the
+  ! quadrature point q of element e. With along, the component's rate
+  ! in that design coordinate, the basis replaced by its rate.
+  !
+  !      value = sum of b(formed(0, c), k, i, q, e) x(at(|p_i|) + offset + 1)
+  !===================================================================!
+
+  pure subroutine gathers_formed(this, n, c, q, e, x, value, along)
+
+    class(point_residual), intent(in)           :: this
+    integer              , intent(in)           :: n, c, q, e
+    real(dp)             , intent(in)           :: x(:)
+    real(dp)             , intent(out)          :: value
+    integer              , intent(in), optional :: along
+
+    real(dp) :: b
+    integer  :: m, d
+
+    value = 0.0_dp
+    d     = this % projected % formed(0, c)
+    associate (fc => this % forming, el => this % projected % elements, pr => this % projected)
+      do m = fc % first(c), fc % first(c + 1) - 1
+         if (present(along)) then
+            b = el % basis_rate(d, fc % coefficient(m), fc % node(m), q, e, along)
+         else
+            b = el % basis(d, fc % coefficient(m), fc % node(m), q, e)
+         end if
+         value = value + b * x(this % at(abs(pr % element_point(fc % node(m), n))) + fc % offset(m) + 1)
+      end do
+    end associate
+
+  end subroutine gathers_formed
+
+  !===================================================================!
+  ! Adds a value at a site, times the basis of each coefficient that
+  ! forms the component c of the tuple there, to that coefficient's
+  ! column of instance n's node: the transpose of the gather
+  ! (gathers_formed).
+  !
+  !      r(at(|p_i|) + offset + 1) += b(formed(0, c), k, i, q, e) value
+  !===================================================================!
+
+  pure subroutine scatters_formed(this, n, c, q, e, value, r)
+
+    class(point_residual), intent(in)    :: this
+    integer              , intent(in)    :: n, c, q, e
+    real(dp)             , intent(in)    :: value
+    real(dp)             , intent(inout) :: r(:)
+
+    integer :: m, d, column
+
+    d = this % projected % formed(0, c)
+    associate (fc => this % forming, el => this % projected % elements, pr => this % projected)
+      do m = fc % first(c), fc % first(c + 1) - 1
+         column    = this % at(abs(pr % element_point(fc % node(m), n))) + fc % offset(m) + 1
+         r(column) = r(column) + el % basis(d, fc % coefficient(m), fc % node(m), q, e) * value
+      end do
+    end associate
+
+  end subroutine scatters_formed
 
   !===================================================================!
   ! Returns the count of triples the projection's jacobian may state:
@@ -4104,7 +4353,7 @@ contains
     integer , allocatable :: reads(:), reads_start(:), offsets(:), place(:), slot(:,:), columns_of(:), first(:)
     integer , allocatable :: column(:), base(:)
     logical , allocatable :: tested(:)
-    integer               :: width, nd, nq, nodes, nk, nf, no, f, n, i, p, k, row, o, i2
+    integer               :: width, nd, nq, nodes, nk, nf, no, f, n, i, k, row, o, i2, m
     integer               :: at_row
     type(cpu_backend)     :: cpu
 
@@ -4153,21 +4402,19 @@ contains
          end if
          ! the rows the instance states, once each
          do f = 1, nf
-            do i = 1, nodes
-               p = pr % element_point(i, n)
-               if (p < 1) cycle
-               do k = 0, nk - 1
-                  row = this % at(p) + pr % coefficient_row(k, f) + 1
-                  if (is_fixed(row)) cycle
-                  at_row = base(f) + ((i - 1) * nk + k) * nodes * columns_of(f)
-                  do i2 = 1, nodes
-                     do o = 1, columns_of(f)
-                        if (local(at_row + (i2 - 1) * columns_of(f) + o) == 0.0_dp) cycle
-                        num_triples    = num_triples + 1
-                        r(num_triples) = row
-                        c(num_triples) = this % at(abs(pr % element_point(i2, n))) + offsets(column(first(f) + o - 1)) + 1
-                        w(num_triples) = local(at_row + (i2 - 1) * columns_of(f) + o)
-                     end do
+            do m = this % tested % first((n - 1) * nf + f), this % tested % first((n - 1) * nf + f + 1) - 1
+               row = this % tested % row(m)
+               if (is_fixed(row)) cycle
+               i      = this % tested % node(m)
+               k      = this % tested % coefficient(m)
+               at_row = base(f) + ((i - 1) * nk + k) * nodes * columns_of(f)
+               do i2 = 1, nodes
+                  do o = 1, columns_of(f)
+                     if (local(at_row + (i2 - 1) * columns_of(f) + o) == 0.0_dp) cycle
+                     num_triples    = num_triples + 1
+                     r(num_triples) = row
+                     c(num_triples) = this % at(abs(pr % element_point(i2, n))) + offsets(column(first(f) + o - 1)) + 1
+                     w(num_triples) = local(at_row + (i2 - 1) * columns_of(f) + o)
                   end do
                end do
             end do
@@ -4189,7 +4436,7 @@ contains
       integer , intent(in)  :: n
       real(dp), intent(out) :: local(:)
 
-      integer  :: e, q, s, j, f, d, i, k, m, comp, dd, i2, k2, offset, o, at_row, r0, r1
+      integer  :: e, q, s, j, f, d, i, k, m, comp, dd, i2, k2, offset, o, at_row, r0, r1, m2
       real(dp) :: value, tau
 
       associate (pr => this % projected, el => this % projected % elements)
@@ -4236,14 +4483,15 @@ contains
                     do m = r0, r1
                        comp = reads(m)
                        dd   = pr % formed(0, comp + 1)
-                       do i2 = 1, nodes
-                          do k2 = 0, nk - 1
-                             offset = pr % formed(k2 + 1, comp + 1)
-                             if (offset < 0) cycle
-                             o = at_row + (i2 - 1) * columns_of(f) + slot(place(offset), f)
-                             local(o) = local(o) + tau * g(comp) * el % basis(dd, k2, i2, q, e)
-                          end do
-                       end do
+                       associate (fc => this % forming)
+                         do m2 = fc % first(comp + 1), fc % first(comp + 2) - 1
+                            i2     = fc % node(m2)
+                            k2     = fc % coefficient(m2)
+                            offset = fc % offset(m2)
+                            o = at_row + (i2 - 1) * columns_of(f) + slot(place(offset), f)
+                            local(o) = local(o) + tau * g(comp) * el % basis(dd, k2, i2, q, e)
+                         end do
+                       end associate
                     end do
                  end do
               end do

@@ -600,7 +600,7 @@ contains
     type(derivative_terms)              :: r
     logical , allocatable               :: is_fixed(:)
     real(dp), allocatable               :: source(:), formed(:,:)
-    integer                             :: width, nq, j, f, d, n, e, qp, s, c, k, i, p, row, o
+    integer                             :: width, nq, j, f, d, n, e, qp, s, c, k, p, row, o
     real(dp)                            :: value
 
     is_fixed = rows % fixed_indicator()
@@ -631,15 +631,7 @@ contains
                end do
                r     = rows % rules(j) % at_instant(q, design, rows % site_positions(:, s))
                value = -mixed_partial(r)
-               do i = 1, size(pr % element_point, 1)
-                  p = pr % element_point(i, n)
-                  if (p < 1) cycle
-                  do k = 0, el % num_coefficients() - 1
-                     row = rows % at(p) + pr % coefficient_row(k, f) + 1
-                     if (is_fixed(row)) cycle
-                     source(row) = source(row) + value * el % test(d, k, i, qp, e)
-                  end do
-               end do
+               call rows % scatters_tested(f, n, d, qp, e, value, source, is_fixed)
             end do
          end do
       end do
@@ -690,8 +682,8 @@ contains
     logical , allocatable               :: is_fixed(:)
     real(dp), allocatable               :: source(:), formed(:,:), lambda(:), partial(:)
     integer , allocatable               :: reads(:)
-    integer                             :: width, nq, j, f, d, n, e, qp, s, c, k, i, p, row, i2, p2, k2, offset, dd, m
-    real(dp)                            :: value, tau
+    integer                             :: width, nq, j, f, d, n, e, qp, s, c, k, m
+    real(dp)                            :: value
 
     is_fixed = rows % fixed_indicator()
     width    = size(rows % projected % formed, 2)
@@ -719,16 +711,7 @@ contains
                ! the multiplier of the rule at the site, to the order
                ! below o, the o-th left out
                lambda = 0.0_dp
-               do i = 1, size(pr % element_point, 1)
-                  p = pr % element_point(i, n)
-                  if (p < 1) cycle
-                  do k = 0, el % num_coefficients() - 1
-                     row = rows % at(p) + pr % coefficient_row(k, f) + 1
-                     if (is_fixed(row)) cycle
-                     tau    = el % test(d, k, i, qp, e)
-                     lambda = lambda + tau * mu(row, 0:o - 1)
-                  end do
-               end do
+               call rows % gathers_tested(f, n, d, qp, e, mu(:, 0:o - 1), lambda, is_fixed)
                call tuple_jets(formed((s - 1) * width + 1:s * width, 0:o), o, q)
                do m = 1, size(reads)
                   c = reads(m)
@@ -737,16 +720,7 @@ contains
                   call q(c) % set_coefficient(2**o, 0.0_dp)
                   call partial_jet(r, o, partial)
                   value = -product_derivative([lambda, 0.0_dp], partial)
-                  dd = pr % formed(0, c + 1)
-                  do i2 = 1, size(pr % element_point, 1)
-                     p2 = abs(pr % element_point(i2, n))
-                     do k2 = 0, el % num_coefficients() - 1
-                        offset = pr % formed(k2 + 1, c + 1)
-                        if (offset < 0) cycle
-                        source(rows % at(p2) + offset + 1) = source(rows % at(p2) + offset + 1) &
-                             & + el % basis(dd, k2, i2, qp, e) * value
-                     end do
-                  end do
+                  call rows % scatters_formed(n, c + 1, qp, e, value, source)
                end do
             end do
          end do
@@ -784,8 +758,8 @@ contains
     real(dp), allocatable               :: formed(:,:), lambda(:), partial(:), g(:), gd(:), gx(:), formed_rate(:,:)
     real(dp), allocatable               :: lambda_rate(:), gz(:)
     type(design_reading), allocatable   :: reading(:)
-    integer                             :: width, nq, j, f, d, n, e, qp, s, k, i, p, row, l, first, along
-    real(dp)                            :: value, tau
+    integer                             :: width, nq, j, f, d, n, e, qp, s, k, p, row, l, first, along, m
+    real(dp)                            :: value
     logical                             :: moving
 
     is_fixed = rows % fixed_indicator()
@@ -827,16 +801,7 @@ contains
                   s = rows % sites % vertex_of(n, qp)
                   if (.not. tested_at(el, d, qp, e)) cycle
                   lambda = 0.0_dp
-                  do i = 1, size(pr % element_point, 1)
-                     p = pr % element_point(i, n)
-                     if (p < 1) cycle
-                     do k = 0, el % num_coefficients() - 1
-                        row = rows % at(p) + pr % coefficient_row(k, f) + 1
-                        if (is_fixed(row)) cycle
-                        tau    = el % test(d, k, i, qp, e)
-                        lambda = lambda + tau * mu(row, 0:o)
-                     end do
-                  end do
+                  call rows % gathers_tested(f, n, d, qp, e, mu(:, 0:o), lambda, is_fixed)
                   if (moving) then
                      call rows % rules(j) % gradient_at(formed((s - 1) * width + 1:s * width, 0), &
                           & values, value, g, rows % site_positions(:, s), g_design=gd, g_position=gx)
@@ -844,17 +809,15 @@ contains
                      ! the rate of the multiplier at the site, by the rates
                      ! of the test functions
                      lambda_rate = 0.0_dp
-                     do i = 1, size(pr % element_point, 1)
-                        p = pr % element_point(i, n)
-                        if (p < 1) cycle
-                        do k = 0, el % num_coefficients() - 1
-                           row = rows % at(p) + pr % coefficient_row(k, f) + 1
-                           if (is_fixed(row)) cycle
-                           do along = 1, size(values)
-                              lambda_rate(along) = lambda_rate(along) + el % test_rate(d, k, i, qp, e, along) * mu(row, 0)
-                           end do
-                        end do
-                     end do
+                     associate (t => rows % tested, slot => (n - 1) * size(pr % coefficient_row, 2) + f)
+                       do m = t % first(slot), t % first(slot + 1) - 1
+                          if (is_fixed(t % row(m))) cycle
+                          do along = 1, size(values)
+                             lambda_rate(along) = lambda_rate(along) &
+                                  & + el % test_rate(d, t % coefficient(m), t % node(m), qp, e, along) * mu(t % row(m), 0)
+                          end do
+                       end do
+                     end associate
                      do along = 1, size(values)
                         total(along) = total(along) + lambda_rate(along) * value + lambda(0) &
                              & * (dot_product(g, formed_rate((s - 1) * width + 1:s * width, along)) &
