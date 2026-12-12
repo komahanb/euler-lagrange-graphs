@@ -77,6 +77,9 @@
 module operation_spline
 
   use util_precision             , only : dp
+  use util_spline_basis          , only : span_containing, basis_derivatives
+  use operation_design_reading   , only : stated_field
+  use operation_expression       , only : expression, read_field
   use util_factorisation         , only : dense_factorisation
   use view_directed_stored       , only : stored_directed_graph
   use view_directed_product      , only : product_graph, FIRST_FACTOR, SECOND_FACTOR
@@ -91,6 +94,15 @@ module operation_spline
   private
 
   public :: knot_vector, spline_patch, joined_points, smooth_points, spanned_coefficients
+  public :: field_in_basis
+
+  ! A field in the tensor basis of knot vectors, the basis of each
+  ! read at an affine function of one coordinate, its coefficients
+  ! design coordinates or numbers, the first axis outer
+  interface field_in_basis
+     module procedure field_of_designs
+     module procedure field_of_numbers
+  end interface field_in_basis
 
   !-------------------------------------------------------------------!
   ! Type that models a knot vector of a degree: the knots u_0 .. u_m
@@ -245,34 +257,7 @@ contains
   pure integer function span_of(this, u) result(i)
     class(knot_vector), intent(in) :: this
     real(dp)          , intent(in) :: u
-    integer                        :: low, high, mid, n
-    n = this % num_functions()
-    if (u >= this % knot(n)) then
-       i = n - 1
-       do while (this % knot(i) == this % knot(i + 1))
-          i = i - 1
-       end do
-       return
-    end if
-    if (u < this % knot(this % degree)) then
-       i = this % degree
-       do while (this % knot(i) == this % knot(i + 1))
-          i = i + 1
-       end do
-       return
-    end if
-    low  = this % degree
-    high = n
-    mid  = (low + high) / 2
-    do while (u < this % knot(mid) .or. u >= this % knot(mid + 1))
-       if (u < this % knot(mid)) then
-          high = mid
-       else
-          low = mid
-       end if
-       mid = (low + high) / 2
-    end do
-    i = mid
+    i = span_containing(this % degree, this % knot, u)
   end function span_of
 
   !===================================================================!
@@ -289,62 +274,7 @@ contains
     real(dp)          , intent(in) :: u
     real(dp)                       :: ders(0:n, 0:this % degree)
 
-    real(dp) :: ndu(0:this % degree, 0:this % degree), a(0:1, 0:this % degree)
-    real(dp) :: left(0:this % degree), right(0:this % degree), saved, temp, d
-    integer  :: p, j, r, k, s1, s2, rk, pk, j1, j2, t
-
-    p = this % degree
-    ndu(0, 0) = 1.0_dp
-    do j = 1, p
-       left(j)  = u - this % knot(i + 1 - j)
-       right(j) = this % knot(i + j) - u
-       saved = 0.0_dp
-       do r = 0, j - 1
-          ndu(j, r) = right(r + 1) + left(j - r)
-          temp      = ndu(r, j - 1) / ndu(j, r)
-          ndu(r, j) = saved + right(r + 1) * temp
-          saved     = left(j - r) * temp
-       end do
-       ndu(j, j) = saved
-    end do
-    ders = 0.0_dp
-    do j = 0, p
-       ders(0, j) = ndu(j, p)
-    end do
-    do r = 0, p
-       s1 = 0
-       s2 = 1
-       a  = 0.0_dp
-       a(0, 0) = 1.0_dp
-       do k = 1, min(n, p)
-          d  = 0.0_dp
-          rk = r - k
-          pk = p - k
-          if (r >= k) then
-             a(s2, 0) = a(s1, 0) / ndu(pk + 1, rk)
-             d = a(s2, 0) * ndu(rk, pk)
-          end if
-          j1 = merge(1, -rk, rk >= -1)
-          j2 = merge(k - 1, p - r, r - 1 <= pk)
-          do j = j1, j2
-             a(s2, j) = (a(s1, j) - a(s1, j - 1)) / ndu(pk + 1, rk + j)
-             d = d + a(s2, j) * ndu(rk + j, pk)
-          end do
-          if (r <= pk) then
-             a(s2, k) = -a(s1, k - 1) / ndu(pk + 1, r)
-             d = d + a(s2, k) * ndu(r, pk)
-          end if
-          ders(k, r) = d
-          t  = s1
-          s1 = s2
-          s2 = t
-       end do
-    end do
-    r = p
-    do k = 1, min(n, p)
-       ders(k, :) = ders(k, :) * real(r, dp)
-       r = r * (p - k)
-    end do
+    ders = basis_derivatives(this % degree, this % knot, i, u, n)
 
   end function basis_jets
 
@@ -487,6 +417,112 @@ contains
     end do
 
   end function basis_field
+
+  !===================================================================!
+  ! Returns the field sum_k N_k c_k in the tensor basis of the knot
+  ! vectors along, N_k = N_i(z_1) M_j(z_2) .., each z_a an affine
+  ! function of one coordinate, the coefficients design coordinates,
+  ! the first axis outer:
+  !
+  !      rho = field_in_basis([along_x, along_y], [x / l, y / h], c)
+  !
+  ! the same field as the sum of basis_field's pieces, read at a site
+  ! as the sparse inner product of the functions not zero there and
+  ! the coefficients (operation_design_reading)
+  !===================================================================!
+
+  function field_of_designs(along, over, coefficients) result(f)
+
+    type(knot_vector)     , intent(in) :: along(:)
+    type(continuous_field), intent(in) :: over(:)
+    type(continuous_field), intent(in) :: coefficients(:)
+    type(continuous_field)             :: f
+
+    integer :: k
+
+    do k = 1, size(coefficients)
+       if (.not. coefficients(k) % design_coordinate) error stop 'operation_spline: a coefficient of a field in &
+            &a basis is a design coordinate or a number'
+    end do
+    f = field_on_coefficients(along, over, [(coefficients(k) % coordinate, k = 1, size(coefficients))], &
+         & [(0.0_dp, k = 1, size(coefficients))])
+
+  end function field_of_designs
+
+  !===================================================================!
+  ! Returns the field sum_k N_k c_k of the coefficients given as
+  ! numbers, as field_of_designs
+  !===================================================================!
+
+  function field_of_numbers(along, over, coefficients) result(f)
+
+    type(knot_vector)     , intent(in) :: along(:)
+    type(continuous_field), intent(in) :: over(:)
+    real(dp)              , intent(in) :: coefficients(:)
+    type(continuous_field)             :: f
+
+    integer :: k
+
+    f = field_on_coefficients(along, over, [(0, k = 1, size(coefficients))], coefficients)
+
+  end function field_of_numbers
+
+  !===================================================================!
+  ! Returns the field in the basis of the coefficients, each its design
+  ! coordinate or, where that is zero, its number: each argument
+  ! z_a = o + s X_c read off its expression, the knots u of its basis
+  ! stated in the coordinate's units, X = (u - o) / s
+  !===================================================================!
+
+  function field_on_coefficients(along, over, design, number) result(f)
+
+    type(knot_vector)     , intent(in) :: along(:)
+    type(continuous_field), intent(in) :: over(:)
+    integer               , intent(in) :: design(:)
+    real(dp)              , intent(in) :: number(:)
+    type(continuous_field)             :: f
+
+    type(expression)      :: z
+    real(dp), allocatable :: knot(:), origin(:), unit(:)
+    real(dp)              :: offset, scale
+    integer , allocatable :: coordinate(:), first(:)
+    integer               :: a, c, n
+
+    if (size(along) /= size(over)) error stop 'operation_spline: one argument per knot vector of a field in a basis'
+    allocate(coordinate(size(along)), first(size(along) + 1), knot(0))
+    first(1) = 1
+    do a = 1, size(along)
+       z = over(a) % component(1)
+       n = max(3, z % num_position_coordinates())
+       coordinate(a) = 0
+       do c = 1, n
+          select case (z % polynomial_degree(c))
+          case (0)
+          case (1)
+             if (coordinate(a) > 0) error stop 'operation_spline: the argument of a basis is affine in one coordinate'
+             coordinate(a) = c
+          case default
+             error stop 'operation_spline: the argument of a basis is affine in one coordinate'
+          end select
+       end do
+       if (coordinate(a) == 0) error stop 'operation_spline: the argument of a basis reads a coordinate'
+       origin = [(0.0_dp, c = 1, n)]
+       unit   = origin
+       unit(coordinate(a)) = 1.0_dp
+       offset = z % value_at(origin)
+       scale  = z % value_at(unit) - offset
+       if (.not. scale > 0.0_dp) error stop 'operation_spline: the argument of a basis increases with its coordinate'
+       knot = [knot, (along(a) % knot - offset) / scale]
+       first(a + 1) = size(knot) + 1
+    end do
+    f = 0.0_dp * over(1)
+    do a = 2, size(over)
+       f = f + 0.0_dp * over(a)
+    end do
+    f % component = [read_field(stated_field([(along(a) % degree, a = 1, size(along))], coordinate, &
+         & [(0, a = 1, size(along))], knot, first, design, number))]
+
+  end function field_on_coefficients
 
   !===================================================================!
   ! Creates a patch: a knot vector along each parameter, the control

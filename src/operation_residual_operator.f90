@@ -72,6 +72,7 @@
 module operation_residual_operator
 
   use operation_execution, only : execution_workspace, execution_plan, cpu_backend
+  use operation_design_reading, only : design_reading
   use operation_execution_derivative, only : execution_linearization, linearization_workspace
   use operation_execution_llvm, only : llvm_backend
   use operation_execution_accumulation, only : accumulation_partition
@@ -205,6 +206,9 @@ module operation_residual_operator
      ! The rules as the outputs of one plan on the point's tuple, output
      ! j rule j, their identical arithmetic evaluated once per point
      type(execution_plan)       , allocatable , private :: rule_execution
+     ! The reading of the design at a site the rules share: the inputs
+     ! their plan reads, the designs and then the fields in a basis
+     type(design_reading)                     , private :: reading
      ! Prepared with the laws, outside the time-block loop. Each evaluation
      ! owns its values; immutable derivative and compiler data may be copied.
      type(execution_linearization), allocatable, private :: rule_linearization
@@ -340,6 +344,7 @@ module operation_residual_operator
      procedure, private :: governed
      procedure, private :: governed_on_reals
      procedure, private :: governed_at_points
+     procedure, private :: read_at_sites
      procedure, private :: loaded
      procedure, private :: physics_tangent
      procedure, private :: physics_variation
@@ -817,6 +822,12 @@ contains
           this % rule_execution = shared_execution(this % rules, &
                this % rule_linearization, this % rule_backend, this % rule_partition)
        end if
+       ! one reading of the design for every rule, their plan's inputs
+       this % reading = this % rules(1) % site_reading()
+       do j = 2, this % laws
+          if (.not. this % reading % matches(this % rules(j) % site_reading())) error stop 'operation_residual_operator: &
+               &the rules of one plan read the design at a site alike'
+       end do
     else
        allocate(this % rules(0))
        this % laws = 0
@@ -2137,6 +2148,7 @@ contains
     xs  = this % gathered(x)
     deg = this % stride()
     nd  = this % designs
+    call this % read_at_sites(nu, nd, this % point_positions)
     allocate(governing(size(this % at), this % laws), values(this % laws))
     do p = 1, size(this % at)
        if (allocated(this % rule_backend)) then
@@ -2150,6 +2162,35 @@ contains
     end do
 
   end subroutine governed_at_points
+
+  !===================================================================!
+  ! Replaces the designs at the sites, width values per site one site
+  ! after another, by the inputs the rules' plan reads there, z = R s:
+  ! the designs, and each field in a basis by its row at the site; the
+  ! width then the inputs per site. Nothing changes where no field is
+  ! read.
+  !===================================================================!
+
+  pure subroutine read_at_sites(this, values, width, positions)
+
+    class(point_residual), intent(in)    :: this
+    real(dp), allocatable, intent(inout) :: values(:)
+    integer              , intent(inout) :: width
+    real(dp)             , intent(in)    :: positions(:,:)
+
+    real(dp), allocatable :: inputs(:)
+    integer               :: s, n
+
+    if (.not. this % reading % reads_fields()) return
+    n = this % reading % num_inputs()
+    allocate(inputs(n * size(positions, 2)))
+    do s = 1, size(positions, 2)
+       inputs((s - 1) * n + 1:s * n) = this % reading % inputs(values((s - 1) * width + 1:s * width), positions(:, s))
+    end do
+    call move_alloc(inputs, values)
+    width = n
+
+  end subroutine read_at_sites
 
   !===================================================================!
   ! Returns every rule's value at every site of the projection, on the
@@ -2177,6 +2218,7 @@ contains
     ns     = this % site_point % copy(design_values)
     width  = size(this % projected % formed, 2)
     nd     = this % designs
+    call this % read_at_sites(ns, nd, this % site_positions)
     nsites = this % sites % num_vertices()
     allocate(governing(nsites, this % laws), source=0.0_dp)
     allocate(values(this % laws), tested(this % laws))
@@ -2543,7 +2585,7 @@ contains
     real(dp), allocatable :: x(:), w(:), column(:), xs(:), nu(:), g(:), values(:)
     integer , allocatable :: r(:), c(:), reads(:), reads_start(:)
     logical , allocatable :: is_fixed(:), active(:)
-    integer               :: e, d, p, npts, n, num_triples, count, j, k, deg
+    integer               :: e, d, p, npts, n, num_triples, count, j, k, deg, nd
     real(dp)              :: value
     type(cpu_backend)     :: cpu
 
@@ -2562,6 +2604,7 @@ contains
                &design per point'
        end if
        call bound_real_vector(inputs, this % argument(2), nu)
+       nd = this % designs
        xs = this % gathered(x)
        allocate(g(0:deg - 1))
     end if
@@ -2584,6 +2627,9 @@ contains
     if (allocated(this % projected)) then
        call this % projected_triples(x, nu, is_fixed, r, c, w, num_triples)
     else if (this % laws > 0) then
+       ! the inputs at the points; projected, they are formed at the
+       ! sites from the designs of the points
+       call this % read_at_sites(nu, nd, this % point_positions)
        call this % rule_reads(reads_start, reads)
        allocate(active(this % laws), values(this % laws))
        do p = 1, npts
@@ -2594,16 +2640,16 @@ contains
           if (.not. any(active)) cycle
           if (allocated(this % rule_linearization)) then
              call this % rule_linearization % evaluate(linear_work, xs((p - 1) * deg + 1:p * deg), &
-                  & nu((p - 1) * this % designs + 1:p * this % designs), values, &
+                  & nu((p - 1) * nd + 1:p * nd), values, &
                   & this % point_positions(:, p), selected=active, &
                   & partition=this % rule_partition)
           else if (allocated(this % rule_backend)) then
              call this % rule_backend % evaluate_outputs(this % rule_execution, xs((p - 1) * deg + 1:p * deg), &
-                  & nu((p - 1) * this % designs + 1:p * this % designs), workspace, values, &
+                  & nu((p - 1) * nd + 1:p * nd), workspace, values, &
                   & this % point_positions(:, p), selected=active)
           else
              call cpu % evaluate_outputs(this % rule_execution, xs((p - 1) * deg + 1:p * deg), &
-                  & nu((p - 1) * this % designs + 1:p * this % designs), workspace, values, &
+                  & nu((p - 1) * nd + 1:p * nd), workspace, values, &
                   & this % point_positions(:, p), selected=active)
           end if
           do j = 1, this % laws
@@ -4032,6 +4078,7 @@ contains
     nd      = this % designs
     xs      = this % formed_at_sites(x)
     ns      = this % site_point % copy(nu)
+    call this % read_at_sites(ns, nd, this % site_positions)
     call this % rule_reads(reads_start, reads)
     allocate(values(this % laws), tested(this % laws))
     call this % projected_columns(offsets, slot, columns_of, first, column)

@@ -97,6 +97,11 @@
 !                        gains sum_ij pi_ij (c_ij - f), the design takes
 !                        no step and pi_ij = -dJ/dc_ij, the rate at
 !                        which J falls where material is added
+!      density=r         basis: rho read at each point as the sparse
+!                        inner product of the splines not zero there and
+!                        the coefficients (basis); pieces: rho the sum
+!                        of every spline's polynomial pieces, each in a
+!                        window of unit steps
 !      design_iterations=k  the most iterates of the design iteration,
 !                        stated on the discrete minimizer (50); where
 !                        the iteration ends there short of its
@@ -183,7 +188,7 @@ program cantilever_topology
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, &
        &                             operator(+), operator(*)
   use operation_family      , only : dirk, chain
-  use operation_spline      , only : knot_vector, spline_patch
+  use operation_spline      , only : knot_vector, spline_patch, field_in_basis
   use operation_isogeometric, only : isogeometric
   use operation_newton      , only : newton
   use operation_dense_direct, only : dense_direct
@@ -249,6 +254,9 @@ program cantilever_topology
   call setup % declare('material_design', 'design', 'free', [character(len=4) :: 'free', 'rate'], 'free: the &
        &density coefficients move within 0 and 1 under the volume. rate: each is pinned at the fraction, so that the &
        &multiplier of its pin is minus the rate of J along it')
+  call setup % declare('density', 'design', 'basis', [character(len=6) :: 'basis', 'pieces'], 'basis: the &
+       &density read at each point as the sparse inner product of the splines not zero there and the coefficients. &
+       &pieces: the density the sum of every spline''s polynomial pieces, each in a window of unit steps')
   call setup % declare('design_iterations', 'design', 50, 'the most iterates of the design iteration. Where &
        &the iteration ends there short of its tolerance, the program prints that it did and reports the last &
        &design it accepted', low=1)
@@ -315,16 +323,20 @@ program cantilever_topology
 
   ! the material field, rho = sum_i N_i (sum_j c_ij M_j)
   c = [(omega % coordinate(trim(names(k))), k = 1, nc)]
-  basis_x = [(material_along_x % basis_field(x / length, i - 1), i = 1, mx)]
-  basis_y = [(material_along_y % basis_field(y / depth, j - 1), j = 1, my)]
-  rho = 0.0_dp * x
-  do i = 1, mx
-     inner = 0.0_dp * y
-     do j = 1, my
-        inner = inner + c((i - 1) * my + j) * basis_y(j)
+  if (setup % word('density') == 'basis') then
+     rho = field_in_basis([material_along_x, material_along_y], [x / length, y / depth], c)
+  else
+     basis_x = [(material_along_x % basis_field(x / length, i - 1), i = 1, mx)]
+     basis_y = [(material_along_y % basis_field(y / depth, j - 1), j = 1, my)]
+     rho = 0.0_dp * x
+     do i = 1, mx
+        inner = 0.0_dp * y
+        do j = 1, my
+           inner = inner + c((i - 1) * my + j) * basis_y(j)
+        end do
+        rho = rho + basis_x(i) * inner
      end do
-     rho = rho + basis_x(i) * inner
-  end do
+  end if
 
   ! the displacement, and the solid: the elastic tier of a body at rest
   ! in the region, its measure the material, deformed by (xi, eta)

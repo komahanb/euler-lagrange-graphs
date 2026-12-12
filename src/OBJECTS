@@ -4,6 +4,7 @@ util_verbosity.o \
 util_counted_storage.o \
 util_norm.o \
 util_derivative_terms.o \
+util_spline_basis.o \
 util_tally.o \
 token_identity.o \
 map_token_rows.o \
@@ -39,6 +40,7 @@ operation_execution_llvm.o \
 util_maximum_flow.o \
 operation_execution_accumulation.o \
 operation_execution_derivative.o \
+operation_design_reading.o \
 operation_expression.o \
 util_linear_program.o \
 operation_execution_lagrangian.o \

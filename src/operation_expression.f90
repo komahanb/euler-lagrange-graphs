@@ -119,6 +119,9 @@ module operation_expression
   use operation_execution, only : EXEC_VERTEX_DERIVATIVE
   use operation_execution, only : EXEC_ARGUMENT_STATE
   use operation_execution, only : EXEC_ARGUMENT_DESIGN
+  use operation_design_reading, only : design_reading, field_derivative, field_partial, field_coordinates, &
+       &                              field_designs, field_reads_design, field_reads_coordinate, field_degree, &
+       &                              field_knots
   use operation_execution, only : EXEC_ARGUMENT_MULTIPLIER
   use operation_execution, only : EXEC_ARGUMENT_COORDINATE
   use operation_execution, only : EXEC_SINE
@@ -141,7 +144,7 @@ module operation_expression
 
   private
   public :: expression
-  public :: unknown, design, constant, multiplier, coordinate, component, component_along, component_of
+  public :: unknown, design, read_field, constant, multiplier, coordinate, component, component_along, component_of
   public :: derivative, jet_form, represented_component, on_domain, paired
   public :: euler_lagrange, at_zero
   public :: partial_derivative, partial_in_component, partial_in_design, partial_in_coordinate, total_derivative
@@ -234,6 +237,16 @@ module operation_expression
      ! the designs the expression reads, one value per design at a
      ! point: the highest index named, one at least
      integer              , private :: designs     = 1
+     ! the fields in a basis the expression reads (operation_design_reading),
+     ! by number, in the order their leaves appear: a field's leaf is a
+     ! design leaf numbered minus the field's number, read at a site after
+     ! the designs
+     integer , allocatable, private :: fields_read(:)
+     ! the reading of the design at a site, the designs and then the
+     ! fields read, and the input each leaf reads: the field of the
+     ! leaf, a field's leaf the input at which the field is read
+     type(design_reading) , private :: reading
+     integer , allocatable, private :: leaf_input(:)
      integer              , private :: varied      = 0
      ! the coordinates the expression reads from the position of a
      ! point: the highest index named, zero when none is read
@@ -292,6 +305,7 @@ module operation_expression
      procedure :: tangent_gradient_at
      procedure :: value_on
      procedure :: prepare_execution
+     procedure :: site_reading
      procedure :: execution
      procedure :: value_into
 
@@ -508,6 +522,23 @@ contains
     this = vertex(VERTEX_LEAF, ARGUMENT_DESIGN, 0, 0.0_dp, field=f)
 
   end function design
+
+  !===================================================================!
+  ! Returns the leaf of the field in a basis of the number given
+  ! (operation_design_reading): a design leaf numbered minus the
+  ! field's number, read at a site as the sparse inner product of the
+  ! basis there and the field's coefficients
+  !===================================================================!
+
+  function read_field(id) result(this)
+
+    integer, intent(in) :: id
+    type(expression)    :: this
+
+    if (id < 1) error stop 'operation_expression: a field in a basis is named by a positive number'
+    this = vertex(VERTEX_LEAF, ARGUMENT_DESIGN, 0, 0.0_dp, field=-id)
+
+  end function read_field
 
   !===================================================================!
   ! Returns the constant c, its domain declared unless declared is
@@ -966,6 +997,7 @@ contains
        this % fields                = lagrangian % fields
        this % multipliers           = lagrangian % multipliers
        this % designs               = lagrangian % designs
+       this % fields_read           = lagrangian % fields_read
        this % position_coordinates  = lagrangian % position_coordinates
        this % field_degree          = lagrangian % field_degree
        this % mixed_degree_of_field = lagrangian % mixed_degree_of_field
@@ -1712,8 +1744,16 @@ contains
          end if
       case (2)
          if (x % position(i) == ARGUMENT_DESIGN .and. x % field(i) == field) place = constant_of(1.0_dp)
+         ! a field in a basis: the same basis over the coefficients'
+         ! partials in the design coordinate
+         if (x % position(i) == ARGUMENT_DESIGN .and. x % field(i) < 0) then
+            if (field_reads_design(-x % field(i), field)) &
+                 & place = vertex_of(read_field(field_partial(-x % field(i), field)))
+         end if
       case (3)
-         if (x % position(i) == ARGUMENT_STATE .and. present(rate_field)) then
+         if (x % position(i) == ARGUMENT_DESIGN .and. x % field(i) < 0) then
+            place = field_slope(i)
+         else if (x % position(i) == ARGUMENT_STATE .and. present(rate_field)) then
             ! the rate of the field read as the field given for it, of
             ! as many orders more along the coordinate as given
             if (rate_field(x % field(i)) > 0) then
@@ -1732,8 +1772,22 @@ contains
          end if
       case (4)
          if (x % position(i) == ARGUMENT_COORDINATE .and. x % field(i) == along) place = constant_of(1.0_dp)
+         if (x % position(i) == ARGUMENT_DESIGN .and. x % field(i) < 0) place = field_slope(i)
       end select
     end function leaf_derivative
+
+    ! the derivative along the coordinate of the field in a basis at
+    ! the leaf i: the field of one order more along the axis that reads
+    ! the coordinate, zero where none does or the order passes the
+    ! degree
+    integer function field_slope(i) result(place)
+      integer, intent(in) :: i
+      integer :: derived
+      place = 0
+      if (.not. field_reads_coordinate(-x % field(i), along)) return
+      derived = field_derivative(-x % field(i), along)
+      if (derived > 0) place = vertex_of(read_field(derived))
+    end function field_slope
 
     ! whether a place is zero: no vertex, or the constant zero
     logical function is_zero(v)
@@ -2017,6 +2071,10 @@ contains
        case (VERTEX_LEAF)
           if (x % position(k) == ARGUMENT_COORDINATE .and. x % field(k) == along) then
              formed(k) = to
+          else if (x % position(k) == ARGUMENT_DESIGN .and. x % field(k) < 0) then
+             if (field_reads_coordinate(-x % field(k), along)) error stop 'operation_expression: a field in a basis &
+                  &is restricted along a coordinate its basis reads; its coefficients are not contracted there'
+             formed(k) = subtree(x, k)
           else if (x % position(k) == ARGUMENT_STATE .and. x % order(k) > 0 .and. x % along(k) == along) then
              formed(k) = constant(0.0_dp)
           else if (x % position(k) == ARGUMENT_STATE .and. x % along(k) == ALONG_SEVERAL &
@@ -2160,6 +2218,9 @@ contains
        select case (x % kind(k))
        case (VERTEX_LEAF)
           of(k) = merge(1, 0, x % position(k) == ARGUMENT_COORDINATE .and. x % field(k) == along)
+          ! a field in a basis, of its degree on each span, the spans
+          ! joined at the knots steps returns
+          if (x % position(k) == ARGUMENT_DESIGN .and. x % field(k) < 0) of(k) = field_degree(-x % field(k), along)
        case (VERTEX_CONSTANT)
           of(k) = 0
        case (VERTEX_SUM, VERTEX_DIFFERENCE)
@@ -2207,9 +2268,14 @@ contains
     x = this
     if (any(this % kind == VERTEX_DERIVATIVE .and. this % along == along)) x = jet_form(this)
 
-    ! the argument of each step of degree one, a + b s, zero at -a / b
+    ! the argument of each step of degree one, a + b s, zero at -a / b;
+    ! the knots of each field in a basis along the coordinate
     allocate(at(0))
     do k = 1, size(x % kind)
+       if (x % kind(k) == VERTEX_LEAF .and. x % position(k) == ARGUMENT_DESIGN .and. x % field(k) < 0) then
+          at = [at, field_knots(-x % field(k), along)]
+          cycle
+       end if
        if (x % kind(k) /= VERTEX_FUNCTION .or. x % order(k) /= UNIT_STEP) cycle
        argument = subtree(x, x % first(k))
        if (argument % polynomial_degree(along) /= 1) cycle
@@ -2287,12 +2353,18 @@ contains
              if (reads(i)) reads(i) = same_orders(x % leaf_index(i, 1), target)
           case (2)
              reads(i) = x % position(i) == ARGUMENT_DESIGN .and. x % field(i) == field
+             if (x % position(i) == ARGUMENT_DESIGN .and. x % field(i) < 0) &
+                  & reads(i) = field_reads_design(-x % field(i), field)
           case (4)
              reads(i) = x % position(i) == ARGUMENT_COORDINATE .and. x % field(i) == along
+             if (x % position(i) == ARGUMENT_DESIGN .and. x % field(i) < 0) &
+                  & reads(i) = field_reads_coordinate(-x % field(i), along)
           case default
              reads(i) = x % position(i) == ARGUMENT_STATE .or. &
                   & (x % position(i) == ARGUMENT_COORDINATE .and. x % field(i) == along)
              if (present(rate_field) .and. x % position(i) == ARGUMENT_STATE) reads(i) = rate_field(x % field(i)) > 0
+             if (x % position(i) == ARGUMENT_DESIGN .and. x % field(i) < 0) &
+                  & reads(i) = field_reads_coordinate(-x % field(i), along)
           end select
        case (VERTEX_CONSTANT)
           reads(i) = .false.
@@ -2758,10 +2830,24 @@ contains
        case (ARGUMENT_MULTIPLIER)
           this % multipliers = max(this % multipliers, this % field(i))
        case (ARGUMENT_DESIGN)
-          this % designs = max(this % designs, this % field(i))
+          if (this % field(i) > 0) then
+             this % designs = max(this % designs, this % field(i))
+          else
+             this % designs = max(this % designs, field_designs(-this % field(i)))
+             this % position_coordinates = max(this % position_coordinates, &
+                  & maxval(field_coordinates(-this % field(i))))
+          end if
        case (ARGUMENT_COORDINATE)
           this % position_coordinates = max(this % position_coordinates, this % field(i))
        end select
+    end do
+
+    ! the fields in a basis read, in the order their leaves appear
+    this % fields_read = [integer ::]
+    do i = 1, this % num_vertices()
+       if (this % kind(i) /= VERTEX_LEAF .or. this % position(i) /= ARGUMENT_DESIGN) cycle
+       if (this % field(i) > 0) cycle
+       if (.not. any(this % fields_read == -this % field(i))) this % fields_read = [this % fields_read, -this % field(i)]
     end do
 
     ! in one pass over the leaves: the highest mixed order of each
@@ -2814,6 +2900,13 @@ contains
 
     if (allocated(this % prepared)) deallocate(this % prepared)
     this % domain_declared = .true.
+    ! the reading of the design at a site, and the input of each leaf
+    this % reading    = design_reading(this % designs, this % fields_read)
+    this % leaf_input = this % field
+    do i = 1, this % num_vertices()
+       if (this % kind(i) /= VERTEX_LEAF .or. this % position(i) /= ARGUMENT_DESIGN) cycle
+       if (this % field(i) < 0) this % leaf_input(i) = this % reading % slot(-this % field(i))
+    end do
     this % cross_set = cross_indices_of(this % degrees, this % cross_degree)
     allocate(offset(this % fields + 1))
     offset(1) = 0
@@ -2882,10 +2975,15 @@ contains
        if (x % degrees(c) > y % degrees(c)) error stop 'operation_expression: the domain does not contain the &
             &expression''s own'
     end do
+    do f = 1, size(x % fields_read)
+       if (.not. any(y % fields_read == x % fields_read(f))) error stop 'operation_expression: the domain does not &
+            &contain the expression''s own'
+    end do
     this = x
     this % fields                = y % fields
     this % multipliers           = y % multipliers
     this % designs               = y % designs
+    this % fields_read           = y % fields_read
     this % position_coordinates  = y % position_coordinates
     this % field_degree          = y % field_degree
     this % mixed_degree_of_field = y % mixed_degree_of_field
@@ -3278,19 +3376,34 @@ contains
        error stop 'operation_expression: the point does not store one value per design the law reads'
     end if
 
+    ! the inputs at the site, the design read through its fields
+    if (size(this % fields_read) == 0) then
+       call evaluated(nu, workspace, r)
+    else
+       call evaluated(this % reading % input_terms(nu, position), workspace, r)
+    end if
+
+  contains
+
     ! the tuple evaluated stores the state and then the multipliers;
     ! a multiplier, read from no input, is zero, and the varied one
     ! has one more direction, the highest, whose partial is returned
     ! over the caller's
-    if (allocated(this % prepared)) then
-       call cpu % terms(this % prepared,q,nu,workspace,r,position,time_jet)
-       return
-    end if
-    n = nu(1) % num_directions()
-    if (size(q) > 0) n = max(n, q(0) % num_directions())
-    if (this % multipliers > 0 .and. this % varied > 0) n = n + 1
-    r = this % evaluated_over(q, nu, n, position, time_jet)
-    if (this % multipliers > 0 .and. this % varied > 0) r = partial(r, n)
+    pure subroutine evaluated(z, workspace, r)
+      type(derivative_terms)   , intent(in)    :: z(:)
+      type(execution_workspace), intent(inout) :: workspace
+      type(derivative_terms)   , intent(out)   :: r
+      integer :: n
+      if (allocated(this % prepared)) then
+         call cpu % terms(this % prepared,q,z,workspace,r,position,time_jet)
+         return
+      end if
+      n = z(1) % num_directions()
+      if (size(q) > 0) n = max(n, q(0) % num_directions())
+      if (this % multipliers > 0 .and. this % varied > 0) n = n + 1
+      r = this % evaluated_over(q, z, n, position, time_jet)
+      if (this % multipliers > 0 .and. this % varied > 0) r = partial(r, n)
+    end subroutine evaluated
 
   end function expression_at_instant
 
@@ -3328,6 +3441,17 @@ contains
   ! arithmetic of evaluated_over reads the same leaves.
   !===================================================================!
 
+  !===================================================================!
+  ! Returns the reading of the design at a site: the inputs the plan
+  ! reads, the designs and then the fields in a basis
+  !===================================================================!
+
+  pure function site_reading(this) result(reading)
+    class(expression), intent(in) :: this
+    type(design_reading)          :: reading
+    reading = this % reading
+  end function site_reading
+
   subroutine prepare_execution(this)
     class(expression), intent(inout) :: this
     type(execution_plan) :: plan
@@ -3346,8 +3470,8 @@ contains
     if (allocated(this % prepared)) then
        plan = this % prepared
     else
-       plan = execution_plan(this % kind,this % first,this % second,this % position,this % field,this % order, &
-            this % coefficient,this % leaf_component,this % varied,this % designs,this % num_components())
+       plan = execution_plan(this % kind,this % first,this % second,this % position,this % leaf_input,this % order, &
+            this % coefficient,this % leaf_component,this % varied,this % reading % num_inputs(),this % num_components())
     end if
   end function
 
@@ -3361,12 +3485,24 @@ contains
     ! nu, this module's established name for the design at the point, is
     ! the design z of operation_execution
     if (size(nu) < this % designs) error stop 'operation_expression: missing design values'
-    if (allocated(this % prepared)) then
-       call cpu % evaluate(this % prepared,q,nu,workspace,value,position)
+    ! the inputs at the site, the design read through its fields
+    if (size(this % fields_read) == 0) then
+       call evaluated(nu, workspace, value)
     else
-       call cpu_values(this % kind, this % first, this % second, this % position, this % field, this % order, &
-         & this % coefficient, this % leaf_component, this % varied, this % root(),q,nu,workspace,value,position)
+       call evaluated(this % reading % inputs(nu, position), workspace, value)
     end if
+  contains
+    pure subroutine evaluated(z, workspace, value)
+      real(dp), intent(in) :: z(:)
+      type(execution_workspace), intent(inout) :: workspace
+      real(dp), intent(out) :: value
+      if (allocated(this % prepared)) then
+         call cpu % evaluate(this % prepared,q,z,workspace,value,position)
+      else
+         call cpu_values(this % kind, this % first, this % second, this % position, this % leaf_input, this % order, &
+           & this % coefficient, this % leaf_component, this % varied, this % root(),q,z,workspace,value,position)
+      end if
+    end subroutine evaluated
   end subroutine value_into
 
   !===================================================================!
@@ -3425,22 +3561,39 @@ contains
     type(execution_workspace) :: local
     type(cpu_backend) :: cpu
     if (size(nu) < this % designs) error stop 'operation_expression: missing design values'
-    if (present(workspace)) then
-       call evaluated(workspace,value,g,g_design,g_position)
+    if (size(this % fields_read) > 0 .and. present(workspace)) then
+       call read_through_fields(workspace, value, g, g_design, g_position)
+    else if (size(this % fields_read) > 0) then
+       call read_through_fields(local, value, g, g_design, g_position)
+    else if (present(workspace)) then
+       call evaluated(workspace,nu,value,g,g_design,g_position)
     else
-       call evaluated(local,value,g,g_design,g_position)
+       call evaluated(local,nu,value,g,g_design,g_position)
     end if
   contains
-    pure subroutine evaluated(work,value,g,g_design,g_position)
+    pure subroutine evaluated(work,z,value,g,g_design,g_position)
       type(execution_workspace), intent(inout) :: work
+      real(dp), intent(in) :: z(:)
       real(dp), intent(out) :: value, g(0:)
       real(dp), intent(out), optional :: g_design(:), g_position(:)
       if (allocated(this % prepared)) then
-         call cpu % gradient(this % prepared,q,nu,work,value,g,position,g_design,g_position)
+         call cpu % gradient(this % prepared,q,z,work,value,g,position,g_design,g_position)
       else
-         call cpu_gradient(this % kind, this % first, this % second, this % position, this % field, this % order, &
-         & this % coefficient, this % leaf_component, this % varied, this % root(),q,nu,work,value,g,position,g_design,g_position)
+         call cpu_gradient(this % kind, this % first, this % second, this % position, this % leaf_input, this % order, &
+         & this % coefficient, this % leaf_component, this % varied, this % root(),q,z,work,value,g,position,g_design,g_position)
       end if
+    end subroutine
+    ! the inputs at the site z = R s; the partial in the design
+    ! R^T g_z, and in the position the slopes of the fields besides
+    pure subroutine read_through_fields(work, value, g, g_design, g_position)
+      type(execution_workspace), intent(inout) :: work
+      real(dp), intent(out) :: value, g(0:)
+      real(dp), intent(out), optional :: g_design(:), g_position(:)
+      real(dp) :: z(this % reading % num_inputs()), gz(this % reading % num_inputs())
+      z = this % reading % inputs(nu, position)
+      call evaluated(work,z,value,g,gz,g_position)
+      if (present(g_design)) g_design = this % reading % returned(gz, position, size(g_design))
+      if (present(g_position)) g_position = g_position + this % reading % position_partials(nu, gz, position)
     end subroutine
   end subroutine gradient_at
 
@@ -3468,14 +3621,38 @@ contains
     defined = this % varied == 0
     if (.not. defined) return
     if (size(nu) < this % designs) error stop 'operation_expression: missing design values'
-    if (allocated(this % prepared)) then
-       call plan_tangent_gradient(this % prepared, q, dq, nu, dnu, work, g, g_design, g_tangent, g_design_tangent, &
-            & position)
+    if (size(this % fields_read) == 0) then
+       call evaluated(nu, dnu, work, g, g_design, g_tangent, g_design_tangent)
     else
-       call cpu_tangent_gradient(this % kind, this % first, this % second, this % position, this % field, &
-            & this % order, this % coefficient, this % leaf_component, this % root(), q, dq, nu, dnu, work, g, &
-            & g_design, g_tangent, g_design_tangent, position)
+       call read_through_fields(work, g, g_design, g_tangent, g_design_tangent)
     end if
+
+  contains
+
+    pure subroutine evaluated(z, dz, work, g, gz, g_tangent, gz_tangent)
+      real(dp), intent(in)  :: z(:), dz(:)
+      type(execution_workspace), intent(inout) :: work
+      real(dp), intent(out) :: g(0:), gz(:), g_tangent(0:), gz_tangent(:)
+      if (allocated(this % prepared)) then
+         call plan_tangent_gradient(this % prepared, q, dq, z, dz, work, g, gz, g_tangent, gz_tangent, position)
+      else
+         call cpu_tangent_gradient(this % kind, this % first, this % second, this % position, this % leaf_input, &
+              & this % order, this % coefficient, this % leaf_component, this % root(), q, dq, z, dz, work, g, &
+              & gz, g_tangent, gz_tangent, position)
+      end if
+    end subroutine evaluated
+
+    ! the inputs at the site and their direction, z = R s and dz = R ds,
+    ! R linear in the design; the partials returned by R^T
+    pure subroutine read_through_fields(work, g, g_design, g_tangent, g_design_tangent)
+      type(execution_workspace), intent(inout) :: work
+      real(dp), intent(out) :: g(0:), g_design(:), g_tangent(0:), g_design_tangent(:)
+      real(dp) :: gz(this % reading % num_inputs()), gz_tangent(this % reading % num_inputs())
+      call evaluated(this % reading % inputs(nu, position), this % reading % inputs(dnu, position, linear=.true.), &
+           & work, g, gz, g_tangent, gz_tangent)
+      g_design         = this % reading % returned(gz, position, size(g_design))
+      g_design_tangent = this % reading % returned(gz_tangent, position, size(g_design_tangent))
+    end subroutine read_through_fields
 
   end subroutine tangent_gradient_at
 
@@ -3581,7 +3758,7 @@ contains
     type(derivative_terms)                       :: r
 
     type(execution_workspace) :: workspace
-    call cpu_terms(this % kind, this % first, this % second, this % position, this % field, this % order, &
+    call cpu_terms(this % kind, this % first, this % second, this % position, this % leaf_input, this % order, &
          & this % coefficient, this % leaf_component, this % varied, this % root(),q,nu,n,workspace,r,position, &
          & time_jet=time_jet)
   end function evaluated_over

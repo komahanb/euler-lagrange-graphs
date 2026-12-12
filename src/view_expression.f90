@@ -256,7 +256,11 @@ contains
     case (VERTEX_LEAF)
        select case (u % position)
        case (ARGUMENT_DESIGN)
-          text = leaf_name(designs, u % field, 'nu')
+          if (u % field < 0) then
+             text = 'f' // written(-u % field)
+          else
+             text = leaf_name(designs, u % field, 'nu')
+          end if
        case (ARGUMENT_MULTIPLIER)
           text = 'lambda' // written(u % field)
        case (ARGUMENT_COORDINATE)
