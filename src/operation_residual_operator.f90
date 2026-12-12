@@ -209,6 +209,11 @@ module operation_residual_operator
      ! The reading of the design at a site the rules share: the inputs
      ! their plan reads, the designs and then the fields in a basis
      type(design_reading)                     , private :: reading
+     ! Whether a rule's value at each site, along no direction, is formed
+     ! on the real values by one pass of the rules' plan (reals), or on
+     ! derivative terms rule by rule (jets): UFVM_RESIDUAL, reals unless
+     ! it is jets
+     logical                                  , private :: on_reals = .true.
      ! Prepared with the laws, outside the time-block loop. Each evaluation
      ! owns its values; immutable derivative and compiler data may be copied.
      type(execution_linearization), allocatable, private :: rule_linearization
@@ -572,6 +577,32 @@ contains
   !      [c_1, c_2]   -->   one plan, outputs c_1 and c_2
   !===================================================================!
 
+  !===================================================================!
+  ! Returns whether the rules' values along no direction are formed on
+  ! the real values (UFVM_RESIDUAL=reals, the default) or on derivative
+  ! terms (UFVM_RESIDUAL=jets): a choice of the pass, never of the law
+  !===================================================================!
+
+  logical function residual_on_reals() result(on_reals)
+
+    character(len=8) :: mode
+    integer          :: status
+
+    mode = 'reals'
+    call get_environment_variable('UFVM_RESIDUAL', mode, status=status)
+    if (status == 1 .or. len_trim(mode) == 0) mode = 'reals'
+    if (status == -1) error stop 'operation_residual_operator: UFVM_RESIDUAL is too long'
+    select case (trim(mode))
+    case ('reals')
+       on_reals = .true.
+    case ('jets')
+       on_reals = .false.
+    case default
+       error stop 'operation_residual_operator: UFVM_RESIDUAL must be reals or jets'
+    end select
+
+  end function residual_on_reals
+
   function shared_execution(laws, linearization, backend, partition) result(plan)
 
     use operation_execution_lagrangian, only : execution_costs, execution_lagrangian, execution_schedule
@@ -822,6 +853,8 @@ contains
           this % rule_execution = shared_execution(this % rules, &
                this % rule_linearization, this % rule_backend, this % rule_partition)
        end if
+       ! the pass that forms the rules' values, chosen once here
+       this % on_reals = residual_on_reals()
        ! one reading of the design for every rule, their plan's inputs
        this % reading = this % rules(1) % site_reading()
        do j = 2, this % laws
@@ -2493,9 +2526,10 @@ contains
        allocate(governing(size(this % at), 0))
        return
     end if
-    ! with the tying rows eliminated, each rule's value at each site on
-    ! the real values, by the pass its jacobian takes
-    if (allocated(this % tying) .and. .not. present(v)) then
+    ! along no direction, each rule's value at each site on the real
+    ! values, by the pass its jacobian takes: with the tying rows
+    ! eliminated always, otherwise unless the jets are chosen
+    if ((allocated(this % tying) .or. this % on_reals) .and. .not. present(v)) then
        if (allocated(this % projected)) then
           call this % governed_on_reals(inputs, x, governing)
        else
