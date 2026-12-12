@@ -48,6 +48,7 @@ module operation_expansion_source
   use util_derivative_terms             , only : product_derivative
   use util_derivative_terms             , only : operator(*)
   use operation_expression              , only : expression
+  use operation_design_reading          , only : design_reading
   use operation_field                   , only : continuous_field
   use operation_derivative_approximation, only : tested_at
   use operation_manifold                , only : discrete_manifold
@@ -781,7 +782,8 @@ contains
     type(derivative_terms)              :: r
     logical , allocatable               :: is_fixed(:)
     real(dp), allocatable               :: formed(:,:), lambda(:), partial(:), g(:), gd(:), gx(:), formed_rate(:,:)
-    real(dp), allocatable               :: lambda_rate(:)
+    real(dp), allocatable               :: lambda_rate(:), gz(:)
+    type(design_reading), allocatable   :: reading(:)
     integer                             :: width, nq, j, f, d, n, e, qp, s, k, i, p, row, l, first, along
     real(dp)                            :: value, tau
     logical                             :: moving
@@ -790,6 +792,10 @@ contains
     width    = size(rows % projected % formed, 2)
     allocate(total(size(values)), source=0.0_dp)
     allocate(q(0:width - 1), lambda(0:o), partial(0:o), g(0:width - 1), gd(size(values)))
+    ! each rule's reading of the design at a site, and its partial in the
+    ! inputs there
+    reading = [(rows % rules(j) % site_reading(), j = 1, rows % laws)]
+    allocate(gz(maxval([0, (reading(j) % num_inputs(), j = 1, rows % laws)])))
     allocate(formed(width * rows % sites % num_vertices(), 0:o))
     do k = 0, o
        formed(:, k) = rows % formed_at_sites(jets(:, k))
@@ -857,9 +863,13 @@ contains
                      cycle
                   end if
                   if (o == 0) then
+                     ! the partial in the inputs the rule reads at the
+                     ! site, returned to the design coordinates its row
+                     ! reads alone
                      call rows % rules(j) % gradient_at(formed((s - 1) * width + 1:s * width, 0), &
-                          & values, value, g, rows % site_positions(:, s), g_design=gd)
-                     total = total + lambda(0) * gd
+                          & values, value, g, rows % site_positions(:, s), g_inputs=gz(:reading(j) % num_inputs()))
+                     call reading(j) % add_returned(total, lambda(0), gz(:reading(j) % num_inputs()), &
+                          & rows % site_positions(:, s))
                      cycle
                   end if
                   call tuple_jets(formed((s - 1) * width + 1:s * width, 0:o), o, q)

@@ -77,13 +77,13 @@ module operation_design_reading
 
   !-------------------------------------------------------------------!
   ! Type that models the reading of the design at a site: the design
-  ! coordinates read, the first designs, and the fields read after
-  ! them, by number
+  ! coordinates read, each a unit row, and the fields read after them,
+  ! by number
   !-------------------------------------------------------------------!
 
   type :: design_reading
 
-     integer              :: designs = 0
+     integer, allocatable :: design(:)
      integer, allocatable :: field(:)
 
    contains
@@ -93,10 +93,13 @@ module operation_design_reading
      procedure :: inputs
      procedure :: input_terms
      procedure :: returned
+     procedure :: add_returned
+     procedure :: design_slot
      procedure :: position_partials
      procedure :: merged
      procedure :: matches
      procedure :: reads_fields
+     procedure :: in_place
 
   end type design_reading
 
@@ -288,15 +291,15 @@ contains
   end function field_knots
 
   !===================================================================!
-  ! Creates the reading of the design coordinates 1 .. designs and of
-  ! the fields given after them
+  ! Creates the reading of the design coordinates and of the fields
+  ! given after them
   !===================================================================!
 
-  pure function create_reading(designs, field) result(this)
-    integer, intent(in)  :: designs, field(:)
+  pure function create_reading(design, field) result(this)
+    integer, intent(in)  :: design(:), field(:)
     type(design_reading) :: this
-    this % designs = designs
-    this % field   = field
+    this % design = design
+    this % field  = field
   end function create_reading
 
   !===================================================================!
@@ -306,7 +309,7 @@ contains
 
   pure integer function num_inputs(this)
     class(design_reading), intent(in) :: this
-    num_inputs = this % designs + size(this % field)
+    num_inputs = size(this % design) + size(this % field)
   end function num_inputs
 
   !===================================================================!
@@ -318,8 +321,19 @@ contains
     integer              , intent(in) :: id
     slot = findloc(this % field, id, 1)
     if (slot == 0) error stop 'operation_design_reading: a field is read that the reading does not hold'
-    slot = this % designs + slot
+    slot = size(this % design) + slot
   end function slot
+
+  !===================================================================!
+  ! Returns the input at which the design coordinate given is read
+  !===================================================================!
+
+  pure integer function design_slot(this, design) result(slot)
+    class(design_reading), intent(in) :: this
+    integer              , intent(in) :: design
+    slot = findloc(this % design, design, 1)
+    if (slot == 0) error stop 'operation_design_reading: a design coordinate is read that the reading does not hold'
+  end function design_slot
 
   !===================================================================!
   ! Returns the reading of the design coordinates of either and of the
@@ -331,8 +345,11 @@ contains
     type(design_reading) , intent(in) :: other
     type(design_reading)              :: both
     integer :: f
-    both % designs = max(this % designs, other % designs)
-    both % field   = this % field
+    both % design = this % design
+    do f = 1, size(other % design)
+       if (.not. any(both % design == other % design(f))) both % design = [both % design, other % design(f)]
+    end do
+    both % field = this % field
     do f = 1, size(other % field)
        if (.not. any(both % field == other % field(f))) both % field = [both % field, other % field(f)]
     end do
@@ -345,8 +362,8 @@ contains
   pure logical function matches(this, other)
     class(design_reading), intent(in) :: this
     type(design_reading) , intent(in) :: other
-    matches = this % designs == other % designs .and. size(this % field) == size(other % field)
-    if (matches) matches = all(this % field == other % field)
+    matches = size(this % design) == size(other % design) .and. size(this % field) == size(other % field)
+    if (matches) matches = all(this % design == other % design) .and. all(this % field == other % field)
   end function matches
 
   !===================================================================!
@@ -361,6 +378,19 @@ contains
   end function reads_fields
 
   !===================================================================!
+  ! Returns whether the inputs are the first design coordinates
+  ! themselves, in order, and no field: R the identity on them, so
+  ! that the design is read in place
+  !===================================================================!
+
+  pure logical function in_place(this)
+    class(design_reading), intent(in) :: this
+    integer :: k
+    in_place = .not. this % reads_fields()
+    if (in_place) in_place = all(this % design == [(k, k = 1, size(this % design))])
+  end function in_place
+
+  !===================================================================!
   ! Returns the inputs at the position, z = R(X) s: the design
   ! coordinates and each field's sparse inner product
   !===================================================================!
@@ -373,7 +403,7 @@ contains
     ! the linear part alone, a direction of the design: the numbers,
     ! the affine part, are not added
     logical              , intent(in), optional :: linear
-    real(dp)                          :: z(this % designs + size(this % field))
+    real(dp)                          :: z(size(this % design) + size(this % field))
 
     logical :: affine
 
@@ -381,19 +411,23 @@ contains
     real(dp) :: weights(MAX_LIVE)
     integer               :: f, k
 
-    if (size(design) < this % designs) error stop 'operation_design_reading: missing design values'
+    integer :: m
+    m = size(this % design)
+    if (m > 0) then
+       if (size(design) < maxval(this % design)) error stop 'operation_design_reading: missing design values'
+    end if
     affine = .true.
     if (present(linear)) affine = .not. linear
-    z(1:this % designs) = design(1:this % designs)
+    z(1:m) = design(this % design)
     do f = 1, size(this % field)
        call row(stated(this % field(f)), position, columns, weights, n)
-       z(this % designs + f) = 0.0_dp
+       z(m + f) = 0.0_dp
        do k = 1, n
           associate (c => stated(this % field(f)) % design(columns(k)))
             if (c > 0) then
-               z(this % designs + f) = z(this % designs + f) + weights(k) * design(c)
+               z(m + f) = z(m + f) + weights(k) * design(c)
             else if (affine) then
-               z(this % designs + f) = z(this % designs + f) + weights(k) * stated(this % field(f)) % number(columns(k))
+               z(m + f) = z(m + f) + weights(k) * stated(this % field(f)) % number(columns(k))
             end if
           end associate
        end do
@@ -418,32 +452,33 @@ contains
     real(dp)              :: constant
     integer               :: f, k
 
-    if (size(design) < max(this % designs, 1)) error stop 'operation_design_reading: missing design values'
+    integer :: m
+    m = size(this % design)
+    if (size(design) < max(maxval([0, this % design]), 1)) error stop 'operation_design_reading: missing design values'
     allocate(z(this % num_inputs()))
-    z(1:this % designs) = design(1:this % designs)
+    z(1:m) = design(this % design)
     do f = 1, size(this % field)
        call row(stated(this % field(f)), position, columns, weights, n)
        constant = 0.0_dp
-       z(this % designs + f) = derivative_terms(0.0_dp, design(1))
+       z(m + f) = derivative_terms(0.0_dp, design(1))
        do k = 1, n
           associate (c => stated(this % field(f)) % design(columns(k)))
             if (c > 0) then
-               z(this % designs + f) = z(this % designs + f) + weights(k) * design(c)
+               z(m + f) = z(m + f) + weights(k) * design(c)
             else
                constant = constant + weights(k) * stated(this % field(f)) % number(columns(k))
             end if
           end associate
        end do
-       z(this % designs + f) = z(this % designs + f) + derivative_terms(constant, design(1))
+       z(m + f) = z(m + f) + derivative_terms(constant, design(1))
     end do
 
   end function input_terms
 
   !===================================================================!
   ! Returns the partial in the design coordinates of a quantity whose
-  ! partials in the inputs at the position are given, g = R(X)^T g_z:
-  ! each field's partial scattered to its coefficients that are design
-  ! coordinates, a sparse product with the transpose of the row
+  ! partials in the inputs at the position are given, g = R(X)^T g_z,
+  ! over the first designs coordinates
   !===================================================================!
 
   pure function returned(this, partial, position, designs) result(g)
@@ -454,23 +489,46 @@ contains
     integer              , intent(in) :: designs
     real(dp)                          :: g(designs)
 
+    g = 0.0_dp
+    call this % add_returned(g, 1.0_dp, partial, position)
+
+  end function returned
+
+  !===================================================================!
+  ! Adds to the total over the design coordinates the weight times the
+  ! partial in them of a quantity whose partials in the inputs at the
+  ! position are given, total += w R(X)^T g_z: a unit row's input
+  ! returned to its coordinate, each field's partial scattered to its
+  ! coefficients that are design coordinates, the columns the row
+  ! reads alone
+  !===================================================================!
+
+  pure subroutine add_returned(this, total, weight, partial, position)
+
+    class(design_reading), intent(in)    :: this
+    real(dp)             , intent(inout) :: total(:)
+    real(dp)             , intent(in)    :: weight, partial(:)
+    real(dp)             , intent(in), optional :: position(:)
+
     integer  :: columns(MAX_LIVE), n
     real(dp) :: weights(MAX_LIVE)
-    integer               :: f, k
+    integer  :: f, k, m
 
-    g = 0.0_dp
-    g(1:min(designs, this % designs)) = partial(1:min(designs, this % designs))
+    m = size(this % design)
+    do k = 1, m
+       if (this % design(k) <= size(total)) total(this % design(k)) = total(this % design(k)) + weight * partial(k)
+    end do
     do f = 1, size(this % field)
-       if (partial(this % designs + f) == 0.0_dp) cycle
+       if (partial(m + f) == 0.0_dp) cycle
        call row(stated(this % field(f)), position, columns, weights, n)
        do k = 1, n
           associate (c => stated(this % field(f)) % design(columns(k)))
-            if (c > 0) g(c) = g(c) + weights(k) * partial(this % designs + f)
+            if (c > 0 .and. c <= size(total)) total(c) = total(c) + weight * weights(k) * partial(m + f)
           end associate
        end do
     end do
 
-  end function returned
+  end subroutine add_returned
 
   !===================================================================!
   ! Returns the partials in the coordinates of the position, of the
@@ -492,7 +550,7 @@ contains
 
     g = 0.0_dp
     do f = 1, size(this % field)
-       if (partial(this % designs + f) == 0.0_dp) cycle
+       if (partial(size(this % design) + f) == 0.0_dp) cycle
        associate (b => stated(this % field(f)))
          do a = 1, b % axes
             if (b % order(a) + 1 > b % degree(a)) cycle
@@ -505,7 +563,7 @@ contains
                   slope = slope + weights(k) * b % number(columns(k))
                end if
             end do
-            g(b % coordinate(a)) = g(b % coordinate(a)) + slope * partial(this % designs + f)
+            g(b % coordinate(a)) = g(b % coordinate(a)) + slope * partial(size(this % design) + f)
          end do
        end associate
     end do

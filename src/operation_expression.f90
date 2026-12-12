@@ -119,6 +119,7 @@ module operation_expression
   use operation_execution, only : EXEC_VERTEX_DERIVATIVE
   use operation_execution, only : EXEC_ARGUMENT_STATE
   use operation_execution, only : EXEC_ARGUMENT_DESIGN
+  use map_set_representation, only : listed_set_representation
   use operation_design_reading, only : design_reading, field_derivative, field_partial, field_coordinates, &
        &                              field_designs, field_reads_design, field_reads_coordinate, field_degree, &
        &                              field_knots
@@ -242,10 +243,14 @@ module operation_expression
      ! design leaf numbered minus the field's number, read at a site after
      ! the designs
      integer , allocatable, private :: fields_read(:)
+     ! the design coordinates its leaves read, in increasing order, each
+     ! read at a site by a unit row of the reading
+     integer , allocatable, private :: designs_read(:)
      ! the reading of the design at a site, the designs and then the
      ! fields read, and the input each leaf reads: the field of the
      ! leaf, a field's leaf the input at which the field is read
      type(design_reading) , private :: reading
+     logical              , private :: in_place = .true.
      integer , allocatable, private :: leaf_input(:)
      integer              , private :: varied      = 0
      ! the coordinates the expression reads from the position of a
@@ -998,6 +1003,7 @@ contains
        this % multipliers           = lagrangian % multipliers
        this % designs               = lagrangian % designs
        this % fields_read           = lagrangian % fields_read
+       this % designs_read          = lagrangian % designs_read
        this % position_coordinates  = lagrangian % position_coordinates
        this % field_degree          = lagrangian % field_degree
        this % mixed_degree_of_field = lagrangian % mixed_degree_of_field
@@ -2812,8 +2818,9 @@ contains
     class(expression), intent(inout)        :: this
     character(len=*) , intent(in), optional :: label
 
-    integer              :: i, f, c, r, coordinates
-    integer, allocatable :: along_degree(:)
+    integer                         :: i, f, c, r, coordinates
+    integer, allocatable            :: along_degree(:)
+    type(listed_set_representation) :: read_set
 
     this % fields      = 1
     this % multipliers = 0
@@ -2842,13 +2849,20 @@ contains
        end select
     end do
 
-    ! the fields in a basis read, in the order their leaves appear
-    this % fields_read = [integer ::]
+    ! the fields in a basis read, in the order their leaves appear, and
+    ! the design coordinates read, in increasing order
+    this % fields_read  = [integer ::]
+    this % designs_read = [integer ::]
     do i = 1, this % num_vertices()
        if (this % kind(i) /= VERTEX_LEAF .or. this % position(i) /= ARGUMENT_DESIGN) cycle
-       if (this % field(i) > 0) cycle
-       if (.not. any(this % fields_read == -this % field(i))) this % fields_read = [this % fields_read, -this % field(i)]
+       if (this % field(i) > 0) then
+          if (.not. any(this % designs_read == this % field(i))) this % designs_read = [this % designs_read, this % field(i)]
+       else if (.not. any(this % fields_read == -this % field(i))) then
+          this % fields_read = [this % fields_read, -this % field(i)]
+       end if
     end do
+    read_set = listed_set_representation(this % designs_read)
+    this % designs_read = this % designs_read(read_set % ascending_order())
 
     ! in one pass over the leaves: the highest mixed order of each
     ! field, its highest order along the first coordinate, and the
@@ -2901,11 +2915,16 @@ contains
     if (allocated(this % prepared)) deallocate(this % prepared)
     this % domain_declared = .true.
     ! the reading of the design at a site, and the input of each leaf
-    this % reading    = design_reading(this % designs, this % fields_read)
+    this % reading    = design_reading(this % designs_read, this % fields_read)
+    this % in_place   = this % reading % in_place()
     this % leaf_input = this % field
     do i = 1, this % num_vertices()
        if (this % kind(i) /= VERTEX_LEAF .or. this % position(i) /= ARGUMENT_DESIGN) cycle
-       if (this % field(i) < 0) this % leaf_input(i) = this % reading % slot(-this % field(i))
+       if (this % field(i) < 0) then
+          this % leaf_input(i) = this % reading % slot(-this % field(i))
+       else
+          this % leaf_input(i) = this % reading % design_slot(this % field(i))
+       end if
     end do
     this % cross_set = cross_indices_of(this % degrees, this % cross_degree)
     allocate(offset(this % fields + 1))
@@ -2979,11 +2998,16 @@ contains
        if (.not. any(y % fields_read == x % fields_read(f))) error stop 'operation_expression: the domain does not &
             &contain the expression''s own'
     end do
+    do f = 1, size(x % designs_read)
+       if (.not. any(y % designs_read == x % designs_read(f))) error stop 'operation_expression: the domain does not &
+            &contain the expression''s own'
+    end do
     this = x
     this % fields                = y % fields
     this % multipliers           = y % multipliers
     this % designs               = y % designs
     this % fields_read           = y % fields_read
+    this % designs_read          = y % designs_read
     this % position_coordinates  = y % position_coordinates
     this % field_degree          = y % field_degree
     this % mixed_degree_of_field = y % mixed_degree_of_field
@@ -3377,7 +3401,7 @@ contains
     end if
 
     ! the inputs at the site, the design read through its fields
-    if (size(this % fields_read) == 0) then
+    if (this % in_place) then
        call evaluated(nu, workspace, r)
     else
        call evaluated(this % reading % input_terms(nu, position), workspace, r)
@@ -3486,7 +3510,7 @@ contains
     ! the design z of operation_execution
     if (size(nu) < this % designs) error stop 'operation_expression: missing design values'
     ! the inputs at the site, the design read through its fields
-    if (size(this % fields_read) == 0) then
+    if (this % in_place) then
        call evaluated(nu, workspace, value)
     else
        call evaluated(this % reading % inputs(nu, position), workspace, value)
@@ -3547,7 +3571,7 @@ contains
   ! one direction per pass.
   !===================================================================!
 
-  pure subroutine gradient_at(this, q, nu, value, g, position, g_design, g_position, workspace)
+  pure subroutine gradient_at(this, q, nu, value, g, position, g_design, g_position, workspace, g_inputs)
 
     class(expression), intent(in)            :: this
     real(dp)         , intent(in)            :: q(0:)
@@ -3558,13 +3582,18 @@ contains
     real(dp)         , intent(out), optional :: g_design(:), g_position(:)
 
     type(execution_workspace), intent(inout), optional :: workspace
+    ! the partial in the inputs at the site (site_reading), which the
+    ! reading returns to the design coordinates the row reads alone
+    real(dp)         , intent(out), optional :: g_inputs(:)
     type(execution_workspace) :: local
     type(cpu_backend) :: cpu
+    logical :: read_inputs
     if (size(nu) < this % designs) error stop 'operation_expression: missing design values'
-    if (size(this % fields_read) > 0 .and. present(workspace)) then
-       call read_through_fields(workspace, value, g, g_design, g_position)
-    else if (size(this % fields_read) > 0) then
-       call read_through_fields(local, value, g, g_design, g_position)
+    read_inputs = .not. this % in_place .or. present(g_inputs)
+    if (read_inputs .and. present(workspace)) then
+       call read_through_fields(workspace, value, g, g_design, g_position, g_inputs)
+    else if (read_inputs) then
+       call read_through_fields(local, value, g, g_design, g_position, g_inputs)
     else if (present(workspace)) then
        call evaluated(workspace,nu,value,g,g_design,g_position)
     else
@@ -3585,13 +3614,14 @@ contains
     end subroutine
     ! the inputs at the site z = R s; the partial in the design
     ! R^T g_z, and in the position the slopes of the fields besides
-    pure subroutine read_through_fields(work, value, g, g_design, g_position)
+    pure subroutine read_through_fields(work, value, g, g_design, g_position, g_inputs)
       type(execution_workspace), intent(inout) :: work
       real(dp), intent(out) :: value, g(0:)
-      real(dp), intent(out), optional :: g_design(:), g_position(:)
+      real(dp), intent(out), optional :: g_design(:), g_position(:), g_inputs(:)
       real(dp) :: z(this % reading % num_inputs()), gz(this % reading % num_inputs())
       z = this % reading % inputs(nu, position)
       call evaluated(work,z,value,g,gz,g_position)
+      if (present(g_inputs)) g_inputs = gz
       if (present(g_design)) g_design = this % reading % returned(gz, position, size(g_design))
       if (present(g_position)) g_position = g_position + this % reading % position_partials(nu, gz, position)
     end subroutine
@@ -3621,7 +3651,7 @@ contains
     defined = this % varied == 0
     if (.not. defined) return
     if (size(nu) < this % designs) error stop 'operation_expression: missing design values'
-    if (size(this % fields_read) == 0) then
+    if (this % in_place) then
        call evaluated(nu, dnu, work, g, g_design, g_tangent, g_design_tangent)
     else
        call read_through_fields(work, g, g_design, g_tangent, g_design_tangent)

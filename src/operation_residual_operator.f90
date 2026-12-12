@@ -2166,9 +2166,9 @@ contains
   !===================================================================!
   ! Replaces the designs at the sites, width values per site one site
   ! after another, by the inputs the rules' plan reads there, z = R s:
-  ! the designs, and each field in a basis by its row at the site; the
-  ! width then the inputs per site. Nothing changes where no field is
-  ! read.
+  ! the design coordinates the rules read, and each field in a basis by
+  ! its row at the site; the width then the inputs per site. Nothing
+  ! changes where the rules read the first coordinates in place.
   !===================================================================!
 
   pure subroutine read_at_sites(this, values, width, positions)
@@ -2181,7 +2181,7 @@ contains
     real(dp), allocatable :: inputs(:)
     integer               :: s, n
 
-    if (.not. this % reading % reads_fields()) return
+    if (this % reading % in_place()) return
     n = this % reading % num_inputs()
     allocate(inputs(n * size(positions, 2)))
     do s = 1, size(positions, 2)

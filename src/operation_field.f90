@@ -32,6 +32,7 @@ module operation_field
   use token_identity       , only : token, next_token
   use util_derivative_terms, only : derivative_terms, coefficient, symmetric_terms, leibniz_parts
   use operation_expansion  , only : expansion
+  use operation_design_reading, only : design_reading
   use operation_expression , only : expression, unknown, constant, coordinate, component, component_along, design
   use operation_expression , only : component_of, partial_in_component
   use operation_expression , only : derivative, jet_form
@@ -1352,6 +1353,8 @@ contains
     type(expression), allocatable       :: steps(:)
     real(dp), allocatable               :: sums(:), window(:)
     real(dp), allocatable :: dq(:), gq(:), gqt(:), gdz(:), gdt(:)
+    real(dp), allocatable :: gz(:)
+    type(design_reading)  :: reading
     logical :: admitted
 
     if (.not. this % is_integral()) then
@@ -1437,6 +1440,10 @@ contains
     allocate(dq(0:ns - 1), gq(0:ns - 1), gqt(0:ns - 1), gdz(size(values)), gdt(size(values)))
     allocate(nu(size(values)), along(size(values)), design(size(values)))
     allocate(gradient(stride, nnodes, 0:expanded % num_columns() - 1), source=0.0_dp)
+    ! the integrand's reading of the design at a node, and its partial in
+    ! the inputs there, returned to the coordinates its row reads alone
+    reading = integrand % site_reading()
+    allocate(gz(reading % num_inputs()))
     ! the partial in each design coordinate, and where the instants are
     ! pinned, after them in each instant: the node weights' derivatives
     ! in it times the field
@@ -1513,7 +1520,8 @@ contains
        do k = 0, ns - 1
           q(k) = jet_of(slot(k), p, 0)
        end do
-       call integrand % gradient_at(q, values, value, g, position, gd, gx)
+       call integrand % gradient_at(q, values, value, g, position, g_position=gx, g_inputs=gz)
+       if (order > 0) gd = reading % returned(gz, position, nv)
        if (present(density)) density(p) = value
        if (present(density_jet)) density_jet(p, 0) = value
        if (measure == 0.0_dp .and. .not. (present(density_jet) .or. moving .or. npin > 0)) cycle
@@ -1521,7 +1529,7 @@ contains
        do k = 0, ns - 1
           gradient(slot(k), p, 0) = gradient(slot(k), p, 0) + measure * g(k)
        end do
-       partial(1:nv, 0) = partial(1:nv, 0) + measure * gd
+       call reading % add_returned(partial(1:nv, 0), measure, gz, position)
        if (points_move) partial(1:nv, 0) = partial(1:nv, 0) + value * solution % node_weight_rate(p, :) &
             & + measure * matmul(gx(first_space:), solution % node_position_rate(:, p, :))
        if (npin > 0) then
