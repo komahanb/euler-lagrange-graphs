@@ -104,6 +104,7 @@ test/graph-scheme/euler_bernoulli_beam_grid
 test/graph-scheme/heat_conduction_study
 physics/*/variant.stamp
 physics/van_der_pol/van_der_pol
+physics/van_der_pol_neural/van_der_pol_neural
 physics/forced_oscillator/forced_oscillator
 physics/beam/euler_bernoulli_beam
 physics/beam/euler_bernoulli_beam_optimization

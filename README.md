@@ -27,7 +27,8 @@ The two views read the same graph:
 - As **learning**, the laws are the layers, the unknowns are the activations, and the multipliers are the
   backpropagated errors.
 
-The physics view is the developed one. Learning is a direction of the project and is at an early stage.
+The physics view is the developed one. Learning is a direction of the project and is at an early stage: its first
+example, `physics/van_der_pol_neural`, learns the damping of an oscillator from its motion.
 
 ## An example
 
