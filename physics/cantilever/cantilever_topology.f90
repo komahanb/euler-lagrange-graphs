@@ -261,7 +261,9 @@ program cantilever_topology
   ! the projection of the density and its continuation: the sharpness
   ! beta of each stage, its threshold, and the design each stage
   ! begins from
-  type(continuous_field)      :: rho_bar, occupied
+  type(continuous_field)      :: rho_bar, occupied, steepness, level, pi_steepness
+  type(continuous_residual)   :: projection_pin
+  type(discrete_field)        :: projection_h
   real(dp), allocatable       :: stages(:), start(:)
   real(dp)                    :: beta, threshold, stage_tolerance, sharpness
   integer                     :: stage
@@ -372,9 +374,17 @@ program cantilever_topology
      beta = stages(stage)
 
      ! omega = [0, 1] x the rectangle x {c}; its faces the clamp at x = 0
-     ! and the loaded edge at x = l
-     omega   = continuous_manifold(time=interval(0.0_dp, 1.0_dp), space=region('cantilever'), &
-          &                        design=[(parameter(trim(names(k)), start(k)), k = 1, nc)])
+     ! and the loaded edge at x = l. Under the projection the design
+     ! also has its sharpness and its threshold, each pinned by a law of
+     ! the Lagrangian
+     if (projected) then
+        omega = continuous_manifold(time=interval(0.0_dp, 1.0_dp), space=region('cantilever'), &
+             &                      design=[[(parameter(trim(names(k)), start(k)), k = 1, nc)], &
+             &                              parameter('sharpness', beta), parameter('threshold', threshold)])
+     else
+        omega = continuous_manifold(time=interval(0.0_dp, 1.0_dp), space=region('cantilever'), &
+             &                      design=[(parameter(trim(names(k)), start(k)), k = 1, nc)])
+     end if
      omega_h = omega % discretize(time=points(2), space=control_points(body), design=expansion(order=merge(0, 1, quasi)))
      x       = omega % coordinate('x')
      y       = omega % coordinate('y')
@@ -401,7 +411,10 @@ program cantilever_topology
      ! the density the solid and the volume read: rho, or its projection
      ! at the sharpness of the stage, one more expression on the field
      if (projected) then
-        rho_bar = (tanh(beta * threshold) + tanh(beta * (rho - threshold))) / (tanh(beta * threshold) + tanh(beta * (1.0_dp - threshold)))
+        steepness = omega % coordinate('sharpness')
+        level     = omega % coordinate('threshold')
+        rho_bar   = (tanh(steepness * level) + tanh(steepness * (rho - level))) &
+             &    / (tanh(steepness * level) + tanh(steepness * (1.0_dp - level)))
      else
         rho_bar = rho
      end if
@@ -466,6 +479,13 @@ program cantilever_topology
         pi_material = pin % multiplier('pi')
         Lagrangian  = Lagrangian + pi_material*pin
      end if
+     ! under the projection, its sharpness and its threshold pinned at
+     ! the stage's, paired with pi_beta = -dJ/dbeta and pi_eta = -dJ/deta
+     if (projected) then
+        projection_pin       = continuous_residual(omega % design(), [steepness - beta, level - threshold])
+        pi_steepness = projection_pin % multiplier('pi_projection')
+        Lagrangian = Lagrangian + pi_steepness*projection_pin
+     end if
 
      L_h      = Lagrangian % discretize(omega_h, time=chain([dirk(2), dirk(2)], from=[1, 2]), space=isogeometric(body))
      rest     = continuous_field(omega, [0.0_dp, 0.0_dp])
@@ -495,8 +515,12 @@ program cantilever_topology
 
      ! the next stage begins from the design found
      start = found
-     if (projected .and. this_image() == 1) print '(a, i0, a, f8.3, a, l1)', 'the projection, stage ', stage, &
-          & ': sharpness ', beta, ', stationary ', converged
+     if (projected) then
+        projection_h = solution % fields(['pi_projection'])
+        if (this_image() == 1) print '(a, i0, a, f8.3, a, l1, a, es12.4, a, es12.4)', 'the projection, stage ', &
+             & stage, ': sharpness ', beta, ', stationary ', converged, ', -dJ/dbeta = ', projection_h % value(1, 1), &
+             & ', -dJ/deta = ', projection_h % value(1, 2)
+     end if
   end do
 
   Lambda_found = volume_h % value(1, 1)
