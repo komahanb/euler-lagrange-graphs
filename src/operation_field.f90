@@ -65,7 +65,7 @@ module operation_field
   integer, parameter :: WHOLE = 0, TIME_FACE = 1, TIME_FACTOR = 2, SPACE_FACTOR = 3, DESIGN_FACTOR = 4, &
        & SPACE_FACE = 5
   public :: operator(+), operator(-), operator(*), operator(/), operator(**)
-  public :: sin, cos, exp, log, sqrt, heaviside, max
+  public :: sin, cos, exp, log, sqrt, tanh, heaviside, max
 
   !-------------------------------------------------------------------!
   ! Type that models a continuous support, known to a field by its
@@ -572,6 +572,10 @@ module operation_field
   interface log
      module procedure logarithm_of
   end interface log
+
+  interface tanh
+     module procedure hyperbolic_tangent_of
+  end interface tanh
 
   interface sqrt
      module procedure root_of
@@ -4442,6 +4446,24 @@ contains
     this = composed(a, exp(a % component(1)))
 
   end function exponential_of
+
+  !===================================================================!
+  ! Returns tanh(a) = 1 - 2 / (1 + exp(2 a)), composed of the
+  ! exponential, so that its derivatives of every order are those of
+  ! the composition. exp(2 a) is finite while 2 a < 709, so that a
+  ! below 354 in magnitude gives tanh(a) and its derivatives finite
+  !===================================================================!
+
+  function hyperbolic_tangent_of(a) result(this)
+
+    type(continuous_field), intent(in) :: a
+    type(continuous_field)             :: this
+
+    call require_scalar(a, 'tanh')
+    call require_linear(a, 'tanh')
+    this = 1.0_dp - 2.0_dp / (1.0_dp + exp(2.0_dp * a))
+
+  end function hyperbolic_tangent_of
 
   !===================================================================!
   ! Returns log(a)

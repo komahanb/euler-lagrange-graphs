@@ -102,6 +102,22 @@
 !                        the coefficients (basis); pieces: rho the sum
 !                        of every spline's polynomial pieces, each in a
 !                        window of unit steps
+!      projection=p      none: the stiffness and the volume read rho
+!                        (none); heaviside: they read its projection
+!                        rho_bar = (tanh(beta eta) + tanh(beta (rho -
+!                        eta))) / (tanh(beta eta) + tanh(beta (1 -
+!                        eta))), of Wang, Lazarov and Sigmund, one more
+!                        expression on the field, so that its
+!                        derivatives are the composition's. beta is
+!                        doubled from 1 to the sharpness, each stage a
+!                        design iteration begun from the design the one
+!                        before found
+!      sharpness=b       the beta of the last stage (16)
+!      threshold=t       the eta of the projection, the density it
+!                        leaves fixed (0.5)
+!      stage_tolerance=s the stationarity at which a stage before the
+!                        last ends, as a share of its first (1e-4); the
+!                        last ends at the minimizer's own
 !      design_iterations=k  the most iterates of the design iteration,
 !                        stated on the discrete minimizer (50); where
 !                        the iteration ends there short of its
@@ -117,7 +133,10 @@
 ! most_iterates; control, each density coefficient with its weight's
 ! Lambda w_ij, its bounds' multipliers and, with material_design =
 ! rate or hessian = newton, -dJ/dc_ij; and material, rho at the
-! centres of 40 by 20 cells of the region, row by row from y = 0.
+! centres of 40 by 20 cells of the region, row by row from y = 0,
+! rho_bar under the projection. The drawing ends with Sigmund's
+! measure of non-discreteness, 4 rho (1 - rho) averaged over the
+! cells, 0 where each is void or solid and 1 where each is 1/2.
 !
 ! Measured. With every entry at its default, 24 density coefficients,
 ! the design iteration takes J from 582.62019972510, the uniform
@@ -183,7 +202,7 @@ program cantilever_topology
   use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, region, points, &
        &                             control_points, parameter
   use operation_expansion   , only : expansion
-  use operation_field       , only : continuous_field, discrete_field, integral, heaviside, &
+  use operation_field       , only : continuous_field, discrete_field, integral, heaviside, tanh, &
        &                             operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, &
        &                             operator(+), operator(*)
@@ -239,6 +258,14 @@ program cantilever_topology
   character(len=16), allocatable :: names(:)
   real(dp), allocatable       :: g(:), point(:,:), found(:), weight(:), values(:), mu_v(:), mu_s(:), rate(:), cells(:)
   real(dp)                    :: delta, share, stiffness, shear, Lambda_found
+  ! the projection of the density and its continuation: the sharpness
+  ! beta of each stage, its threshold, and the design each stage
+  ! begins from
+  type(continuous_field)      :: rho_bar, occupied
+  real(dp), allocatable       :: stages(:), start(:)
+  real(dp)                    :: beta, threshold, stage_tolerance, sharpness
+  integer                     :: stage
+  logical                     :: projected
   integer                     :: i, j, k, nx, ny, mx, my, nc
 
   ! the setup, each entry declared once
@@ -260,6 +287,17 @@ program cantilever_topology
   call setup % declare('design_iterations', 'design', 50, 'the most iterates of the design iteration. Where &
        &the iteration ends there short of its tolerance, the program prints that it did and reports the last &
        &design it accepted', low=1)
+  call setup % declare('projection', 'design', 'none', [character(len=9) :: 'none', 'heaviside'], 'none: the &
+       &stiffness and the volume read rho. heaviside: they read the projection rho_bar = (tanh(beta eta) + &
+       &tanh(beta (rho - eta))) / (tanh(beta eta) + tanh(beta (1 - eta))), beta doubled from 1 to the sharpness, &
+       &each stage begun from the design the one before found')
+  call setup % declare('sharpness', 'design', 16.0_dp, 'the sharpness beta of the last stage of the projection', &
+       &               low=1.0_dp, high=256.0_dp)
+  call setup % declare('threshold', 'design', 0.5_dp, 'the threshold eta of the projection, the density it &
+       &leaves fixed', low=0.0_dp, high=1.0_dp, open_low=.true., open_high=.true.)
+  call setup % declare('stage_tolerance', 'design', 1.0e-4_dp, 'the stationarity at which a stage of the &
+       &projection before the last ends, as a share of its first; the last ends at the minimizer''s own', &
+       &               low=0.0_dp, open_low=.true.)
   call setup % receive('cantilever_topology')
   spans_x    = setup % whole('spans')
   material_x = setup % whole('material')
@@ -267,6 +305,10 @@ program cantilever_topology
   quasi      = setup % word('hessian') == 'bfgs'
   pinned     = setup % word('material_design') == 'rate'
   most       = setup % whole('design_iterations')
+  projected  = setup % word('projection') == 'heaviside'
+  sharpness  = setup % number('sharpness')
+  threshold  = setup % number('threshold')
+  stage_tolerance = setup % number('stage_tolerance')
   spans_y    = spans_x / 2
   material_y = material_x / 2
 
@@ -311,113 +353,152 @@ program cantilever_topology
      end do
   end do
 
-  ! omega = [0, 1] x the rectangle x {c}; its faces the clamp at x = 0
-  ! and the loaded edge at x = l
-  omega   = continuous_manifold(time=interval(0.0_dp, 1.0_dp), space=region('cantilever'), &
-       &                        design=[(parameter(trim(names(k)), fraction), k = 1, nc)])
-  omega_h = omega % discretize(time=points(2), space=control_points(body), design=expansion(order=merge(0, 1, quasi)))
-  x       = omega % coordinate('x')
-  y       = omega % coordinate('y')
-  clamped = omega % boundary(x, 0.0_dp)
-  tip     = omega % boundary(x, length)
-
-  ! the material field, rho = sum_i N_i (sum_j c_ij M_j)
-  c = [(omega % coordinate(trim(names(k))), k = 1, nc)]
-  if (setup % word('density') == 'basis') then
-     rho = field_in_basis([material_along_x, material_along_y], [x / length, y / depth], c)
-  else
-     basis_x = [(material_along_x % basis_field(x / length, i - 1), i = 1, mx)]
-     basis_y = [(material_along_y % basis_field(y / depth, j - 1), j = 1, my)]
-     rho = 0.0_dp * x
-     do i = 1, mx
-        inner = 0.0_dp * y
-        do j = 1, my
-           inner = inner + c((i - 1) * my + j) * basis_y(j)
-        end do
-        rho = rho + basis_x(i) * inner
+  ! the stages of the projection: the sharpness doubled from 1 to the
+  ! last, each stage begun from the design the one before found; one
+  ! stage, rho itself, without the projection
+  if (projected) then
+     stages = [1.0_dp]
+     do while (2.0_dp * stages(size(stages)) < sharpness)
+        stages = [stages, 2.0_dp * stages(size(stages))]
      end do
+     if (stages(size(stages)) < sharpness) stages = [stages, sharpness]
+  else
+     stages = [0.0_dp]
   end if
-
-  ! the displacement, and the solid: the elastic tier of a body at rest
-  ! in the region, its measure the material, deformed by (xi, eta)
-  xi    = omega % unknown('xi')
-  eta   = omega % unknown('eta')
-  zero  = continuous_field(omega, [0.0_dp])
-  one   = continuous_field(omega, [1.0_dp])
-  identity(1, 1) = one
-  identity(2, 1) = zero
-  identity(1, 2) = zero
-  identity(2, 2) = one
-  at_rest    = placement(omega, [interval(0.0_dp, length), interval(0.0_dp, depth)], centre=[zero, zero], &
-       &                 axes=identity, density=rho)
-  solid_body = at_rest % deform(by=[xi, eta], in=[xi, eta])
-  strain     = solid_body % strain()
-
-  ! the solid's laws, the load on the band and the clamp
-  E         = E_min + (1.0_dp - E_min) * rho**3
-  stiffness = 1.0_dp / (1.0_dp - poisson**2)
-  shear     = 1.0_dp / (2.0_dp * (1.0_dp + poisson))
-  s_xx      = (stiffness * E) * (strain(1) + poisson * strain(2))
-  s_yy      = (stiffness * E) * (strain(2) + poisson * strain(1))
-  s_xy      = (shear * E) * strain(3)
-  delta     = depth / 4.0_dp
-  band      = heaviside(y - (depth / 2.0_dp - delta)) - heaviside(y - (depth / 2.0_dp + delta))
-  r   = continuous_residual(omega, [s_xx % derivative([x]) + s_xy % derivative([y]), &
-       &                            s_xy % derivative([x]) + s_yy % derivative([y])])
-  ! on x = l the outward normal is (1, 0), so that sigma . n is
-  ! (sigma_xx, sigma_xy)
-  r_l = continuous_residual(tip, [s_xx, s_xy + (load / (2.0_dp * delta)) * band])
-  r_0 = continuous_residual(clamped, [xi, eta])
-
-  ! the objective, the work of the load. Under the projection on the
-  ! cells the objective, and an inequality on a functional, is an
-  ! integral over the whole manifold. The solid is the same at both
-  ! instants and rho constant along the time of length 1, so that each
-  ! integral over omega is that over the region.
-  work = s_xx * strain(1) + s_yy * strain(2) + s_xy * strain(3)
-  objective = integral(work, over=omega)
-
-  ! the mass of the material, its measure integrated, and the bounds of
-  ! each density coefficient
-  volume = continuous_residual(omega % design(), [integral(solid_body % density - fraction, over=omega)], &
-       &                       inequality=.true.)
-  void   = continuous_residual(omega % design(), [(0.0_dp - c(k), k = 1, nc)], inequality=.true.)
-  solid  = continuous_residual(omega % design(), [(c(k) - 1.0_dp, k = 1, nc)], inequality=.true.)
-
-  ! the Lagrangian
-  lambda   = r      % multiplier('lambda')
-  lambda_l = r_l    % multiplier('lambda_l')
-  lambda_0 = r_0    % multiplier('lambda_0')
-  mu_volume = volume % multiplier('mu_volume')
-  mu_void  = void   % multiplier('mu_void')
-  mu_solid = solid  % multiplier('mu_solid')
-  Lagrangian = objective + lambda*r + lambda_l*r_l + lambda_0*r_0 + mu_volume*volume + mu_void*void + mu_solid*solid
-  ! with pinned, the material pin at its start, paired with pi
-  if (pinned) then
-     pin         = continuous_residual(omega % design(), [(c(k) - fraction, k = 1, nc)])
-     pi_material = pin % multiplier('pi')
-     Lagrangian  = Lagrangian + pi_material*pin
-  end if
-
-  L_h      = Lagrangian % discretize(omega_h, time=chain([dirk(2), dirk(2)], from=[1, 2]), space=isogeometric(body))
-  rest     = continuous_field(omega, [0.0_dp, 0.0_dp])
-  estimate = rest % discretize(omega_h)
-  M_h      = discrete_minimizer(L_h, newton(dense_direct(equilibrated=.true., block_triangular=.true.)), &
-       &                        design_iterations=most)
-  if (this_image() == 1) print '(a)', tree(M_h)
-  call L_h % minimize(estimate, solution, by=M_h, converged=converged)
-
-  ! the design found, the multiplier of the volume and the bounds' multipliers
-  c_h     = solution % fields(names)
-  volume_h = solution % fields(['mu_volume'])
-  void_h  = solution % fields(['mu_void'])
-  solid_h = solution % fields(['mu_solid'])
+  start = [(fraction, k = 1, nc)]
   allocate(found(nc), mu_v(nc), mu_s(nc), weight(nc))
-  do k = 1, nc
-     found(k) = c_h % value(1, k)
-     mu_v(k)  = void_h % value(1, k)
-     mu_s(k)  = solid_h % value(1, k)
+
+  do stage = 1, size(stages)
+     beta = stages(stage)
+
+     ! omega = [0, 1] x the rectangle x {c}; its faces the clamp at x = 0
+     ! and the loaded edge at x = l
+     omega   = continuous_manifold(time=interval(0.0_dp, 1.0_dp), space=region('cantilever'), &
+          &                        design=[(parameter(trim(names(k)), start(k)), k = 1, nc)])
+     omega_h = omega % discretize(time=points(2), space=control_points(body), design=expansion(order=merge(0, 1, quasi)))
+     x       = omega % coordinate('x')
+     y       = omega % coordinate('y')
+     clamped = omega % boundary(x, 0.0_dp)
+     tip     = omega % boundary(x, length)
+
+     ! the material field, rho = sum_i N_i (sum_j c_ij M_j)
+     c = [(omega % coordinate(trim(names(k))), k = 1, nc)]
+     if (setup % word('density') == 'basis') then
+        rho = field_in_basis([material_along_x, material_along_y], [x / length, y / depth], c)
+     else
+        basis_x = [(material_along_x % basis_field(x / length, i - 1), i = 1, mx)]
+        basis_y = [(material_along_y % basis_field(y / depth, j - 1), j = 1, my)]
+        rho = 0.0_dp * x
+        do i = 1, mx
+           inner = 0.0_dp * y
+           do j = 1, my
+              inner = inner + c((i - 1) * my + j) * basis_y(j)
+           end do
+           rho = rho + basis_x(i) * inner
+        end do
+     end if
+
+     ! the density the solid and the volume read: rho, or its projection
+     ! at the sharpness of the stage, one more expression on the field
+     if (projected) then
+        rho_bar = (tanh(beta * threshold) + tanh(beta * (rho - threshold))) / (tanh(beta * threshold) + tanh(beta * (1.0_dp - threshold)))
+     else
+        rho_bar = rho
+     end if
+
+     ! the displacement, and the solid: the elastic tier of a body at rest
+     ! in the region, its measure the material, deformed by (xi, eta)
+     xi    = omega % unknown('xi')
+     eta   = omega % unknown('eta')
+     zero  = continuous_field(omega, [0.0_dp])
+     one   = continuous_field(omega, [1.0_dp])
+     identity(1, 1) = one
+     identity(2, 1) = zero
+     identity(1, 2) = zero
+     identity(2, 2) = one
+     at_rest    = placement(omega, [interval(0.0_dp, length), interval(0.0_dp, depth)], centre=[zero, zero], &
+          &                 axes=identity, density=rho_bar)
+     solid_body = at_rest % deform(by=[xi, eta], in=[xi, eta])
+     strain     = solid_body % strain()
+
+     ! the solid's laws, the load on the band and the clamp
+     E         = E_min + (1.0_dp - E_min) * rho_bar**3
+     stiffness = 1.0_dp / (1.0_dp - poisson**2)
+     shear     = 1.0_dp / (2.0_dp * (1.0_dp + poisson))
+     s_xx      = (stiffness * E) * (strain(1) + poisson * strain(2))
+     s_yy      = (stiffness * E) * (strain(2) + poisson * strain(1))
+     s_xy      = (shear * E) * strain(3)
+     delta     = depth / 4.0_dp
+     band      = heaviside(y - (depth / 2.0_dp - delta)) - heaviside(y - (depth / 2.0_dp + delta))
+     r   = continuous_residual(omega, [s_xx % derivative([x]) + s_xy % derivative([y]), &
+          &                            s_xy % derivative([x]) + s_yy % derivative([y])])
+     ! on x = l the outward normal is (1, 0), so that sigma . n is
+     ! (sigma_xx, sigma_xy)
+     r_l = continuous_residual(tip, [s_xx, s_xy + (load / (2.0_dp * delta)) * band])
+     r_0 = continuous_residual(clamped, [xi, eta])
+
+     ! the objective, the work of the load. Under the projection on the
+     ! cells the objective, and an inequality on a functional, is an
+     ! integral over the whole manifold. The solid is the same at both
+     ! instants and rho constant along the time of length 1, so that each
+     ! integral over omega is that over the region.
+     work = s_xx * strain(1) + s_yy * strain(2) + s_xy * strain(3)
+     objective = integral(work, over=omega)
+
+     ! the mass of the material, its measure integrated, and the bounds of
+     ! each density coefficient
+     volume = continuous_residual(omega % design(), [integral(solid_body % density - fraction, over=omega)], &
+          &                       inequality=.true.)
+     void   = continuous_residual(omega % design(), [(0.0_dp - c(k), k = 1, nc)], inequality=.true.)
+     solid  = continuous_residual(omega % design(), [(c(k) - 1.0_dp, k = 1, nc)], inequality=.true.)
+
+     ! the Lagrangian
+     lambda   = r      % multiplier('lambda')
+     lambda_l = r_l    % multiplier('lambda_l')
+     lambda_0 = r_0    % multiplier('lambda_0')
+     mu_volume = volume % multiplier('mu_volume')
+     mu_void  = void   % multiplier('mu_void')
+     mu_solid = solid  % multiplier('mu_solid')
+     Lagrangian = objective + lambda*r + lambda_l*r_l + lambda_0*r_0 + mu_volume*volume + mu_void*void + mu_solid*solid
+     ! with pinned, the material pin at its start, paired with pi
+     if (pinned) then
+        pin         = continuous_residual(omega % design(), [(c(k) - fraction, k = 1, nc)])
+        pi_material = pin % multiplier('pi')
+        Lagrangian  = Lagrangian + pi_material*pin
+     end if
+
+     L_h      = Lagrangian % discretize(omega_h, time=chain([dirk(2), dirk(2)], from=[1, 2]), space=isogeometric(body))
+     rest     = continuous_field(omega, [0.0_dp, 0.0_dp])
+     estimate = rest % discretize(omega_h)
+     ! a stage before the last ends at the stage's tolerance, the last at
+     ! the minimizer's own
+     if (stage < size(stages)) then
+        M_h = discrete_minimizer(L_h, newton(dense_direct(equilibrated=.true., block_triangular=.true.)), &
+             &                   design_iterations=most, design_tolerance=stage_tolerance)
+     else
+        M_h = discrete_minimizer(L_h, newton(dense_direct(equilibrated=.true., block_triangular=.true.)), &
+             &                   design_iterations=most)
+     end if
+     if (this_image() == 1 .and. stage == 1) print '(a)', tree(M_h)
+     call L_h % minimize(estimate, solution, by=M_h, converged=converged)
+
+     ! the design found, the multiplier of the volume and the bounds' multipliers
+     c_h     = solution % fields(names)
+     volume_h = solution % fields(['mu_volume'])
+     void_h  = solution % fields(['mu_void'])
+     solid_h = solution % fields(['mu_solid'])
+     do k = 1, nc
+        found(k) = c_h % value(1, k)
+        mu_v(k)  = void_h % value(1, k)
+        mu_s(k)  = solid_h % value(1, k)
+     end do
+
+     ! the next stage begins from the design found
+     start = found
+     if (projected .and. this_image() == 1) print '(a, i0, a, f8.3, a, l1)', 'the projection, stage ', stage, &
+          & ': sharpness ', beta, ', stationary ', converged
   end do
+
   Lambda_found = volume_h % value(1, 1)
   do i = 1, mx
      do j = 1, my
@@ -428,6 +509,14 @@ program cantilever_topology
   allocate(values(merge(1, 1 + nc, quasi)))
   call functional % values(values)
   share = dot_product(weight, found) / (length * depth)
+  if (projected) then
+     occupied = integral(rho_bar, over=omega)
+     functional = occupied % at(solution)
+     call functional % values(values)
+     share = values(1) / (length * depth)
+     functional = objective % at(solution)
+     call functional % values(values)
+  end if
   ! -dJ/dc, where it is measured apart from the design iteration: with
   ! pinned the pin's multiplier, with newton the expansion of order one.
   ! Under bfgs alone it is not printed, since the stationarity in c
@@ -464,7 +553,12 @@ program cantilever_topology
         end do
      end do
      call draw(found, cells)
-     call read_down_the_tower()
+     if (projected) then
+        print '(a)', 'the tower integrates the density exactly, a polynomial in the coordinates; rho_bar is none, &
+             &so that the design is not read down the tower'
+     else
+        call read_down_the_tower()
+     end if
 
      ! the records: J, the share, Lambda and how the iteration ended; each
      ! density coefficient; and rho at the cells of the drawing
@@ -628,7 +722,8 @@ contains
     integer               :: p, q, si, sj, ii, jj
 
     allocate(cells(40 * 20))
-    print '(a)', 'the material at the cells of 40 by 20 (#: rho >= 3/4, +: >= 1/2, .: >= 1/4)'
+    print '(a)', 'the material at the cells of 40 by 20 (#: rho >= 3/4, +: >= 1/2, .: >= 1/4), rho_bar under &
+         &the projection'
     do q = 20, 1, -1
        v  = (q - 0.5_dp) / 20.0_dp
        sj = material_along_y % span_of(v)
@@ -644,11 +739,18 @@ contains
                      &                                                                   * along_v(1, jj + 1)
              end do
           end do
+          if (projected) value = (tanh(beta * threshold) + tanh(beta * (value - threshold))) &
+               &                 / (tanh(beta * threshold) + tanh(beta * (1.0_dp - threshold)))
           cells((q - 1) * 40 + p) = value
           line(p:p) = merge('#', merge('+', merge('.', ' ', value >= 0.25_dp), value >= 0.5_dp), value >= 0.75_dp)
        end do
        print '(a, a, a)', '|', line, '|'
     end do
+    ! Sigmund's measure of non-discreteness, 4 rho (1 - rho) averaged
+    ! over the cells: 0 where every cell is void or solid, 1 where
+    ! every cell is 1/2
+    print '(a, f8.4)', 'the measure of non-discreteness at the cells = ', &
+         & 4.0_dp * sum(cells * (1.0_dp - cells)) / size(cells)
 
   end subroutine draw
 
