@@ -131,7 +131,8 @@
 ! object a line: the setup received; response, J, the share of the
 ! region, Lambda and how the design iteration ended, stationary or
 ! most_iterates; control, each density coefficient with its weight's
-! Lambda w_ij, its bounds' multipliers and, with material_design =
+! Lambda w_ij (not under the projection, where the volume's gradient is
+! the integral of drho_bar/drho N_i M_j), its bounds' multipliers and, with material_design =
 ! rate or hessian = newton, -dJ/dc_ij; and material, rho at the
 ! centres of 40 by 20 cells of the region, row by row from y = 0,
 ! rho_bar under the projection. The drawing ends with Sigmund's
@@ -584,9 +585,17 @@ program cantilever_topology
         do j = 1, my
            k = (i - 1) * my + j
            if (pinned .or. .not. quasi) then
-              print '(2i4, f13.8, 4es14.5)', i, j, found(k), rate(k), Lambda_found * weight(k), mu_v(k), mu_s(k)
+              if (projected) then
+                 print '(2i4, f13.8, es14.5, 14x, 2es14.5)', i, j, found(k), rate(k), mu_v(k), mu_s(k)
+              else
+                 print '(2i4, f13.8, 4es14.5)', i, j, found(k), rate(k), Lambda_found * weight(k), mu_v(k), mu_s(k)
+              end if
            else
-              print '(2i4, f13.8, 14x, 3es14.5)', i, j, found(k), Lambda_found * weight(k), mu_v(k), mu_s(k)
+              if (projected) then
+                 print '(2i4, f13.8, 28x, 2es14.5)', i, j, found(k), mu_v(k), mu_s(k)
+              else
+                 print '(2i4, f13.8, 14x, 3es14.5)', i, j, found(k), Lambda_found * weight(k), mu_v(k), mu_s(k)
+              end if
            end if
         end do
      end do
@@ -614,7 +623,10 @@ program cantilever_topology
            call link % put('i', i)
            call link % put('j', j)
            call link % put('c', found(k))
-           call link % put('Lambda_w', Lambda_found * weight(k))
+           ! under the projection the volume's gradient is the integral of
+           ! drho_bar/drho N_i M_j, not w_ij, so that Lambda w_ij is not
+           ! recorded
+           if (.not. projected) call link % put('Lambda_w', Lambda_found * weight(k))
            call link % put('mu_void', mu_v(k))
            call link % put('mu_solid', mu_s(k))
            if (pinned .or. .not. quasi) call link % put('rate', rate(k))
