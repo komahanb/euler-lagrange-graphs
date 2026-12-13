@@ -102,8 +102,8 @@
 !                        the coefficients (basis); pieces: rho the sum
 !                        of every spline's polynomial pieces, each in a
 !                        window of unit steps
-!      projection=p      none: the stiffness and the volume read rho
-!                        (none); heaviside: they read its projection
+!      projection=p      none: the stiffness and the volume read rho;
+!                        heaviside: they read its projection (heaviside)
 !                        rho_bar = (tanh(beta eta) + tanh(beta (rho -
 !                        eta))) / (tanh(beta eta) + tanh(beta (1 -
 !                        eta))), of Wang, Lazarov and Sigmund, one more
@@ -119,7 +119,7 @@
 !                        last ends, as a share of its first (1e-4); the
 !                        last ends at the minimizer's own
 !      design_iterations=k  the most iterates of the design iteration,
-!                        stated on the discrete minimizer (50); where
+!                        stated on the discrete minimizer, of each stage (400); where
 !                        the iteration ends there short of its
 !                        tolerance, minimize prints that it did, and
 !                        the program prints the last design it
@@ -138,8 +138,21 @@
 ! measure of non-discreteness, 4 rho (1 - rho) averaged over the
 ! cells, 0 where each is void or solid and 1 where each is 1/2.
 !
-! Measured. With every entry at its default, 24 density coefficients,
-! the design iteration takes J from 582.62019972510, the uniform
+! Measured. With every entry at its default, 24 density coefficients
+! and the projection to sharpness 16, the five stages take 45, 29,
+! 31, 45 and 78 iterates, each to the conditions of Karush, Kuhn and
+! Tucker, to J = 177.30986031815, the share 0.400000 and the measure
+! of non-discreteness 0.3759, symmetric about the middle of the depth
+! to 1e-8, in 14.9 s on 2026-12-13. At 32 x 16 analysis spans and
+! 16 x 8 material spans, sharpness=64: seven stages of 130, 41, 24, 48,
+! 104, 73 and 331 iterates, J = 77.953159632402 and the measure
+! 0.0375, against J = 150.17776721962 and about 0.54 with
+! projection=none. There the design is not symmetric: at 16 x 8
+! analysis spans the symmetry is lost at sharpness 4, and the design
+! with the coefficients mirrored about the middle is a stationary point
+! 7 per cent less stiff there, 0.29 per cent at 32 x 16 and
+! sharpness 64.
+! With projection=none, the design iteration takes J from 582.62019972510, the uniform
 ! c = 0.4, to 242.60425156091 in 45 iterates, |dJ/ds + A^T mu| =
 ! 6.9e-8 at the last. The volume law is met with equality, the share
 ! 0.400000, Lambda = 773.35389. The design is symmetric about the
@@ -168,7 +181,8 @@
 ! parallel axes recompose I. A point grown into a beam is a fiber; the
 ! design grows many points, and the stiff cantilever is the fibers it
 ! keeps. The integrals are exact, the splines integrated span by span.
-! Measured at the defaults: the mass of the design found less the
+! Measured with projection=none, since the tower integrates exactly
+! and rho_bar is no polynomial: the mass of the design found less the
 ! volume law's, 4.4e-16; as a rigid body its centre moves from x = 1
 ! to 0.965978 and its central inertia falls from 0.333333 to
 ! 0.315940, the material drawn toward the clamp; as a beam, I/A is
@@ -177,11 +191,11 @@
 ! where the fibers meet toward the middle; the fibers recompose I to
 ! 3.5e-17.
 !
-! Limits. The design iteration ends at its most iterates, 50 unless
+! Limits. The design iteration ends at its most iterates, 400 unless
 ! design_iterations=k states another number. Where it ends there
 ! short of its tolerance, minimize prints that it did, and the
-! program prints the last design it accepted. With
-! design_iterations=5 at the defaults it ends with |dJ/ds + A^T mu| =
+! program prints the last design it accepted. With projection=none:
+! with design_iterations=5 at the defaults it ends with |dJ/ds + A^T mu| =
 ! 161 against the tolerance 1.1e-7, 1e-10 of the first, at J =
 ! 350.89564770. With fraction=0.3 the iteration takes 54 iterates, to
 ! J = 534.44567813 and |dJ/ds + A^T mu| = 3.0e-8, Lambda = 2525.4510,
@@ -286,10 +300,10 @@ program cantilever_topology
   call setup % declare('density', 'design', 'basis', [character(len=6) :: 'basis', 'pieces'], 'basis: the &
        &density read at each point as the sparse inner product of the splines not zero there and the coefficients. &
        &pieces: the density the sum of every spline''s polynomial pieces, each in a window of unit steps')
-  call setup % declare('design_iterations', 'design', 50, 'the most iterates of the design iteration. Where &
+  call setup % declare('design_iterations', 'design', 400, 'the most iterates of the design iteration, of each stage of the projection. Where &
        &the iteration ends there short of its tolerance, the program prints that it did and reports the last &
        &design it accepted', low=1)
-  call setup % declare('projection', 'design', 'none', [character(len=9) :: 'none', 'heaviside'], 'none: the &
+  call setup % declare('projection', 'design', 'heaviside', [character(len=9) :: 'none', 'heaviside'], 'none: the &
        &stiffness and the volume read rho. heaviside: they read the projection rho_bar = (tanh(beta eta) + &
        &tanh(beta (rho - eta))) / (tanh(beta eta) + tanh(beta (1 - eta))), beta doubled from 1 to the sharpness, &
        &each stage begun from the design the one before found')
