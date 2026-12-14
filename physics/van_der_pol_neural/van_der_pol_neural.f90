@@ -121,6 +121,30 @@
 ! and 48.3, and the fifth march overflowed exp(2 z) and stopped in a
 ! block's linear solve.
 !
+! The misfit within a tolerance. J alone does not select the weights of
+! the perceptron: they are free along a valley, on which 3000 BFGS
+! iterates ended at J = 2.8e-7 with |dJ/dw| = 2.8e-4, three thousand
+! times their tolerance. With misfit=epsilon the training is stated as
+! the least weights whose misfit is within a tolerance,
+!
+!      L = |w|^2 / 2 + mu_J (J / epsilon - 1) + the laws,   mu_J >= 0,
+!
+! the misfit a law among the others, and its multiplier the reaction of
+! the tolerance, mu_J = -d(|w|^2 / 2) / d ln epsilon. Recorded, with
+! radius=0, the conditions met at the tolerance 1e-8:
+!
+!      epsilon   iterates   |w|^2 / 2   mu_J     the stationarity
+!      1.00e-2     748      5.8316      2.1021   2.4e-9
+!      0.99e-2    1082      5.8527      2.0973   4.2e-9
+!      1.00e-4     710     11.7325      0.8265   3.1e-9
+!
+! The first two differ by -2.099 in |w|^2 / 2 for each unit of ln
+! epsilon, mu_J between them 2.100. In each the four weights of one
+! hidden unit are zero to 1e-10: three units state the damping. The
+! optimum is a local one: at 1.01e-2 the iterates ended, their
+! conditions met, at another, |w|^2 / 2 = 5.8980. Newton's iterates did
+! not converge from this start.
+!
 ! (d) The trained learner, its weights pinned, against the teacher: on
 ! the training instants, on four times as many, from the starts
 ! (0.5, 0) and (-1, 1.5), and over three times the interval; each
@@ -153,6 +177,8 @@
 !      iterations=k               the most design iterates, 100
 !      tolerance=e                the design's relative tolerance, 1e-8
 !      radius=R                   the bound on |w|, 10; none at 0
+!      misfit=epsilon             the least weights with J at most
+!                                 epsilon; none at 0, the least J
 !      scenarios=1|2              the motions trained on, 1
 !      data=teacher|samples       the data of the training, teacher
 !      refinement=r               the instants of the samples' march
@@ -193,7 +219,7 @@ program van_der_pol_neural
   ! the arguments and their defaults
   character(len=16) :: kind = 'cubic', layers = 'eliminated', data = 'teacher'
   integer           :: width = 4, instants = 161, order = 0, most = 100, scenarios = 1, refinement = 16
-  real(dp)          :: horizon = 6.6_dp, radius = 10.0_dp, tolerance = 1.0e-8_dp, delta = 1.0e-5_dp
+  real(dp)          :: horizon = 6.6_dp, radius = 10.0_dp, tolerance = 1.0e-8_dp, misfit = 0.0_dp, delta = 1.0e-5_dp
   logical           :: check = .true., train = .true.
 
   class(network), allocatable         :: net
@@ -416,8 +442,9 @@ contains
 
     type(continuous_manifold)           :: omega
     type(discrete_manifold)             :: omega_h
-    type(continuous_field)              :: t, u, v, rest
-    type(continuous_residual)           :: r_u, r_v, r_ic, bound
+    type(continuous_field)              :: t, u, v, rest, density
+    type(continuous_residual)           :: r_u, r_v, r_ic, bound, met
+    logical                             :: within
     integer                             :: k
 
     ! [0, final] x W, its time, its weights; the learner u, its hidden
@@ -435,13 +462,21 @@ contains
     r_u = continuous_residual(omega, [u % derivative([t, t]) - net % output(1) + u])
     if (present(samples)) then
        r_ic = continuous_residual(omega % boundary(t, 0.0_dp), [u - start(1), u % derivative([t]) - start(2)])
-       J    = integral((u - sampled_motion(t, final, samples))**2/2.0_dp, over=omega % time())
+       density = (u - sampled_motion(t, final, samples))**2/2.0_dp
     else
        r_ic = continuous_residual(omega % boundary(t, 0.0_dp), [u - start(1), u % derivative([t]) - start(2), &
             &                                                   v - start(1), v % derivative([t]) - start(2)])
-       J    = integral((u - v)**2/2.0_dp, over=omega % time())
+       density = (u - v)**2/2.0_dp
     end if
-    L = J + r_u % multiplier('lambda_u')*r_u
+    J = integral(density, over=omega % time())
+    ! the objective is the misfit, or with a tolerance of the misfit
+    ! the least weights, each motion's misfit a law within it
+    within = misfit > 0.0_dp .and. .not. pinned
+    if (within) then
+       L = integral(net % squared_length(on=omega)/(2.0_dp*final*scenarios), over=omega % time()) + r_u % multiplier('lambda_u')*r_u
+    else
+       L = J + r_u % multiplier('lambda_u')*r_u
+    end if
     L = L + net
     if (.not. present(samples)) then
        r_v = continuous_residual(omega, [v % derivative([t, t]) - nu*(1.0_dp - v*v)*v % derivative([t]) + v])
@@ -452,6 +487,11 @@ contains
     if (bounded) then
        bound = net % bound(by=radius, on=omega)
        L     = L + bound % multiplier('mu')*bound
+    end if
+    if (within) then
+       met = continuous_residual(omega % design(), [integral(density/misfit - 1.0_dp/final, over=omega)], &
+            &                    inequality=.true.)
+       L   = L + met % multiplier('mu_J')*met
     end if
 
     ! the instants, the chain of physics/van_der_pol, and the estimate:
@@ -600,6 +640,7 @@ contains
        case ('iterations'); read(value, *) most
        case ('tolerance') ; read(value, *) tolerance
        case ('radius')    ; read(value, *) radius
+       case ('misfit')    ; read(value, *) misfit
        case ('scenarios') ; read(value, *) scenarios
        case ('data')      ; data = value
        case ('refinement'); read(value, *) refinement

@@ -120,6 +120,7 @@ module operation_network
    contains
      procedure :: design      => network_design
      procedure :: num_weights => network_num_weights
+     procedure :: squared_length => network_squared_length
      procedure :: bound       => network_bound
      procedure :: connect     => network_connect
      procedure, non_overridable :: compose => network_compose
@@ -249,6 +250,30 @@ contains
   end function network_num_weights
 
   !===================================================================!
+  ! Returns |w|^2, the squared length of the weights, a field of the
+  ! design of the manifold given: the objective of the network of least
+  ! weights, where the misfit is a law within a tolerance
+  !===================================================================!
+
+  function network_squared_length(this, on) result(square)
+
+    class(network)            , intent(in)    :: this
+    class(continuous_manifold), intent(inout) :: on
+    type(continuous_field)                    :: square
+
+    type(continuous_field) :: w
+    integer                :: k
+
+    w      = on % coordinate(trim(this % start(1) % name))
+    square = w**2
+    do k = 2, size(this % start)
+       w      = on % coordinate(trim(this % start(k) % name))
+       square = square + w**2
+    end do
+
+  end function network_squared_length
+
+  !===================================================================!
   ! Returns the bound of the weights by a radius, |w|^2 - R^2 <= 0, an
   ! inequality on the design of the manifold given, paired with a
   ! multiplier where the weights are trained: the network may be
@@ -262,16 +287,7 @@ contains
     class(continuous_manifold), intent(inout) :: on
     type(continuous_residual)                 :: bound
 
-    type(continuous_field) :: w, square
-    integer                :: k
-
-    w      = on % coordinate(trim(this % start(1) % name))
-    square = w**2
-    do k = 2, size(this % start)
-       w      = on % coordinate(trim(this % start(k) % name))
-       square = square + w**2
-    end do
-    bound = continuous_residual(on % design(), [square - by**2], inequality=.true.)
+    bound = continuous_residual(on % design(), [this % squared_length(on) - by**2], inequality=.true.)
 
   end function network_bound
 

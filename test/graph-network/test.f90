@@ -27,9 +27,12 @@
 !      the training: the pin removed and the bound attached, J falls,
 !         and the reaction at the weights found is zero to the
 !         tolerance, the bound inactive, for the linear combination,
-!         whose optimum is one point; through a layer of tanh units J
-!         falls a thousandfold, its iterates within the most allowed
-!         and their conditions not required
+!         whose optimum is one point
+!      the misfit within a tolerance: J alone leaves the weights of a
+!         layer of tanh units free along a valley; the least |w|^2/2
+!         with J <= epsilon selects a point of it, its conditions met
+!         and J at epsilon, and the multiplier of J/epsilon - 1 <= 0 is
+!         -d(|w|^2/2)/d ln epsilon, by central differences
 !      the law learned from its residual: the network states the rate,
 !         u_t = N(t; w), and J = int (u_t + u)^2 / 2 dt, so that u is
 !         e^(-t) to 1e-2, with no sample of it given
@@ -64,9 +67,9 @@ program test_network
   type(dense_network)   :: deep, deep_eliminated, shallow, linear
   type(network)         :: composed
   type(continuous_manifold) :: omega
-  type(continuous_field)    :: u
+  type(continuous_field)    :: u, loss_density
   real(dp), allocatable :: g(:), g_other(:), differences(:), w(:), w_found(:)
-  real(dp)              :: J, J_other, J_side(2), J_found, error
+  real(dp)              :: J, J_other, J_side(2), J_found, reaction, error
   character(len=16)     :: refused
   integer               :: num_failures, k
   logical               :: converged
@@ -156,11 +159,20 @@ program test_network
   call compare('the gradient at the weights found against that at the start', maxval(abs(g_other))/maxval(abs(g)), &
        &       1.0e-5_dp)
 
+  ! the misfit within a tolerance
   w = shallow % start % value
-  call solve(shallow, w, 1, J, g)
-  call train(shallow, w, 10.0_dp, J_found, w_found, converged)
-  print '(a, es11.4, a, es11.4)', ' the tanh network trained from J = ', J, ' to ', J_found
-  call report(J_found < 1.0e-3_dp*J, 'the training of the layer of two tanh units lowers J a thousandfold')
+  call train(shallow, w, 10.0_dp, J_found, w_found, converged, misfit=1.0e-4_dp, reaction=reaction)
+  print '(a, es11.4, a, es11.4)', ' the tanh network of least weights with J = ', J_found, ', the reaction ', reaction
+  call report(converged, 'the least weights of a layer of two tanh units, J within 1e-4, meet their conditions')
+  call compare('J at the least weights against its tolerance', abs(J_found/1.0e-4_dp - 1.0_dp), 1.0e-8_dp)
+  w = w_found
+  do k = 1, 2
+     call train(shallow, w, 10.0_dp, J_found, w_found, converged, misfit=1.0e-4_dp*exp((2*k - 3)*1.0e-3_dp), &
+          &     reaction=J_other)
+     J_side(k) = sum(w_found**2)/2.0_dp
+  end do
+  call compare('the reaction of the tolerance against differences of |w|^2/2 in its logarithm', &
+       &       abs(-(J_side(2) - J_side(1))/(2.0e-3_dp*reaction) - 1.0_dp), 1.0e-5_dp)
 
   ! the law learned from its residual
   call learned_law(error, converged)
@@ -219,6 +231,7 @@ contains
     do i = 2, motions
        density = density + (u(i) - (1.0_dp - t))**2/2.0_dp
     end do
+    loss_density = density
     J = integral(density, over=omega % time())
     r = continuous_residual(omega, [(u(i) % derivative([t]) + u(i) - N(i), i = 1, motions)])
     g = continuous_residual(omega % boundary(t, 0.0_dp), [(u(i) - 1.0_dp, i = 1, motions)])
@@ -328,31 +341,45 @@ contains
   end subroutine solve
 
   !===================================================================!
-  ! The training: the pin removed and the bound attached
+  ! The training: the pin removed and the bound attached; or, with a
+  ! misfit, the least |w|^2 / 2 whose J is at most it, J / misfit - 1 <= 0
+  ! a law paired with mu_J, the reaction returned
   !===================================================================!
 
-  subroutine train(net, w, radius, J, w_found, converged)
+  subroutine train(net, w, radius, J, w_found, converged, misfit, reaction)
 
     class(network)       , intent(inout) :: net
     real(dp)             , intent(in)    :: w(:), radius
     real(dp)             , intent(out)   :: J
     real(dp), allocatable, intent(out)   :: w_found(:)
     logical              , intent(out)   :: converged
+    real(dp), optional   , intent(in)    :: misfit
+    real(dp), optional   , intent(out)   :: reaction
 
     type(continuous_lagrangian) :: L
-    type(continuous_residual)   :: bound
+    type(continuous_residual)   :: bound, met
     type(continuous_manifold)   :: omega
     type(continuous_field)      :: loss
     type(discrete_field)        :: solution, value
 
     call state(net, w, 1, L, loss, omega)
-    bound = net % bound(by=radius, on=omega)
-    L     = L + bound % multiplier('mu')*bound
-    call minimized(L, omega, 1, 1 + size(net % activation), solution, converged, iterations=400)
+    if (present(misfit)) then
+       met = continuous_residual(omega % design(), [integral(loss_density/misfit - 1.0_dp, over=omega)], inequality=.true.)
+       L % objective = integral(net % squared_length(on=omega)/2.0_dp, over=omega % time())
+       L = L + met % multiplier('mu_J')*met
+    else
+       bound = net % bound(by=radius, on=omega)
+       L     = L + bound % multiplier('mu')*bound
+    end if
+    call minimized(L, omega, 1, 1 + size(net % activation), solution, converged, iterations=2000)
     value   = loss % at(solution)
     J       = value % value(1, 1)
     value   = solution % fields(net % start % name)
     w_found = value % value(1, :)
+    if (present(reaction)) then
+       value    = solution % fields(['mu_J'])
+       reaction = value % value(1, 1)
+    end if
 
   end subroutine train
 
