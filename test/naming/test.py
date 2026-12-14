@@ -75,7 +75,7 @@ class NamingChecks(unittest.TestCase):
     def test_staged_tree_is_authoritative(self):
         with tempfile.TemporaryDirectory(prefix="ufvm-naming-index-") as directory:
             root = Path(directory)
-            for relative in ["check_naming.sh", "tools/check_vocabulary.py", "githooks/pre-commit"]:
+            for relative in ["check_naming.sh", "tools/check_vocabulary.py", "tools/check_bound_this.py", "githooks/pre-commit"]:
                 target = root / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / relative, target)
