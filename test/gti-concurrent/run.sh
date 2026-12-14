@@ -10,7 +10,7 @@
 set -euo pipefail
 suite_dir="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$suite_dir/../.." && pwd)"
-if [ "${UFVM_SKIP_LIBRARY_BUILD:-0}" != 1 ]; then
+if [ "${ELGRAPH_SKIP_LIBRARY_BUILD:-0}" != 1 ]; then
     (cd "$root" && ./build.sh)
 fi
 work=$(mktemp -d)
@@ -24,14 +24,14 @@ if [ "$openmp" = yes ]; then
     flags="$flags -fopenmp"
     module_dir=$work
 else
-    module_dir=${UFVM_GTI_MODULE_DIR:-$work}
+    module_dir=${ELGRAPH_GTI_MODULE_DIR:-$work}
 fi
 if [ ! -f "$module_dir/gti_demos.mod" ]; then
     sed '/^program graph_time_integrator/,$d' "$root/application/module_graph_time_integrator.f90" > "$module_dir/modules.f90"
     "$compiler" $flags -I"$root/lib" -J"$module_dir" -c "$module_dir/modules.f90" -o "$module_dir/modules.o"
 fi
 "$compiler" $flags -I"$root/lib" -I"$module_dir" -J"$work" \
-    "$suite_dir/test.f90" "$module_dir/modules.o" "$root/lib/libufvm.a" -o "$work/run"
+    "$suite_dir/test.f90" "$module_dir/modules.o" "$root/lib/libelgraph.a" -o "$work/run"
 if [ "$openmp" = yes ]; then
     counts="1 2 4"
 else

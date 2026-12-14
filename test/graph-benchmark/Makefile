@@ -8,9 +8,9 @@ program = run
 
 include OBJECTS
 
-# Ufvm (-I../../lib for the .mod files)
+# Elgraph (-I../../lib for the .mod files)
 F90FLAGS += -I../../lib/ -I../../src/ -O2
-LDFLAGS += -L../../lib/ ../../lib/libufvm.a
+LDFLAGS += -L../../lib/ ../../lib/libelgraph.a
 
 # The scaling programs count allocation calls through wrapped
 # allocators and read peak resident size from the kernel.

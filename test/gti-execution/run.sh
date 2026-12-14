@@ -2,12 +2,12 @@
 set -euo pipefail
 suite_dir="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$suite_dir/../.." && pwd)"
-if [ "${UFVM_SKIP_LIBRARY_BUILD:-0}" != 1 ]; then
+if [ "${ELGRAPH_SKIP_LIBRARY_BUILD:-0}" != 1 ]; then
     (cd "$root" && ./build.sh)
 fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-module_dir=${UFVM_GTI_MODULE_DIR:-$work}
+module_dir=${ELGRAPH_GTI_MODULE_DIR:-$work}
 compiler=${F90:-gfortran-15}
 if [ ! -f "$module_dir/gti_demos.mod" ]; then
     sed '/^program graph_time_integrator/,$d' "$root/application/module_graph_time_integrator.f90" > "$module_dir/modules.f90"
@@ -15,7 +15,7 @@ if [ ! -f "$module_dir/gti_demos.mod" ]; then
         -c "$module_dir/modules.f90" -o "$module_dir/modules.o"
 fi
 "$compiler" -std=f2023 -fcoarray=single -fbounds-check -O2 -I"$root/lib" -I"$module_dir" -J"$work" \
-    "$suite_dir/test.f90" "$module_dir/modules.o" "$root/lib/libufvm.a" -o "$work/run"
+    "$suite_dir/test.f90" "$module_dir/modules.o" "$root/lib/libelgraph.a" -o "$work/run"
 "$work/run"
 for mode in source_twin advance_uninitialized results_incomplete derivative_incomplete derivative_streamed \
     reverse_limit_insufficient reverse_streamed_forward_pass reverse_streamed_results; do

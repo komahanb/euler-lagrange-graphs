@@ -6,9 +6,9 @@ include ../../Makefile.in
 # fixture, one truth.
 #=====================================================================#
 
-# Ufvm (-I../../lib for the .mod files)
+# Elgraph (-I../../lib for the .mod files)
 F90FLAGS += -I../../lib/ -I../../src/
-LDFLAGS += -L../../lib/ ../../lib/libufvm.a
+LDFLAGS += -L../../lib/ ../../lib/libelgraph.a
 
 all: run refusal
 

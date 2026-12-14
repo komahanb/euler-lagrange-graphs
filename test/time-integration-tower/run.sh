@@ -21,7 +21,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 . "$here/check_marker.sh"
 "$here/check_marker.sh" --selftest || { echo "└── the result contract refused itself"; exit 1; }
 
-if [ "${UFVM_SKIP_LIBRARY_BUILD:-0}" != 1 ]; then
+if [ "${ELGRAPH_SKIP_LIBRARY_BUILD:-0}" != 1 ]; then
     ( cd "$here/../.." && ./build.sh >/dev/null 2>&1 )
 fi
 

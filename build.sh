@@ -1,5 +1,5 @@
 #!/bin/bash
-# build the ufvm library into lib/.
+# build the elgraph library into lib/.
 # the compiler is auto-detected in Makefile.in, so a bare make is sufficient -
 # here, in every example and in the tests. override with `make F90=...`.
 set -e

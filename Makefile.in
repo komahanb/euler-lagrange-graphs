@@ -238,10 +238,10 @@ ifneq ($(strip $(LLVM_CONFIG)),)
   ifneq ($(LLVM_MAJOR),15)
     $(error The optional execution backend requires LLVM 15; LLVM_CONFIG reports '$(LLVM_MAJOR)')
   endif
-  LLVM_CPPFLAGS := $(shell $(LLVM_CONFIG) --cppflags) -DUFVM_LLVM
+  LLVM_CPPFLAGS := $(shell $(LLVM_CONFIG) --cppflags) -DELGRAPH_LLVM
   LLVM_LIBS := $(shell $(LLVM_CONFIG) --link-shared --ldflags --libs core orcjit native passes analysis --system-libs)
   LLVM_LIBS += $(shell $(CXX) -print-file-name=libstdc++.so)
-  # Several program Makefiles append libufvm.a after LDFLAGS. Keep the
+  # Several program Makefiles append libelgraph.a after LDFLAGS. Keep the
   # optional shared libraries available for those later archive references.
   LDFLAGS += -Wl,--push-state,--no-as-needed $(LLVM_LIBS) -Wl,--pop-state
 endif

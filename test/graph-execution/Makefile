@@ -1,6 +1,6 @@
 include ../../Makefile.in
 F90FLAGS += -I../../lib/
-LDFLAGS += ../../lib/libufvm.a
+LDFLAGS += ../../lib/libelgraph.a
 
 all: run refusal
 
@@ -12,7 +12,7 @@ refusal: linear_rules.o refusal.o
 
 test.o refusal.o: linear_rules.o
 test.o: prepared_execution_propositions.o execution_lagrangian_propositions.o execution_derivative_propositions.o execution_optimisation_propositions.o execution_llvm_propositions.o execution_accumulation_propositions.o execution_integration_propositions.o
-linear_rules.o prepared_execution_propositions.o execution_lagrangian_propositions.o execution_derivative_propositions.o execution_optimisation_propositions.o execution_llvm_propositions.o execution_accumulation_propositions.o execution_integration_propositions.o test.o refusal.o: ../../lib/libufvm.a
+linear_rules.o prepared_execution_propositions.o execution_lagrangian_propositions.o execution_derivative_propositions.o execution_optimisation_propositions.o execution_llvm_propositions.o execution_accumulation_propositions.o execution_integration_propositions.o test.o refusal.o: ../../lib/libelgraph.a
 
 %.o: %.f90
 	$(F90) $(F90FLAGS) -c $<

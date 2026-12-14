@@ -1,7 +1,7 @@
 include ../../Makefile.in
 
 F90FLAGS += -I../../lib/
-LDFLAGS += ../../lib/libufvm.a
+LDFLAGS += ../../lib/libelgraph.a
 
 all: run
 

@@ -6,14 +6,14 @@ set -e
 
 suite_dir="$(cd "$(dirname "$0")" && pwd)"
 
-if [ "${UFVM_SKIP_LIBRARY_BUILD:-0}" != 1 ]; then
+if [ "${ELGRAPH_SKIP_LIBRARY_BUILD:-0}" != 1 ]; then
     ( cd "$suite_dir/../.." && ./build.sh >/dev/null )
 fi
 
 F90="$(make -C "$suite_dir" -s print-f90)"
 FSTD="$(make -C "$suite_dir" -s print-std)"
 KERNEL="-fcoarray=single -I$suite_dir -I$suite_dir/../../lib"
-LINK="$suite_dir/../../lib/libufvm.a"
+LINK="$suite_dir/../../lib/libelgraph.a"
 
 make -C "$suite_dir" clean >/dev/null 2>&1 || true
 make -C "$suite_dir" >/dev/null

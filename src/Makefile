@@ -43,20 +43,20 @@ default install:
 	@mkdir -p $(BUILD)
 	@flock $(BUILD).lock $(MAKE) --no-print-directory $(if $(filter install,$@),installed,library)
 
-library: $(BUILD)/libufvm.a $(BUILD)/libufvm.so
+library: $(BUILD)/libelgraph.a $(BUILD)/libelgraph.so
 
 installed: library
 	@mkdir -p $(LIBDIR)
-	@for f in $(BUILD)/*.mod $(OBJS) $(BUILD)/libufvm.a $(BUILD)/libufvm.so; do \
+	@for f in $(BUILD)/*.mod $(OBJS) $(BUILD)/libelgraph.a $(BUILD)/libelgraph.so; do \
 	   cmp -s $$f $(LIBDIR)/$${f##*/} || cp -p $$f $(LIBDIR)/; done
 	@echo "----------- library installed in $(LIBDIR) -----------"
 
-$(BUILD)/libufvm.a: $(OBJS)
+$(BUILD)/libelgraph.a: $(OBJS)
 	@rm -f $@
 	@ar rcs $@ $(OBJS)
 	@echo "----------- static library: $@ -----------"
 
-$(BUILD)/libufvm.so: $(OBJS)
+$(BUILD)/libelgraph.so: $(OBJS)
 	@$(F90) $(F90FLAGS) -shared -o $@ $(OBJS) $(LDFLAGS)
 	@echo "----------- shared library: $@ -----------"
 

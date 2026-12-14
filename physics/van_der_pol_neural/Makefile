@@ -19,7 +19,7 @@ include $(ROOT)/Makefile.in
 
 LIB       = $(ROOT)/lib
 F90FLAGS += -I$(LIB)/ -Wtarget-lifetime
-LDFLAGS  += -L$(LIB)/ $(LIB)/libufvm.a
+LDFLAGS  += -L$(LIB)/ $(LIB)/libelgraph.a
 
 # A program states its problem and the library solves it, so the
 # program compiles at -Og while the library keeps -O3 (program.mk)
@@ -36,7 +36,7 @@ $(PROGRAMS): %: %.o $(MODULES)
 
 $(PROGRAMS:=.o): $(MODULES)
 
-%.o: %.f90 $(LIB)/libufvm.a
+%.o: %.f90 $(LIB)/libelgraph.a
 	$(F90) $(F90FLAGS) -c $<
 
 clean:

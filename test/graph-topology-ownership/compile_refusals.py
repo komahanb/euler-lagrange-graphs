@@ -82,7 +82,7 @@ def main():
     integer, intent(in) :: members(:)
     class(*), target, intent(inout) :: context
   end subroutine reader""")
-    with tempfile.TemporaryDirectory(prefix="ufvm-topology-refusals-") as directory:
+    with tempfile.TemporaryDirectory(prefix="elgraph-topology-refusals-") as directory:
         path = Path(directory) / "contract.f90"
         path.write_text(source("g = stored_directed_graph(1, [1], [1])\n  print *, g % num_edges()\n"
                                "call f % read(reader, accumulator)", "integer :: accumulator", """contains

@@ -17,7 +17,7 @@ BANNED = re.search(r"^banned='([^']+)'", (ROOT / "check_naming.sh").read_text(),
 
 class NamingChecks(unittest.TestCase):
     def check_source(self, path, source, accepted):
-        with tempfile.TemporaryDirectory(prefix="ufvm-naming-") as directory:
+        with tempfile.TemporaryDirectory(prefix="elgraph-naming-") as directory:
             root = Path(directory)
             target = root / path
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -73,7 +73,7 @@ class NamingChecks(unittest.TestCase):
         self.check_source("test/example.py", "source = 'kept_inner = 1'\n", True)
 
     def test_staged_tree_is_authoritative(self):
-        with tempfile.TemporaryDirectory(prefix="ufvm-naming-index-") as directory:
+        with tempfile.TemporaryDirectory(prefix="elgraph-naming-index-") as directory:
             root = Path(directory)
             for relative in ["check_naming.sh", "tools/check_vocabulary.py", "tools/check_bound_this.py", "githooks/pre-commit"]:
                 target = root / relative

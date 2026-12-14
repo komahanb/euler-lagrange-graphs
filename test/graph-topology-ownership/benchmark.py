@@ -28,7 +28,7 @@ def main():
     arguments = parser.parse_args()
     directory = Path(__file__).resolve().parent
     measurements = {"baseline": {}, "candidate": {}}
-    with tempfile.TemporaryDirectory(prefix="ufvm-topology-benchmark-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="elgraph-topology-benchmark-") as temporary:
         temporary_path = Path(temporary)
         counter = temporary_path / "allocation_counter.o"
         execute(["cc", "-O2", "-c", str(directory / "allocation_counter.c"), "-o", str(counter)])
@@ -37,7 +37,7 @@ def main():
             if name == "baseline":
                 command.append("-DBASELINE")
             execute(command + ["-J" + str(temporary_path), "-I" + str(library.resolve()), str(directory / "traversal.F90"), str(counter),
-                               str(library.resolve() / "libufvm.a"), "-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc",
+                               str(library.resolve() / "libelgraph.a"), "-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc",
                                "-o", str(temporary_path / name)])
         for sample in range(arguments.samples):
             order = ("baseline", "candidate") if sample % 2 == 0 else ("candidate", "baseline")

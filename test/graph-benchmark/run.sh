@@ -4,7 +4,7 @@
 set -e
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
-if [ "${UFVM_SKIP_LIBRARY_BUILD:-0}" != 1 ]; then
+if [ "${ELGRAPH_SKIP_LIBRARY_BUILD:-0}" != 1 ]; then
     ( cd "$root" && ./build.sh >/dev/null )
 fi
 make -C "$here" clean >/dev/null 2>&1 || true
@@ -19,10 +19,10 @@ cat "$here/baseline"
 
 # The scaling programs: schedule construction, listed subsets, elimination
 # fill and one GTI horizon. The horizon program links the packed
-# application modules, compiled once into UFVM_GTI_MODULE_DIR when set.
+# application modules, compiled once into ELGRAPH_GTI_MODULE_DIR when set.
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-module_dir=${UFVM_GTI_MODULE_DIR:-$work}
+module_dir=${ELGRAPH_GTI_MODULE_DIR:-$work}
 compiler=${F90:-gfortran-15}
 if [ ! -f "$module_dir/gti_chain.mod" ]; then
     sed '/^program graph_time_integrator/,$d' "$root/application/module_graph_time_integrator.f90" > "$module_dir/modules.f90"

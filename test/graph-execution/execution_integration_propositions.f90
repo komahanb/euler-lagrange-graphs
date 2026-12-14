@@ -28,7 +28,7 @@ contains
     R = continuous_residual(omega, [q*q - 4.0_dp])
     R_h = R % discretize(omega_h)
     prepared = llvm_programs()
-    call get_environment_variable('UFVM_EXECUTION', mode)
+    call get_environment_variable('ELGRAPH_EXECUTION', mode)
     if (trim(mode) == 'llvm' .and. llvm_available() .and. prepared /= before + 1) then
        failures = failures + 1
        print *, 'FAIL: the point residual did not compile exactly once at preparation'

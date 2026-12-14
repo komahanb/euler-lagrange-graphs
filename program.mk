@@ -28,7 +28,7 @@ ifeq ($(COARRAY),lib)
   VARIANT = coarray
 endif
 F90FLAGS += -I$(LIB)/ -Wtarget-lifetime
-LDFLAGS  += -L$(LIB)/ $(LIB)/libufvm.a
+LDFLAGS  += -L$(LIB)/ $(LIB)/libelgraph.a
 
 # A program states its problem and the library solves it, so a program
 # compiles at -Og while the library keeps -O3: the rotor compiles in 151
@@ -39,7 +39,7 @@ F90FLAGS := $(subst -O3,-Og,$(F90FLAGS))
 .DEFAULT_GOAL := all
 all: $(PROGRAMS)
 
-$(PROGRAMS): %: %.o $(MODULES) $(LIB)/libufvm.a
+$(PROGRAMS): %: %.o $(MODULES) $(LIB)/libelgraph.a
 	$(F90) $< $(MODULES) -o $@ $(LDFLAGS)
 
 $(PROGRAMS:=.o): $(MODULES)
@@ -55,7 +55,7 @@ FORCE:
 variant.stamp: FORCE
 	@if [ "$$(cat variant.stamp 2>/dev/null)" != "$(VARIANT)" ]; then echo $(VARIANT) > variant.stamp; fi
 
-%.o: %.f90 $(LIB)/libufvm.a variant.stamp
+%.o: %.f90 $(LIB)/libelgraph.a variant.stamp
 	$(F90) $(F90FLAGS) -c $<
 
 # The library of this variant, brought up to date by src/Makefile: an
@@ -66,6 +66,6 @@ variant.stamp: FORCE
 # core.
 PASSED_FLAGS := $(subst B,,$(firstword $(MAKEFLAGS))) $(wordlist 2,$(words $(MAKEFLAGS)),$(MAKEFLAGS))
 
-$(LIB)/libufvm.a: FORCE
+$(LIB)/libelgraph.a: FORCE
 	@MAKEFLAGS='$(PASSED_FLAGS)' $(MAKE) --no-print-directory -C $(ROOT)/src \
 	   $(if $(filter -j%,$(MAKEFLAGS)),,-j$(shell nproc)) install COARRAY=$(COARRAY) PRECISION=$(PRECISION)

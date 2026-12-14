@@ -262,7 +262,7 @@ module operation_residual_operator
      type(design_reading)                     , private :: reading
      ! Whether a rule's value at each site, along no direction, is formed
      ! on the real values by one pass of the rules' plan (reals), or on
-     ! derivative terms rule by rule (jets): UFVM_RESIDUAL, reals unless
+     ! derivative terms rule by rule (jets): ELGRAPH_RESIDUAL, reals unless
      ! it is jets
      logical                                  , private :: on_reals = .true.
      ! Prepared with the laws, outside the time-block loop. Each evaluation
@@ -639,8 +639,8 @@ contains
 
   !===================================================================!
   ! Returns whether the rules' values along no direction are formed on
-  ! the real values (UFVM_RESIDUAL=reals, the default) or on derivative
-  ! terms (UFVM_RESIDUAL=jets): a choice of the pass, never of the law
+  ! the real values (ELGRAPH_RESIDUAL=reals, the default) or on derivative
+  ! terms (ELGRAPH_RESIDUAL=jets): a choice of the pass, never of the law
   !===================================================================!
 
   logical function residual_on_reals() result(on_reals)
@@ -649,16 +649,16 @@ contains
     integer          :: status
 
     mode = 'reals'
-    call get_environment_variable('UFVM_RESIDUAL', mode, status=status)
+    call get_environment_variable('ELGRAPH_RESIDUAL', mode, status=status)
     if (status == 1 .or. len_trim(mode) == 0) mode = 'reals'
-    if (status == -1) error stop 'operation_residual_operator: UFVM_RESIDUAL is too long'
+    if (status == -1) error stop 'operation_residual_operator: ELGRAPH_RESIDUAL is too long'
     select case (trim(mode))
     case ('reals')
        on_reals = .true.
     case ('jets')
        on_reals = .false.
     case default
-       error stop 'operation_residual_operator: UFVM_RESIDUAL must be reals or jets'
+       error stop 'operation_residual_operator: ELGRAPH_RESIDUAL must be reals or jets'
     end select
 
   end function residual_on_reals
@@ -705,9 +705,9 @@ contains
     ! The reference CPU path remains the default until whole-run savings
     ! justify a different default. LLVM falls back for an unsupported plan.
     mode = 'cpu'
-    call get_environment_variable('UFVM_EXECUTION', mode, status=status)
+    call get_environment_variable('ELGRAPH_EXECUTION', mode, status=status)
     if (status == 1 .or. len_trim(mode) == 0) mode = 'cpu'
-    if (status == -1) error stop 'operation_residual_operator: UFVM_EXECUTION is too long'
+    if (status == -1) error stop 'operation_residual_operator: ELGRAPH_EXECUTION is too long'
     select case (trim(mode))
     case ('cpu')
     case ('linearized', 'cut', 'llvm')
@@ -737,7 +737,7 @@ contains
           end if
        end if
     case default
-       error stop 'operation_residual_operator: UFVM_EXECUTION must be cpu, linearized, cut, or llvm'
+       error stop 'operation_residual_operator: ELGRAPH_EXECUTION must be cpu, linearized, cut, or llvm'
     end select
 
   end function shared_execution

@@ -14,7 +14,7 @@ include ../../program.mk
 
 all: square_q8.msh square_t8.msh cube_h4.msh cube_t4.msh run
 
-run: test.o $(LIB)/libufvm.a
+run: test.o $(LIB)/libelgraph.a
 	$(F90) test.o -o $@ $(LDFLAGS)
 
 square_q%.msh: square.geo

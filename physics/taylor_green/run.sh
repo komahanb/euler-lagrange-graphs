@@ -26,7 +26,7 @@ dir="$(cd "$(dirname "$0")" && pwd)"
 images=${IMAGES:-0}
 
 if [ "$images" -eq 0 ]; then
-    if [ "${UFVM_SKIP_LIBRARY_BUILD:-0}" != 1 ]; then
+    if [ "${ELGRAPH_SKIP_LIBRARY_BUILD:-0}" != 1 ]; then
         ( cd "$dir/../.." && ./build.sh >/dev/null )
     fi
     make -C "$dir" clean >/dev/null 2>&1 || true

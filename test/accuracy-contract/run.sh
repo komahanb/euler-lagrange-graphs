@@ -12,11 +12,11 @@ set -e
 
 here="$(cd "$(dirname "$0")" && pwd)"
 
-if [ "${UFVM_SKIP_LIBRARY_BUILD:-0}" != 1 ]; then
+if [ "${ELGRAPH_SKIP_LIBRARY_BUILD:-0}" != 1 ]; then
     ( cd "$here/../.." && ./build.sh >/dev/null 2>&1 && ./application/build.sh >/dev/null 2>&1 )
 fi
 
-results="${UFVM_ACCURACY_RESULTS:-$here/results}"
+results="${ELGRAPH_ACCURACY_RESULTS:-$here/results}"
 exploratory=0
 for argument in "$@"; do
     [ "$argument" = "--exploratory" ] && exploratory=1

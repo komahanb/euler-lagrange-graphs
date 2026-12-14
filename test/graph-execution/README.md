@@ -336,7 +336,7 @@ copy of that handle; those copies safely fall back. An in-flight call retains
 its program until it completes. Call `close` explicitly to release code;
 remaining programs are released on process exit. No numeric input is cached.
 
-`UFVM_EXECUTION` is read once when shared laws are prepared:
+`ELGRAPH_EXECUTION` is read once when shared laws are prepared:
 
 | Value | Execution |
 | --- | --- |

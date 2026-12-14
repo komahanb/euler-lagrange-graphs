@@ -4,9 +4,9 @@ include ../../Makefile.in
 # Two programs: the law suite, and the refusals that must die.
 #=====================================================================#
 
-# Ufvm (-I../../lib for the .mod files)
+# Elgraph (-I../../lib for the .mod files)
 F90FLAGS += -I../../lib/ -I../../src/
-LDFLAGS += -L../../lib/ ../../lib/libufvm.a
+LDFLAGS += -L../../lib/ ../../lib/libelgraph.a
 
 all: run refusal
 

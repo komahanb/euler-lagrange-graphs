@@ -13,31 +13,31 @@ include ../../Makefile.in
 # compile time.
 #=====================================================================#
 
-# Ufvm (-I../../lib for the .mod files; lib_par for COARRAY=lib,
+# Elgraph (-I../../lib for the .mod files; lib_par for COARRAY=lib,
 # whose link line Makefile.in supplies)
 LIB = ../../lib
 ifeq ($(COARRAY),lib)
   LIB = ../../lib_par
 endif
 F90FLAGS += -I$(LIB)/ -Wtarget-lifetime
-LDFLAGS += -L$(LIB)/ $(LIB)/libufvm.a
+LDFLAGS += -L$(LIB)/ $(LIB)/libelgraph.a
 
 all: run run_second run_fourth run_sixth run_flow
 
 # each program relinked when the library is newer
-run: test.o $(LIB)/libufvm.a
+run: test.o $(LIB)/libelgraph.a
 	$(F90) test.o -o $@ $(LDFLAGS)
 
-run_second: second_order.o $(LIB)/libufvm.a
+run_second: second_order.o $(LIB)/libelgraph.a
 	$(F90) second_order.o -o $@ $(LDFLAGS)
 
-run_fourth: fourth_order.o $(LIB)/libufvm.a
+run_fourth: fourth_order.o $(LIB)/libelgraph.a
 	$(F90) fourth_order.o -o $@ $(LDFLAGS)
 
-run_sixth: sixth_order.o $(LIB)/libufvm.a
+run_sixth: sixth_order.o $(LIB)/libelgraph.a
 	$(F90) sixth_order.o -o $@ $(LDFLAGS)
 
-run_flow: flow_elements.o $(LIB)/libufvm.a
+run_flow: flow_elements.o $(LIB)/libelgraph.a
 	$(F90) flow_elements.o -o $@ $(LDFLAGS)
 
 clean:
@@ -48,5 +48,5 @@ clean:
 
 # each object compiled again when the library is newer, its types'
 # layouts read from the library's modules
-%.o: %.f90 $(LIB)/libufvm.a
+%.o: %.f90 $(LIB)/libelgraph.a
 	$(F90) $(F90FLAGS) -c $<

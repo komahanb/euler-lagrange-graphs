@@ -14,7 +14,7 @@
 #include <atomic>
 #include <unordered_map>
 
-#ifdef UFVM_LLVM
+#ifdef ELGRAPH_LLVM
 #include <llvm/ExecutionEngine/Orc/LLJIT.h>
 #include <llvm/ExecutionEngine/Orc/ExecutionUtils.h>
 #include <llvm/IR/IRBuilder.h>
@@ -46,8 +46,8 @@ void message(char *out, int capacity, const std::string &s) {
 }
 #endif
 
-extern "C" int ufvm_llvm_available() {
-#ifdef UFVM_LLVM
+extern "C" int elgraph_llvm_available() {
+#ifdef ELGRAPH_LLVM
   return 1;
 #else
   return 0;
@@ -57,13 +57,13 @@ extern "C" int ufvm_llvm_available() {
 // Vertex arrays and schedules use Fortran's one-based vertex identifiers.
 // Input state components alone are zero based. Per-vertex costs are LLVM
 // target-normalised reciprocal-throughput estimates, not elapsed seconds.
-extern "C" uint64_t ufvm_llvm_prepare(
+extern "C" uint64_t elgraph_llvm_prepare(
     int n, const int *kind, const int *first, const int *second,
     const int *argument, const int *field, const int *order,
     const int *component, const double *coefficient,
     int ns, const int *schedule, int nr, const int *ends, int no, const int *outputs,
     const int *selected, double *cost, char *error, int capacity) {
-#ifndef UFVM_LLVM
+#ifndef ELGRAPH_LLVM
   if (capacity > 0) error[0] = 0;
   return 0;
 #else
@@ -81,7 +81,7 @@ extern "C" uint64_t ufvm_llvm_prepare(
     if (!generator) { message(error,capacity,toString(generator.takeError())); return 0; }
     program->engine->getMainJITDylib().addGenerator(std::move(*generator));
     auto context = std::make_unique<LLVMContext>();
-    auto module = std::make_unique<Module>("ufvm_execution",*context);
+    auto module = std::make_unique<Module>("elgraph_execution",*context);
     module->setDataLayout(program->engine->getDataLayout());
     module->setTargetTriple(program->engine->getTargetTriple().str());
     auto *real = Type::getDoubleTy(*context);
@@ -116,7 +116,7 @@ extern "C" uint64_t ufvm_llvm_prepare(
     }
     for (int k=0;k<ns;++k) {
       if (k==0 || (region>0 && k==ends[region-1])) {
-        names.push_back("ufvm_kernel_"+std::to_string(region));
+        names.push_back("elgraph_kernel_"+std::to_string(region));
         function=Function::Create(signature,Function::ExternalLinkage,names.back(),*module);
         function->addFnAttr(Attribute::NoInline);
         auto it=function->arg_begin();q=&*it++;z=&*it++;x=&*it++;values=&*it++;result=&*it++;
@@ -231,9 +231,9 @@ extern "C" uint64_t ufvm_llvm_prepare(
 #endif
 }
 
-extern "C" int ufvm_llvm_evaluate(uint64_t id,const double *q,const double *z,
+extern "C" int elgraph_llvm_evaluate(uint64_t id,const double *q,const double *z,
     const double *x,double *values,double *outputs) {
-#ifdef UFVM_LLVM
+#ifdef ELGRAPH_LLVM
   std::shared_ptr<Program> program;
   { std::lock_guard<std::mutex> lock(registry_mutex);
     auto found=registry.find(id);if (found==registry.end()) return 0;program=found->second; }
@@ -244,42 +244,42 @@ extern "C" int ufvm_llvm_evaluate(uint64_t id,const double *q,const double *z,
 #endif
 }
 
-extern "C" void ufvm_llvm_close(uint64_t id) {
-#ifdef UFVM_LLVM
+extern "C" void elgraph_llvm_close(uint64_t id) {
+#ifdef ELGRAPH_LLVM
   std::lock_guard<std::mutex> lock(registry_mutex);registry.erase(id);
 #endif
 }
 
-extern "C" int ufvm_llvm_programs() {
-#ifdef UFVM_LLVM
+extern "C" int elgraph_llvm_programs() {
+#ifdef ELGRAPH_LLVM
   std::lock_guard<std::mutex> lock(registry_mutex);return static_cast<int>(registry.size());
 #else
   return 0;
 #endif
 }
 
-extern "C" int ufvm_llvm_present(uint64_t id) {
-#ifdef UFVM_LLVM
+extern "C" int elgraph_llvm_present(uint64_t id) {
+#ifdef ELGRAPH_LLVM
   std::lock_guard<std::mutex> lock(registry_mutex);return registry.count(id)!=0;
 #else
   return 0;
 #endif
 }
 
-extern "C" uint64_t ufvm_llvm_evaluations() {
-#ifdef UFVM_LLVM
+extern "C" uint64_t elgraph_llvm_evaluations() {
+#ifdef ELGRAPH_LLVM
   return evaluation_count.load();
 #else
   return 0;
 #endif
 }
-extern "C" void ufvm_llvm_fallback() {
-#ifdef UFVM_LLVM
+extern "C" void elgraph_llvm_fallback() {
+#ifdef ELGRAPH_LLVM
   ++fallback_count;
 #endif
 }
-extern "C" uint64_t ufvm_llvm_fallbacks() {
-#ifdef UFVM_LLVM
+extern "C" uint64_t elgraph_llvm_fallbacks() {
+#ifdef ELGRAPH_LLVM
   return fallback_count.load();
 #else
   return 0;

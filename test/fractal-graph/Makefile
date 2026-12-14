@@ -2,15 +2,15 @@ include ../../Makefile.in
 
 #=====================================================================#
 # Two-type graph kernel, the views over it, the test suite, and the
-# refusals. Links libufvm only for token_identity's token.
+# refusals. Links libelgraph only for token_identity's token.
 #=====================================================================#
 
 F90FLAGS += -I../../lib/ -Wtarget-lifetime
-LDFLAGS  += -L../../lib/ ../../lib/libufvm.a
+LDFLAGS  += -L../../lib/ ../../lib/libelgraph.a
 
 all: run refusal mutation
 
-# graph_fractal is defined in src and linked through libufvm.a; this
+# graph_fractal is defined in src and linked through libelgraph.a; this
 # directory builds only the views and the programs over them.
 
 run: graph_views.o test.o

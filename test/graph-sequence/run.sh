@@ -5,7 +5,7 @@ set -e
 
 suite_dir="$(cd "$(dirname "$0")" && pwd)"
 
-if [ "${UFVM_SKIP_LIBRARY_BUILD:-0}" != 1 ]; then
+if [ "${ELGRAPH_SKIP_LIBRARY_BUILD:-0}" != 1 ]; then
     ( cd "$suite_dir/../.." && ./build.sh >/dev/null )
 fi
 
@@ -27,7 +27,7 @@ cd "$suite_dir/candidates"
 rm -f ./*.mod ./*.o compare
 $F90 -std=$FSTD -fcoarray=single -I"$suite_dir/../../lib" \
      branch_form.f90 graph_form.f90 compare.f90 \
-     "$suite_dir/../../lib/libufvm.a" -o compare
+     "$suite_dir/../../lib/libelgraph.a" -o compare
 ./compare
 printf '   branch form : %s module code lines, 1 line per call site\n' \
        "$($F90 --version >/dev/null; grep -c -v -E '^[[:space:]]*(!|$)' branch_form.f90)"

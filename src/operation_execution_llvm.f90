@@ -45,26 +45,26 @@ module operation_execution_llvm
   end type
 
   interface
-     integer(c_int64_t) function native_evaluations() bind(c, name='ufvm_llvm_evaluations')
+     integer(c_int64_t) function native_evaluations() bind(c, name='elgraph_llvm_evaluations')
        import :: c_int64_t
      end function
-     integer(c_int64_t) function native_fallbacks() bind(c, name='ufvm_llvm_fallbacks')
+     integer(c_int64_t) function native_fallbacks() bind(c, name='elgraph_llvm_fallbacks')
        import :: c_int64_t
      end function
-     subroutine native_fallback() bind(c, name='ufvm_llvm_fallback')
+     subroutine native_fallback() bind(c, name='elgraph_llvm_fallback')
      end subroutine
-     integer(c_int) function native_available() bind(c, name='ufvm_llvm_available')
+     integer(c_int) function native_available() bind(c, name='elgraph_llvm_available')
        import :: c_int
      end function
-     integer(c_int) function native_present(code) bind(c, name='ufvm_llvm_present')
+     integer(c_int) function native_present(code) bind(c, name='elgraph_llvm_present')
        import :: c_int, c_int64_t
        integer(c_int64_t), value :: code
      end function
-     integer(c_int) function native_programs() bind(c, name='ufvm_llvm_programs')
+     integer(c_int) function native_programs() bind(c, name='elgraph_llvm_programs')
        import :: c_int
      end function
      function native_prepare(n, kind, first, second, argument, field, order, component, coefficient, &
-          ns, schedule, nr, ends, no, outputs, selected, costs, message, capacity) result(code) bind(c, name='ufvm_llvm_prepare')
+          ns, schedule, nr, ends, no, outputs, selected, costs, message, capacity) result(code) bind(c, name='elgraph_llvm_prepare')
        import :: c_int, c_int64_t, c_double, c_char
        integer(c_int), value :: n, ns, nr, no, capacity
        integer(c_int), intent(in) :: kind(*), first(*), second(*), argument(*), field(*), order(*), component(*)
@@ -74,13 +74,13 @@ module operation_execution_llvm
        character(c_char), intent(out) :: message(*)
        integer(c_int64_t) :: code
      end function
-     integer(c_int) function native_evaluate(code, q, z, position, vertices, outputs) bind(c, name='ufvm_llvm_evaluate')
+     integer(c_int) function native_evaluate(code, q, z, position, vertices, outputs) bind(c, name='elgraph_llvm_evaluate')
        import :: c_int, c_int64_t, c_double
        integer(c_int64_t), value :: code
        real(c_double), intent(in) :: q(*), z(*), position(*)
        real(c_double), intent(inout) :: vertices(*), outputs(*)
      end function
-     subroutine native_close(code) bind(c, name='ufvm_llvm_close')
+     subroutine native_close(code) bind(c, name='elgraph_llvm_close')
        import :: c_int64_t
        integer(c_int64_t), value :: code
      end subroutine

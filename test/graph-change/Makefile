@@ -7,9 +7,9 @@ include ../../Makefile.in
 # outlive its target.
 #=====================================================================#
 
-# Ufvm (-I../../lib for the .mod files)
+# Elgraph (-I../../lib for the .mod files)
 F90FLAGS += -I../../lib/ -I../../src/ -Wtarget-lifetime
-LDFLAGS += -L../../lib/ ../../lib/libufvm.a
+LDFLAGS += -L../../lib/ ../../lib/libelgraph.a
 
 all: run refusal
 

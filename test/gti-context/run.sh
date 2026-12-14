@@ -2,13 +2,13 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
-if [ "${UFVM_SKIP_LIBRARY_BUILD:-0}" != 1 ]; then
+if [ "${ELGRAPH_SKIP_LIBRARY_BUILD:-0}" != 1 ]; then
     (cd "$root" && ./build.sh)
     (cd "$root" && ./application/build.sh)
 fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-module_dir=${UFVM_GTI_MODULE_DIR:-$work}
+module_dir=${ELGRAPH_GTI_MODULE_DIR:-$work}
 compiler=${F90:-gfortran-15}
 if [ ! -f "$module_dir/gti_march.mod" ]; then
     # Standalone use needs only the prefix; verify.sh supplies the full module build.
@@ -17,7 +17,7 @@ if [ ! -f "$module_dir/gti_march.mod" ]; then
         -c "$module_dir/modules.f90" -o "$module_dir/modules.o"
 fi
 "$compiler" -std=f2023 -fcoarray=single -fbounds-check -O2 -I"$root/lib" -I"$module_dir" -J"$work" \
-    "$here/test.f90" "$module_dir/modules.o" "$root/lib/libufvm.a" -o "$work/run"
+    "$here/test.f90" "$module_dir/modules.o" "$root/lib/libelgraph.a" -o "$work/run"
 "$work/run"
 # The initial consistency solve uses the configured stopping rule too.
 (cd "$root/application" && ./graph_time_integrator --families=bdf \
