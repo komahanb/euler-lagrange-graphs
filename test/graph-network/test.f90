@@ -1,0 +1,454 @@
+!=====================================================================!
+! The laws of a network, a Lagrangian whose laws are layers
+! (operation_network).
+!
+! THE SETTING. A motion u of [0, 1] whose law reads a network of its
+! weights w,
+!
+!      u_t + u - N(u; w) = 0,  u(0) = 1,  J = int (u - (1 - t))^2 / 2 dt
+!
+! marched by bdf(2) from dirk(2) on 21 instants.
+!
+! THE PROPOSITIONS:
+!
+!      the members: a stated network of widths 3 and 2 from one input to
+!         one output has 17 weights, 5 activations and 2 layers, one
+!         multiplier a layer, and an eliminated one has no layer
+!      the gradient: the reaction of the pin is -dJ/dw, by central
+!         differences of J
+!      the two forms: the layers stated and the layers eliminated give
+!         one J and one gradient
+!      the layers given: network(of=...), its layer written out here,
+!         gives the J and the gradient of the dense network
+!      the linear combination: without a layer and without biases the
+!         network is w_1 u + w_2 u^3, written out here
+!      the weights shared: one network connected to two equal motions
+!         has twice the J and twice the gradient of one
+!      the training: the pin removed and the bound attached, J falls,
+!         and the reaction at the weights found is zero to the
+!         tolerance, the bound inactive, for the linear combination,
+!         whose optimum is one point; through a layer of tanh units J
+!         falls a thousandfold, its iterates within the most allowed
+!         and their conditions not required
+!      the law learned from its residual: the network states the rate,
+!         u_t = N(t; w), and J = int (u_t + u)^2 / 2 dt, so that u is
+!         e^(-t) to 1e-2, with no sample of it given
+!
+! Given an argument, the program makes one refused call: start, a start
+! of another number of values; inputs, a field missing; width, a layer
+! of no unit; name, a name longer than a design coordinate's; given, the
+! network of layers given connected a second time.
+!=====================================================================!
+
+program test_network
+
+  use util_precision        , only : dp
+  use util_verbosity        , only : set_verbosity
+  use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points
+  use operation_expansion   , only : expansion
+  use operation_field       , only : continuous_field, discrete_field, integral, tanh, operator(+), operator(-), &
+       &                             operator(*), operator(/), operator(**)
+  use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, &
+       &                             operator(+), operator(*)
+  use operation_network     , only : network, dense_network
+  use operation_family      , only : dirk, bdf, chain
+  use operation_newton      , only : newton
+  use operation_elimination , only : elimination
+  use operation_dense_direct, only : dense_direct
+  use operation_minimization, only : discrete_minimizer
+
+  implicit none
+
+  integer, parameter :: instants = 21
+
+  type(dense_network)   :: deep, deep_eliminated, shallow, linear
+  type(network)         :: composed
+  type(continuous_manifold) :: omega
+  type(continuous_field)    :: u
+  real(dp), allocatable :: g(:), g_other(:), differences(:), w(:), w_found(:)
+  real(dp)              :: J, J_other, J_side(2), J_found, error
+  character(len=16)     :: refused
+  integer               :: num_failures, k
+  logical               :: converged
+
+  num_failures = 0
+  refused = ''
+  if (command_argument_count() > 0) then
+     call get_command_argument(1, refused)
+     call refusal(trim(refused))
+     error stop 'test_network: an invalid network was accepted'
+  end if
+  call set_verbosity(0)
+
+  deep            = dense_network(from=1, through=[3, 2], to=1)
+  deep_eliminated = dense_network(from=1, through=[3, 2], to=1, stated=.false.)
+  shallow         = dense_network(from=1, through=[2], to=1)
+  linear          = dense_network(from=2, through=[integer ::], to=1, by=[0.3_dp, -0.2_dp], biased=.false.)
+
+  ! the members
+  omega = continuous_manifold(time=interval(0.0_dp, 1.0_dp), design=deep % design())
+  u     = omega % unknown('u', [omega % coordinate('t')])
+  call deep % connect(from=[u], on=omega)
+  call report(deep % num_weights() == 17 .and. size(deep % weight) == 17 .and. size(deep % activation) == 5 .and. &
+       &      size(deep % layer) == 2 .and. size(deep % multiplier) == 2 .and. size(deep % input) == 1 .and. &
+       &      size(deep % output) == 1 .and. allocated(deep % pin) .and. allocated(deep % reaction), &
+       & 'a stated network of widths 3 and 2 has 17 weights, 5 activations, and a multiplier for each of 2 layers')
+  omega = continuous_manifold(time=interval(0.0_dp, 1.0_dp), design=deep_eliminated % design())
+  u     = omega % unknown('u', [omega % coordinate('t')])
+  call deep_eliminated % connect(from=[u], on=omega)
+  call report(size(deep_eliminated % layer) == 0 .and. size(deep_eliminated % activation) == 0 .and. &
+       &      size(deep_eliminated % weight) == 17, 'an eliminated network has no layer and the same weights')
+
+  ! the gradient
+  w = deep % start % value
+  call solve(deep, w, 1, J, g)
+  allocate(differences(size(w)))
+  do k = 1, size(w)
+     w(k) = w(k) - 1.0e-5_dp
+     call solve(deep, w, 1, J_side(1), g_other)
+     w(k) = w(k) + 2.0e-5_dp
+     call solve(deep, w, 1, J_side(2), g_other)
+     w(k) = w(k) - 1.0e-5_dp
+     differences(k) = (J_side(2) - J_side(1))/2.0e-5_dp
+  end do
+  call compare('the reaction of the pin against central differences of J', &
+       &       maxval(abs(g - differences))/maxval(abs(g)), 1.0e-8_dp)
+
+  ! the two forms
+  call solve(deep_eliminated, w, 1, J_other, g_other)
+  call compare('J with the layers eliminated against J with them stated', abs(J_other/J - 1.0_dp), 1.0e-11_dp)
+  call compare('the gradient with the layers eliminated against stated', maxval(abs(g - g_other))/maxval(abs(g)), &
+       &       1.0e-11_dp)
+
+  ! the layers given
+  w = shallow % start % value
+  call solve(shallow, w, 1, J, g)
+  call solve(composed, w, 1, J_other, g_other, design_of=shallow)
+  call compare('J of the layers given against the dense network', abs(J_other/J - 1.0_dp), 1.0e-12_dp)
+  call compare('the gradient of the layers given against the dense network', &
+       &       maxval(abs(g - g_other))/maxval(abs(g)), 1.0e-11_dp)
+
+  ! the linear combination
+  call report(linear % num_weights() == 2, 'the linear combination of two inputs has two weights')
+  w = linear % start % value
+  call solve(linear, w, 1, J, g)
+  call solve(composed, w, 1, J_other, g_other, design_of=linear)
+  call compare('J of the linear combination against w_1 u + w_2 u^3', abs(J_other/J - 1.0_dp), 1.0e-12_dp)
+  call compare('the gradient of the linear combination against w_1 u + w_2 u^3', &
+       &       maxval(abs(g - g_other))/maxval(abs(g)), 1.0e-11_dp)
+
+  ! the weights shared
+  w = deep_eliminated % start % value
+  call solve(deep_eliminated, w, 1, J, g)
+  call solve(deep_eliminated, w, 2, J_other, g_other)
+  call compare('J of two equal motions that share a network against twice one', abs(J_other/(2.0_dp*J) - 1.0_dp), &
+       &       1.0e-12_dp)
+  call compare('the gradient of the two against twice one', maxval(abs(g_other - 2.0_dp*g))/maxval(abs(g)), 1.0e-11_dp)
+
+  ! the training
+  w = linear % start % value
+  call solve(linear, w, 1, J, g)
+  call train(linear, w, 10.0_dp, J_found, w_found, converged)
+  call solve(linear, w_found, 1, J_other, g_other)
+  print '(a, es11.4, a, es11.4)', ' trained from J = ', J, ' to ', J_found
+  call report(converged .and. J_found < J, 'the training of the linear combination meets its conditions and lowers J')
+  call compare('J pinned at the weights found against J trained', abs(J_other - J_found)/J, 1.0e-12_dp)
+  call compare('the gradient at the weights found against that at the start', maxval(abs(g_other))/maxval(abs(g)), &
+       &       1.0e-5_dp)
+
+  w = shallow % start % value
+  call solve(shallow, w, 1, J, g)
+  call train(shallow, w, 10.0_dp, J_found, w_found, converged)
+  print '(a, es11.4, a, es11.4)', ' the tanh network trained from J = ', J, ' to ', J_found
+  call report(J_found < 1.0e-3_dp*J, 'the training of the layer of two tanh units lowers J a thousandfold')
+
+  ! the law learned from its residual
+  call learned_law(error, converged)
+  call compare('the law u_t + u = 0 learned from its residual against e^(-t)', error, 1.0e-2_dp)
+
+  if (num_failures > 0) then
+     print '(i0, a)', num_failures, ' propositions failed'
+     error stop 'test_network: a proposition failed'
+  end if
+  print '(a)', 'test_network: a network is a Lagrangian of its layers, its gradient the reaction of its pinned weights'
+
+contains
+
+  !===================================================================!
+  ! States the motions that share the network, with the weights at the
+  ! values given; design_of gives the design where the network is
+  ! composed here of its layers, written out
+  !===================================================================!
+
+  subroutine state(net, w, motions, L, J, omega, design_of)
+
+    class(network)             , intent(inout)        :: net
+    real(dp)                   , intent(in)           :: w(:)
+    integer                    , intent(in)           :: motions
+    type(continuous_lagrangian), intent(out)          :: L
+    type(continuous_field)     , intent(out)          :: J
+    type(continuous_manifold)  , intent(out)          :: omega
+    class(dense_network)       , intent(in), optional :: design_of
+
+    type(continuous_field)              :: t, density
+    type(continuous_field), allocatable :: u(:), N(:)
+    type(continuous_residual)           :: r, g
+    character(len=8)                    :: name
+    integer                             :: i
+
+    if (present(design_of)) then
+       omega = continuous_manifold(time=interval(0.0_dp, 1.0_dp), design=design_of % design(at=w))
+    else
+       omega = continuous_manifold(time=interval(0.0_dp, 1.0_dp), design=net % design(at=w))
+    end if
+    t = omega % coordinate('t')
+    allocate(u(motions), N(motions))
+    do i = 1, motions
+       write(name, '(a, i0)') 'u', i
+       u(i) = omega % unknown(trim(name), [t])
+       if (present(design_of)) then
+          call by_layers(design_of, u(i), omega, net)
+       else if (size(net % start) == 2) then
+          call net % connect(from=[u(i), u(i)*u(i)*u(i)], on=omega)
+       else
+          call net % connect(from=[u(i)], on=omega)
+       end if
+       N(i) = net % output(1)
+    end do
+    density = (u(1) - (1.0_dp - t))**2/2.0_dp
+    do i = 2, motions
+       density = density + (u(i) - (1.0_dp - t))**2/2.0_dp
+    end do
+    J = integral(density, over=omega % time())
+    r = continuous_residual(omega, [(u(i) % derivative([t]) + u(i) - N(i), i = 1, motions)])
+    g = continuous_residual(omega % boundary(t, 0.0_dp), [(u(i) - 1.0_dp, i = 1, motions)])
+    L = J + r % multiplier('lambda_u')*r
+    L = L + net
+    L = L + g % multiplier('lambda_0')*g
+
+  end subroutine state
+
+  !===================================================================!
+  ! The network of the design given, composed of its layers as residuals
+  ! written out: one layer of two units tanh, or the combination
+  ! w_1 u + w_2 u^3
+  !===================================================================!
+
+  subroutine by_layers(design_of, u, omega, net)
+
+    class(dense_network)     , intent(in)    :: design_of
+    type(continuous_field)   , intent(in)    :: u
+    type(continuous_manifold), intent(inout) :: omega
+    class(network)           , intent(inout) :: net
+
+    type(continuous_field)    :: w(size(design_of % start)), h(2)
+    type(continuous_residual) :: layer
+    integer                   :: k
+
+    w = [(omega % coordinate(trim(design_of % start(k) % name)), k = 1, size(w))]
+    select type (net)
+    type is (network)
+       if (size(w) == 2) then
+          net = network(of=[continuous_residual ::], on=omega, from=[u], through=[continuous_field ::], &
+               &        to=[w(1)*u + w(2)*u*u*u], by=w)
+       else
+          h     = [omega % unknown('h1'), omega % unknown('h2')]
+          layer = continuous_residual(omega, [h(1) - tanh(w(1)*u + w(2)), h(2) - tanh(w(4)*u + w(5))])
+          net   = network(of=[layer], on=omega, from=[u], through=h, to=[w(3)*h(1) + w(6)*h(2) + w(7)], by=w)
+       end if
+    end select
+
+  end subroutine by_layers
+
+  !===================================================================!
+  ! Discretizes the Lagrangian on the instants and minimizes it, the
+  ! weights pinned or within a bound by the terms it contains
+  !===================================================================!
+
+  subroutine minimized(L, omega, motions, rows, solution, converged, iterations)
+
+    class(continuous_lagrangian), intent(in)           :: L
+    type(continuous_manifold)   , intent(in)           :: omega
+    integer                     , intent(in)           :: motions, rows
+    type(discrete_field)        , intent(out)          :: solution
+    logical                     , intent(out)          :: converged
+    integer                     , intent(in), optional :: iterations
+
+    type(discrete_manifold)   :: omega_h
+    type(discrete_lagrangian) :: L_h
+    type(discrete_minimizer)  :: M_h
+    type(continuous_field)    :: rest
+    type(discrete_field)      :: estimate
+    integer                   :: k
+
+    omega_h = omega % discretize(time=points(instants), design=expansion(order=0))
+    L_h     = L % discretize(omega_h, time=chain([dirk(2), dirk(2), (bdf(2), k = 3, instants)], &
+         &                                       from=[(k, k = 1, instants)]))
+    if (present(iterations)) then
+       M_h = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
+            &                   design_iterations=iterations, design_tolerance=1.0e-8_dp)
+    else
+       M_h = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
+    end if
+    rest     = continuous_field(omega, [(merge(1.0_dp, 0.0_dp, k <= motions), k = 1, rows)])
+    estimate = rest % discretize(omega_h)
+    call L_h % minimize(estimate, solution, by=M_h, converged=converged)
+
+  end subroutine minimized
+
+  !===================================================================!
+  ! The check: the weights pinned; J and its gradient, the pin's
+  ! reaction with its sign changed
+  !===================================================================!
+
+  subroutine solve(net, w, motions, J, gradient, design_of)
+
+    class(network)       , intent(inout)        :: net
+    real(dp)             , intent(in)           :: w(:)
+    integer              , intent(in)           :: motions
+    real(dp)             , intent(out)          :: J
+    real(dp), allocatable, intent(out)          :: gradient(:)
+    class(dense_network) , intent(in), optional :: design_of
+
+    type(continuous_lagrangian) :: L
+    type(continuous_manifold)   :: omega
+    type(continuous_field)      :: loss
+    type(discrete_field)        :: solution, value
+    logical                     :: converged
+
+    call state(net, w, motions, L, loss, omega, design_of)
+    L = L + net % reaction*net % pin
+    call minimized(L, omega, motions, motions + size(net % activation), solution, converged)
+    if (.not. converged) error stop 'test_network: the motion did not converge'
+    value    = loss % at(solution)
+    J        = value % value(1, 1)
+    value    = solution % fields(['kappa'])
+    gradient = -value % value(1, 1:size(w))
+
+  end subroutine solve
+
+  !===================================================================!
+  ! The training: the pin removed and the bound attached
+  !===================================================================!
+
+  subroutine train(net, w, radius, J, w_found, converged)
+
+    class(network)       , intent(inout) :: net
+    real(dp)             , intent(in)    :: w(:), radius
+    real(dp)             , intent(out)   :: J
+    real(dp), allocatable, intent(out)   :: w_found(:)
+    logical              , intent(out)   :: converged
+
+    type(continuous_lagrangian) :: L
+    type(continuous_residual)   :: bound
+    type(continuous_manifold)   :: omega
+    type(continuous_field)      :: loss
+    type(discrete_field)        :: solution, value
+
+    call state(net, w, 1, L, loss, omega)
+    bound = net % bound(by=radius, on=omega)
+    L     = L + bound % multiplier('mu')*bound
+    call minimized(L, omega, 1, 1 + size(net % activation), solution, converged, iterations=400)
+    value   = loss % at(solution)
+    J       = value % value(1, 1)
+    value   = solution % fields(net % start % name)
+    w_found = value % value(1, :)
+
+  end subroutine train
+
+  !===================================================================!
+  ! The law u_t + u = 0, u(0) = 1 learned from its residual alone: the
+  ! network states the rate, u_t - N(t; w) = 0, and the square of the
+  ! residual is the loss. A network that stated u itself would leave
+  ! u_t at the first instant without a law, and is refused
+  !===================================================================!
+
+  subroutine learned_law(error, converged)
+
+    real(dp), intent(out) :: error
+    logical , intent(out) :: converged
+
+    type(dense_network)         :: net
+    type(continuous_manifold)   :: omega
+    type(continuous_field)      :: t, u, loss
+    type(continuous_residual)   :: r, g, bound
+    type(continuous_lagrangian) :: L
+    type(discrete_field)        :: solution
+    integer                     :: k
+
+    net   = dense_network(from=1, through=[3], to=1, stated=.false.)
+    omega = continuous_manifold(time=interval(0.0_dp, 1.0_dp), design=net % design())
+    t     = omega % coordinate('t')
+    u     = omega % unknown('u', [t])
+    call net % connect(from=[t], on=omega)
+    r     = continuous_residual(omega, [u % derivative([t]) - net % output(1)])
+    loss  = integral((u % derivative([t]) + u)**2/2.0_dp, over=omega % time())
+    g     = continuous_residual(omega % boundary(t, 0.0_dp), [u - 1.0_dp])
+    bound = net % bound(by=10.0_dp, on=omega)
+    L     = loss + r % multiplier('lambda_u')*r + g % multiplier('lambda_0')*g + bound % multiplier('mu')*bound
+    call minimized(L, omega, 1, 1, solution, converged, iterations=200)
+    print '(a, 5es11.3)', ' learned u less e^(-t): ', (solution % value(k, 1) - exp(-real(k - 1, dp)/real(instants - 1, dp)), &
+         & k = 1, instants, 5)
+    error = maxval([(abs(solution % value(k, 1) - exp(-real(k - 1, dp)/real(instants - 1, dp))), k = 1, instants)])
+
+  end subroutine learned_law
+
+  !===================================================================!
+  ! Makes the one invalid call named
+  !===================================================================!
+
+  subroutine refusal(name)
+
+    character(len=*), intent(in) :: name
+
+    type(dense_network)       :: net
+    type(network)             :: given
+    type(continuous_manifold) :: omega
+    type(continuous_field)    :: u
+
+    select case (name)
+    case ('start')
+       net = dense_network(from=1, through=[2], to=1, by=[1.0_dp, 2.0_dp])
+    case ('width')
+       net = dense_network(from=1, through=[2, 0], to=1)
+    case ('name')
+       net = dense_network(from=1, through=[2], to=1, label='closure')
+    case default
+       net   = dense_network(from=2, through=[2], to=1)
+       omega = continuous_manifold(time=interval(0.0_dp, 1.0_dp), design=net % design())
+       u     = omega % unknown('u')
+       if (name == 'inputs') then
+          call net % connect(from=[u], on=omega)
+       else
+          call net % connect(from=[u, u], on=omega)
+          given = network(of=net % layer, on=omega, from=[u, u], through=net % activation, to=net % output, by=net % weight)
+          call given % connect(from=[u, u], on=omega)
+       end if
+    end select
+
+  end subroutine refusal
+
+  !===================================================================!
+  ! Reports a difference against its tolerance, then a proposition
+  !===================================================================!
+
+  subroutine compare(message, difference, tolerance)
+    character(len=*), intent(in) :: message
+    real(dp)        , intent(in) :: difference, tolerance
+    character(len=160) :: line
+    write(line, '(a, a, es9.2)') message, ', ', difference
+    call report(difference <= tolerance, trim(line))
+  end subroutine compare
+
+  subroutine report(passed, message)
+    logical         , intent(in) :: passed
+    character(len=*), intent(in) :: message
+    if (passed) then
+       print '(a, a)', ' PASS : ', message
+    else
+       print '(a, a)', ' FAIL : ', message
+       num_failures = num_failures + 1
+    end if
+  end subroutine report
+
+end program test_network

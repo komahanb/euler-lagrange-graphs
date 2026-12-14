@@ -115,5 +115,6 @@ operation_discretization.o \
 operation_join.o \
 operation_discrete_minimand.o \
 operation_lagrangian.o \
+operation_network.o \
 view_residual.o \
 view_paraview_writer.o

@@ -21,7 +21,7 @@ for suite in graph-contract graph-robustness graph-minimization graph-multigrid 
     graph-algebra graph-algorithms graph-binary graph-topology-ownership graph-change graph-characterization \
     graph-constitution graph-differentiation graph-field graph-identity-map \
     graph-inclusion graph-mesh graph-ordinary graph-product finite-element graph-relation graph-relational \
-    graph-sequence graph-state calculator-tower learning-tower visualization-tower \
+    graph-sequence graph-state graph-network calculator-tower learning-tower visualization-tower \
     partitioned-implicit-pde-tower accuracy-contract graph-scheme; do
     echo "Verifying $suite"
     "./test/$suite/run.sh"

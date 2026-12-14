@@ -5,8 +5,8 @@
 !
 !      v_tt - nu (1 - v^2) v_t + v = 0,     v = q_0, v_t = p_0 at t = 0,
 !
-! and a learner whose damping is a closure N(q, p; w) of its weights w
-! (network_closure),
+! and a learner whose damping is a network N(q, p; w) of its weights w
+! (operation_network, network_closure),
 !
 !      u_tt - N(u, u_t; w) + u = 0,         u = q_0, u_t = p_0 at t = 0,
 !
@@ -180,7 +180,8 @@ program van_der_pol_neural
   use operation_elimination , only : elimination
   use operation_dense_direct, only : dense_direct
   use operation_minimization, only : discrete_minimizer
-  use network_closure       , only : closure, cubic_damping, perceptron
+  use operation_network     , only : network, dense_network
+  use network_closure       , only : cubic_damping, perceptron_start
 
   implicit none
 
@@ -195,7 +196,7 @@ program van_der_pol_neural
   real(dp)          :: horizon = 6.6_dp, radius = 10.0_dp, tolerance = 1.0e-8_dp, delta = 1.0e-5_dp
   logical           :: check = .true., train = .true.
 
-  class(closure), allocatable         :: net
+  class(network), allocatable         :: net
   type(continuous_lagrangian)         :: L
   type(discrete_lagrangian)           :: L_h, L_hs(2)
   type(discrete_minimizer)            :: M_h
@@ -206,7 +207,7 @@ program van_der_pol_neural
        &                   hessian_differences(:,:), kappa_moved(:,:), samples(:,:)
   real(dp)  :: J_moved(-1:1), clock_rate, error_max, J_start, error_start, J_sum
   real(dp)  :: tests(4, 5)
-  integer   :: n, k, i, side, test_instants
+  integer   :: n, k, i, side, test_instants, hidden = 0
   integer(8):: count_rate, clock_start, clock_end
   logical   :: converged
   character(len=40) :: test_names(5)
@@ -217,17 +218,19 @@ program van_der_pol_neural
      ! the family of the teacher's damping, from half of it
      allocate(net, source=cubic_damping([0.5_dp*nu, -0.5_dp*nu]))
   case ('perceptron')
-     allocate(net, source=perceptron(width, stated=trim(layers) == 'stated'))
+     allocate(net, source=dense_network(from=2, through=[width], to=1, by=perceptron_start(width), &
+          &                             stated=trim(layers) == 'stated'))
+     if (trim(layers) == 'stated') hidden = width
   case default
      error stop 'van_der_pol_neural: closure=cubic or closure=perceptron'
   end select
   n   = net % num_weights()
-  s_0 = net % start
+  s_0 = net % start % value
   call system_clock(count_rate=count_rate)
   clock_rate = real(count_rate, dp)
 
   print '(a, a, a, i0, a, i0, a, i0, a, f8.4, a, i0, a, i0)', 'closure ', trim(kind), ' of ', n, ' weights and ', &
-       & net % hidden, ' hidden unknowns, ', instants, ' instants on [0, ', horizon, '], training of order ', order, &
+       & hidden, ' hidden unknowns, ', instants, ' instants on [0, ', horizon, '], training of order ', order, &
        & ' on scenarios ', scenarios
 
   !===================================================================!
@@ -348,7 +351,7 @@ program van_der_pol_neural
   call system_clock(clock_end)
   call set_verbosity(0)
   print '(a, f10.3, a, l2)', '(c) the training: ', (clock_end - clock_start) / clock_rate, ' s, converged ', converged
-  s_h = solutions(1) % fields(net % name)
+  s_h = solutions(1) % fields(net % start % name)
   allocate(s_star(n))
   do k = 1, n
      s_star(k) = s_h % value(1, k)
@@ -361,7 +364,7 @@ program van_der_pol_neural
   print '(a, es24.16)', 'J trained, summed over the motions = ', J_sum
   print '(a)', 'the weights, at the start and trained:'
   do k = 1, n
-     print '(4x, a8, 2es24.15)', net % name(k), s_0(k), s_star(k)
+     print '(4x, a8, 2es24.15)', net % start(k) % name, s_0(k), s_star(k)
   end do
 
   !===================================================================!
@@ -413,31 +416,23 @@ contains
 
     type(continuous_manifold)           :: omega
     type(discrete_manifold)             :: omega_h
-    type(continuous_field)              :: t, u, v, length, rest
-    type(continuous_field), allocatable :: h(:)
-    type(continuous_residual)           :: r_u, r_h, r_v, r_ic, pin, bound
-    character(len=8)                    :: digits
+    type(continuous_field)              :: t, u, v, rest
+    type(continuous_residual)           :: r_u, r_v, r_ic, bound
     integer                             :: k
 
     ! [0, final] x W, its time, its weights; the learner u, its hidden
     ! activations h where they are unknowns, and the teacher v where it
     ! is one
-    omega = continuous_manifold(time=interval(0.0_dp, final), design=net % design(s))
+    omega = continuous_manifold(time=interval(0.0_dp, final), design=net % design(at=s))
     t     = omega % coordinate('t')
-    allocate(w(size(s)), h(net % hidden))
-    do k = 1, size(s)
-       w(k) = omega % coordinate(trim(net % name(k)))
-    end do
-    u = omega % unknown('u')
-    do k = 1, net % hidden
-       write(digits, '(i0)') k
-       h(k) = omega % unknown('h' // trim(digits), [t])
-    end do
+    u     = omega % unknown('u')
+    call net % connect(from=[u, u % derivative([t])], on=omega, along=[t])
+    w     = net % weight
     if (.not. present(samples)) v = omega % unknown('v', [t])
 
     ! the learner's law and its start; the misfit, and each law paired
     ! with its multiplier, in the order the unknowns are declared
-    r_u = continuous_residual(omega, [u % derivative([t, t]) - net % force(u, u % derivative([t]), w, h) + u])
+    r_u = continuous_residual(omega, [u % derivative([t, t]) - net % output(1) + u])
     if (present(samples)) then
        r_ic = continuous_residual(omega % boundary(t, 0.0_dp), [u - start(1), u % derivative([t]) - start(2)])
        J    = integral((u - sampled_motion(t, final, samples))**2/2.0_dp, over=omega % time())
@@ -447,25 +442,15 @@ contains
        J    = integral((u - v)**2/2.0_dp, over=omega % time())
     end if
     L = J + r_u % multiplier('lambda_u')*r_u
-    if (net % hidden > 0) then
-       r_h = continuous_residual(omega, net % hidden_laws(u, u % derivative([t]), w, h))
-       L   = L + r_h % multiplier('lambda_h')*r_h
-    end if
+    L = L + net
     if (.not. present(samples)) then
        r_v = continuous_residual(omega, [v % derivative([t, t]) - nu*(1.0_dp - v*v)*v % derivative([t]) + v])
        L   = L + r_v % multiplier('lambda_v')*r_v
     end if
     L = L + r_ic % multiplier('lambda_ic')*r_ic
-    if (pinned) then
-       pin = continuous_residual(omega % design(), [(w(k) - s(k), k = 1, size(s))])
-       L   = L + pin % multiplier('kappa')*pin
-    end if
+    if (pinned) L = L + net % reaction*net % pin
     if (bounded) then
-       length = w(1)**2
-       do k = 2, size(s)
-          length = length + w(k)**2
-       end do
-       bound = continuous_residual(omega % design(), [length - radius**2], inequality=.true.)
+       bound = net % bound(by=radius, on=omega)
        L     = L + bound % multiplier('mu')*bound
     end if
 
@@ -475,9 +460,9 @@ contains
     L_h     = L % discretize(omega_h, time=chain([(dirk(2), k = 1, 3), (bdf(2), k = 4, 7), &
          &                                       (adams(2), k = 8, instants)], from=[(k, k = 1, instants)]))
     if (present(samples)) then
-       rest = continuous_field(omega, [start(1), [(0.0_dp, k = 1, net % hidden)]])
+       rest = continuous_field(omega, [start(1), [(0.0_dp, k = 1, size(net % activation))]])
     else
-       rest = continuous_field(omega, [start(1), [(0.0_dp, k = 1, net % hidden)], start(1)])
+       rest = continuous_field(omega, [start(1), [(0.0_dp, k = 1, size(net % activation))], start(1)])
     end if
     estimate = rest % discretize(omega_h)
 
