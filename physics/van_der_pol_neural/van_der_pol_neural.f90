@@ -149,8 +149,13 @@
 ! epsilon, mu_J between them 2.100. In each the four weights of one
 ! hidden unit are zero to 1e-10: three units state the damping. The
 ! optimum is a local one: at 1.01e-2 the iterates ended, their
-! conditions met, at another, |w|^2 / 2 = 5.8980. Newton's iterates did
-! not converge from this start.
+! conditions met, at another, |w|^2 / 2 = 5.8980. Newton's iterates
+! (order=1) with the model shifted did not converge from this start;
+! with convexity=laws and multiplier=2.1 they met the conditions at
+! epsilon = 1e-2 in 192 iterates, at the same optimum, |w|^2 / 2 =
+! 5.83158600519962 and mu_J = 2.10213155580, the last two
+! stationarities 9.9e-6 and 7.9e-12, the hessian made convex along the
+! misfit's law at 16 of them.
 !
 ! (d) The trained learner, its weights pinned, against the teacher: on
 ! the training instants, on four times as many, from the starts
@@ -188,6 +193,9 @@
 !                                 epsilon; none at 0, the least J
 !      multiplier=m               with misfit, mu_J of each motion at
 !                                 the first iterate, 0
+!      convexity=shift|laws       the model of a step whose hessian is
+!                                 not positive definite: shifted, or
+!                                 made convex along the active laws
 !      scenarios=1|2              the motions trained on, 1
 !      data=teacher|samples       the data of the training, teacher
 !      refinement=r               the instants of the samples' march
@@ -214,7 +222,7 @@ program van_der_pol_neural
   use operation_newton      , only : newton
   use operation_elimination , only : elimination
   use operation_dense_direct, only : dense_direct
-  use operation_minimization, only : discrete_minimizer
+  use operation_minimization, only : discrete_minimizer, CONVEXITY_BY_SHIFT, CONVEXITY_ALONG_LAWS
   use operation_network     , only : network, dense_network
   use network_closure       , only : cubic_damping, perceptron_start
 
@@ -226,7 +234,7 @@ program van_der_pol_neural
   real(dp), parameter :: starts(2, 2) = reshape([2.0_dp, 0.0_dp, 0.5_dp, 0.0_dp], [2, 2])
 
   ! the arguments and their defaults
-  character(len=16) :: kind = 'cubic', layers = 'eliminated', data = 'teacher'
+  character(len=16) :: kind = 'cubic', layers = 'eliminated', data = 'teacher', convexity = 'shift'
   integer           :: width = 4, instants = 161, order = 0, most = 100, scenarios = 1, refinement = 16
   real(dp)          :: horizon = 6.6_dp, radius = 10.0_dp, tolerance = 1.0e-8_dp, misfit = 0.0_dp, delta = 1.0e-5_dp, &
        &               multiplier = 0.0_dp
@@ -374,10 +382,12 @@ program van_der_pol_neural
   if (misfit > 0.0_dp .and. multiplier > 0.0_dp) then
      M_h = discrete_minimizer(L_hs(1), newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
           &                   design_iterations=most, design_tolerance=tolerance, &
-          &                   design_multipliers=spread(multiplier, 1, scenarios))
+          &                   design_multipliers=spread(multiplier, 1, scenarios), &
+          &                   design_convexity=merge(CONVEXITY_ALONG_LAWS, CONVEXITY_BY_SHIFT, trim(convexity) == 'laws'))
   else
      M_h = discrete_minimizer(L_hs(1), newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
-          &                   design_iterations=most, design_tolerance=tolerance)
+          &                   design_iterations=most, design_tolerance=tolerance, &
+          &                   design_convexity=merge(CONVEXITY_ALONG_LAWS, CONVEXITY_BY_SHIFT, trim(convexity) == 'laws'))
   end if
   print '(a)', '(c) the Lagrangian of the training, of the first motion:'
   print '(a)', formula(L)
@@ -678,6 +688,7 @@ contains
        case ('radius')    ; read(value, *) radius
        case ('misfit')    ; read(value, *) misfit
        case ('multiplier'); read(value, *) multiplier
+       case ('convexity') ; convexity = value
        case ('scenarios') ; read(value, *) scenarios
        case ('data')      ; data = value
        case ('refinement'); read(value, *) refinement

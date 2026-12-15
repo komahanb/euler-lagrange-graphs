@@ -115,11 +115,27 @@ module operation_minimization
   !                             step
   !        BFGS_START_GRADIENT  y.y / s.y, the largest curvature the
   !                             first step reads
+  !      the model of a step, where the hessian is not positive definite
+  !        CONVEXITY_BY_SHIFT   the hessian plus sigma I, sigma from at
+  !                             least |dJ/ds| / (0.1 max(1, |s|)),
+  !                             doubled until positive definite
+  !        CONVEXITY_ALONG_LAWS the hessian plus rho A_a^T A_a, A_a the
+  !                             rows of the laws active at the iterate,
+  !                             rho quadrupled until positive definite:
+  !                             on those laws linearized A_a d is fixed,
+  !                             so that the step is the hessian's own,
+  !                             and a rho exists where the hessian is
+  !                             positive definite along them (Finsler);
+  !                             unshifted at each iterate where the
+  !                             hessian or that model is positive
+  !                             definite, and where neither is, the
+  !                             shift
   !-------------------------------------------------------------------!
 
   integer, parameter, public :: PENALTY_AVERAGED = 1, PENALTY_RISING = 2
   integer, parameter, public :: REFUSAL_BY_RADIUS = 1, REFUSAL_BY_SHIFT = 2
   integer, parameter, public :: BFGS_START_STEP = 1, BFGS_START_GRADIENT = 2
+  integer, parameter, public :: CONVEXITY_BY_SHIFT = 1, CONVEXITY_ALONG_LAWS = 2
 
   ! The actions of a scheduled reverse sweep (reversal_schedule)
   integer, parameter, public :: ACTION_RESTORE = 1, ACTION_ADVANCE = 2, ACTION_STORE = 3, ACTION_REVERSE = 4
@@ -551,6 +567,7 @@ module operation_minimization
      integer                        :: design_penalty    = PENALTY_AVERAGED
      integer                        :: design_refusal    = REFUSAL_BY_RADIUS
      integer                        :: bfgs_start        = BFGS_START_STEP
+     integer                        :: design_convexity  = CONVEXITY_BY_SHIFT
      ! the multipliers of the laws on the design at the first iterate,
      ! in their order; zero where absent
      real(dp), allocatable          :: design_multipliers(:)
@@ -605,7 +622,8 @@ contains
   ! stated for the rows of every block, or with none for the default,
   ! and the stop of a free design, design_iterations and
   ! design_tolerance, and the rules of its iteration, design_penalty,
-  ! design_refusal and bfgs_start, each at its default where absent:
+  ! design_refusal, bfgs_start and design_convexity, each at its
+  ! default where absent:
   !
   !      discrete_minimizer(L_h, design_iterations=100, design_penalty=PENALTY_RISING)
   !
@@ -648,8 +666,8 @@ contains
   !===================================================================!
 
   function discrete_minimizer_of(data, block, design_iterations, design_tolerance, predictor, predictor_minimizer, &
-       & restrictions, prolongations, monitors, design_penalty, design_refusal, bfgs_start, design_multipliers) &
-       & result(this)
+       & restrictions, prolongations, monitors, design_penalty, design_refusal, bfgs_start, design_multipliers, &
+       & design_convexity) result(this)
 
     class(minimand) , intent(in)           :: data
     class(minimizer), intent(in), optional :: block
@@ -660,7 +678,7 @@ contains
     type(restriction), intent(in), optional :: restrictions(:)
     type(prolongation), intent(in), optional :: prolongations(:)
     type(monitor)   , intent(in), optional :: monitors(:)
-    integer         , intent(in), optional :: design_penalty, design_refusal, bfgs_start
+    integer         , intent(in), optional :: design_penalty, design_refusal, bfgs_start, design_convexity
     real(dp)        , intent(in), optional :: design_multipliers(:)
     type(discrete_minimizer)               :: this
 
@@ -719,13 +737,20 @@ contains
             & 'operation_minimization: the BFGS update starts by BFGS_START_STEP or BFGS_START_GRADIENT'
        this % bfgs_start = bfgs_start
     end if
+    if (present(design_convexity)) then
+       if (design_convexity /= CONVEXITY_BY_SHIFT .and. design_convexity /= CONVEXITY_ALONG_LAWS) error stop &
+            & 'operation_minimization: the model of a design''s step is convex by CONVEXITY_BY_SHIFT or &
+            &CONVEXITY_ALONG_LAWS'
+       this % design_convexity = design_convexity
+    end if
     if (present(design_multipliers)) then
        if (.not. all(abs(design_multipliers) <= huge(1.0_dp))) error stop &
             & 'operation_minimization: the multipliers a design starts from are finite'
        this % design_multipliers = design_multipliers
     end if
     this % design_stated = present(design_iterations) .or. present(design_tolerance) .or. present(design_penalty) &
-         & .or. present(design_refusal) .or. present(bfgs_start) .or. present(design_multipliers)
+         & .or. present(design_refusal) .or. present(bfgs_start) .or. present(design_multipliers) &
+         & .or. present(design_convexity)
     this % facts  = data % facts()
     this % blocks = data % num_blocks()
     allocate(from_part(0), from_vertex(0), to_part(0), to_vertex(0))
@@ -1933,6 +1958,7 @@ contains
        text = text // trim(merge('the radius          ', 'the radius and shift', this % design_refusal == REFUSAL_BY_RADIUS))
        text = text // ', a BFGS update, where one, from the identity times '
        text = text // merge('s.y / s.s', 'y.y / s.y', this % bfgs_start == BFGS_START_STEP)
+       if (this % design_convexity == CONVEXITY_ALONG_LAWS) text = text // '; the model convex along the active laws'
        if (allocated(this % design_multipliers)) then
           write(count, '(i0)') size(this % design_multipliers)
           text = text // '; the multipliers of its ' // trim(count) // ' laws from those stated'

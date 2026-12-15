@@ -89,7 +89,7 @@ module operation_lagrangian
   use operation_derivative_approximation, only : derivative_approximation
   use util_verbosity                    , only : verbosity, set_verbosity
   use operation_minimization            , only : minimand, discrete_minimizer
-  use operation_minimization            , only : REFUSAL_BY_SHIFT
+  use operation_minimization            , only : REFUSAL_BY_SHIFT, CONVEXITY_ALONG_LAWS
   use operation_minimization            , only : quadratic_step, positive_definite, bfgs_update, shifted, linear_solution
   use operation_minimization            , only : merit_penalty, refusal
   use relation_correspondence           , only : identity
@@ -2169,6 +2169,9 @@ contains
   !        refused          back to the design accepted, the step at
   !                         most half as long, by REFUSAL_BY_SHIFT the
   !                         shift raised
+  !        the model        the hessian, shifted where not positive
+  !                         definite, or by CONVEXITY_ALONG_LAWS first
+  !                         made convex along the active laws
   !        the step         quadratic_step under the inequalities
   !                         c + A d <= (1 - theta) max(c, 0)
   !        its length       at most the trust radius: a quarter of the
@@ -2207,13 +2210,14 @@ contains
     real(dp), allocatable :: kappa(:,:,:), gradient(:), hessian(:,:), c(:), a(:,:), step(:), mu(:), weight(:)
     real(dp), allocatable :: accepted(:), accepted_gradient(:), accepted_hessian(:,:), accepted_c(:), accepted_a(:,:)
     real(dp), allocatable :: ck(:), ak(:,:), functional_kappa(:,:,:), quasi_hessian(:,:), penalty(:)
-    real(dp), allocatable :: own(:,:), lambda(:), mu_design(:), cq(:), aq(:,:), shared_a(:,:), rho(:)
+    real(dp), allocatable :: own(:,:), lambda(:), mu_design(:), cq(:), aq(:,:), shared_a(:,:), rho(:), model(:,:)
     integer , allocatable :: active(:), first(:), pin(:), pins(:), entered(:), group(:)
     logical , allocatable :: of_state(:), equal(:)
     real(dp)              :: tolerance, stationarity, objective, accepted_objective, shift, reach, predicted, decrease
     real(dp)              :: reduction, radius, theta, relative, objective_tolerance, complementarity, least_mu
     real(dp)              :: law_tolerance
     integer               :: n, j, k, i, p, iteration, quartering, most, penalty_rule, refusal_rule, start_rule
+    integer               :: convexity_rule
     logical               :: with_accepted, refused, quasi, solvable, met, forward_alone
     character(len=700)    :: message
 
@@ -2225,12 +2229,14 @@ contains
     penalty_rule = defaults % design_penalty
     refusal_rule = defaults % design_refusal
     start_rule   = defaults % bfgs_start
+    convexity_rule = defaults % design_convexity
     if (present(by)) then
        most         = by % design_iterations
        relative     = by % design_tolerance
        penalty_rule = by % design_penalty
        refusal_rule = by % design_refusal
        start_rule   = by % bfgs_start
+       convexity_rule = by % design_convexity
     end if
 
     ! the members, each iterate on one manifold and each part of a join
@@ -2495,8 +2501,13 @@ contains
        ! doubling ends
        reach = norm2(gradient) / (0.1_dp * max(1.0_dp, maxval(abs(accepted))))
        if (.not. reach > 0.0_dp) reach = abs(objective) / max(1.0_dp, maxval(abs(accepted)))**2
-       if (.not. positive_definite(hessian, shift)) shift = max(shift, reach, tiny(1.0_dp))
-       do while (.not. positive_definite(hessian, shift))
+       ! the model of the step the hessian, or by CONVEXITY_ALONG_LAWS,
+       ! where it is not positive definite, the hessian convex along the
+       ! laws active at the iterate (convex_along_laws)
+       model = hessian
+       if (convexity_rule == CONVEXITY_ALONG_LAWS) call convex_along_laws()
+       if (.not. positive_definite(model, shift)) shift = max(shift, reach, tiny(1.0_dp))
+       do while (.not. positive_definite(model, shift))
           shift = 2.0_dp * shift
        end do
        ! where no step meets the inequalities linearized, each violated
@@ -2504,7 +2515,7 @@ contains
        ! times, and then only not to grow, which the null step meets
        theta = reduction
        do quartering = 0, 4
-          call quadratic_step(shifted(hessian, shift), gradient, c - (1.0_dp - theta) * merge(c, max(c, 0.0_dp), equal), &
+          call quadratic_step(shifted(model, shift), gradient, c - (1.0_dp - theta) * merge(c, max(c, 0.0_dp), equal), &
                & a, step, mu, solvable, equal)
           if (solvable) exit
           theta = merge(0.0_dp, theta / 4.0_dp, quartering == 3)
@@ -2557,6 +2568,54 @@ contains
     end do
 
   contains
+
+    !-----------------------------------------------------------------!
+    ! Makes the model, unshifted, the hessian where it is positive
+    ! definite, or the hessian plus rho A_a^T A_a, A_a the rows of the
+    ! laws active at the iterate: the equalities, the inequalities met
+    ! or violated, those of a positive multiplier at the step before
+    ! and, at the first, those of a positive penalty. rho begins at a
+    ! thousandth of the hessian's largest entry over the largest |A_k|^2
+    ! and is quadrupled until the model is positive definite; where
+    ! thirty fail, the model is left the hessian and the iteration
+    ! shifts it, from the shift it had. At verbosity 1 the rho found,
+    ! or the failure, is printed.
+    !-----------------------------------------------------------------!
+
+    subroutine convex_along_laws()
+
+      logical , allocatable :: binding(:)
+      real(dp), allocatable :: rows(:,:), along(:,:)
+      real(dp)              :: rho_laws
+      integer               :: m
+
+      if (positive_definite(hessian, 0.0_dp)) then
+         shift = 0.0_dp
+         return
+      end if
+      binding = equal .or. c >= 0.0_dp
+      if (allocated(mu)) then
+         if (size(mu) == size(c)) binding = binding .or. mu > 0.0_dp
+      else if (size(penalty) == size(c)) then
+         binding = binding .or. penalty > 0.0_dp
+      end if
+      if (.not. any(binding)) return
+      rows     = a(pack([(m, m = 1, size(c))], binding), :)
+      along    = matmul(transpose(rows), rows)
+      rho_laws = 1.0e-3_dp * max(1.0_dp, maxval(abs(hessian))) / max(maxval(sum(rows**2, dim=2)), tiny(1.0_dp))
+      do m = 1, 30
+         if (positive_definite(hessian + rho_laws * along, 0.0_dp)) then
+            model = hessian + rho_laws * along
+            shift = 0.0_dp
+            if (verbosity >= 1) print '(a, i0, a, es12.4)', '(design) the model convex along ', size(rows, 1), &
+                 & ' active laws, rho = ', rho_laws
+            return
+         end if
+         rho_laws = 4.0_dp * rho_laws
+      end do
+      if (verbosity >= 1) print '(a)', '(design) the hessian is not positive definite along the active laws: shifted'
+
+    end subroutine convex_along_laws
 
     !-----------------------------------------------------------------!
     ! Returns the violation of each law on the design at its values:

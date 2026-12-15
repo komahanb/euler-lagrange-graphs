@@ -36,7 +36,9 @@
 !         -d(|w|^2/2)/d epsilon by central differences, is mu_J /
 !         epsilon, mu_J the multiplier of J/epsilon - 1 <= 0; and
 !         Newton's iteration on the expansion's hessian, begun from the
-!         least weights moved and from mu_J, finds them again
+!         least weights moved and from mu_J, finds them again, in fewer
+!         iterates with its model convex along the law of the misfit
+!         than shifted
 !      the law learned from its residual: the network states the rate,
 !         u_t = N(t; w), and J = int (u_t + u)^2 / 2 dt, so that u is
 !         e^(-t) to 1e-2, with no sample of it given
@@ -62,7 +64,7 @@ program test_network
   use operation_newton      , only : newton
   use operation_elimination , only : elimination
   use operation_dense_direct, only : dense_direct
-  use operation_minimization, only : discrete_minimizer
+  use operation_minimization, only : discrete_minimizer, CONVEXITY_ALONG_LAWS
 
   implicit none
 
@@ -190,6 +192,12 @@ program test_network
        &     multipliers=[reaction])
   call report(converged .and. maxval(abs(w_found - w_least)) < 1.0e-6_dp, 'Newton''s iteration begun from the least &
        &weights moved by one per cent and from their multiplier finds them again in eight iterates')
+  ! its model made convex along the law of the misfit, not shifted
+  w = w_least*1.01_dp
+  call train(shallow, w, 10.0_dp, J_found, w_found, converged, misfit=1.0e-4_dp, order=1, iterations=6, &
+       &     multipliers=[reaction], convexity=CONVEXITY_ALONG_LAWS)
+  call report(converged .and. maxval(abs(w_found - w_least)) < 1.0e-6_dp, 'with its model unshifted wherever the &
+       &hessian, or the hessian convex along the law of the misfit, is positive definite, in six iterates')
 
   ! the law learned from its residual
   call learned_law(error, converged)
@@ -298,14 +306,14 @@ contains
   ! weights pinned or within a bound by the terms it contains
   !===================================================================!
 
-  subroutine minimized(L, omega, motions, rows, solution, converged, iterations, order, multipliers)
+  subroutine minimized(L, omega, motions, rows, solution, converged, iterations, order, multipliers, convexity)
 
     class(continuous_lagrangian), intent(in)           :: L
     type(continuous_manifold)   , intent(in)           :: omega
     integer                     , intent(in)           :: motions, rows
     type(discrete_field)        , intent(out)          :: solution
     logical                     , intent(out)          :: converged
-    integer                     , intent(in), optional :: iterations, order
+    integer                     , intent(in), optional :: iterations, order, convexity
     real(dp)                    , intent(in), optional :: multipliers(:)
 
     type(discrete_manifold)   :: omega_h
@@ -322,7 +330,8 @@ contains
          &                                       from=[(k, k = 1, instants)]))
     if (present(multipliers)) then
        M_h = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
-            &                   design_iterations=iterations, design_tolerance=1.0e-8_dp, design_multipliers=multipliers)
+            &                   design_iterations=iterations, design_tolerance=1.0e-8_dp, design_multipliers=multipliers, &
+            &                   design_convexity=convexity)
     else if (present(iterations)) then
        M_h = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
             &                   design_iterations=iterations, design_tolerance=1.0e-8_dp)
@@ -375,7 +384,8 @@ contains
   ! from the multipliers given
   !===================================================================!
 
-  subroutine train(net, w, radius, J, w_found, converged, misfit, reaction, pin_reaction, order, iterations, multipliers)
+  subroutine train(net, w, radius, J, w_found, converged, misfit, reaction, pin_reaction, order, iterations, multipliers, &
+       &           convexity)
 
     class(network)       , intent(inout) :: net
     real(dp)             , intent(in)    :: w(:), radius
@@ -384,7 +394,7 @@ contains
     logical              , intent(out)   :: converged
     real(dp), optional   , intent(in)    :: misfit
     real(dp), optional   , intent(out)   :: reaction, pin_reaction
-    integer , optional   , intent(in)    :: order, iterations
+    integer , optional   , intent(in)    :: order, iterations, convexity
     real(dp), optional   , intent(in)    :: multipliers(:)
 
     type(continuous_lagrangian) :: L
@@ -411,7 +421,7 @@ contains
     most = 2000
     if (present(iterations)) most = iterations
     call minimized(L, omega, 1, 1 + size(net % activation), solution, converged, iterations=most, order=order, &
-         &         multipliers=multipliers)
+         &         multipliers=multipliers, convexity=convexity)
     value   = loss % at(solution)
     J       = value % value(1, 1)
     value   = solution % fields(net % start % name)
