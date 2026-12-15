@@ -127,10 +127,17 @@
 ! times their tolerance. With misfit=epsilon the training is stated as
 ! the least weights whose misfit is within a tolerance,
 !
-!      L = |w|^2 / 2 + mu_J (J / epsilon - 1) + the laws,   mu_J >= 0,
+!      L = |w|^2 / 2 + mu_J (J / epsilon - 1) + kappa_epsilon (epsilon - epsilon_0) + the laws,
 !
-! the misfit a law among the others, and its multiplier the reaction of
-! the tolerance, mu_J = -d(|w|^2 / 2) / d ln epsilon. Recorded, with
+! mu_J >= 0, the misfit a law among the others, and the tolerance a
+! coordinate of the design pinned at its value. The pin's multiplier
+! is the reaction of the tolerance, kappa_epsilon = -d(|w|^2 / 2) /
+! d epsilon, and at the optimum epsilon kappa_epsilon = mu_J, the
+! printed check of the two multipliers. With multiplier=m the design
+! iteration begins with mu_J = m: Newton's iteration (order=1) begun
+! from weights near the optimum and from their multiplier takes the
+! Lagrangian's step at once, where from mu_J = 0 its first hessian is
+! that of |w|^2 / 2 alone. Recorded, with
 ! radius=0, the conditions met at the tolerance 1e-8:
 !
 !      epsilon   iterates   |w|^2 / 2   mu_J     the stationarity
@@ -179,6 +186,8 @@
 !      radius=R                   the bound on |w|, 10; none at 0
 !      misfit=epsilon             the least weights with J at most
 !                                 epsilon; none at 0, the least J
+!      multiplier=m               with misfit, mu_J of each motion at
+!                                 the first iterate, 0
 !      scenarios=1|2              the motions trained on, 1
 !      data=teacher|samples       the data of the training, teacher
 !      refinement=r               the instants of the samples' march
@@ -194,7 +203,7 @@ program van_der_pol_neural
 
   use util_precision        , only : dp
   use util_verbosity        , only : set_verbosity
-  use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points
+  use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points, parameter
   use operation_expansion   , only : expansion
   use operation_field       , only : continuous_field, discrete_field, integral, max, &
        &                             operator(+), operator(-), operator(*), operator(/), operator(**)
@@ -219,7 +228,8 @@ program van_der_pol_neural
   ! the arguments and their defaults
   character(len=16) :: kind = 'cubic', layers = 'eliminated', data = 'teacher'
   integer           :: width = 4, instants = 161, order = 0, most = 100, scenarios = 1, refinement = 16
-  real(dp)          :: horizon = 6.6_dp, radius = 10.0_dp, tolerance = 1.0e-8_dp, misfit = 0.0_dp, delta = 1.0e-5_dp
+  real(dp)          :: horizon = 6.6_dp, radius = 10.0_dp, tolerance = 1.0e-8_dp, misfit = 0.0_dp, delta = 1.0e-5_dp, &
+       &               multiplier = 0.0_dp
   logical           :: check = .true., train = .true.
 
   class(network), allocatable         :: net
@@ -361,8 +371,14 @@ program van_der_pol_neural
              &      J_s(i), w, estimates(i))
      end do
   end if
-  M_h = discrete_minimizer(L_hs(1), newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
-       &                   design_iterations=most, design_tolerance=tolerance)
+  if (misfit > 0.0_dp .and. multiplier > 0.0_dp) then
+     M_h = discrete_minimizer(L_hs(1), newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
+          &                   design_iterations=most, design_tolerance=tolerance, &
+          &                   design_multipliers=spread(multiplier, 1, scenarios))
+  else
+     M_h = discrete_minimizer(L_hs(1), newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
+          &                   design_iterations=most, design_tolerance=tolerance)
+  end if
   print '(a)', '(c) the Lagrangian of the training, of the first motion:'
   print '(a)', formula(L)
   print '(a)', tree(M_h)
@@ -388,6 +404,17 @@ program van_der_pol_neural
      J_sum = J_sum + J_h % value(1, 1)
   end do
   print '(a, es24.16)', 'J trained, summed over the motions = ', J_sum
+  if (misfit > 0.0_dp) then
+     ! each motion's multiplier of its misfit and its share of the
+     ! reaction of the pinned tolerance, epsilon kappa_epsilon = mu_J
+     do i = 1, scenarios
+        J_h     = solutions(i) % fields(['mu_J'])
+        kappa_h = solutions(i) % fields(['kappa_epsilon'])
+        print '(a, i0, a, es24.16, a, es24.16, a, es10.3)', 'motion ', i, ': mu_J = ', J_h % value(1, 1), &
+             & ', kappa_epsilon = ', kappa_h % value(1, 1), ', epsilon kappa_epsilon / mu_J - 1 = ', &
+             & misfit*kappa_h % value(1, 1)/J_h % value(1, 1) - 1.0_dp
+     end do
+  end if
   print '(a)', 'the weights, at the start and trained:'
   do k = 1, n
      print '(4x, a8, 2es24.15)', net % start(k) % name, s_0(k), s_star(k)
@@ -442,15 +469,22 @@ contains
 
     type(continuous_manifold)           :: omega
     type(discrete_manifold)             :: omega_h
-    type(continuous_field)              :: t, u, v, rest, density
-    type(continuous_residual)           :: r_u, r_v, r_ic, bound, met
+    type(continuous_field)              :: t, u, v, rest, density, epsilon
+    type(continuous_residual)           :: r_u, r_v, r_ic, bound, met, pin
     logical                             :: within
     integer                             :: k
 
     ! [0, final] x W, its time, its weights; the learner u, its hidden
     ! activations h where they are unknowns, and the teacher v where it
     ! is one
-    omega = continuous_manifold(time=interval(0.0_dp, final), design=net % design(at=s))
+    ! with a tolerance of the misfit, the tolerance a coordinate of the
+    ! design, pinned at its value
+    within = misfit > 0.0_dp .and. .not. pinned
+    if (within) then
+       omega = continuous_manifold(time=interval(0.0_dp, final), design=[net % design(at=s), parameter('epsilon', misfit)])
+    else
+       omega = continuous_manifold(time=interval(0.0_dp, final), design=net % design(at=s))
+    end if
     t     = omega % coordinate('t')
     u     = omega % unknown('u')
     call net % connect(from=[u, u % derivative([t])], on=omega, along=[t])
@@ -471,7 +505,6 @@ contains
     J = integral(density, over=omega % time())
     ! the objective is the misfit, or with a tolerance of the misfit
     ! the least weights, each motion's misfit a law within it
-    within = misfit > 0.0_dp .and. .not. pinned
     if (within) then
        L = integral(net % squared_length(on=omega)/(2.0_dp*final*scenarios), over=omega % time()) + r_u % multiplier('lambda_u')*r_u
     else
@@ -489,9 +522,12 @@ contains
        L     = L + bound % multiplier('mu')*bound
     end if
     if (within) then
-       met = continuous_residual(omega % design(), [integral(density/misfit - 1.0_dp/final, over=omega)], &
+       epsilon = omega % coordinate('epsilon')
+       met = continuous_residual(omega % design(), [integral(density/epsilon - 1.0_dp/final, over=omega)], &
             &                    inequality=.true.)
+       pin = continuous_residual(omega % design(), [epsilon - misfit])
        L   = L + met % multiplier('mu_J')*met
+       L   = L + pin % multiplier('kappa_epsilon')*pin
     end if
 
     ! the instants, the chain of physics/van_der_pol, and the estimate:
@@ -641,6 +677,7 @@ contains
        case ('tolerance') ; read(value, *) tolerance
        case ('radius')    ; read(value, *) radius
        case ('misfit')    ; read(value, *) misfit
+       case ('multiplier'); read(value, *) multiplier
        case ('scenarios') ; read(value, *) scenarios
        case ('data')      ; data = value
        case ('refinement'); read(value, *) refinement

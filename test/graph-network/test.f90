@@ -31,8 +31,12 @@
 !      the misfit within a tolerance: J alone leaves the weights of a
 !         layer of tanh units free along a valley; the least |w|^2/2
 !         with J <= epsilon selects a point of it, its conditions met
-!         and J at epsilon, and the multiplier of J/epsilon - 1 <= 0 is
-!         -d(|w|^2/2)/d ln epsilon, by central differences
+!         and J at epsilon. The tolerance is a coordinate of the design
+!         pinned at its value: the reaction of its pin, kappa_epsilon =
+!         -d(|w|^2/2)/d epsilon by central differences, is mu_J /
+!         epsilon, mu_J the multiplier of J/epsilon - 1 <= 0; and
+!         Newton's iteration on the expansion's hessian, begun from the
+!         least weights moved and from mu_J, finds them again
 !      the law learned from its residual: the network states the rate,
 !         u_t = N(t; w), and J = int (u_t + u)^2 / 2 dt, so that u is
 !         e^(-t) to 1e-2, with no sample of it given
@@ -47,7 +51,7 @@ program test_network
 
   use util_precision        , only : dp
   use util_verbosity        , only : set_verbosity
-  use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points
+  use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points, parameter
   use operation_expansion   , only : expansion
   use operation_field       , only : continuous_field, discrete_field, integral, tanh, operator(+), operator(-), &
        &                             operator(*), operator(/), operator(**)
@@ -69,7 +73,8 @@ program test_network
   type(continuous_manifold) :: omega
   type(continuous_field)    :: u, loss_density
   real(dp), allocatable :: g(:), g_other(:), differences(:), w(:), w_found(:)
-  real(dp)              :: J, J_other, J_side(2), J_found, reaction, error
+  real(dp)              :: J, J_other, J_side(2), J_found, reaction, pin_reaction, error, epsilon_side(2)
+  real(dp), allocatable :: w_least(:)
   character(len=16)     :: refused
   integer               :: num_failures, k
   logical               :: converged
@@ -159,20 +164,32 @@ program test_network
   call compare('the gradient at the weights found against that at the start', maxval(abs(g_other))/maxval(abs(g)), &
        &       1.0e-5_dp)
 
-  ! the misfit within a tolerance
+  ! the misfit within a tolerance, the tolerance a coordinate of the
+  ! design pinned at its value
   w = shallow % start % value
-  call train(shallow, w, 10.0_dp, J_found, w_found, converged, misfit=1.0e-4_dp, reaction=reaction)
-  print '(a, es11.4, a, es11.4)', ' the tanh network of least weights with J = ', J_found, ', the reaction ', reaction
+  call train(shallow, w, 10.0_dp, J_found, w_found, converged, misfit=1.0e-4_dp, reaction=reaction, &
+       &     pin_reaction=pin_reaction)
+  print '(a, es11.4, a, es11.4, a, es11.4)', ' the tanh network of least weights with J = ', J_found, ', mu_J ', &
+       & reaction, ', kappa_epsilon ', pin_reaction
   call report(converged, 'the least weights of a layer of two tanh units, J within 1e-4, meet their conditions')
   call compare('J at the least weights against its tolerance', abs(J_found/1.0e-4_dp - 1.0_dp), 1.0e-8_dp)
-  w = w_found
+  call compare('epsilon times the reaction of its pin against the multiplier of J / epsilon - 1 <= 0', &
+       &       abs(1.0e-4_dp*pin_reaction/reaction - 1.0_dp), 1.0e-8_dp)
+  w_least = w_found
   do k = 1, 2
-     call train(shallow, w, 10.0_dp, J_found, w_found, converged, misfit=1.0e-4_dp*exp((2*k - 3)*1.0e-3_dp), &
-          &     reaction=J_other)
+     epsilon_side(k) = 1.0e-4_dp*exp((2*k - 3)*1.0e-3_dp)
+     call train(shallow, w_least, 10.0_dp, J_found, w_found, converged, misfit=epsilon_side(k))
      J_side(k) = sum(w_found**2)/2.0_dp
   end do
-  call compare('the reaction of the tolerance against differences of |w|^2/2 in its logarithm', &
-       &       abs(-(J_side(2) - J_side(1))/(2.0e-3_dp*reaction) - 1.0_dp), 1.0e-5_dp)
+  call compare('the reaction of the pinned tolerance against differences of |w|^2/2 in it', &
+       &       abs(-(J_side(2) - J_side(1))/((epsilon_side(2) - epsilon_side(1))*pin_reaction) - 1.0_dp), 1.0e-5_dp)
+  ! Newton's iteration on the expansion's hessian, begun from the least
+  ! weights moved and from their multiplier
+  w = w_least*1.01_dp
+  call train(shallow, w, 10.0_dp, J_found, w_found, converged, misfit=1.0e-4_dp, order=1, iterations=8, &
+       &     multipliers=[reaction])
+  call report(converged .and. maxval(abs(w_found - w_least)) < 1.0e-6_dp, 'Newton''s iteration begun from the least &
+       &weights moved by one per cent and from their multiplier finds them again in eight iterates')
 
   ! the law learned from its residual
   call learned_law(error, converged)
@@ -192,7 +209,7 @@ contains
   ! composed here of its layers, written out
   !===================================================================!
 
-  subroutine state(net, w, motions, L, J, omega, design_of)
+  subroutine state(net, w, motions, L, J, omega, design_of, epsilon)
 
     class(network)             , intent(inout)        :: net
     real(dp)                   , intent(in)           :: w(:)
@@ -201,6 +218,7 @@ contains
     type(continuous_field)     , intent(out)          :: J
     type(continuous_manifold)  , intent(out)          :: omega
     class(dense_network)       , intent(in), optional :: design_of
+    real(dp)                   , intent(in), optional :: epsilon
 
     type(continuous_field)              :: t, density
     type(continuous_field), allocatable :: u(:), N(:)
@@ -210,6 +228,8 @@ contains
 
     if (present(design_of)) then
        omega = continuous_manifold(time=interval(0.0_dp, 1.0_dp), design=design_of % design(at=w))
+    else if (present(epsilon)) then
+       omega = continuous_manifold(time=interval(0.0_dp, 1.0_dp), design=[net % design(at=w), parameter('epsilon', epsilon)])
     else
        omega = continuous_manifold(time=interval(0.0_dp, 1.0_dp), design=net % design(at=w))
     end if
@@ -278,14 +298,15 @@ contains
   ! weights pinned or within a bound by the terms it contains
   !===================================================================!
 
-  subroutine minimized(L, omega, motions, rows, solution, converged, iterations)
+  subroutine minimized(L, omega, motions, rows, solution, converged, iterations, order, multipliers)
 
     class(continuous_lagrangian), intent(in)           :: L
     type(continuous_manifold)   , intent(in)           :: omega
     integer                     , intent(in)           :: motions, rows
     type(discrete_field)        , intent(out)          :: solution
     logical                     , intent(out)          :: converged
-    integer                     , intent(in), optional :: iterations
+    integer                     , intent(in), optional :: iterations, order
+    real(dp)                    , intent(in), optional :: multipliers(:)
 
     type(discrete_manifold)   :: omega_h
     type(discrete_lagrangian) :: L_h
@@ -294,10 +315,15 @@ contains
     type(discrete_field)      :: estimate
     integer                   :: k
 
-    omega_h = omega % discretize(time=points(instants), design=expansion(order=0))
+    k = 0
+    if (present(order)) k = order
+    omega_h = omega % discretize(time=points(instants), design=expansion(order=k))
     L_h     = L % discretize(omega_h, time=chain([dirk(2), dirk(2), (bdf(2), k = 3, instants)], &
          &                                       from=[(k, k = 1, instants)]))
-    if (present(iterations)) then
+    if (present(multipliers)) then
+       M_h = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
+            &                   design_iterations=iterations, design_tolerance=1.0e-8_dp, design_multipliers=multipliers)
+    else if (present(iterations)) then
        M_h = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
             &                   design_iterations=iterations, design_tolerance=1.0e-8_dp)
     else
@@ -342,11 +368,14 @@ contains
 
   !===================================================================!
   ! The training: the pin removed and the bound attached; or, with a
-  ! misfit, the least |w|^2 / 2 whose J is at most it, J / misfit - 1 <= 0
-  ! a law paired with mu_J, the reaction returned
+  ! misfit, the least |w|^2 / 2 whose J is at most it: the tolerance a
+  ! coordinate of the design, epsilon - misfit = 0 its pin paired with
+  ! kappa_epsilon, and J / epsilon - 1 <= 0 a law paired with mu_J, the
+  ! two returned; by the expansion of the order given, 0 where absent,
+  ! from the multipliers given
   !===================================================================!
 
-  subroutine train(net, w, radius, J, w_found, converged, misfit, reaction)
+  subroutine train(net, w, radius, J, w_found, converged, misfit, reaction, pin_reaction, order, iterations, multipliers)
 
     class(network)       , intent(inout) :: net
     real(dp)             , intent(in)    :: w(:), radius
@@ -354,24 +383,35 @@ contains
     real(dp), allocatable, intent(out)   :: w_found(:)
     logical              , intent(out)   :: converged
     real(dp), optional   , intent(in)    :: misfit
-    real(dp), optional   , intent(out)   :: reaction
+    real(dp), optional   , intent(out)   :: reaction, pin_reaction
+    integer , optional   , intent(in)    :: order, iterations
+    real(dp), optional   , intent(in)    :: multipliers(:)
 
     type(continuous_lagrangian) :: L
-    type(continuous_residual)   :: bound, met
+    type(continuous_residual)   :: bound, met, pin
+    type(continuous_field)      :: epsilon
+    integer                     :: most
     type(continuous_manifold)   :: omega
     type(continuous_field)      :: loss
     type(discrete_field)        :: solution, value
 
-    call state(net, w, 1, L, loss, omega)
     if (present(misfit)) then
-       met = continuous_residual(omega % design(), [integral(loss_density/misfit - 1.0_dp, over=omega)], inequality=.true.)
+       call state(net, w, 1, L, loss, omega, epsilon=misfit)
+       epsilon = omega % coordinate('epsilon')
+       met = continuous_residual(omega % design(), [integral(loss_density/epsilon - 1.0_dp, over=omega)], inequality=.true.)
+       pin = continuous_residual(omega % design(), [epsilon - misfit])
        L % objective = integral(net % squared_length(on=omega)/2.0_dp, over=omega % time())
        L = L + met % multiplier('mu_J')*met
+       L = L + pin % multiplier('kappa_epsilon')*pin
     else
+       call state(net, w, 1, L, loss, omega)
        bound = net % bound(by=radius, on=omega)
        L     = L + bound % multiplier('mu')*bound
     end if
-    call minimized(L, omega, 1, 1 + size(net % activation), solution, converged, iterations=2000)
+    most = 2000
+    if (present(iterations)) most = iterations
+    call minimized(L, omega, 1, 1 + size(net % activation), solution, converged, iterations=most, order=order, &
+         &         multipliers=multipliers)
     value   = loss % at(solution)
     J       = value % value(1, 1)
     value   = solution % fields(net % start % name)
@@ -379,6 +419,10 @@ contains
     if (present(reaction)) then
        value    = solution % fields(['mu_J'])
        reaction = value % value(1, 1)
+    end if
+    if (present(pin_reaction)) then
+       value        = solution % fields(['kappa_epsilon'])
+       pin_reaction = value % value(1, 1)
     end if
 
   end subroutine train

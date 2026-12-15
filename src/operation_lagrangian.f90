@@ -1245,6 +1245,14 @@ contains
   ! With every coordinate pinned the iteration ends at its first
   ! iterate, where each inequality is met with mu = 0.
   !
+  ! The multipliers of the laws on the design are zero at the first
+  ! iterate, or those of the minimizer's design_multipliers: with the
+  ! hessian by the expansion, the first iterate's is the Lagrangian's at
+  ! them, so that a design begun from an earlier iteration's weights
+  ! and multipliers takes Newton's step of the Lagrangian at once, and
+  ! the merit's penalties begin at least twice them, so that the first
+  ! step is refused where it violates the laws more than it lowers J.
+  !
   ! An inequality on a functional of the state (an integral or a smooth
   ! maximum over the manifold) has its value and its gradient from the
   ! expansion of the state, and enters the reverse sweep times its
@@ -2320,6 +2328,17 @@ contains
     end do
     call grouped()
     allocate(weight(size(of_state)), penalty(size(rho)), source=0.0_dp)
+    ! the multipliers stated for the first iterate: the weights of their
+    ! functionals in its reverse sweep, and the penalties of the merit
+    ! at least twice each, as after every step
+    if (present(by)) then
+       if (allocated(by % design_multipliers)) then
+          if (size(by % design_multipliers) /= size(rho)) error stop 'operation_lagrangian: the multipliers a &
+               &design starts from are one for each law on the design'
+          weight  = merge(by % design_multipliers(group), 0.0_dp, of_state)
+          penalty = merit_penalty(penalty, abs(by % design_multipliers), penalty_rule)
+       end if
+    end if
     shift     = 0.0_dp
     reduction = 1.0_dp
     predicted = 0.0_dp

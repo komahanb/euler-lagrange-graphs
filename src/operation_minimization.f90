@@ -551,6 +551,9 @@ module operation_minimization
      integer                        :: design_penalty    = PENALTY_AVERAGED
      integer                        :: design_refusal    = REFUSAL_BY_RADIUS
      integer                        :: bfgs_start        = BFGS_START_STEP
+     ! the multipliers of the laws on the design at the first iterate,
+     ! in their order; zero where absent
+     real(dp), allocatable          :: design_multipliers(:)
      ! Whether the program stated the stop of the design, which the tree
      ! then prints
      logical                        :: design_stated = .false.
@@ -606,6 +609,16 @@ contains
   !
   !      discrete_minimizer(L_h, design_iterations=100, design_penalty=PENALTY_RISING)
   !
+  ! The multipliers of the laws on the design start from
+  ! design_multipliers, one for each law in the order the Lagrangian
+  ! states them, or from zero where absent. With the hessian by the
+  ! expansion, the first iterate's is then the Lagrangian's at those
+  ! multipliers, J + mu . c, rather than J's alone; a design begun near
+  ! a stationary point of the Lagrangian, from the weights and the
+  ! multipliers of an earlier iteration, is begun from both:
+  !
+  !      discrete_minimizer(L_h, design_multipliers=[2.35_dp])
+  !
   ! With a
   ! predictor, a minimand on the same instants and blocks, each block
   ! begins from the predictor's solution of that block, the predictor
@@ -635,7 +648,8 @@ contains
   !===================================================================!
 
   function discrete_minimizer_of(data, block, design_iterations, design_tolerance, predictor, predictor_minimizer, &
-       & restrictions, prolongations, monitors, design_penalty, design_refusal, bfgs_start) result(this)
+       & restrictions, prolongations, monitors, design_penalty, design_refusal, bfgs_start, design_multipliers) &
+       & result(this)
 
     class(minimand) , intent(in)           :: data
     class(minimizer), intent(in), optional :: block
@@ -647,6 +661,7 @@ contains
     type(prolongation), intent(in), optional :: prolongations(:)
     type(monitor)   , intent(in), optional :: monitors(:)
     integer         , intent(in), optional :: design_penalty, design_refusal, bfgs_start
+    real(dp)        , intent(in), optional :: design_multipliers(:)
     type(discrete_minimizer)               :: this
 
     integer, allocatable    :: from_part(:), from_vertex(:), to_part(:), to_vertex(:), read(:)
@@ -704,8 +719,13 @@ contains
             & 'operation_minimization: the BFGS update starts by BFGS_START_STEP or BFGS_START_GRADIENT'
        this % bfgs_start = bfgs_start
     end if
+    if (present(design_multipliers)) then
+       if (.not. all(abs(design_multipliers) <= huge(1.0_dp))) error stop &
+            & 'operation_minimization: the multipliers a design starts from are finite'
+       this % design_multipliers = design_multipliers
+    end if
     this % design_stated = present(design_iterations) .or. present(design_tolerance) .or. present(design_penalty) &
-         & .or. present(design_refusal) .or. present(bfgs_start)
+         & .or. present(design_refusal) .or. present(bfgs_start) .or. present(design_multipliers)
     this % facts  = data % facts()
     this % blocks = data % num_blocks()
     allocate(from_part(0), from_vertex(0), to_part(0), to_vertex(0))
@@ -1913,6 +1933,10 @@ contains
        text = text // trim(merge('the radius          ', 'the radius and shift', this % design_refusal == REFUSAL_BY_RADIUS))
        text = text // ', a BFGS update, where one, from the identity times '
        text = text // merge('s.y / s.s', 'y.y / s.y', this % bfgs_start == BFGS_START_STEP)
+       if (allocated(this % design_multipliers)) then
+          write(count, '(i0)') size(this % design_multipliers)
+          text = text // '; the multipliers of its ' // trim(count) // ' laws from those stated'
+       end if
        text = text // new_line('a')
     end if
     write(count, '(i0)') this % blocks
