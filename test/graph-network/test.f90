@@ -64,7 +64,7 @@ program test_network
   use operation_newton      , only : newton
   use operation_elimination , only : elimination
   use operation_dense_direct, only : dense_direct
-  use operation_minimization, only : discrete_minimizer, CONVEXITY_ALONG_LAWS
+  use operation_minimization, only : discrete_minimizer, CONVEXITY_ALONG_LAWS, TRUST_BY_CURVATURE
 
   implicit none
 
@@ -198,6 +198,12 @@ program test_network
        &     multipliers=[reaction], convexity=CONVEXITY_ALONG_LAWS)
   call report(converged .and. maxval(abs(w_found - w_least)) < 1.0e-6_dp, 'with its model unshifted wherever the &
        &hessian, or the hessian convex along the law of the misfit, is positive definite, in six iterates')
+  ! its trust radius measured from the change of the curvature
+  w = w_least*1.01_dp
+  call train(shallow, w, 10.0_dp, J_found, w_found, converged, misfit=1.0e-4_dp, order=1, iterations=6, &
+       &     multipliers=[reaction], convexity=CONVEXITY_ALONG_LAWS, trust=TRUST_BY_CURVATURE)
+  call report(converged .and. maxval(abs(w_found - w_least)) < 1.0e-6_dp, 'with its trust radius measured from the &
+       &change of the curvature each step reads, in six iterates')
 
   ! the law learned from its residual
   call learned_law(error, converged)
@@ -306,14 +312,14 @@ contains
   ! weights pinned or within a bound by the terms it contains
   !===================================================================!
 
-  subroutine minimized(L, omega, motions, rows, solution, converged, iterations, order, multipliers, convexity)
+  subroutine minimized(L, omega, motions, rows, solution, converged, iterations, order, multipliers, convexity, trust)
 
     class(continuous_lagrangian), intent(in)           :: L
     type(continuous_manifold)   , intent(in)           :: omega
     integer                     , intent(in)           :: motions, rows
     type(discrete_field)        , intent(out)          :: solution
     logical                     , intent(out)          :: converged
-    integer                     , intent(in), optional :: iterations, order, convexity
+    integer                     , intent(in), optional :: iterations, order, convexity, trust
     real(dp)                    , intent(in), optional :: multipliers(:)
 
     type(discrete_manifold)   :: omega_h
@@ -331,7 +337,7 @@ contains
     if (present(multipliers)) then
        M_h = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
             &                   design_iterations=iterations, design_tolerance=1.0e-8_dp, design_multipliers=multipliers, &
-            &                   design_convexity=convexity)
+            &                   design_convexity=convexity, design_trust=trust)
     else if (present(iterations)) then
        M_h = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
             &                   design_iterations=iterations, design_tolerance=1.0e-8_dp)
@@ -385,7 +391,7 @@ contains
   !===================================================================!
 
   subroutine train(net, w, radius, J, w_found, converged, misfit, reaction, pin_reaction, order, iterations, multipliers, &
-       &           convexity)
+       &           convexity, trust)
 
     class(network)       , intent(inout) :: net
     real(dp)             , intent(in)    :: w(:), radius
@@ -394,7 +400,7 @@ contains
     logical              , intent(out)   :: converged
     real(dp), optional   , intent(in)    :: misfit
     real(dp), optional   , intent(out)   :: reaction, pin_reaction
-    integer , optional   , intent(in)    :: order, iterations, convexity
+    integer , optional   , intent(in)    :: order, iterations, convexity, trust
     real(dp), optional   , intent(in)    :: multipliers(:)
 
     type(continuous_lagrangian) :: L
@@ -421,7 +427,7 @@ contains
     most = 2000
     if (present(iterations)) most = iterations
     call minimized(L, omega, 1, 1 + size(net % activation), solution, converged, iterations=most, order=order, &
-         &         multipliers=multipliers, convexity=convexity)
+         &         multipliers=multipliers, convexity=convexity, trust=trust)
     value   = loss % at(solution)
     J       = value % value(1, 1)
     value   = solution % fields(net % start % name)

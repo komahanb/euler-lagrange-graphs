@@ -196,6 +196,10 @@
 !      convexity=shift|laws       the model of a step whose hessian is
 !                                 not positive definite: shifted, or
 !                                 made convex along the active laws
+!      trust=doubling|curvature   the trust radius of a step: halved
+!                                 and doubled, or measured from the
+!                                 change of the curvature each step
+!                                 reads
 !      scenarios=1|2              the motions trained on, 1
 !      data=teacher|samples       the data of the training, teacher
 !      refinement=r               the instants of the samples' march
@@ -222,7 +226,8 @@ program van_der_pol_neural
   use operation_newton      , only : newton
   use operation_elimination , only : elimination
   use operation_dense_direct, only : dense_direct
-  use operation_minimization, only : discrete_minimizer, CONVEXITY_BY_SHIFT, CONVEXITY_ALONG_LAWS
+  use operation_minimization, only : discrete_minimizer, CONVEXITY_BY_SHIFT, CONVEXITY_ALONG_LAWS, TRUST_BY_DOUBLING, &
+       & TRUST_BY_CURVATURE
   use operation_network     , only : network, dense_network
   use network_closure       , only : cubic_damping, perceptron_start
 
@@ -234,7 +239,8 @@ program van_der_pol_neural
   real(dp), parameter :: starts(2, 2) = reshape([2.0_dp, 0.0_dp, 0.5_dp, 0.0_dp], [2, 2])
 
   ! the arguments and their defaults
-  character(len=16) :: kind = 'cubic', layers = 'eliminated', data = 'teacher', convexity = 'shift'
+  character(len=16) :: kind = 'cubic', layers = 'eliminated', data = 'teacher', convexity = 'shift', &
+       &               trust = 'doubling'
   integer           :: width = 4, instants = 161, order = 0, most = 100, scenarios = 1, refinement = 16
   real(dp)          :: horizon = 6.6_dp, radius = 10.0_dp, tolerance = 1.0e-8_dp, misfit = 0.0_dp, delta = 1.0e-5_dp, &
        &               multiplier = 0.0_dp
@@ -383,11 +389,13 @@ program van_der_pol_neural
      M_h = discrete_minimizer(L_hs(1), newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
           &                   design_iterations=most, design_tolerance=tolerance, &
           &                   design_multipliers=spread(multiplier, 1, scenarios), &
-          &                   design_convexity=merge(CONVEXITY_ALONG_LAWS, CONVEXITY_BY_SHIFT, trim(convexity) == 'laws'))
+          &                   design_convexity=merge(CONVEXITY_ALONG_LAWS, CONVEXITY_BY_SHIFT, trim(convexity) == 'laws'), &
+          &                   design_trust=merge(TRUST_BY_CURVATURE, TRUST_BY_DOUBLING, trim(trust) == 'curvature'))
   else
      M_h = discrete_minimizer(L_hs(1), newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
           &                   design_iterations=most, design_tolerance=tolerance, &
-          &                   design_convexity=merge(CONVEXITY_ALONG_LAWS, CONVEXITY_BY_SHIFT, trim(convexity) == 'laws'))
+          &                   design_convexity=merge(CONVEXITY_ALONG_LAWS, CONVEXITY_BY_SHIFT, trim(convexity) == 'laws'), &
+          &                   design_trust=merge(TRUST_BY_CURVATURE, TRUST_BY_DOUBLING, trim(trust) == 'curvature'))
   end if
   print '(a)', '(c) the Lagrangian of the training, of the first motion:'
   print '(a)', formula(L)
@@ -689,6 +697,7 @@ contains
        case ('misfit')    ; read(value, *) misfit
        case ('multiplier'); read(value, *) multiplier
        case ('convexity') ; convexity = value
+       case ('trust')     ; trust = value
        case ('scenarios') ; read(value, *) scenarios
        case ('data')      ; data = value
        case ('refinement'); read(value, *) refinement

@@ -130,12 +130,31 @@ module operation_minimization
   !                             hessian or that model is positive
   !                             definite, and where neither is, the
   !                             shift
+  !      the trust radius of a step, which no step is longer than
+  !        TRUST_BY_DOUBLING    half a step refused, at least twice a
+  !                             step whose merit fell by three quarters
+  !                             of the model's
+  !        TRUST_BY_CURVATURE   measured at each step d: the Lagrangian's
+  !                             gradient g at the multipliers of the
+  !                             step, read back from the iterate s + d
+  !                             by its hessian H, misses g(s) by at most
+  !                             L |d|^2 / 2, so that
+  !                                L = 2 |g(s) - g(s + d) + H d| / |d|^2
+  !                             is the change of the curvature the step
+  !                             reads; the radius is the length within
+  !                             which the model's gradient is right to
+  !                             half its size G = max(|g|, |H d|),
+  !                             sqrt(G / L), at most half a step
+  !                             refused; on a step within round-off,
+  !                             |d| <= sqrt(eps) max(1, |s|), which
+  !                             measures no L, by TRUST_BY_DOUBLING
   !-------------------------------------------------------------------!
 
   integer, parameter, public :: PENALTY_AVERAGED = 1, PENALTY_RISING = 2
   integer, parameter, public :: REFUSAL_BY_RADIUS = 1, REFUSAL_BY_SHIFT = 2
   integer, parameter, public :: BFGS_START_STEP = 1, BFGS_START_GRADIENT = 2
   integer, parameter, public :: CONVEXITY_BY_SHIFT = 1, CONVEXITY_ALONG_LAWS = 2
+  integer, parameter, public :: TRUST_BY_DOUBLING = 1, TRUST_BY_CURVATURE = 2
 
   ! The actions of a scheduled reverse sweep (reversal_schedule)
   integer, parameter, public :: ACTION_RESTORE = 1, ACTION_ADVANCE = 2, ACTION_STORE = 3, ACTION_REVERSE = 4
@@ -568,6 +587,7 @@ module operation_minimization
      integer                        :: design_refusal    = REFUSAL_BY_RADIUS
      integer                        :: bfgs_start        = BFGS_START_STEP
      integer                        :: design_convexity  = CONVEXITY_BY_SHIFT
+     integer                        :: design_trust      = TRUST_BY_DOUBLING
      ! the multipliers of the laws on the design at the first iterate,
      ! in their order; zero where absent
      real(dp), allocatable          :: design_multipliers(:)
@@ -622,7 +642,7 @@ contains
   ! stated for the rows of every block, or with none for the default,
   ! and the stop of a free design, design_iterations and
   ! design_tolerance, and the rules of its iteration, design_penalty,
-  ! design_refusal, bfgs_start and design_convexity, each at its
+  ! design_refusal, bfgs_start, design_convexity and design_trust, each at its
   ! default where absent:
   !
   !      discrete_minimizer(L_h, design_iterations=100, design_penalty=PENALTY_RISING)
@@ -667,7 +687,7 @@ contains
 
   function discrete_minimizer_of(data, block, design_iterations, design_tolerance, predictor, predictor_minimizer, &
        & restrictions, prolongations, monitors, design_penalty, design_refusal, bfgs_start, design_multipliers, &
-       & design_convexity) result(this)
+       & design_convexity, design_trust) result(this)
 
     class(minimand) , intent(in)           :: data
     class(minimizer), intent(in), optional :: block
@@ -679,6 +699,7 @@ contains
     type(prolongation), intent(in), optional :: prolongations(:)
     type(monitor)   , intent(in), optional :: monitors(:)
     integer         , intent(in), optional :: design_penalty, design_refusal, bfgs_start, design_convexity
+    integer         , intent(in), optional :: design_trust
     real(dp)        , intent(in), optional :: design_multipliers(:)
     type(discrete_minimizer)               :: this
 
@@ -743,6 +764,12 @@ contains
             &CONVEXITY_ALONG_LAWS'
        this % design_convexity = design_convexity
     end if
+    if (present(design_trust)) then
+       if (design_trust /= TRUST_BY_DOUBLING .and. design_trust /= TRUST_BY_CURVATURE) error stop &
+            & 'operation_minimization: the trust radius of a design''s step is by TRUST_BY_DOUBLING or &
+            &TRUST_BY_CURVATURE'
+       this % design_trust = design_trust
+    end if
     if (present(design_multipliers)) then
        if (.not. all(abs(design_multipliers) <= huge(1.0_dp))) error stop &
             & 'operation_minimization: the multipliers a design starts from are finite'
@@ -750,7 +777,7 @@ contains
     end if
     this % design_stated = present(design_iterations) .or. present(design_tolerance) .or. present(design_penalty) &
          & .or. present(design_refusal) .or. present(bfgs_start) .or. present(design_multipliers) &
-         & .or. present(design_convexity)
+         & .or. present(design_convexity) .or. present(design_trust)
     this % facts  = data % facts()
     this % blocks = data % num_blocks()
     allocate(from_part(0), from_vertex(0), to_part(0), to_vertex(0))
@@ -1959,6 +1986,7 @@ contains
        text = text // ', a BFGS update, where one, from the identity times '
        text = text // merge('s.y / s.s', 'y.y / s.y', this % bfgs_start == BFGS_START_STEP)
        if (this % design_convexity == CONVEXITY_ALONG_LAWS) text = text // '; the model convex along the active laws'
+       if (this % design_trust == TRUST_BY_CURVATURE) text = text // '; the trust radius by the curvature measured'
        if (allocated(this % design_multipliers)) then
           write(count, '(i0)') size(this % design_multipliers)
           text = text // '; the multipliers of its ' // trim(count) // ' laws from those stated'

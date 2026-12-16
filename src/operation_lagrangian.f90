@@ -89,7 +89,7 @@ module operation_lagrangian
   use operation_derivative_approximation, only : derivative_approximation
   use util_verbosity                    , only : verbosity, set_verbosity
   use operation_minimization            , only : minimand, discrete_minimizer
-  use operation_minimization            , only : REFUSAL_BY_SHIFT, CONVEXITY_ALONG_LAWS
+  use operation_minimization            , only : REFUSAL_BY_SHIFT, CONVEXITY_ALONG_LAWS, TRUST_BY_CURVATURE
   use operation_minimization            , only : quadratic_step, positive_definite, bfgs_update, shifted, linear_solution
   use operation_minimization            , only : merit_penalty, refusal
   use relation_correspondence           , only : identity
@@ -2175,10 +2175,20 @@ contains
   !        the step         quadratic_step under the inequalities
   !                         c + A d <= (1 - theta) max(c, 0)
   !        its length       at most the trust radius: a quarter of the
-  !                         design's length at first, half a step
-  !                         refused, twice a step whose merit fell by
-  !                         three quarters of the model's; the step
-  !                         scaled, the inequalities still met
+  !                         design's length at first, then by the
+  !                         minimizer's design_trust, half a step
+  !                         refused and twice a step whose merit fell
+  !                         by three quarters of the model's, or
+  !                         sqrt(max(|g|, |H d|) / L) by the
+  !                         curvature L each step d measures; the
+  !                         step scaled, the
+  !                         inequalities still met
+  !        the columns      at verbosity 1, each iteration's
+  !                         stationarity, shift, radius, |d|, the
+  !                         agreement rho, the merit's decrease over
+  !                         the model's for the step before, L, and
+  !                         theta, the fraction of each violation the
+  !                         step is required to remove
   !        the end          |dJ/ds + A^T mu| < tolerance, every c <= 0,
   !                         and at the multipliers of the design every
   !                         mu_k |A_k| > -tolerance and every |mu_k c_k|
@@ -2217,7 +2227,9 @@ contains
     real(dp)              :: reduction, radius, theta, relative, objective_tolerance, complementarity, least_mu
     real(dp)              :: law_tolerance
     integer               :: n, j, k, i, p, iteration, quartering, most, penalty_rule, refusal_rule, start_rule
-    integer               :: convexity_rule
+    integer               :: convexity_rule, trust_rule
+    real(dp)              :: curvature, agreement
+    logical               :: measured
     logical               :: with_accepted, refused, quasi, solvable, met, forward_alone
     character(len=700)    :: message
 
@@ -2230,6 +2242,7 @@ contains
     refusal_rule = defaults % design_refusal
     start_rule   = defaults % bfgs_start
     convexity_rule = defaults % design_convexity
+    trust_rule     = defaults % design_trust
     if (present(by)) then
        most         = by % design_iterations
        relative     = by % design_tolerance
@@ -2237,6 +2250,7 @@ contains
        refusal_rule = by % design_refusal
        start_rule   = by % bfgs_start
        convexity_rule = by % design_convexity
+       trust_rule     = by % design_trust
     end if
 
     ! the members, each iterate on one manifold and each part of a join
@@ -2349,6 +2363,9 @@ contains
     reduction = 1.0_dp
     predicted = 0.0_dp
     radius    = huge(1.0_dp)
+    curvature = 0.0_dp
+    agreement = 0.0_dp
+    measured  = .false.
     with_accepted = .false.
     ! the iterates are counted to the most, and the iteration ends at the
     ! first accepted from there: a refused iterate is not a design
@@ -2453,10 +2470,14 @@ contains
           decrease = accepted_objective + dot_product(penalty, violation(accepted_c)) &
                & - (objective + dot_product(penalty, violation(c)))
           refused  = refusal(decrease, predicted, abs(accepted_objective) + dot_product(penalty, violation(accepted_c)))
+          agreement = 0.0_dp
+          if (predicted /= 0.0_dp) agreement = decrease / predicted
+          call measure_curvature()
           if (refused) then
              if (verbosity >= 1) print '(a, es12.4, a, es12.4)', 'refused: the merit decreased by ', decrease, &
                   & ' where the model predicted ', predicted
              radius = norm2(step) / 2.0_dp
+             if (trust_rule == TRUST_BY_CURVATURE) radius = min(radius, trusted(accepted_gradient, accepted_a))
              do i = 1, size(members)
                 members(i) % one % points % expansion % at = accepted
              end do
@@ -2473,6 +2494,7 @@ contains
              reduction = min(1.0_dp, 4.0_dp * reduction)
              radius    = max(radius, 2.0_dp * norm2(step))
           end if
+          if (.not. refused .and. trust_rule == TRUST_BY_CURVATURE) radius = trusted(gradient, a)
        end if
        if (.not. refused) then
           ! the update of the Lagrangian's hessian by the step accepted and
@@ -2526,9 +2548,11 @@ contains
        if (norm2(step) > radius) step = step * (radius / norm2(step))
        stationarity = norm2(gradient + matmul(transpose(a), mu))
        if (verbosity >= 1) then
-          write(message, '(a, i0, a)') '(a, i0, a, es12.4, a, es12.4, a, ', n, 'es24.16, a, *(es24.16))'
+          write(message, '(a, i0, a)') '(a, i0, a, es12.4, a, es12.4, 5(a, es12.4), a, ', n, 'es24.16, a, *(es24.16))'
           print trim(message), 'design iteration ', iteration, '  |dJ/ds + A^T mu| = ', stationarity, &
-               & '  shift = ', shift, '  s = ', members(1) % one % points % expansion % at, '  mu = ', mu
+               & '  shift = ', shift, '  radius = ', min(radius, huge(1.0_dp) / 2.0_dp), '  |d| = ', norm2(step), &
+               & '  rho = ', agreement, '  L = ', curvature, '  theta = ', theta, &
+               & '  s = ', members(1) % one % points % expansion % at, '  mu = ', mu
        end if
        met = stationarity < tolerance
        if (any(.not. equal)) met = met .and. maxval(c, mask=.not. equal) <= 1.0e-12_dp * max(1.0_dp, maxval(abs(c)))
@@ -2568,6 +2592,61 @@ contains
     end do
 
   contains
+
+    !-----------------------------------------------------------------!
+    ! Measures the change of the curvature over the step d just taken,
+    ! from s, the design accepted, to s + d, the iterate: the
+    ! Lagrangian's gradient g = dJ/ds + A^T mu, at the multipliers of the
+    ! step, read back from s + d by the iterate's hessian H, misses
+    ! g(s) by at most L |d|^2 / 2, so that
+    !
+    !      L = 2 |g(s) - g(s + d) + H d| / |d|^2.
+    !
+    ! L is left as it was where the laws changed in number, or where the
+    ! step is within the round-off of the design, |d| <= sqrt(eps)
+    ! max(1, |s|), whose miss is round-off rather than curvature.
+    !-----------------------------------------------------------------!
+
+    subroutine measure_curvature()
+
+      real(dp), allocatable :: d(:), miss(:)
+
+      measured = .false.
+      if (.not. allocated(mu)) return
+      if (size(mu) /= size(c) .or. size(a, 1) /= size(accepted_a, 1)) return
+      d = members(1) % one % points % expansion % at - accepted
+      if (.not. norm2(d) > sqrt(epsilon(1.0_dp)) * max(1.0_dp, norm2(accepted))) return
+      miss = accepted_gradient + matmul(transpose(accepted_a), mu) &
+           & - (gradient + matmul(transpose(a), mu) - matmul(hessian, d))
+      curvature = 2.0_dp * norm2(miss) / norm2(d)**2
+      measured  = curvature > 0.0_dp
+
+    end subroutine measure_curvature
+
+    !-----------------------------------------------------------------!
+    ! Returns the trust radius by the curvature measured: the length
+    ! within which the model's gradient is right to half its size G =
+    ! max(|g|, |H d|), g the Lagrangian's gradient at the design the
+    ! next step leaves and d the step,
+    !
+    !      D = sqrt(G / L);
+    !
+    ! the radius of TRUST_BY_DOUBLING where this step measured no L.
+    !-----------------------------------------------------------------!
+
+    function trusted(from_gradient, from_a) result(length)
+
+      real(dp), intent(in) :: from_gradient(:), from_a(:,:)
+      real(dp)             :: length, scale
+
+      length = radius
+      if (.not. measured) return
+      if (size(mu) /= size(from_a, 1)) return
+      scale  = max(norm2(from_gradient + matmul(transpose(from_a), mu)), &
+           & norm2(matmul(hessian, members(1) % one % points % expansion % at - accepted)))
+      length = sqrt(scale / curvature)
+
+    end function trusted
 
     !-----------------------------------------------------------------!
     ! Makes the model, unshifted, the hessian where it is positive
