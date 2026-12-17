@@ -1,214 +1,153 @@
 !=====================================================================!
-! THE DAMPING OF THE VAN DER POL OSCILLATOR LEARNED BY A NETWORK
+! THE DISSIPATION OF THE VAN DER POL OSCILLATOR, IDENTIFIED IN ITS
+! SLOT
 !
-! A teacher, the Van der Pol oscillator of physics/van_der_pol,
+! Physics and network are peers. Each is an oscillator (oscillator_models)
+! of one degree of freedom q, of rate p = q_t, in the slots of a
+! mechanical system: a kinetic energy T, a potential V, a dissipation
+! function R and a declared source F, under one law,
 !
-!      v_tt - nu (1 - v^2) v_t + v = 0,     v = q_0, v_t = p_0 at t = 0,
+!      d/dt dT/dp - dT/dq + dV/dq + dR/dp - F = 0,
 !
-! and a learner whose damping is a network N(q, p; w) of its weights w
-! (operation_network, network_closure),
+! and the two differ only in the dissipation plugged in:
 !
-!      u_tt - N(u, u_t; w) + u = 0,         u = q_0, u_t = p_0 at t = 0,
+!      physics, v    T = p^2/2,  V = q^2/2,  R_P = (mu/2) q^2 p^2,
+!                    F = mu a^2 p, the pumping; mu and a known
+!      network, u    T, V and F the physics',  R_N learned
 !
-! start together. The weights are the coordinates of the design factor
-! W, so that the domain is [0, T] x W, and the learner is trained by
-! making the misfit between the two motions stationary,
+! For Van der Pol the law of the physics is v_tt - mu (a^2 - v^2) v_t
+! + v = 0: the pumping mu a^2 p feeds the energy in, and the
+! dissipation (mu/2) q^2 p^2, convex in the rate and least at rest,
+! takes it out. The pumping is declared, never learned. The learned
+! term has no category of its own: it corrects the dissipation slot and
+! keeps that slot's property, convex in p and least at rest, by the
+! laws of its admissibility, so that along every motion of the network
+! the energy E = p^2/2 + q^2/2 changes by
 !
-!      J(w) = integral over [0, T] of (u - v)^2 / 2.
+!      dE/dt = mu a^2 p^2 - p dR_N/dp,   p dR_N/dp >= 0,
 !
-! Each law is paired with its multiplier, as every law of the
-! oscillator is:
+! the source's power less a dissipation never negative, at every design
+! the training visits (oscillator_models, the books). The two motions
+! start together, and the misfit between them is the objective,
 !
-!      L = J + lambda_u . r_u [ + lambda_h . r_h ] + lambda_v . r_v
-!            + lambda_ic . r_ic
-!            [ + kappa . (w - w_0) ]     the pin of the weights
+!      J(w) = integral over [0, T] of (u - v)^2 / 2,
+!
+! each law paired with its multiplier:
+!
+!      L = J + lambda_u . r_u + lambda_v . r_v + lambda_ic . r_ic
+!            [ + nu . c(w) ]             the admissibility, c(w) <= 0
+!            [ + kappa . (w - w_0) ]     the pin of the coefficients
 !            [ + mu (|w|^2 - R^2) ]      the bound on their length
 !
-! r_h are the laws of the hidden activations, h_k - tanh(a_k u + b_k
-! u_t + d_k) = 0, where the perceptron states them as unknowns of
-! time; lambda_h is then the error backpropagated to each hidden unit
-! at each instant. Where the activations are eliminated into the force,
-! r_h and lambda_h are absent and lambda_u contains the same
-! information.
+! THE CONE. R_N is written on the monomials of even powers that read
+! the rate (state_families, oscillator_models: dissipation_cone), each
+! coefficient readable: w_q2p2 is the coefficient of q^2 p^2. Every
+! member q^(2i) p^(2j), j >= 1, is convex in p and zero and least at
+! rest, so that every nonnegative sum of them is a dissipation
+! function: the admissibility is -w_k <= 0, one law a coefficient.
 !
-! The teacher's motion is the data, in either of two forms:
+! THE PERCEPTRON. The second dissipation model (network_closure) is the
+! library's dense network of one layer of cosh - 1 units, read as a
+! dissipation function, the even part of its output in the rate less
+! its value at rest, its output weights nonnegative. It is trained
+! against the same teacher.
 !
-!      data=teacher   v an unknown of the same Lagrangian, its law
-!                     marched on the learner's instants by the
-!                     learner's chain, so that the cubic damping at
-!                     w = (nu, -nu) meets it to the tolerance of
-!                     Newton's method;
-!      data=samples   v marched alone on refinement times as many
-!                     instants, sampled at the learner's instants, and
-!                     stated as the piecewise linear field through the
-!                     samples, of t alone,
+! THE ENRICHMENT (adjoint_enrichment). Each round adds every candidate
+! the cone admits at zero coefficient and pins every coordinate. One
+! solve of order one then gives dJ/dw of every coordinate, from one
+! adjoint, and the hessian. A candidate at zero may only grow, so its
+! indicator is the decrease it can make, max(0, -dJ/dw) / n, n the size
+! of the member over the visited states, and the candidates are marked
+! by Doerfler's bulk on it. A marked candidate is accepted where the
+! scaled Gauss-Newton block shows a direction the data distinguishes.
+! Each marked candidate earns the members of one level of its family,
+! n: its family hands out round(sigma n) of them, the nearest it first,
+! and the rest are piecewise patches at the peaks of its sensitivity,
+! sigma the support fraction of that sensitivity along the path of the
+! state, over the windows the adjoint's backward growth gives. The
+! coefficients are then trained under their admissibility, and the
+! round repeats. In the cone the target is (mu/2) q^2 p^2 alone.
 !
-!                     y(t) = y_1 + s_1 t + sum over k of
-!                            (s_k - s_(k-1)) max(0, t - t_k),
+! THE CATCH AND ITS SUPPORT. With catch=c, the teacher's dissipation is
+! R_P plus a joint patch, a catch at q* that drags on the mass only
+! when it passes there fast, c exp(-(q - q*)^2 / (2 w^2)) s(p / v), s(x)
+! = cosh(x) - 1 - x^2/2: a patch of the state (state_families), convex
+! in p and zero and least at rest, so that the sum is a dissipation
+! function. With support=centroid or support=entropy the learner's pool
+! adds the same patches, of the same w and v, and a marked candidate
+! that earns patches hands out one, at the centre of the support of its
+! density (adjoint_enrichment, Section VII.F): with entropy, beta the
+! multiplier of the level of the expected density; with centroid, beta
+! zero. The default, support=none, leaves the patches out.
 !
-!                     s_k the slope from t_k to t_(k+1), so that the
-!                     misfit is J = integral of (u - y)^2 / 2 and the
-!                     learner's march no longer shares the data's
-!                     error.
+! With support=residual the support is the residual's, the mirror of
+! the trust region: the trust region bounds where a local model of the
+! misfit is trusted in the design's space, and a patch's support bounds
+! where a local correction acts in the state's space. Once the global
+! basis is exhausted, a round that accepts no candidate and grows no
+! family, a patch is handed out at the peak of the law's residual on the
+! teacher's motion, the force the learner lacks, unless a patch's
+! support covers that peak: centred on the residual's basin about the
+! peak, of the width support_width, or else the residual's spread in q
+! over that basin. With support_size=ratio each patch's support grows
+! or shrinks after each round by the ratio the trust radius of
+! TRUST_BY_DOUBLING reads, here of the reduction of the law's residual
+! inside the support, actual to predicted: below a tenth it halves, at
+! three quarters or more it grows to at least twice the extent of the
+! patch's own correction, and at most to the spread of the teacher's q.
+! A round after a support resized trains its terms again. The speed v
+! of every patch is the teacher's.
 !
-! The library has no field formed from samples of a motion, and a face
-! of time is at an end of its interval alone, so that a misfit at
-! interior instants cannot be stated by faces; the positive part of
-! the library's fields states the interpolant instead, by one vertex
-! per sample.
+! Where the pumping was a part of a free dissipation, (mu/2)(q^2 - a^2)
+! p^2, the enrichment began against it read at q = 0, the negative
+! damping of the linearization about rest. With the pumping declared,
+! that start is R_P = 0 at q = 0, which the empty basis matches
+! exactly, so the enrichment trains against the whole teacher from its
+! first round.
 !
-! (a) The statement. The program prints L as formulas and as a tree,
-! and the minimizer of its discrete image.
+! (a) The statement at the anchor, R = c_1 p^2 + c_2 q^2 p^2 in the
+!     cone: the laws as formulas.
+! (b) The gradient and the hessian at the anchor: kappa by the reverse
+!     sweep, dJ/dc by the expansion of the state, the hessian by the
+!     expansion of kappa, and the central differences of J and kappa;
+!     the change of the hessian along a direction d, T, by the
+!     expansion of order two along d, against the central difference
+!     of H d, as the design iteration measures it before each step.
+! (c) The anchor trained from its start, under its admissibility and
+!     the bound R/2 on |c|: c = (0, mu/2) is the teacher, its first
+!     coefficient on its bound.
+! (d) The enrichment, against the teacher.
+! (e) The dissipation identified, against the teacher, from other
+!     starts.
+! (f) The books of the dissipation identified, from the training's
+!     start: the least power it removes at an instant, and the energy
+!     less its first value against the work of the source less the
+!     dissipation, by the trapezoid rule over the instants.
+! (g) The perceptron trained against the teacher, its tests and its
+!     books.
 !
-! (b) The gradient. With the pin, stationarity in w gives the reaction
-! of the pin, kappa = -dJ/dw, by one forward and one reverse sweep:
-! the adjoint of the learner's law is backpropagation through its
-! layers and through time. The expansion of order one along each weight
-! gives dJ/dw a second way, by the tangent of the state, and kappa's
-! own expansion gives the hessian, -d kappa / dw. Both are checked
-! against central differences of J and of kappa, each the statement
-! restated on the manifold of w_0 +- delta along one weight.
-!
-! Recorded at 161 instants on [0, 6.6] from (2, 0), with differences
-! of step 1e-5, each comparison relative to the largest component:
-!
-!      closure       weights  J at w_0    adjoint less  adjoint less  H less  H less the
-!                                         tangent       differences   H^T     differences
-!      cubic            2     0.76224698  5.9e-16       3.1e-10       4.1e-16  4.0e-10
-!      perceptron 4    17     3.87884089  7.9e-16       7.8e-11       8.6e-16  1.7e-10
-!      perceptron 8    33     3.00679159  1.2e-15       6.4e-11       1.2e-15  1.2e-10
-!
-! the differences less exact by their own truncation. With its hidden
-! activations stated (layers=stated), the perceptron of width 4 gave
-! J, kappa and the hessian to 5.3e-14, 3.1e-14 and 4.8e-14 of the
-! eliminated form's. One solve of order one took 0.17, 0.44 and 1.72 s
-! for 2, 17 and 33 weights (0.65 s stated), and one of order zero, the
-! cost of a gradient, about 0.15 s.
-!
-! (c) The training. Removing the pin, minimize finds the weights
-! where dJ/dw = 0 by the design iteration of the library: the damped
-! BFGS update of the reverse sweeps' gradients at order zero, or
-! Newton's step on the hessian of the expansion at order one. The
-! BFGS iterates have their trust region, merit and shift with or
-! without a law on the design; Newton's iterates have them only under
-! one, and without it take the full step on the hessian, positive
-! definite or not. The bound |w|^2 <= R^2, paired with mu >= 0, is
-! that law; inactive, mu = 0, it only globalises the Newton iterates,
-! and active it is a constraint on the capacity of the network, mu
-! the rate at which the least J falls with R^2. With scenarios=2 the
-! learner is trained
-! on two motions at once, from (2, 0) and from (0.5, 0), two
-! Lagrangians on one design whose misfits are summed
-! (minimize_together), as a batch of two trajectories.
-!
-! Recorded, from the same start. The cubic damping was found at
-! (1.0000000002, -1.0000000001), J = 7.8e-20, in 15 BFGS iterates
-! (2.1 s), and at (0.9999999996, -0.9999999998) in 10 Newton iterates
-! (1.8 s), mu = 0. With data=samples it was found at (0.99965,
-! -0.99972), J = 1.4e-6: the learner's coarser march absorbs its own
-! error against data that do not share it. The perceptron of width 4
-! fell from J = 3.88 to 1.7e-5 in 400 BFGS iterates (64 s), to 1.1e-6
-! in 1500 (241 s, 0.16 s an iterate), and to 7.7e-6 in 200 Newton
-! iterates (100 s, 0.50 s an iterate); none met the tolerance, |dJ/dw|
-! ending at 6.0e-3, 2.9e-4 and 2.2e-5. The Newton iterates are shifted
-! again wherever the hessian is indefinite, and progress slowly. With
-! data=samples, 400 BFGS iterates reached J = 1.1e-4 (59 s). On both
-! motions with R = 10 the BFGS iterates reached the bound, mu = 1.4e-5,
-! and crept along it to J = 1.6e-2 in 600 iterates; with R = 40 they
-! reached J = 1.0e-3 (180 s, |w| = 23, the bound inactive), and the
-! Newton iterates with R = 10 J = 1.3e-3 in 250 (283 s). Without the
-! bound (radius=0), Newton's full steps grew |w| from 1.3 to 5.5, 17.5
-! and 48.3, and the fifth march overflowed exp(2 z) and stopped in a
-! block's linear solve.
-!
-! The misfit within a tolerance. J alone does not select the weights of
-! the perceptron: they are free along a valley, on which 3000 BFGS
-! iterates ended at J = 2.8e-7 with |dJ/dw| = 2.8e-4, three thousand
-! times their tolerance. With misfit=epsilon the training is stated as
-! the least weights whose misfit is within a tolerance,
-!
-!      L = |w|^2 / 2 + mu_J (J / epsilon - 1) + kappa_epsilon (epsilon - epsilon_0) + the laws,
-!
-! mu_J >= 0, the misfit a law among the others, and the tolerance a
-! coordinate of the design pinned at its value. The pin's multiplier
-! is the reaction of the tolerance, kappa_epsilon = -d(|w|^2 / 2) /
-! d epsilon, and at the optimum epsilon kappa_epsilon = mu_J, the
-! printed check of the two multipliers. With multiplier=m the design
-! iteration begins with mu_J = m: Newton's iteration (order=1) begun
-! from weights near the optimum and from their multiplier takes the
-! Lagrangian's step at once, where from mu_J = 0 its first hessian is
-! that of |w|^2 / 2 alone. Recorded, with
-! radius=0, the conditions met at the tolerance 1e-8:
-!
-!      epsilon   iterates   |w|^2 / 2   mu_J     the stationarity
-!      1.00e-2     748      5.8316      2.1021   2.4e-9
-!      0.99e-2    1082      5.8527      2.0973   4.2e-9
-!      1.00e-4     710     11.7325      0.8265   3.1e-9
-!
-! The first two differ by -2.099 in |w|^2 / 2 for each unit of ln
-! epsilon, mu_J between them 2.100. In each the four weights of one
-! hidden unit are zero to 1e-10: three units state the damping. The
-! optimum is a local one: at 1.01e-2 the iterates ended, their
-! conditions met, at another, |w|^2 / 2 = 5.8980. Newton's iterates
-! (order=1) with the model shifted did not converge from this start;
-! with convexity=laws and multiplier=2.1 they met the conditions at
-! epsilon = 1e-2 in 192 iterates, at the same optimum, |w|^2 / 2 =
-! 5.83158600519962 and mu_J = 2.10213155580, the last two
-! stationarities 9.9e-6 and 7.9e-12, the hessian made convex along the
-! misfit's law at 16 of them.
-!
-! (d) The trained learner, its weights pinned, against the teacher: on
-! the training instants, on four times as many, from the starts
-! (0.5, 0) and (-1, 1.5), and over three times the interval; each
-! beside the learner at the start weights.
-!
-! Recorded, the largest |u - v| of the perceptron of width 4, against
-! 2.0, 2.0, 1.5, 1.5 and 3.2 at its start weights:
-!
-!      trained on               training  four times  from      from        three times
-!                               instants  as many     (0.5, 0)  (-1, 1.5)   the interval
-!      (2, 0), 1500 BFGS        2.4e-3    6.7e-3      3.1       0.23        0.11
-!      (2, 0), 200 Newton       4.0e-3    7.6e-3      2.6       -           0.16
-!      both, 600 BFGS, R = 40   2.2e-2    2.2e-2      2.9e-2    0.29        0.29
-!      both, 250 Newton         5.1e-2    5.2e-2      3.4e-2    0.47        0.66
-!
-! A closure trained on the limit cycle alone is wrong inside it, which
-! its motion never visits; trained on both motions it meets the second,
-! but not a third start, in 600 iterates of four hidden units.
-!
-! The arguments, each key=value in any order:
-!
-!      closure=cubic|perceptron   the closure, cubic by default
-!      width=H                    the perceptron's hidden units, 4
-!      layers=eliminated|stated   the perceptron's hidden activations
-!                                 substituted into the force, or
-!                                 unknowns of time with their laws
-!      instants=n                 the instants of the training, 161
-!      horizon=T                  the interval of the training, 6.6
-!      order=0|1                  the expansion of the training, 0
-!      iterations=k               the most design iterates, 100
-!      tolerance=e                the design's relative tolerance, 1e-8
-!      radius=R                   the bound on |w|, 10; none at 0
-!      misfit=epsilon             the least weights with J at most
-!                                 epsilon; none at 0, the least J
-!      multiplier=m               with misfit, mu_J of each motion at
-!                                 the first iterate, 0
-!      convexity=shift|laws       the model of a step whose hessian is
-!                                 not positive definite: shifted, or
-!                                 made convex along the active laws
-!      trust=doubling|curvature   the trust radius of a step: halved
-!                                 and doubled, or measured from the
-!                                 change of the curvature each step
-!                                 reads
-!      scenarios=1|2              the motions trained on, 1
-!      data=teacher|samples       the data of the training, teacher
-!      refinement=r               the instants of the samples' march
-!                                 per instant of the training, 16
-!      delta=d                    the step of the differences, 1e-5
-!      check=0|1                  (b), 1
-!      train=0|1                  (c) and (d), 1
-!
-! Author: Komahan Boopathy (komahan@gatech.edu)
+! Arguments, each key=value: closure=cone (the rule), unsigned (the
+! cone's members without their admissibility) or free (every monomial
+! of the polynomial family without admissibility, the pumping still
+! declared); families=polynomial or families=polynomial,harmonic, the
+! waves admitted by the free closure alone; degree (the first
+! frontier, two at least in the cone), levels (the highest), rounds,
+! bulk, distinct, fit (J of the training below fit times J of its
+! first round ends the enrichment), order (the training's expansion;
+! 1 is Newton's method), scenarios (1 or 2: the start (0.5, 0) inside
+! the cycle added), instants, horizon, iterations, tolerance, radius,
+! convexity, trust (curvature, the default: each step's length
+! measured along it before it is taken; or doubling), delta, width
+! (the perceptron's units, 4; 0 leaves it out), check, anchor, adapt;
+! catch (the coefficient of the catch, 0, none, the default), catch_at,
+! catch_width, catch_speed (q*, w and v: -1, 0.3 and 1), support (none,
+! centroid, entropy or residual), support_width (a residual patch's
+! width when handed out; 0, the default, its basin's spread),
+! support_size (fixed, the default, or ratio), patch_at (an oracle's
+! patch at the q given,
+! handed out before the first round where a support is on), entry (bulk,
+! the marking, selection and training of each round, or events, the
+! path of entry of adjoint_enrichment, each candidate at its crossing).
 !=====================================================================!
 
 program van_der_pol_neural
@@ -217,125 +156,182 @@ program van_der_pol_neural
   use util_verbosity        , only : set_verbosity
   use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points, parameter
   use operation_expansion   , only : expansion
-  use operation_field       , only : continuous_field, discrete_field, integral, max, &
+  use operation_field       , only : continuous_field, discrete_field, integral, max, log, sqrt, &
        &                             operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, &
-       &                             discrete_residual, operator(+), operator(*), minimize_together
+       &                             operator(+), operator(*), minimize_together
   use operation_family      , only : dirk, bdf, adams, chain
-  use view_residual         , only : formula, tree
+  use view_residual         , only : formula
   use operation_newton      , only : newton
   use operation_elimination , only : elimination
   use operation_dense_direct, only : dense_direct
   use operation_minimization, only : discrete_minimizer, CONVEXITY_BY_SHIFT, CONVEXITY_ALONG_LAWS, TRUST_BY_DOUBLING, &
-       & TRUST_BY_CURVATURE
-  use operation_network     , only : network, dense_network
-  use network_closure       , only : cubic_damping, perceptron_start
+       &                             TRUST_BY_CURVATURE
+  use state_families        , only : pooled_family, polynomial_family, harmonic_family, patch_family
+  use oscillator_models     , only : basis_model, dissipation_cone, van_der_pol_dissipation, van_der_pol_pumping, &
+       &                             oscillator, summand, model_sum
+  use network_closure       , only : perceptron_dissipation
+  use adjoint_enrichment    , only : basis_enrichment, local_support, entry_path
 
   implicit none
 
-  ! the teacher's damping, and the starts of the motions trained on:
+  ! the teacher's parameters, and the starts of the motions trained on:
   ! on the limit cycle, and inside it
-  real(dp), parameter :: nu = 1.0_dp
+  real(dp), parameter :: mu = 1.0_dp, a = 1.0_dp
   real(dp), parameter :: starts(2, 2) = reshape([2.0_dp, 0.0_dp, 0.5_dp, 0.0_dp], [2, 2])
 
-  ! the arguments and their defaults
-  character(len=16) :: kind = 'cubic', layers = 'eliminated', data = 'teacher', convexity = 'shift', &
-       &               trust = 'doubling'
-  integer           :: width = 4, instants = 161, order = 0, most = 100, scenarios = 1, refinement = 16
-  real(dp)          :: horizon = 6.6_dp, radius = 10.0_dp, tolerance = 1.0e-8_dp, misfit = 0.0_dp, delta = 1.0e-5_dp, &
-       &               multiplier = 0.0_dp
-  logical           :: check = .true., train = .true.
+  ! below this, the square of a density reads as this in its logarithm
+  real(dp), parameter :: LEAST_SQUARE = 1.0e-300_dp
 
-  class(network), allocatable         :: net
-  type(continuous_lagrangian)         :: L
-  type(discrete_lagrangian)           :: L_h, L_hs(2)
-  type(discrete_minimizer)            :: M_h
-  type(continuous_field)              :: J, J_s(2)
-  type(continuous_field), allocatable :: w(:)
-  type(discrete_field)                :: estimate, solution, J_h, kappa_h, column, s_h, estimates(2), solutions(2)
+  !-------------------------------------------------------------------!
+  ! One statement: the manifold, the Lagrangian and its discrete image,
+  ! the misfit, the design coordinates, the estimate, for the densities
+  ! the learner, its rate, its multiplier and its law, and for the books
+  ! the learner's energy, the power its source supplies and the power
+  ! its dissipation removes
+  !-------------------------------------------------------------------!
+
+  type :: statement
+     type(continuous_manifold)           :: omega
+     type(continuous_lagrangian)         :: L
+     type(discrete_lagrangian)           :: L_h
+     type(continuous_field)              :: J, u, rate, lambda_u, law_u
+     ! the teacher's rate, and the residual of the learner's law on the
+     ! teacher's motion: the force its dissipation lacks there
+     type(continuous_field)              :: v, v_rate, residual_v
+     type(continuous_field)              :: energy, supplied, dissipated
+     ! the time, and the weights of the physics' energy along u
+     type(continuous_field)              :: time, metric(2)
+     type(continuous_field), allocatable :: w(:)
+     type(discrete_field)                :: estimate
+  end type statement
+
+  ! the arguments and their defaults
+  character(len=32) :: families = 'polynomial', convexity = 'shift', trust = 'curvature', closure = 'cone', &
+       &               support = 'none', entry = 'bulk', support_size = 'fixed'
+  ! the evaluations of the paths of entry, over the rounds
+  integer           :: path_solves = 0
+  integer           :: instants = 161, order = 1, most = 100, scenarios = 1, rounds = 8, degree = 2, levels = 6, &
+       &               width = 4
+  real(dp)          :: horizon = 6.6_dp, radius = 10.0_dp, tolerance = 1.0e-8_dp, delta = 1.0e-5_dp, &
+       &               fit = 1.0e-12_dp, bulk = 0.5_dp, distinct = 1.0e-6_dp, &
+       &               catch = 0.0_dp, catch_at = -1.0_dp, catch_width = 0.3_dp, catch_speed = 1.0_dp, &
+       &               patch_at = huge(1.0_dp), support_width = 0.0_dp
+  logical           :: check = .true., anchor = .true., adapt = .true.
+  ! whether the learned dissipation is paired with its admissibility
+  logical           :: signed
+
+  type(basis_enrichment)           :: enrichment
+  type(polynomial_family)          :: monomials
+  type(basis_model)                :: T_P, V_P
+  type(dissipation_cone)           :: R_anchor
+  class(basis_model), allocatable  :: R_N
+  type(van_der_pol_dissipation)    :: R_P
+  type(van_der_pol_pumping)        :: F_P
+  type(patch_family)               :: catches
+  type(dissipation_cone)           :: R_catch
+  type(oscillator)                 :: physics, network
+  type(pooled_family), allocatable :: pool(:)
+  type(statement)                  :: st
+  type(discrete_minimizer)         :: M_h
+  type(discrete_field)             :: solution, J_h, kappa_h, column, s_h
   real(dp), allocatable :: s_0(:), s(:), s_star(:), gradient(:), tangent(:), differences(:), hessian(:,:), &
-       &                   hessian_differences(:,:), kappa_moved(:,:), samples(:,:)
-  real(dp)  :: J_moved(-1:1), clock_rate, error_max, J_start, error_start, J_sum
-  real(dp)  :: tests(4, 5)
-  integer   :: n, k, i, side, test_instants, hidden = 0
-  integer(8):: count_rate, clock_start, clock_end
-  logical   :: converged
-  character(len=40) :: test_names(5)
+       &                   hessian_differences(:,:), kappa_moved(:,:), target(:)
+  real(dp)              :: J_moved(-1:1), clock_rate, error_max
+  integer               :: n, k, i, side
+  integer(8)            :: count_rate, clock_start, clock_end
+  logical               :: converged
 
   call read_arguments()
-  select case (trim(kind))
-  case ('cubic')
-     ! the family of the teacher's damping, from half of it
-     allocate(net, source=cubic_damping([0.5_dp*nu, -0.5_dp*nu]))
-  case ('perceptron')
-     allocate(net, source=dense_network(from=2, through=[width], to=1, by=perceptron_start(width), &
-          &                             stated=trim(layers) == 'stated'))
-     if (trim(layers) == 'stated') hidden = width
-  case default
-     error stop 'van_der_pol_neural: closure=cubic or closure=perceptron'
-  end select
-  n   = net % num_weights()
-  s_0 = net % start % value
+  signed = trim(closure) == 'cone'
   call system_clock(count_rate=count_rate)
   clock_rate = real(count_rate, dp)
-
-  print '(a, a, a, i0, a, i0, a, i0, a, f8.4, a, i0, a, i0)', 'closure ', trim(kind), ' of ', n, ' weights and ', &
-       & hidden, ' hidden unknowns, ', instants, ' instants on [0, ', horizon, '], training of order ', order, &
-       & ' on scenarios ', scenarios
+  enrichment = basis_enrichment(bulk=bulk, distinct=distinct)
 
   !===================================================================!
-  ! (a) THE STATEMENT, pinned at the start, expanded to order one
+  ! THE SLOTS. The kinetic energy p^2/2 and the potential q^2/2 of both,
+  ! on the monomials of even powers to degree four, their coefficients
+  ! known; the pumping of both, declared; the dissipation of the physics
   !===================================================================!
 
-  call stated(s_0, horizon, starts(:, 1), instants, 1, .true., .false., L, L_h, J, w, estimate)
-  M_h = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
-  print '(a)', '(a) the Lagrangian, pinned:'
-  print '(a)', formula(L)
-  print '(a)', tree(L)
-  print '(a)', 'its minimizer:'
-  print '(a)', tree(M_h)
+  monomials = polynomial_family(degree=4, even=.true.)
+  T_P = basis_model([pooled_family(monomials)], label='t')
+  call T_P % add(monomials % member_of([0, 2]), of=1, value=0.5_dp, unknown=.false.)
+  V_P = basis_model([pooled_family(monomials)], label='v')
+  call V_P % add(monomials % member_of([2, 0]), of=1, value=0.5_dp, unknown=.false.)
+  R_P     = van_der_pol_dissipation(mu=mu)
+  F_P     = van_der_pol_pumping(mu=mu, a=a)
+  if (catch > 0.0_dp) then
+     ! the joint patch: a catch at catch_at that drags only at speed, a
+     ! member of the cone, of the patches the learner may draw on
+     catches = patch_family(width=catch_width, speed=catch_speed)
+     call catches % hand_out(at=catch_at, member=k)
+     R_catch = dissipation_cone([pooled_family(catches)], label='k')
+     call R_catch % add(k, of=1, value=catch, unknown=.false.)
+     physics = oscillator(T_P, V_P, model_sum([summand(R_P), summand(R_catch)]), F_P)
+  else
+     physics = oscillator(T_P, V_P, R_P, F_P)
+  end if
+
+  ! the anchor, R = c_1 p^2 + c_2 q^2 p^2 in the cone, from c = (mu/4,
+  ! mu/4), within the cone and half the teacher's c_2
+  R_anchor = dissipation_cone([pooled_family(monomials)], label='w')
+  call R_anchor % add(monomials % member_of([0, 2]), of=1, value=0.25_dp*mu, unknown=.true.)
+  call R_anchor % add(monomials % member_of([2, 2]), of=1, value=0.25_dp*mu, unknown=.true.)
+  network = oscillator(T_P, V_P, R_anchor, F_P)
+  s_0     = [0.25_dp*mu, 0.25_dp*mu]
+  n       = size(s_0)
+
+  print '(a, i0, a, f8.4, a, i0, a, a)', 'van der Pol on an adaptive basis: ', instants, ' instants on [0, ', &
+       & horizon, '], scenarios ', scenarios, ', families ', trim(families)
+  if (catch > 0.0_dp) print '(a, f8.4, a, f8.4, a, f8.4, a, f8.4)', 'the teacher''s catch: c = ', catch, ' at q = ', &
+       & catch_at, ', width ', catch_width, ', speed ', catch_speed
+  if (trim(support) /= 'none') print '(a, a)', 'the learner''s patches, on their support: ', trim(support)
 
   !===================================================================!
-  ! (b) THE GRADIENT AND THE HESSIAN at the start: kappa by the reverse
-  ! sweep, dJ/dw by the expansion of the state, the hessian by the
-  ! expansion of kappa, and the central differences of J and kappa
+  ! (a) THE STATEMENT at the anchor, pinned at its start
+  !===================================================================!
+
+  call stated(physics, network, s_0, horizon, starts(:, 1), instants, 1, .true., .false., st)
+  print '(a)', '(a) the Lagrangian at the anchor, pinned:'
+  print '(a)', formula(st % L)
+
+  !===================================================================!
+  ! (b) THE GRADIENT AND THE HESSIAN at the anchor
   !===================================================================!
 
   if (check) then
+     M_h = discrete_minimizer(st % L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
      call system_clock(clock_start)
-     call L_h % minimize(estimate, solution, by=M_h)
+     call st % L_h % minimize(st % estimate, solution, by=M_h)
      call system_clock(clock_end)
      print '(a, f10.3, a)', '(b) one solve pinned, of order one: ', (clock_end - clock_start) / clock_rate, ' s'
-     J_h     = J % at(solution)
+     J_h     = st % J % at(solution)
      kappa_h = solution % fields(['kappa'])
      allocate(gradient(n), tangent(n), hessian(n, n))
      do k = 1, n
         gradient(k) = -kappa_h % value(1, k)
         tangent(k)  = J_h % value(1, 1 + k)
-        column      = kappa_h % derivative([w(k)])
+        column      = kappa_h % derivative([st % w(k)])
         do i = 1, n
            hessian(i, k) = -column % value(1, i)
         end do
      end do
-     print '(a, es24.16)', 'J at the start            = ', J_h % value(1, 1)
+     print '(a, es24.16)', 'J at the anchor            = ', J_h % value(1, 1)
 
-     ! the differences, each the statement restated at w_0 +- delta e_k,
-     ! pinned there, of order zero
-     call system_clock(clock_start)
+     ! the differences, each the statement restated at c_0 +- delta e_k
      allocate(differences(n), hessian_differences(n, n), kappa_moved(n, -1:1))
      do k = 1, n
         do side = -1, 1, 2
            s    = s_0
            s(k) = s(k) + side * delta
-           call solved_at(s, horizon, starts(:, 1), instants, J_moved(side), kappa_moved(:, side), error_max)
+           call solved_at(physics, network, s, horizon, starts(:, 1), instants, J_moved(side), kappa_moved(:, side), &
+                &         error_max)
         end do
         differences(k)            = (J_moved(1) - J_moved(-1)) / (2.0_dp * delta)
         hessian_differences(:, k) = -(kappa_moved(:, 1) - kappa_moved(:, -1)) / (2.0_dp * delta)
      end do
-     call system_clock(clock_end)
-     print '(a, i0, a, f10.3, a)', '(b) the ', 2*n, ' solves of the differences: ', &
-          & (clock_end - clock_start) / clock_rate, ' s'
-     print '(a)', '  k        -kappa_k (adjoint)       dJ/dw_k (tangent)      central difference    adj-tan    adj-diff'
+     print '(a)', '  k        -kappa_k (adjoint)       dJ/dc_k (tangent)      central difference    adj-tan    adj-diff'
      do k = 1, n
         print '(i3, 3es24.15, 2es11.2)', k, gradient(k), tangent(k), differences(k), gradient(k) - tangent(k), &
              & gradient(k) - differences(k)
@@ -348,318 +344,1088 @@ program van_der_pol_neural
           & maxval(abs(hessian - transpose(hessian))) / maxval(abs(hessian))
      print '(a, es10.2)', 'max |H - differences of kappa| / max |H|     = ', &
           & maxval(abs(hessian - hessian_differences)) / maxval(abs(hessian))
-     print '(a, 2es24.16)', 'H(1, 1), H(1, n)          = ', hessian(1, 1), hessian(1, n)
-     if (n <= 4) then
-        print '(a)', 'the hessian by the expansion of kappa, and by the differences of kappa:'
-        do i = 1, n
-           print '(4x, *(es24.15))', hessian(i, :), hessian_differences(i, :)
-        end do
-     end if
+
+     ! the change of the hessian along a direction d, which the design
+     ! iteration measures before each step by TRUST_BY_CURVATURE: the
+     ! expansion of order two along d, minus the second column of kappa
+     ! along it, T = d^2 g(c_0 + e d)/de^2, against the central
+     ! difference of H d along d
+     block
+       type(statement)       :: st_d
+       type(continuous_field):: along_d
+       real(dp)              :: direction(n), change(n), change_differences(n), hessian_moved(n, n, -1:1)
+       real(dp)              :: J_side, kappa_side(n), error_side
+       direction = [(merge(0.6_dp, 0.8_dp, k == 1), k = 1, n)]
+       direction = direction / norm2(direction)
+       call stated(physics, network, s_0, horizon, starts(:, 1), instants, 2, .true., .false., st_d, along=direction)
+       M_h = discrete_minimizer(st_d % L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
+       call st_d % L_h % minimize(st_d % estimate, solution, by=M_h)
+       kappa_h = solution % fields(['kappa'])
+       along_d = st_d % omega % direction(direction)
+       column  = kappa_h % derivative([along_d, along_d])
+       change  = [(-column % value(1, i), i = 1, n)]
+       do side = -1, 1, 2
+          call solved_at(physics, network, s_0 + side * delta * direction, horizon, starts(:, 1), instants, J_side, &
+               &         kappa_side, error_side, hessian_moved(:, :, side))
+       end do
+       change_differences = matmul(hessian_moved(:, :, 1) - hessian_moved(:, :, -1), direction) / (2.0_dp * delta)
+       print '(a, *(es24.15))', 'T along d, order two       = ', change
+       print '(a, *(es24.15))', 'differences of H d along d = ', change_differences
+       print '(a, es10.2)', 'max |T - differences of H d| / max |T|       = ', &
+            & maxval(abs(change - change_differences)) / maxval(abs(change))
+     end block
   end if
 
   !===================================================================!
-  ! (c) THE TRAINING. The pin removed and the bound added, the design
-  ! iteration from the start, over one motion or two
+  ! (c) THE ANCHOR TRAINED, the pin removed, its admissibility and the
+  ! bound added
   !===================================================================!
 
-  if (.not. train) stop
-  if (trim(data) == 'samples') then
-     ! the data, the teacher marched alone on the finer instants and
-     ! sampled at the learner's
-     allocate(samples(instants, scenarios))
+  if (anchor) then
+     call stated(physics, network, s_0, horizon, starts(:, 1), instants, order, .false., radius > 0.0_dp, st, &
+          &      radius / 2.0_dp, admissible=signed)
+     M_h = trainer(st % L_h)
+     call set_verbosity(1)
      call system_clock(clock_start)
-     do i = 1, scenarios
-        call teacher_sampled(horizon, starts(:, i), instants, refinement, samples(:, i))
-     end do
+     call st % L_h % minimize(st % estimate, solution, by=M_h, converged=converged)
      call system_clock(clock_end)
-     print '(a, i0, a, f10.3, a)', '(c) the data: the teacher on ', refinement*(instants - 1) + 1, &
-          & ' instants, sampled at the learner''s, ', (clock_end - clock_start) / clock_rate, ' s'
-     do i = 1, scenarios
-        call stated(s_0, horizon, starts(:, i), instants, order, .false., i == 1 .and. radius > 0.0_dp, L, L_hs(i), &
-             &      J_s(i), w, estimates(i), &
-             &      samples=samples(:, i))
-     end do
-  else
-     do i = 1, scenarios
-        call stated(s_0, horizon, starts(:, i), instants, order, .false., i == 1 .and. radius > 0.0_dp, L, L_hs(i), &
-             &      J_s(i), w, estimates(i))
-     end do
+     call set_verbosity(0)
+     s_h = solution % fields(names_of(network))
+     s_star = [(s_h % value(1, k), k = 1, n)]
+     J_h = st % J % at(solution)
+     print '(a, f10.3, a, l2, a, es12.4)', '(c) the anchor trained: ', (clock_end - clock_start) / clock_rate, &
+          & ' s, converged', converged, ', J = ', J_h % value(1, 1)
+     print '(a, 2es24.15)', '    c trained             = ', s_star
+     print '(a, 2es24.15)', '    the teacher, c        = ', 0.0_dp, mu / 2.0_dp
   end if
-  if (misfit > 0.0_dp .and. multiplier > 0.0_dp) then
-     M_h = discrete_minimizer(L_hs(1), newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
-          &                   design_iterations=most, design_tolerance=tolerance, &
-          &                   design_multipliers=spread(multiplier, 1, scenarios), &
-          &                   design_convexity=merge(CONVEXITY_ALONG_LAWS, CONVEXITY_BY_SHIFT, trim(convexity) == 'laws'), &
-          &                   design_trust=merge(TRUST_BY_CURVATURE, TRUST_BY_DOUBLING, trim(trust) == 'curvature'))
-  else
-     M_h = discrete_minimizer(L_hs(1), newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
-          &                   design_iterations=most, design_tolerance=tolerance, &
-          &                   design_convexity=merge(CONVEXITY_ALONG_LAWS, CONVEXITY_BY_SHIFT, trim(convexity) == 'laws'), &
-          &                   design_trust=merge(TRUST_BY_CURVATURE, TRUST_BY_DOUBLING, trim(trust) == 'curvature'))
-  end if
-  print '(a)', '(c) the Lagrangian of the training, of the first motion:'
-  print '(a)', formula(L)
-  print '(a)', tree(M_h)
-  call set_verbosity(1)
-  call system_clock(clock_start)
-  if (scenarios == 1) then
-     call L_hs(1) % minimize(estimates(1), solutions(1), by=M_h, converged=converged)
-  else
-     call minimize_together(L_hs(1:scenarios), estimates(1:scenarios), solutions(1:scenarios), by=M_h, &
-          &                 converged=converged)
-  end if
-  call system_clock(clock_end)
-  call set_verbosity(0)
-  print '(a, f10.3, a, l2)', '(c) the training: ', (clock_end - clock_start) / clock_rate, ' s, converged ', converged
-  s_h = solutions(1) % fields(net % start % name)
-  allocate(s_star(n))
-  do k = 1, n
-     s_star(k) = s_h % value(1, k)
-  end do
-  J_sum = 0.0_dp
-  do i = 1, scenarios
-     J_h   = J_s(i) % at(solutions(i))
-     J_sum = J_sum + J_h % value(1, 1)
-  end do
-  print '(a, es24.16)', 'J trained, summed over the motions = ', J_sum
-  if (misfit > 0.0_dp) then
-     ! each motion's multiplier of its misfit and its share of the
-     ! reaction of the pinned tolerance, epsilon kappa_epsilon = mu_J
-     do i = 1, scenarios
-        J_h     = solutions(i) % fields(['mu_J'])
-        kappa_h = solutions(i) % fields(['kappa_epsilon'])
-        print '(a, i0, a, es24.16, a, es24.16, a, es10.3)', 'motion ', i, ': mu_J = ', J_h % value(1, 1), &
-             & ', kappa_epsilon = ', kappa_h % value(1, 1), ', epsilon kappa_epsilon / mu_J - 1 = ', &
-             & misfit*kappa_h % value(1, 1)/J_h % value(1, 1) - 1.0_dp
-     end do
-  end if
-  print '(a)', 'the weights, at the start and trained:'
-  do k = 1, n
-     print '(4x, a8, 2es24.15)', net % start(k) % name, s_0(k), s_star(k)
-  end do
 
   !===================================================================!
-  ! (d) THE LEARNER TRAINED against the teacher, its weights pinned,
-  ! beside the learner at the start weights
+  ! (d) THE ENRICHMENT against the teacher, in the cone, or in its
+  ! members unsigned, or in the free monomials
   !===================================================================!
 
-  ! each test: its start q_0, p_0, its interval and its instants
-  test_names = [character(len=40) :: 'from (2, 0), the training instants', 'from (2, 0), four times the instants', &
-       &        'from (0.5, 0)', 'from (-1, 1.5)', 'from (2, 0), three times the interval']
-  tests(:, 1) = [2.0_dp, 0.0_dp, horizon, real(instants, dp)]
-  tests(:, 2) = [2.0_dp, 0.0_dp, horizon, real(4*(instants - 1) + 1, dp)]
-  tests(:, 3) = [0.5_dp, 0.0_dp, horizon, real(instants, dp)]
-  tests(:, 4) = [-1.0_dp, 1.5_dp, horizon, real(instants, dp)]
-  tests(:, 5) = [2.0_dp, 0.0_dp, 3.0_dp*horizon, real(3*(instants - 1) + 1, dp)]
-  if (.not. allocated(kappa_moved)) allocate(kappa_moved(n, -1:1), source=0.0_dp)
-  print '(a)', '(d) the learner against the teacher       trained: J     max |u - v|      start: J     max |u - v|'
-  do i = 1, size(tests, 2)
-     test_instants = nint(tests(4, i))
-     call solved_at(s_star, tests(3, i), tests(1:2, i), test_instants, J_moved(0), kappa_moved(:, 0), error_max)
-     call solved_at(s_0, tests(3, i), tests(1:2, i), test_instants, J_start, kappa_moved(:, 1), error_start)
-     print '(a40, 4es14.5)', test_names(i), J_moved(0), error_max, J_start, error_start
-  end do
+  if (adapt) then
+     allocate(pool(1))
+     if (trim(closure) == 'free') then
+        pool(1) = pooled_family(polynomial_family(degree=degree))
+     else
+        pool(1) = pooled_family(polynomial_family(degree=degree, even=.true.))
+     end if
+     if (index(families, 'harmonic') > 0) pool = [pool, pooled_family(harmonic_family([1.0_dp, 1.0_dp], 1))]
+     if (trim(support) /= 'none') then
+        block
+          type(patch_family) :: patches
+          integer            :: first
+          patches = patch_family(width=catch_width, speed=catch_speed)
+          ! an oracle's patch, handed out before the first round
+          if (patch_at < huge(1.0_dp)) then
+             call patches % hand_out(at=patch_at, member=first)
+             print '(a, f9.4)', '(d) an oracle''s patch handed out before the first round at q = ', patch_at
+          end if
+          pool = [pool, pooled_family(patches)]
+        end block
+     end if
+     if (trim(closure) == 'free') then
+        allocate(R_N, source=basis_model(pool, label='w'))
+     else
+        allocate(R_N, source=dissipation_cone(pool, label='w'))
+     end if
+     s = [real(dp) ::]
+     call enriched(physics, R_N, s, 'training')
+     if (trim(entry) == 'events') print '(a, i0, a)', '(d) the paths of entry: ', path_solves, ' solves in all'
+
+     ! the dissipation identified, against R_P in the monomials
+     network = oscillator(T_P, V_P, R_N, F_P)
+     allocate(target(R_N % num_terms()), source=0.0_dp)
+     do k = 1, R_N % num_terms()
+        if (R_N % parameters(k) % name == 'w_q2p2') target(k) = mu / 2.0_dp
+     end do
+     print '(a)', '(d) the dissipation identified, against R_P = (mu/2) q^2 p^2:'
+     do k = 1, R_N % num_terms()
+        print '(4x, a12, 2es24.15, es11.2)', R_N % parameters(k) % name, s(k), target(k), s(k) - target(k)
+     end do
+     if (R_N % num_terms() > 0) print '(a, es10.2)', 'max |identified - R_P| = ', maxval(abs(s - target))
+     if (trim(support) /= 'none') then
+        select type (patches => R_N % pool(size(R_N % pool)) % family)
+        type is (patch_family)
+           print '(a, i0, a)', '(d) the patches handed out: ', patches % num_members(), ', the terms among them:'
+           do k = 1, R_N % num_terms()
+              if (R_N % family_of(k) /= size(R_N % pool)) cycle
+              print '(4x, a12, a, f9.4, a, f9.4, a, es24.15)', R_N % parameters(k) % name, ' at q = ', &
+                   & patches % centre(R_N % member_of(k)), ', width ', patches % widths(R_N % member_of(k)), ', c = ', s(k)
+           end do
+           if (catch > 0.0_dp) print '(4x, a12, a, f9.4, a, f9.4, a, es24.15)', 'the catch', ' at q = ', catch_at, &
+                & ', width ', catch_width, ', c = ', catch
+        end select
+     end if
+
+     !================================================================!
+     ! (e) THE DISSIPATION IDENTIFIED against the teacher, from other
+     ! starts, and (f) ITS BOOKS
+     !================================================================!
+
+     print '(a)', '(e) the dissipation identified against the teacher        J     max |u - v|'
+     call tested(network, s)
+     print '(a)', '(f) the books of the dissipation identified, from the training''s start:'
+     call booked(network, s)
+  end if
+
+  !===================================================================!
+  ! (g) THE PERCEPTRON trained against the teacher, under its
+  ! admissibility and the bound, then tested and booked
+  !===================================================================!
+
+  if (width > 0) then
+     block
+       type(oscillator)             :: perceptron
+       type(parameter), allocatable :: weights(:)
+       real(dp)       , allocatable :: s_p(:)
+       perceptron = oscillator(T_P, V_P, perceptron_dissipation(width), F_P)
+       weights    = perceptron % design()
+       s_p        = [(weights(k) % value, k = 1, size(weights))]
+       call stated(physics, perceptron, s_p, horizon, starts(:, 1), instants, order, .false., radius > 0.0_dp, st, &
+            &      admissible=.true.)
+       M_h = trainer(st % L_h)
+       call set_verbosity(1)
+       call system_clock(clock_start)
+       call st % L_h % minimize(st % estimate, solution, by=M_h, converged=converged)
+       call system_clock(clock_end)
+       call set_verbosity(0)
+       s_h = solution % fields(names_of(perceptron))
+       s_p = [(s_h % value(1, k), k = 1, size(s_p))]
+       J_h = st % J % at(solution)
+       print '(a, i0, a, f10.3, a, l2, a, es12.4)', '(g) the perceptron of width ', width, ' trained: ', &
+            & (clock_end - clock_start) / clock_rate, ' s, converged', converged, ', J = ', J_h % value(1, 1)
+       do k = 1, size(s_p)
+          print '(8x, a12, es24.15)', weights(k) % name, s_p(k)
+       end do
+       print '(a)', '(g) the perceptron against the teacher                   J     max |u - v|'
+       call tested(perceptron, s_p)
+       print '(a)', '(g) the books of the perceptron, from the training''s start:'
+       call booked(perceptron, s_p)
+     end block
+  end if
 
 contains
 
   !===================================================================!
   ! THE TEACHER AND THE LEARNER on [0, final] x W, from the start
-  ! (q_0, p_0) = start, the weights at s: the Lagrangian, its discrete
-  ! image on the instants given with the expansion of the order given,
-  ! the misfit J, the coordinate fields of the weights and the
-  ! estimate. With pinned, w - s = 0 is paired with kappa; with
-  ! bounded, |w|^2 - R^2 <= 0 with mu >= 0. With samples, the data are
-  ! the piecewise linear field through them, at the instants, and the
-  ! teacher is no unknown of the Lagrangian.
+  ! (q_0, p_0), the learner's unknown coefficients at s: the
+  ! Lagrangian, its discrete image on the instants with the expansion
+  ! of the order given, and the fields the densities read. With
+  ! pinned, w - s = 0 is paired with kappa; with bounded, |w|^2 - R^2
+  ! <= 0 with mu >= 0, R the radius given or the argument's.
   !===================================================================!
 
-  subroutine stated(s, final, start, instants, order, pinned, bounded, L, L_h, J, w, estimate, samples)
+  subroutine stated(teacher, learner, s, final, start, instants, order, pinned, bounded, st, bound_radius, along, &
+       &            admissible)
 
-    real(dp)                           , intent(in)  :: s(:), final, start(2)
-    integer                            , intent(in)  :: instants, order
-    logical                            , intent(in)  :: pinned, bounded
-    type(continuous_lagrangian)        , intent(out) :: L
-    type(discrete_lagrangian)          , intent(out) :: L_h
-    type(continuous_field)             , intent(out) :: J
-    type(continuous_field), allocatable, intent(out) :: w(:)
-    type(discrete_field)               , intent(out) :: estimate
-    real(dp)                 , optional, intent(in)  :: samples(:)
+    type(oscillator), intent(in)           :: teacher, learner
+    real(dp)        , intent(in)           :: s(:), final, start(2)
+    integer         , intent(in)           :: instants, order
+    logical         , intent(in)           :: pinned, bounded
+    type(statement) , intent(out)          :: st
+    real(dp)        , intent(in), optional :: bound_radius, along(:)
+    logical         , intent(in), optional :: admissible
 
-    type(continuous_manifold)           :: omega
+    type(oscillator)                    :: physics, network
+    type(parameter)       , allocatable :: design(:)
+    type(continuous_field), allocatable :: laws(:)
     type(discrete_manifold)             :: omega_h
-    type(continuous_field)              :: t, u, v, rest, density, epsilon
-    type(continuous_residual)           :: r_u, r_v, r_ic, bound, met, pin
-    logical                             :: within
-    integer                             :: k
+    type(continuous_field)              :: t, v, rest, length, lacking, excess
+    type(continuous_residual)           :: r_u, r_v, r_ic, pin, bound, admissibility
+    real(dp)                     :: largest
+    integer                      :: k
 
-    ! [0, final] x W, its time, its weights; the learner u, its hidden
-    ! activations h where they are unknowns, and the teacher v where it
-    ! is one
-    ! with a tolerance of the misfit, the tolerance a coordinate of the
-    ! design, pinned at its value
-    within = misfit > 0.0_dp .and. .not. pinned
-    if (within) then
-       omega = continuous_manifold(time=interval(0.0_dp, final), design=[net % design(at=s), parameter('epsilon', misfit)])
-    else
-       omega = continuous_manifold(time=interval(0.0_dp, final), design=net % design(at=s))
-    end if
-    t     = omega % coordinate('t')
-    u     = omega % unknown('u')
-    call net % connect(from=[u, u % derivative([t])], on=omega, along=[t])
-    w     = net % weight
-    if (.not. present(samples)) v = omega % unknown('v', [t])
+    ! [0, final] x W, W the learner's unknown coefficients at s; the
+    ! time, the learner u and the teacher v, a motion of time alone
+    physics  = teacher
+    network  = learner
+    design   = network % design(at=s)
+    st % omega = continuous_manifold(time=interval(0.0_dp, final), design=design)
+    t        = st % omega % coordinate('t')
+    st % time = t
+    st % u   = st % omega % unknown('u')
+    v        = st % omega % unknown('v', [t])
+    st % w   = [(st % omega % coordinate(design(k) % name), k = 1, size(design))]
+    st % rate = st % u % derivative([t])
 
-    ! the learner's law and its start; the misfit, and each law paired
-    ! with its multiplier, in the order the unknowns are declared
-    r_u = continuous_residual(omega, [u % derivative([t, t]) - net % output(1) + u])
-    if (present(samples)) then
-       r_ic = continuous_residual(omega % boundary(t, 0.0_dp), [u - start(1), u % derivative([t]) - start(2)])
-       density = (u - sampled_motion(t, final, samples))**2/2.0_dp
-    else
-       r_ic = continuous_residual(omega % boundary(t, 0.0_dp), [u - start(1), u % derivative([t]) - start(2), &
-            &                                                   v - start(1), v % derivative([t]) - start(2)])
-       density = (u - v)**2/2.0_dp
+    ! each oscillator connected to the manifold, and its residual: one
+    ! law, two instances
+    call network % connect(on=st % omega)
+    call physics % connect(on=st % omega)
+    st % metric = physics % metric(st % u)
+    r_u = network % residual(st % u)
+    r_v = physics % residual(v)
+    st % law_u      = network % law(st % u)
+
+    ! the residual of the learner's law on the teacher's motion, the
+    ! force its dissipation lacks there: T, V and F are shared, and the
+    ! teacher's law holds on its own motion
+    st % v          = v
+    st % v_rate     = v % derivative([t])
+    lacking         = network % dissipation % value(v, st % v_rate)
+    excess          = physics % dissipation % value(v, st % v_rate)
+    st % residual_v = lacking % partial(st % v_rate) - excess % partial(st % v_rate)
+    st % energy     = network % energy(st % u)
+    st % supplied   = network % supplied_power(st % u)
+    st % dissipated = network % dissipated_power(st % u)
+    r_ic = continuous_residual(st % omega % boundary(t, 0.0_dp), [st % u - start(1), st % rate - start(2), &
+         &                                                        v - start(1), v % derivative([t]) - start(2)])
+
+    ! the misfit, and each law paired with its multiplier
+    st % J        = integral((st % u - v)**2/2.0_dp, over=st % omega % time())
+    st % lambda_u = r_u % multiplier('lambda_u')
+    st % L        = st % J + st % lambda_u*r_u
+    st % L        = st % L + r_v % multiplier('lambda_v')*r_v
+    st % L        = st % L + r_ic % multiplier('lambda_ic')*r_ic
+    if (pinned) then
+       pin  = continuous_residual(st % omega % design(), [(st % w(k) - s(k), k = 1, size(s))])
+       st % L = st % L + pin % multiplier('kappa')*pin
+    else if (present(admissible)) then
+       ! the laws that keep the learned slot's property, c(w) <= 0
+       if (admissible) then
+          laws = network % admissibility()
+          if (size(laws) > 0) then
+             admissibility = continuous_residual(st % omega % design(), laws, inequality=.true.)
+             st % L = st % L + admissibility % multiplier('nu')*admissibility
+          end if
+       end if
     end if
-    J = integral(density, over=omega % time())
-    ! the objective is the misfit, or with a tolerance of the misfit
-    ! the least weights, each motion's misfit a law within it
-    if (within) then
-       L = integral(net % squared_length(on=omega)/(2.0_dp*final*scenarios), over=omega % time()) + r_u % multiplier('lambda_u')*r_u
-    else
-       L = J + r_u % multiplier('lambda_u')*r_u
-    end if
-    L = L + net
-    if (.not. present(samples)) then
-       r_v = continuous_residual(omega, [v % derivative([t, t]) - nu*(1.0_dp - v*v)*v % derivative([t]) + v])
-       L   = L + r_v % multiplier('lambda_v')*r_v
-    end if
-    L = L + r_ic % multiplier('lambda_ic')*r_ic
-    if (pinned) L = L + net % reaction*net % pin
     if (bounded) then
-       bound = net % bound(by=radius, on=omega)
-       L     = L + bound % multiplier('mu')*bound
-    end if
-    if (within) then
-       epsilon = omega % coordinate('epsilon')
-       met = continuous_residual(omega % design(), [integral(density/epsilon - 1.0_dp/final, over=omega)], &
-            &                    inequality=.true.)
-       pin = continuous_residual(omega % design(), [epsilon - misfit])
-       L   = L + met % multiplier('mu_J')*met
-       L   = L + pin % multiplier('kappa_epsilon')*pin
+       largest = radius
+       if (present(bound_radius)) largest = bound_radius
+       length = st % w(1)*st % w(1)
+       do k = 2, size(st % w)
+          length = length + st % w(k)*st % w(k)
+       end do
+       bound  = continuous_residual(st % omega % design(), [length - largest**2], inequality=.true.)
+       st % L = st % L + bound % multiplier('mu')*bound
     end if
 
     ! the instants, the chain of physics/van_der_pol, and the estimate:
-    ! the start for the motions, the activations zero
-    omega_h = omega % discretize(time=points(instants), design=expansion(order=order))
-    L_h     = L % discretize(omega_h, time=chain([(dirk(2), k = 1, 3), (bdf(2), k = 4, 7), &
-         &                                       (adams(2), k = 8, instants)], from=[(k, k = 1, instants)]))
-    if (present(samples)) then
-       rest = continuous_field(omega, [start(1), [(0.0_dp, k = 1, size(net % activation))]])
+    ! both motions at the start's displacement
+    ! the expansion along each weight, or along the direction given
+    if (present(along)) then
+       omega_h  = st % omega % discretize(time=points(instants), design=expansion(order, along))
     else
-       rest = continuous_field(omega, [start(1), [(0.0_dp, k = 1, size(net % activation))], start(1)])
+       omega_h  = st % omega % discretize(time=points(instants), design=expansion(order=order))
     end if
-    estimate = rest % discretize(omega_h)
+    st % L_h    = st % L % discretize(omega_h, time=chain([(dirk(2), k = 1, 3), (bdf(2), k = 4, 7), &
+         &                                                (adams(2), k = 8, instants)], from=[(k, k = 1, instants)]))
+    rest        = continuous_field(st % omega, [start(1), start(1)])
+    st % estimate = rest % discretize(omega_h)
 
   end subroutine stated
 
   !===================================================================!
-  ! THE TEACHER ALONE on [0, final], from the start given, marched on
-  ! refinement times as many instants as given by the same chain, and
-  ! its motion sampled at the instants given
+  ! THE ROUNDS OF ENRICHMENT of the model against the teacher, from the
+  ! coefficients s, until the misfit trained falls below fit of its
+  ! first, or no candidate is accepted and no family grows
   !===================================================================!
 
-  subroutine teacher_sampled(final, start, instants, refinement, samples)
+  subroutine enriched(teacher, model, s, phase)
 
-    real(dp), intent(in)  :: final, start(2)
-    integer , intent(in)  :: instants, refinement
-    real(dp), intent(out) :: samples(:)
+    type(oscillator)     , intent(in)    :: teacher
+    class(basis_model)   , intent(inout) :: model
+    real(dp), allocatable, intent(inout) :: s(:)
+    character(len=*)     , intent(in)    :: phase
 
-    type(continuous_manifold) :: omega
-    type(discrete_manifold)   :: omega_h
-    type(continuous_field)    :: t, v, rest
-    type(continuous_residual) :: R
-    type(discrete_residual)   :: R_h
-    type(discrete_minimizer)  :: M_R_h
-    type(discrete_field)      :: guess, found, v_h
-    integer                   :: k, fine
+    class(basis_model), allocatable :: trial
+    type(oscillator)         :: learner
+    type(statement)          :: sts(2)
+    type(discrete_lagrangian):: L_hs(2)
+    type(discrete_field)     :: estimates(2), solutions(2), J_h, kappa_h, column, s_h
+    type(discrete_field)     :: lambda_h, d_h, u_h, rate_h, time_h, stiffness_h, mass_h
+    type(discrete_minimizer) :: minimizer
+    type(continuous_field)   :: phi, partial_k, functional
+    integer , allocatable    :: family_of(:), member_of(:), marks(:), accepted(:), peaks(:)
+    real(dp), allocatable    :: g(:), H(:,:), information(:,:), squared(:), size_of(:), integrated(:), eta(:), &
+         &                      scaled(:,:), ratio(:), pair(:), sigma(:), sigma_time(:), sigma_path(:)
+    ! at the points of each motion: its time, its state (u, u_t), the
+    ! weights of the physics' energy, the adjoint lambda_u, the shares of
+    ! the measure, each coordinate's density, and the sensitivity of u
+    real(dp), allocatable    :: times(:,:), states(:,:,:), weights(:,:,:), adjoint(:,:), shares(:,:), &
+         &                      densities(:,:,:), sensitivity(:,:)
+    ! at the steps of each motion: its duration and its length along the
+    ! path; a density's mass over each step; the norm of a change of
+    ! state; the middle of each step
+    real(dp), allocatable    :: durations(:,:), lengths(:,:), mass(:), metric(:,:), midpoint(:,:)
+    ! the frontier of each family as the round finds it
+    integer , allocatable    :: frontiers(:)
+    real(dp)                 :: growth(2), centre(2), width(2), J_pinned, J_trained, J_first, whole, fraction
+    integer                  :: round, f, k, i, j, m, c, na, nc, nn, np, point, earned, globals, added, basin(2)
+    logical                  :: converged, accepted_here, grew, energetic(2)
+    ! where the support is the residual's: the law's residual on the
+    ! teacher's motion at the round's start, at its end, and as the last
+    ! round predicted it; the teacher's q; the force of each coordinate
+    ! there; and the coefficients the round begins and ends at
+    real(dp), allocatable    :: r_before(:), r_after(:), r_predicted(:), q_teacher(:), forces(:,:), x_before(:), &
+         &                      x_after(:)
+    type(discrete_field)     :: residual_h, v_h, f_h
+    type(continuous_field)   :: force
+    logical                  :: resized, retrain, added_patch
 
-    fine    = refinement*(instants - 1) + 1
-    omega   = continuous_manifold(time=interval(0.0_dp, final))
-    t       = omega % coordinate('t')
-    v       = omega % unknown('v')
-    R       = continuous_residual(omega, [v % derivative([t, t]) - nu*(1.0_dp - v*v)*v % derivative([t]) + v]) &
-         &  + continuous_residual(omega % boundary(t, 0.0_dp), [v - start(1), v % derivative([t]) - start(2)])
-    omega_h = omega % discretize(time=points(fine))
-    R_h     = R % discretize(omega_h, time=chain([(dirk(2), k = 1, 3), (bdf(2), k = 4, 7), (adams(2), k = 8, fine)], &
-         &                                      from=[(k, k = 1, fine)]))
-    rest    = continuous_field(omega, [start(1)])
-    guess   = rest % discretize(omega_h)
-    M_R_h   = discrete_minimizer(R_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
-    call R_h % minimize(guess, found, by=M_R_h)
-    v_h = found % fields(['v'])
-    do k = 1, instants
-       samples(k) = v_h % value(refinement*(k - 1) + 1, 1)
+    J_first = -1.0_dp
+    resized = .false.
+    do round = 1, rounds
+
+       ! a round after a support resized trains its terms again
+       retrain = resized
+       resized = .false.
+
+       ! Each round evaluates its pool once, and once more where a family
+       ! grows, so that the members handed out compete with those that
+       ! earned them before any candidate is accepted
+       grew = .false.
+       evaluation: do
+          ! THE CANDIDATES: every member each family hands out that the
+          ! model admits and is not yet a term, added at zero
+          if (allocated(trial)) deallocate(trial)
+          allocate(trial, source=model)
+          na    = model % num_terms()
+          allocate(family_of(0), member_of(0))
+          do f = 1, size(model % pool)
+             do k = 1, model % pool(f) % family % num_members()
+                if (.not. model % pool(f) % family % offered(k)) cycle
+                if (.not. model % admits(k, of=f)) cycle
+                if (model % has(k, of=f)) cycle
+                call trial % add(k, of=f, value=0.0_dp, unknown=.true.)
+                family_of = [family_of, f]
+                member_of = [member_of, k]
+             end do
+          end do
+          nc = size(family_of)
+          nn = na + nc
+          if (nc == 0) then
+             print '(a, a, a)', '(d) ', phase, ': no candidate left'
+             exit evaluation
+          end if
+          learner = oscillator(T_P, V_P, trial, F_P)
+
+          ! ONE SOLVE PINNED of order one for each motion: the gradient,
+          ! the hessian and its Gauss-Newton block, the size of each member
+          ! over the visited states, and the sensitivity density of each
+          allocate(g(nn), H(nn, nn), information(nn, nn), squared(nn), integrated(nn), source=0.0_dp)
+          J_pinned = 0.0_dp
+          do i = 1, scenarios
+             call stated(teacher, learner, [s, (0.0_dp, k = 1, nc)], horizon, starts(:, i), instants, 1, .true., &
+                  &      .false., sts(i))
+             minimizer = discrete_minimizer(sts(i) % L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
+             call sts(i) % L_h % minimize(sts(i) % estimate, solutions(i), by=minimizer)
+             J_h      = sts(i) % J % at(solutions(i))
+             J_pinned = J_pinned + J_h % value(1, 1)
+
+             ! the motion at its points: its time, its state, the weights
+             ! of the physics' energy, the adjoint, the measure's shares
+             kappa_h     = solutions(i) % fields(['kappa'])
+             lambda_h    = solutions(i) % fields(['lambda_u'])
+             u_h         = solutions(i) % fields(['u'])
+             rate_h      = sts(i) % rate % at(solutions(i))
+             time_h      = sts(i) % time % at(solutions(i))
+             stiffness_h = sts(i) % metric(1) % at(solutions(i))
+             mass_h      = sts(i) % metric(2) % at(solutions(i))
+             np = size(u_h % value, 1)
+             if (i == 1) allocate(times(np, scenarios), states(np, 2, scenarios), weights(np, 2, scenarios), &
+                  &                adjoint(np, scenarios), shares(np, scenarios), densities(np, nn, scenarios), &
+                  &                sensitivity(np, nn))
+             times(:, i)      = time_h % value(:, 1)
+             states(:, 1, i)  = u_h % value(:, 1)
+             states(:, 2, i)  = rate_h % value(:, 1)
+             weights(:, 1, i) = stiffness_h % value(:, 1)
+             weights(:, 2, i) = mass_h % value(:, 1)
+             adjoint(:, i)    = lambda_h % value(:, 1)
+             shares(:, i)     = [(solutions(i) % on % measure(point), point = 1, np)]
+
+             ! the sensitivity of u along each coordinate, S = du/dw, and
+             ! the Gauss-Newton block, the integral of S_m S_k
+             do k = 1, nn
+                column = u_h % derivative([sts(i) % w(k)])
+                sensitivity(:, k) = column % value(:, 1)
+             end do
+             do k = 1, nn
+                do m = 1, nn
+                   information(m, k) = information(m, k) + sum(shares(:, i) * sensitivity(:, m) * sensitivity(:, k))
+                end do
+             end do
+
+             do k = 1, nn
+                g(k)    = g(k) - kappa_h % value(1, k)
+                column  = kappa_h % derivative([sts(i) % w(k)])
+                H(:, k) = H(:, k) - [(column % value(1, m), m = 1, nn)]
+
+                ! the member over the learner's states, and its square's
+                ! integral by the march's own quadrature
+                phi = trial % pool(trial % family_of(k)) % family % member(trial % member_of(k), sts(i) % u, sts(i) % rate)
+                functional = integral(phi*phi, over=sts(i) % omega % time())
+                J_h = functional % at(solutions(i))
+                squared(k) = squared(k) + J_h % value(1, 1)
+
+                ! the sensitivity density s = lambda_u dr_u/dw_k at each
+                ! point, per unit time; its integral is dJ/dw_k. The
+                ! multiplier is stored at the points alone, so the
+                ! quadrature is the points' shares of the measure, the
+                ! trapezoid of the instants
+                partial_k = sts(i) % law_u % partial(sts(i) % w(k))
+                d_h       = partial_k % at(solutions(i))
+                densities(:, k, i) = adjoint(:, i) * d_h % value(:, 1)
+                integrated(k)      = integrated(k) + sum(shares(:, i) * densities(:, k, i))
+             end do
+          end do
+          if (J_first < 0.0_dp) J_first = J_pinned
+
+          ! THE PATH of each motion, step by step (adjoint_enrichment): the
+          ! duration of a step, and its length, the norm of the change of
+          ! state across it, in the physics' energy where its weights are
+          ! positive at every point, else D^-1, D the root mean square of
+          ! each component; and the adjoint's backward growth
+          allocate(durations(np - 1, scenarios), lengths(np - 1, scenarios), mass(np - 1), metric(np, 2), &
+               &   midpoint(np - 1, 2))
+          do i = 1, scenarios
+             energetic(i) = all(weights(:, :, i) > 0.0_dp)
+             if (energetic(i)) then
+                metric = weights(:, :, i)
+             else
+                metric = enrichment % scaling(states(:, :, i), shares(:, i))
+             end if
+             durations(:, i) = times(2:np, i) - times(1:np-1, i)
+             lengths(:, i)   = enrichment % lengths(states(:, :, i), metric)
+             growth(i)       = enrichment % backward_rate(times(:, i), adjoint(:, i), shares(:, i))
+             print '(a, i0, a, a, a, es11.3, a)', '    motion ', i, ': the path in ', &
+                  & trim(merge('the energy of the physics', 'D^-1 of the motion       ', energetic(i))), &
+                  & ', the adjoint''s backward growth', growth(i), &
+                  & trim(merge(': windows of 1/lambda   ', ': the whole horizon     ', &
+                  &            growth(i) > 0.0_dp .and. growth(i) * horizon > 1.0_dp))
+          end do
+
+          ! THE SUPPORT FRACTION of each density, the mean over the
+          ! motions: along the time and along the path, for comparison,
+          ! and along the path in the windows of the adjoint's e-folding
+          ! time, the one the blend reads
+          allocate(sigma(nn), sigma_time(nn), sigma_path(nn), source=0.0_dp)
+          do i = 1, scenarios
+             do k = 1, nn
+                mass          = durations(:, i) * (abs(densities(1:np-1, k, i)) + abs(densities(2:np, k, i))) / 2.0_dp
+                fraction      = enrichment % support_fraction(mass, lengths(:, i), durations(:, i))
+                sigma_path(k) = sigma_path(k) + fraction / scenarios
+                sigma_time(k) = sigma_time(k) + &
+                     &          enrichment % support_fraction(mass, durations(:, i), durations(:, i)) / scenarios
+                if (growth(i) > 0.0_dp) fraction = enrichment % support_fraction(mass, lengths(:, i), durations(:, i), &
+                     &                                                          window=1.0_dp / growth(i))
+                sigma(k) = sigma(k) + fraction / scenarios
+             end do
+          end do
+
+          ! the size of each member over the learner's states
+          size_of = sqrt(squared / (scenarios * horizon))
+
+          ! MARK: the indicator of each candidate, the decrease of J it can
+          ! make per unit of its size: max(0, -g) / n where its coefficient
+          ! may only grow from zero, |g| / n where it is free
+          allocate(eta(nc), source=0.0_dp)
+          do c = 1, nc
+             if (size_of(na + c) <= 0.0_dp) cycle
+             if (signed) then
+                eta(c) = max(0.0_dp, -g(na + c)) / size_of(na + c)
+             else
+                eta(c) = abs(g(na + c)) / size_of(na + c)
+             end if
+          end do
+          marks = enrichment % marked(eta)
+
+          ! GROW: each marked candidate earns the members of one level of
+          ! its family, n, the size of the frontier as the round finds it,
+          ! so that no member is offered above a level not yet read by an
+          ! adjoint. Its family hands out round(sigma n) of them, those of
+          ! that level nearest it, as many as the level has left (at the
+          ! highest level, none), and the other n - round(sigma n) are piecewise
+          ! patches at the peaks of its density along the path, which no
+          ! family states yet: each patch's place and width are printed,
+          ! the centre of its peak's basin and the spread of the state
+          ! under the density there. A round grows once, then evaluates
+          ! its pool again.
+          if (grew) exit evaluation
+          frontiers = [(model % pool(f) % family % frontier(), f = 1, size(model % pool))]
+          do m = 1, size(marks)
+             c = marks(m)
+             k = na + c
+             f = family_of(c)
+             earned  = model % pool(f) % family % level_size(frontiers(f))
+             globals = enrichment % global_terms(sigma(k), earned)
+             added  = 0
+             if (frontiers(f) <= levels) call model % pool(f) % family % grow(near=member_of(c), by=globals, &
+                  &                                                           level=frontiers(f), added=added)
+             if (added > 0) grew = .true.
+             print '(4x, a, a, i0, a, i0, a, f6.3, a, i0, a, i0, a)', trim(trial % parameters(k) % name), ' earns ', &
+                  & earned, ' terms of level ', frontiers(f), ' at sigma', sigma(k), ': ', added, &
+                  & ' handed out by its family, ', earned - globals, ' patches'
+             if (earned > globals .and. trim(support) == 'none') then
+                do i = 1, scenarios
+                   mass  = durations(:, i) * (abs(densities(1:np-1, k, i)) + abs(densities(2:np, k, i))) / 2.0_dp
+                   midpoint = (states(1:np-1, :, i) + states(2:np, :, i)) / 2.0_dp
+                   peaks = enrichment % peaks(mass, lengths(:, i), earned - globals)
+                   do j = 1, size(peaks)
+                      basin  = enrichment % basin(mass, lengths(:, i), peaks(j))
+                      whole  = sum(mass(basin(1):basin(2)))
+                      do point = 1, 2
+                         centre(point) = sum(mass(basin(1):basin(2)) * midpoint(basin(1):basin(2), point)) / whole
+                         width(point)  = sqrt(sum(mass(basin(1):basin(2)) &
+                              &                   * (midpoint(basin(1):basin(2), point) - centre(point))**2) / whole)
+                      end do
+                      print '(8x, a, i0, a, f8.4, a, 2f9.4, a, 2f9.4, a)', 'patch, motion ', i, ': peak at t = ', &
+                           & (times(peaks(j), i) + times(peaks(j) + 1, i)) / 2.0_dp, ', (q, p) = (', centre, &
+                           & ') +- (', width, ')'
+                   end do
+                end do
+             end if
+
+             ! THE SUPPORT of its density (Section VII.F): one patch,
+             ! handed out at the centre of the support; beside it, where
+             ! the residual of the learner's law on the teacher's motion
+             ! is largest, the force the learner lacks
+             if (earned > globals .and. (trim(support) == 'centroid' .or. trim(support) == 'entropy')) then
+                block
+                  type(local_support)  :: region, centroid, lacking
+                  type(discrete_field) :: residual_h, v_h, v_rate_h
+                  real(dp)             :: teacher_states(np, 2)
+                  integer              :: largest, patch
+                  region   = enrichment % support(densities(:, k, 1), states(:, :, 1), shares(:, 1), &
+                       &                          tempered=trim(support) == 'entropy')
+                  centroid = enrichment % support(densities(:, k, 1), states(:, :, 1), shares(:, 1), tempered=.false.)
+                  residual_h = sts(1) % residual_v % at(solutions(1))
+                  v_h        = solutions(1) % fields(['v'])
+                  v_rate_h   = sts(1) % v_rate % at(solutions(1))
+                  teacher_states(:, 1) = v_h % value(:, 1)
+                  teacher_states(:, 2) = v_rate_h % value(:, 1)
+                  lacking = enrichment % support(residual_h % value(:, 1), teacher_states, shares(:, 1), tempered=.true.)
+                  largest = maxloc(abs(residual_h % value(:, 1)), dim=1)
+                  patch   = 0
+                  select type (patches => model % pool(size(model % pool)) % family)
+                  type is (patch_family)
+                     call patches % hand_out(at=region % centre(1), member=patch)
+                  end select
+                  grew = .true.
+                  print '(8x, a, f8.3, a, f6.3, a, 2f9.4, a, 2f9.4, a, 2f9.4, a)', 'its support: beta max|g| ', &
+                       & region % scaled_beta, ', covering ', region % covered, ' of the motion, centre (q, p) = (', &
+                       & region % centre, ') +- (', region % spread, '); at beta zero (', centroid % centre, ')'
+                  print '(8x, a, f8.4, a, 2f9.4, a, 2f9.4, a, f8.3)', 'the law''s residual on the teacher''s ' // &
+                       & 'motion: largest at t = ', times(largest, 1), ', (q, p) = (', teacher_states(largest, :), &
+                       & '); its support''s centre (', lacking % centre, '), beta max|r| ', lacking % scaled_beta
+                  if (catch > 0.0_dp) then
+                     print '(8x, a, i0, a, f9.4, a, f9.4)', 'patch ', patch, ' handed out at q = ', region % centre(1), &
+                          & ', the catch at ', catch_at
+                  else
+                     print '(8x, a, i0, a, f9.4, a)', 'patch ', patch, ' handed out at q = ', region % centre(1), &
+                          & ', no catch in the teacher'
+                  end if
+                end block
+             end if
+          end do
+          if (.not. grew) exit evaluation
+          print '(a)', '    the pool evaluated again'
+          deallocate(family_of, member_of, g, H, information, squared, integrated, size_of, eta, sigma, sigma_time, &
+               &     sigma_path, times, states, weights, adjoint, shares, densities, sensitivity, durations, lengths, &
+               &     mass, metric, midpoint)
+       end do evaluation
+       if (nc == 0) exit
+
+       ! THE LAW'S RESIDUAL on the teacher's motion, where the support is
+       ! the residual's, and the force of each coordinate there: on the
+       ! teacher's motion the residual at the coefficients x is
+       ! r = F x - R_T,p, linear in x
+       x_before = [s, (0.0_dp, k = 1, nc)]
+       if (trim(support) == 'residual') then
+          residual_h = sts(1) % residual_v % at(solutions(1))
+          v_h        = solutions(1) % fields(['v'])
+          r_before   = residual_h % value(:, 1)
+          q_teacher  = v_h % value(:, 1)
+          if (allocated(forces)) deallocate(forces)
+          allocate(forces(np, nn))
+          do k = 1, nn
+             phi   = trial % pool(trial % family_of(k)) % family % member(trial % member_of(k), sts(1) % v, &
+                  &                                                    sts(1) % v_rate)
+             force = phi % partial(sts(1) % v_rate)
+             f_h   = force % at(solutions(1))
+             forces(:, k) = f_h % value(:, 1)
+          end do
+          print '(a, es12.4, a, f9.4, a, f9.4)', '    the law''s residual on the teacher''s motion: largest ', &
+               & maxval(abs(r_before)), ' at t = ', times(maxloc(abs(r_before), dim=1), 1), ', q = ', &
+               & q_teacher(maxloc(abs(r_before), dim=1))
+          if (allocated(r_predicted)) then
+             if (size(r_predicted) == size(r_before)) print '(a, es10.2)', '    against the last round''s ' // &
+                  & 'prediction, linear in the coefficients: max |r - r predicted| = ', maxval(abs(r_before - r_predicted))
+          end if
+       end if
+
+       ! SELECT in the scaled coordinates, against the active ones, on
+       ! the hessian's Gauss-Newton block (adjoint_enrichment)
+       allocate(scaled(nn, nn))
+       do k = 1, nn
+          do m = 1, nn
+             scaled(m, k) = information(m, k) / max(size_of(m) * size_of(k), tiny(1.0_dp))
+          end do
+       end do
+       allocate(ratio(size(marks)), pair(size(marks)))
+       accepted = enrichment % selected(scaled, active=[(k, k = 1, na)], marked=na + marks, ratio=ratio, pair=pair)
+
+       ! the round's candidates
+       print '(a, a, a, i0, a, es12.4, a, i0, a, i0, a)', '(d) ', phase, ', round ', round, ': J pinned ', J_pinned, &
+            & ', ', na, ' terms, ', nc, ' candidates'
+       print '(a)', '    candidate     level   dJ/dw (adjoint)   int s dt / dJ/dw   size n     |dJ/dw|/n  ' // &
+            & ' sigma t sigma s   sigma    marked  schur      pair       accepted   H/G'
+       do c = 1, nc
+          k = na + c
+          m = findloc(marks, c, dim=1)
+          associate (family => model % pool(family_of(c)) % family)
+            if (m > 0) then
+               print '(4x, a12, i6, es18.8, f17.12, 2es11.3, 3f8.3, a9, 2es11.3, l6, es11.3)', &
+                    & trial % parameters(k) % name, family % level(member_of(c)), g(k), &
+                    & integrated(k) / merge(g(k), 1.0_dp, g(k) /= 0.0_dp), size_of(k), eta(c), sigma_time(k), &
+                    & sigma_path(k), sigma(k), '   yes', ratio(m), pair(m), any(accepted == k), H(k, k) / information(k, k)
+            else
+               print '(4x, a12, i6, es18.8, f17.12, 2es11.3, 3f8.3)', trial % parameters(k) % name, &
+                    & family % level(member_of(c)), g(k), integrated(k) / merge(g(k), 1.0_dp, g(k) /= 0.0_dp), &
+                    & size_of(k), eta(c), sigma_time(k), sigma_path(k), sigma(k)
+            end if
+          end associate
+       end do
+
+       ! THE PATH OF ENTRY (adjoint_enrichment): each candidate enters
+       ! at its own crossing, in place of the marking's selection, the
+       ! addition and the training; the marks above decide only which
+       ! families grow
+       if (trim(entry) == 'events') then
+          block
+            type(entry_path)      :: path
+            real(dp)              :: J_at
+            real(dp), allocatable :: gradient_at(:), hessian_at(:,:), information_at(:,:)
+            logical               :: found
+            print '(a, a, a, i0, a, es12.4, a, i0, a, i0, a)', '(d) ', phase, ', round ', round, ': J pinned ', J_pinned, &
+                 & ', ', na, ' terms, ', nc, ' candidates, the path of entry:'
+            print '(8x, a)', 'candidate      -g/n, the level  -g/sqrt(G_kk), the least angle'
+            do k = na + 1, nn
+               print '(8x, a12, 2es18.6)', trial % parameters(k) % name, -g(k) / max(size_of(k), tiny(1.0_dp)), &
+                    & -g(k) / sqrt(max(information(k, k), tiny(1.0_dp)))
+            end do
+            path = entry_path(enrichment, na, [s, (0.0_dp, k = 1, nc)], size_of, &
+                 &            [character(len=32) :: (trial % parameters(k) % name, k = 1, nn)], J_pinned, g, &
+                 &            H, information, tolerance)
+            allocate(gradient_at(nn), hessian_at(nn, nn), information_at(nn, nn))
+            do while (.not. path % done)
+               call pointed(teacher, trial, path % x_next, J_at, gradient_at, hessian_at, information_at, found)
+               call path % advance(J_at, gradient_at, hessian_at, information_at, found)
+            end do
+            call rebuilt(model, trial, path % active, path % x, s)
+            x_after = path % x
+            J_trained     = path % J
+            accepted_here = path % entries > 0
+            path_solves   = path_solves + path % evaluations
+            print '(a, i0, a, i0, a, i0, a, i0, a, i0, a, i0, a, es12.4)', '    the path of entry: ', &
+                 & path % evaluations, ' solves, ', path % entries, ' entries, ', path % exits, ' exits, ', &
+                 & path % steps, ' steps, ', path % newton_steps, ' Newton steps, ', path % halvings, &
+                 & ' halvings, J = ', path % J
+            do k = 1, model % num_terms()
+               print '(8x, a12, es24.15)', model % parameters(k) % name, s(k)
+            end do
+          end block
+       else
+
+       ! ADD the accepted, at zero, and TRAIN every coefficient
+       accepted_here = size(accepted) > 0
+       do m = 1, size(accepted)
+          c = accepted(m) - na
+          call model % add(member_of(c), of=family_of(c), value=0.0_dp, unknown=.true.)
+          s = [s, 0.0_dp]
+       end do
+       J_trained = J_pinned
+       if (accepted_here .or. retrain) then
+          if (.not. accepted_here) print '(a)', '    a support resized: its terms trained again'
+          learner = oscillator(T_P, V_P, model, F_P)
+          do i = 1, scenarios
+             call stated(teacher, learner, s, horizon, starts(:, i), instants, order, .false., &
+                  &      i == 1 .and. radius > 0.0_dp, sts(i), admissible=signed .and. i == 1)
+             L_hs(i)      = sts(i) % L_h
+             estimates(i) = sts(i) % estimate
+          end do
+          minimizer = trainer(L_hs(1))
+          call set_verbosity(1)
+          if (scenarios == 1) then
+             call L_hs(1) % minimize(estimates(1), solutions(1), by=minimizer, converged=converged)
+          else
+             call minimize_together(L_hs(1:scenarios), estimates(1:scenarios), solutions(1:scenarios), by=minimizer, &
+                  &                 converged=converged)
+          end if
+          call set_verbosity(0)
+          s_h = solutions(1) % fields(names_of(learner))
+          s   = [(s_h % value(1, k), k = 1, size(s))]
+          J_trained = 0.0_dp
+          do i = 1, scenarios
+             J_h = sts(i) % J % at(solutions(i))
+             J_trained = J_trained + J_h % value(1, 1)
+          end do
+          print '(a, es12.4, a, l2)', '    trained: J = ', J_trained, ', converged', converged
+          do k = 1, model % num_terms()
+             print '(8x, a12, es24.15)', model % parameters(k) % name, s(k)
+          end do
+       end if
+       end if
+
+       ! where the support is the residual's: the coefficients the round
+       ! ends at and the law's residual there, linear in them; each
+       ! patch's support grown or shrunk by its ratio; and, once the
+       ! global basis is exhausted, a patch at the residual's peak
+       added_patch = .false.
+       if (trim(support) == 'residual') then
+          if (trim(entry) /= 'events') then
+             x_after = [s(1:na), (0.0_dp, k = 1, nc)]
+             do m = 1, size(accepted)
+                x_after(accepted(m)) = s(na + m)
+             end do
+          end if
+          r_after = r_before + matmul(forces, x_after - x_before)
+          if (trim(support_size) == 'ratio' .and. (accepted_here .or. retrain)) then
+             call supported(model, trial, forces, r_before, x_before, x_after, q_teacher, shares(:, 1), resized)
+          end if
+          if (.not. accepted_here .and. .not. grew .and. .not. resized) then
+             call patched(model, r_after, q_teacher, durations(:, 1), lengths(:, 1), added_patch)
+          end if
+          if (resized) then
+             if (allocated(r_predicted)) deallocate(r_predicted)
+          else
+             r_predicted = r_after
+          end if
+       end if
+
+       deallocate(family_of, member_of, g, H, information, squared, integrated, size_of, eta, sigma, sigma_time, &
+            &     sigma_path, times, states, weights, adjoint, shares, densities, sensitivity, durations, lengths, &
+            &     mass, metric, midpoint, scaled, ratio, pair)
+       if (J_trained <= fit * J_first) then
+          print '(a, a, a, es10.2, a)', '(d) ', phase, ': J trained below ', fit, ' of its first'
+          exit
+       end if
+       if (.not. accepted_here .and. .not. grew .and. .not. resized .and. .not. added_patch) then
+          print '(a, a, a)', '(d) ', phase, ': no candidate accepted and no family grown'
+          exit
+       end if
     end do
 
-  end subroutine teacher_sampled
+  end subroutine enriched
 
   !===================================================================!
-  ! Returns the piecewise linear field of t through the samples at the
-  ! equally spaced instants of [0, final],
-  !
-  !      y(t) = y_1 + s_1 t + sum over k = 2 .. m - 1 of
-  !             (s_k - s_(k-1)) max(0, t - t_k),
-  !
-  ! s_k = (y_(k+1) - y_k) / (t_(k+1) - t_k) the slope of the k-th step
+  ! ONE POINT OF A PATH OF ENTRY: the trial at the coefficients x,
+  ! pinned there, of order one, summed over the motions: J, its
+  ! gradient g = -kappa from the pin's multiplier, its reduced hessian
+  ! H = -dkappa/dw, and the hessian's Gauss-Newton block, the integral
+  ! of (du/dw_m)(du/dw_k) by the shares of the measure; or that a march
+  ! does not converge there
   !===================================================================!
 
-  function sampled_motion(t, final, samples) result(y)
+  subroutine pointed(teacher, trial, x, J_value, gradient, hessian, information, found)
 
-    type(continuous_field), intent(in) :: t
-    real(dp)              , intent(in) :: final, samples(:)
-    type(continuous_field)             :: y
+    type(oscillator)  , intent(in)  :: teacher
+    class(basis_model), intent(in)  :: trial
+    real(dp)          , intent(in)  :: x(:)
+    real(dp)          , intent(out) :: J_value, gradient(:), hessian(:,:), information(:,:)
+    logical           , intent(out) :: found
 
-    real(dp) :: step, slope(size(samples) - 1)
-    integer  :: k, m
+    type(statement)          :: st_p
+    type(oscillator)         :: learner
+    type(discrete_minimizer) :: M_p
+    type(discrete_field)     :: point_found, J_h, kappa_h, u_h, column
+    real(dp), allocatable    :: sensitivity(:,:), shares(:)
+    integer                  :: i, k, m, np, point
 
-    m     = size(samples)
-    step  = final / real(m - 1, dp)
-    slope = (samples(2:m) - samples(1:m - 1)) / step
-    y     = samples(1) + slope(1)*t
-    do k = 2, m - 1
-       y = y + (slope(k) - slope(k - 1))*max(0.0_dp, t - real(k - 1, dp)*step)
+    J_value     = 0.0_dp
+    gradient    = 0.0_dp
+    hessian     = 0.0_dp
+    information = 0.0_dp
+    learner = oscillator(T_P, V_P, trial, F_P)
+    do i = 1, scenarios
+
+       ! the motion from the i-th start, pinned at x
+       call stated(teacher, learner, x, horizon, starts(:, i), instants, 1, .true., .false., st_p)
+       M_p = discrete_minimizer(st_p % L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
+       call st_p % L_h % minimize(st_p % estimate, point_found, by=M_p, converged=found)
+       if (.not. found) then
+          J_value = huge(1.0_dp)
+          return
+       end if
+       J_h     = st_p % J % at(point_found)
+       J_value = J_value + J_h % value(1, 1)
+
+       ! the gradient and the hessian from the pin's multiplier, and
+       ! the sensitivity of the motion along each coordinate
+       kappa_h = point_found % fields(['kappa'])
+       u_h     = point_found % fields(['u'])
+       np      = size(u_h % value, 1)
+       shares  = [(point_found % on % measure(point), point = 1, np)]
+       if (allocated(sensitivity)) deallocate(sensitivity)
+       allocate(sensitivity(np, size(x)))
+       do k = 1, size(x)
+          gradient(k)       = gradient(k) - kappa_h % value(1, k)
+          column            = kappa_h % derivative([st_p % w(k)])
+          hessian(:, k)     = hessian(:, k) - [(column % value(1, m), m = 1, size(x))]
+          column            = u_h % derivative([st_p % w(k)])
+          sensitivity(:, k) = column % value(:, 1)
+       end do
+
+       ! the Gauss-Newton block, the integral of S_m S_k
+       do k = 1, size(x)
+          do m = 1, size(x)
+             information(m, k) = information(m, k) + sum(shares * sensitivity(:, m) * sensitivity(:, k))
+          end do
+       end do
     end do
 
-  end function sampled_motion
+  end subroutine pointed
 
   !===================================================================!
-  ! THE LEARNER AT THE WEIGHTS s, pinned there, of order zero: J,
-  ! kappa = -dJ/dw, and the largest |u - v| at the instants
+  ! Rebuilds the model's terms from the coordinates of the trial active
+  ! at the end of a path, each at its coefficient there, and returns
+  ! the coefficients
   !===================================================================!
 
-  subroutine solved_at(s, final, start, instants, J_value, kappa, error_max)
+  subroutine rebuilt(model, trial, active, x, s)
 
-    real(dp), intent(in)  :: s(:), final, start(2)
-    integer , intent(in)  :: instants
-    real(dp), intent(out) :: J_value, kappa(:), error_max
+    class(basis_model)   , intent(inout) :: model
+    class(basis_model)   , intent(in)    :: trial
+    logical              , intent(in)    :: active(:)
+    real(dp)             , intent(in)    :: x(:)
+    real(dp), allocatable, intent(out)   :: s(:)
 
-    type(continuous_lagrangian)         :: L_s
-    type(discrete_lagrangian)           :: L_s_h
-    type(discrete_minimizer)            :: M_s_h
-    type(continuous_field)              :: J_s
-    type(continuous_field), allocatable :: w_s(:)
-    type(discrete_field)                :: guess, found, J_found, kappa_found, u_h, v_h
-    integer                             :: k
+    integer :: k
 
-    call stated(s, final, start, instants, 0, .true., .false., L_s, L_s_h, J_s, w_s, guess)
-    M_s_h = discrete_minimizer(L_s_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
-    call L_s_h % minimize(guess, found, by=M_s_h)
-    J_found     = J_s % at(found)
+    deallocate(model % parameters, model % unknown, model % family_of, model % member_of)
+    allocate(model % parameters(0), model % unknown(0), model % family_of(0), model % member_of(0), s(0))
+    do k = 1, size(x)
+       if (.not. active(k)) cycle
+       call model % add(trial % member_of(k), of=trial % family_of(k), value=max(0.0_dp, x(k)), unknown=.true.)
+       s = [s, max(0.0_dp, x(k))]
+    end do
+
+  end subroutine rebuilt
+
+  !===================================================================!
+  ! THE PATCH AT THE PEAK OF THE LAW'S RESIDUAL on the teacher's motion:
+  ! where no patch's support covers the peak, one patch handed out at
+  ! the centre in q of the residual's basin about it, of the width
+  ! support_width, or else the residual's spread in q over that basin
+  !===================================================================!
+
+  subroutine patched(model, residual, q, durations, lengths, added)
+
+    class(basis_model), intent(inout) :: model
+    real(dp)          , intent(in)    :: residual(:), q(:), durations(:), lengths(:)
+    logical           , intent(out)   :: added
+
+    real(dp), allocatable :: mass(:), middle(:)
+    integer , allocatable :: peaks(:)
+    real(dp)              :: centre, spread, whole, given
+    integer               :: basin(2), member, k, np
+
+    ! the residual's mass over each step, its largest peak and its basin
+    added = .false.
+    np     = size(residual)
+    mass   = durations * (abs(residual(1:np - 1)) + abs(residual(2:np))) / 2.0_dp
+    middle = (q(1:np - 1) + q(2:np)) / 2.0_dp
+    peaks  = enrichment % peaks(mass, lengths, 1)
+    if (size(peaks) == 0) return
+    basin  = enrichment % basin(mass, lengths, peaks(1))
+    whole  = sum(mass(basin(1):basin(2)))
+    if (whole <= 0.0_dp) return
+    centre = sum(mass(basin(1):basin(2)) * middle(basin(1):basin(2))) / whole
+    spread = sqrt(sum(mass(basin(1):basin(2)) * (middle(basin(1):basin(2)) - centre)**2) / whole)
+    given  = merge(support_width, spread, support_width > 0.0_dp)
+    if (given <= 0.0_dp) given = max(abs(q(peaks(1) + 1) - q(peaks(1))), epsilon(1.0_dp))
+
+    ! a peak inside a patch's support is that patch's
+    select type (patches => model % pool(size(model % pool)) % family)
+    type is (patch_family)
+       do k = 1, patches % num_members()
+          if (abs(middle(peaks(1)) - patches % centre(k)) <= patches % widths(k)) then
+             print '(8x, a, f9.4, a, i0, a, f9.4, a, f9.4, a)', 'the peak of the law''s residual at q = ', &
+                  & middle(peaks(1)), ' lies in the support of patch ', k, ' (', patches % centre(k), ' +- ', &
+                  & patches % widths(k), '): none handed out'
+             return
+          end if
+       end do
+       call patches % hand_out(at=centre, member=member, width=given)
+       added = .true.
+       print '(a, i0, a, f9.4, a, f9.4, a, f9.4, a, f9.4, a, f6.3, a)', '(d) the global basis exhausted: patch ', &
+            & member, ' handed out at the peak of the law''s residual, q = ', centre, ', width ', given, &
+            & ' (the basin''s spread ', spread, '), the speed ', patches % speed, ' (the teacher''s, ', catch_speed, ')'
+    end select
+
+  end subroutine patched
+
+  !===================================================================!
+  ! THE SUPPORT OF EACH PATCH grown or shrunk, as the trust radius of a
+  ! design's step by doubling: for each patch term at the coefficients
+  ! the round ends at, inside its support, chi its bump on the teacher's
+  ! q, the reduction of the law's residual its model predicted, the
+  ! patch alone at its least-squares coefficient on the residual r the
+  ! round began at,
+  !
+  !    predicted = (sum m chi r f)^2 / sum m chi f^2,   f its force,
+  !
+  ! and the reduction the round achieved, all its coefficients changed,
+  !
+  !    actual = sum m chi (r^2 - r_after^2),   r_after = r + F (x_after - x),
+  !
+  ! r linear in the coefficients on the teacher's motion. Their ratio
+  ! refuses the support below a tenth, which halves it, and grows it at
+  ! three quarters or more, to at least twice the extent of the patch's
+  ! own correction, the spread in q about its centre of the reduction
+  ! its change made; a width at most the spread of the teacher's q over
+  ! the motion, the scale of a global term
+  !===================================================================!
+
+  subroutine supported(model, trial, forces, residual, before, after, q, shares, resized)
+
+    class(basis_model), intent(inout) :: model
+    class(basis_model), intent(in)    :: trial
+    real(dp)          , intent(in)    :: forces(:,:), residual(:), before(:), after(:), q(:), shares(:)
+    logical           , intent(out)   :: resized
+
+    real(dp), allocatable :: chi(:), r_after(:), reduction(:)
+    real(dp)              :: predicted, actual, ratio, extent, width, grown, largest, mean, along, overlap
+    character(len=40)     :: note
+    integer               :: k, j
+
+    resized = .false.
+    r_after = residual + matmul(forces, after - before)
+    mean    = sum(shares * q) / sum(shares)
+    largest = sqrt(sum(shares * (q - mean)**2) / sum(shares))
+    do k = 1, size(after)
+       if (after(k) <= 0.0_dp) cycle
+       j = trial % member_of(k)
+       select type (patches => model % pool(trial % family_of(k)) % family)
+       type is (patch_family)
+
+          ! the reduction inside the support, predicted and actual
+          width   = patches % widths(j)
+          chi     = exp(-((q - patches % centre(j))**2) / (2.0_dp * width**2))
+          along   = sum(shares * chi * forces(:, k)**2)
+          overlap = sum(shares * chi * residual * forces(:, k))
+          if (along <= 0.0_dp .or. overlap >= 0.0_dp) then
+             print '(8x, a, i0, a)', 'the support of patch ', j, ': no reduction predicted inside it, unchanged'
+             cycle
+          end if
+          predicted = overlap**2 / along
+          actual    = sum(shares * chi * (residual**2 - r_after**2))
+          ratio     = actual / predicted
+
+          ! the extent of the patch's own correction
+          reduction = max(0.0_dp, residual**2 - (residual + (after(k) - before(k)) * forces(:, k))**2)
+          extent    = 0.0_dp
+          if (sum(shares * reduction) > 0.0_dp) then
+             extent = sqrt(sum(shares * reduction * (q - patches % centre(j))**2) / sum(shares * reduction))
+          end if
+
+          ! refused below a tenth, grown at three quarters
+          grown = width
+          if (ratio < 0.1_dp) then
+             grown = width / 2.0_dp
+          else if (ratio >= 0.75_dp) then
+             grown = max(width, 2.0_dp * extent)
+          end if
+          grown = min(grown, largest)
+          note  = ''
+          if (grown >= largest) note = ' (at the spread of the teacher''s q)'
+          print '(8x, a, i0, a, f9.4, a, f9.4, a, f9.4, a, es11.3, a, es11.3, a, f8.4, a, f9.4, a)', &
+               & 'the support of patch ', j, ' at q = ', patches % centre(j), ': width ', width, ' -> ', grown, &
+               & ', predicted ', predicted, ', actual ', actual, ', ratio ', ratio, ', extent ', extent, trim(note)
+          if (grown /= width) then
+             call patches % resize(j, to=grown)
+             resized = .true.
+          end if
+       end select
+    end do
+
+  end subroutine supported
+
+  !===================================================================!
+  ! Returns the design minimizer of the training: Newton's method on
+  ! the state, the design iteration of the order of the expansion
+  !===================================================================!
+
+  function trainer(L_h) result(M)
+
+    type(discrete_lagrangian), intent(in) :: L_h
+    type(discrete_minimizer)              :: M
+
+    M = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
+         &                 design_iterations=most, design_tolerance=tolerance, &
+         &                 design_convexity=merge(CONVEXITY_ALONG_LAWS, CONVEXITY_BY_SHIFT, trim(convexity) == 'laws'), &
+         &                 design_trust=merge(TRUST_BY_CURVATURE, TRUST_BY_DOUBLING, trim(trust) == 'curvature'))
+
+  end function trainer
+
+  !===================================================================!
+  ! Returns the names of the unknown coefficients of an oscillator
+  !===================================================================!
+
+  function names_of(model) result(names)
+
+    type(oscillator), intent(in)   :: model
+    character(len=32), allocatable :: names(:)
+
+    type(parameter), allocatable :: design(:)
+    integer                      :: k
+
+    design = model % design()
+    names  = [character(len=32) :: (design(k) % name, k = 1, size(design))]
+
+  end function names_of
+
+  !===================================================================!
+  ! THE LEARNER AT THE COEFFICIENTS s, pinned there, of order zero: J,
+  ! kappa = -dJ/dw, and the largest |u - v| at the instants; of order
+  ! one where the hessian is asked, H = -dkappa/dw
+  !===================================================================!
+
+  subroutine solved_at(teacher, learner, s, final, start, instants, J_value, kappa, error_max, hessian, solved)
+
+    type(oscillator), intent(in)            :: teacher, learner
+    real(dp)        , intent(in)            :: s(:), final, start(2)
+    integer         , intent(in)            :: instants
+    real(dp)        , intent(out)           :: J_value, kappa(:), error_max
+    real(dp)        , intent(out), optional :: hessian(:,:)
+    logical         , intent(out), optional :: solved
+
+    type(statement)          :: st_s
+    type(discrete_minimizer) :: M_s_h
+    type(discrete_field)     :: found, J_found, kappa_found, u_h, v_h, column
+    integer                  :: k, i
+
+    call stated(teacher, learner, s, final, start, instants, merge(1, 0, present(hessian)), .true., .false., st_s)
+    M_s_h = discrete_minimizer(st_s % L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
+    if (present(solved)) then
+       ! a motion whose march does not converge is reported, not stopped on
+       call st_s % L_h % minimize(st_s % estimate, found, by=M_s_h, converged=solved)
+       if (.not. solved) then
+          J_value   = huge(1.0_dp)
+          kappa     = 0.0_dp
+          error_max = huge(1.0_dp)
+          return
+       end if
+    else
+       call st_s % L_h % minimize(st_s % estimate, found, by=M_s_h)
+    end if
+    J_found     = st_s % J % at(found)
     J_value     = J_found % value(1, 1)
     kappa_found = found % fields(['kappa'])
     do k = 1, size(kappa)
        kappa(k) = kappa_found % value(1, k)
     end do
+    if (present(hessian)) then
+       do k = 1, size(kappa)
+          column = kappa_found % derivative([st_s % w(k)])
+          do i = 1, size(kappa)
+             hessian(i, k) = -column % value(1, i)
+          end do
+       end do
+    end if
     u_h = found % fields(['u'])
     v_h = found % fields(['v'])
     error_max = 0.0_dp
@@ -670,12 +1436,95 @@ contains
   end subroutine solved_at
 
   !===================================================================!
+  ! THE LEARNER TESTED at the coefficients s against the teacher, from
+  ! other starts, on other instants and a longer interval: J and the
+  ! largest |u - v| of each, or that the learner's march does not
+  ! converge there
+  !===================================================================!
+
+  subroutine tested(learner, s)
+
+    type(oscillator), intent(in) :: learner
+    real(dp)        , intent(in) :: s(:)
+
+    character(len=40)     :: names(5)
+    real(dp)              :: cases(4, 5), J_value, largest
+    real(dp), allocatable :: kappa(:)
+    integer               :: i
+    logical               :: solved
+
+    names = [character(len=40) :: 'from (2, 0), the training instants', 'from (2, 0), four times the instants', &
+         &   'from (0.5, 0)', 'from (-1, 1.5)', 'from (2, 0), three times the interval']
+    cases(:, 1) = [2.0_dp, 0.0_dp, horizon, real(instants, dp)]
+    cases(:, 2) = [2.0_dp, 0.0_dp, horizon, real(4*(instants - 1) + 1, dp)]
+    cases(:, 3) = [0.5_dp, 0.0_dp, horizon, real(instants, dp)]
+    cases(:, 4) = [-1.0_dp, 1.5_dp, horizon, real(instants, dp)]
+    cases(:, 5) = [2.0_dp, 0.0_dp, 3.0_dp*horizon, real(3*(instants - 1) + 1, dp)]
+    allocate(kappa(size(s)))
+    do i = 1, size(cases, 2)
+       call solved_at(physics, learner, s, cases(3, i), cases(1:2, i), nint(cases(4, i)), J_value, kappa, largest, &
+            &         solved=solved)
+       if (solved) then
+          print '(a40, 2es14.5)', names(i), J_value, largest
+       else
+          print '(a40, a)', names(i), '    the learner''s march does not converge'
+       end if
+    end do
+
+  end subroutine tested
+
+  !===================================================================!
+  ! THE BOOKS of the learner at the coefficients s, from the training's
+  ! start: along its motion, the least power its dissipation removes at
+  ! an instant, never negative where the slot's property holds; and its
+  ! energy less its first value against the work of its source less its
+  ! dissipation, by the trapezoid rule over the instants, which differ
+  ! by the error of the march and of the rule
+  !===================================================================!
+
+  subroutine booked(learner, s)
+
+    type(oscillator), intent(in) :: learner
+    real(dp)        , intent(in) :: s(:)
+
+    type(statement)          :: st_b
+    type(discrete_minimizer) :: M_b
+    type(discrete_field)     :: found, time_h, energy_h, supplied_h, dissipated_h, u_h, rate_h
+    real(dp), allocatable    :: times(:), net(:)
+    real(dp)                 :: work
+    integer                  :: np
+
+    call stated(physics, learner, s, horizon, starts(:, 1), instants, 0, .true., .false., st_b)
+    M_b = discrete_minimizer(st_b % L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
+    call st_b % L_h % minimize(st_b % estimate, found, by=M_b)
+    time_h       = st_b % time % at(found)
+    energy_h     = st_b % energy % at(found)
+    supplied_h   = st_b % supplied % at(found)
+    dissipated_h = st_b % dissipated % at(found)
+    u_h          = found % fields(['u'])
+    rate_h       = st_b % rate % at(found)
+    np    = size(time_h % value, 1)
+    times = time_h % value(:, 1)
+    net   = supplied_h % value(:, 1) - dissipated_h % value(:, 1)
+    work  = sum((times(2:np) - times(1:np-1)) * (net(2:np) + net(1:np-1))) / 2.0_dp
+    print '(a, es14.5)', '    the least power dissipated at an instant          ', minval(dissipated_h % value(:, 1))
+    print '(a, es14.5)', '    E(T) - E(0)                                       ', &
+         & energy_h % value(np, 1) - energy_h % value(1, 1)
+    print '(a, es14.5)', '    the work of the source less the dissipation       ', work
+    print '(a, es14.5)', '    the difference                                    ', &
+         & energy_h % value(np, 1) - energy_h % value(1, 1) - work
+    print '(a, 2es14.5)', '    the largest |u| and |u_t|                         ', maxval(abs(u_h % value(:, 1))), &
+         & maxval(abs(rate_h % value(:, 1)))
+
+  end subroutine booked
+
+  !===================================================================!
   ! Reads the arguments, each key=value
   !===================================================================!
 
   subroutine read_arguments()
 
-    character(len=64) :: item, key, value
+    character(len=32) :: item, key, value
     integer           :: a, at
 
     do a = 1, command_argument_count()
@@ -685,35 +1534,66 @@ contains
        key   = item(1:at - 1)
        value = item(at + 1:)
        select case (trim(key))
-       case ('closure')   ; kind = value
+       case ('closure')   ; closure  = value
        case ('width')     ; read(value, *) width
-       case ('layers')    ; layers = value
+       case ('families')  ; families = value
+       case ('degree')    ; read(value, *) degree
+       case ('levels')    ; read(value, *) levels
+       case ('rounds')    ; read(value, *) rounds
+       case ('bulk')      ; read(value, *) bulk
+       case ('distinct')  ; read(value, *) distinct
+       case ('fit')       ; read(value, *) fit
        case ('instants')  ; read(value, *) instants
        case ('horizon')   ; read(value, *) horizon
        case ('order')     ; read(value, *) order
        case ('iterations'); read(value, *) most
        case ('tolerance') ; read(value, *) tolerance
        case ('radius')    ; read(value, *) radius
-       case ('misfit')    ; read(value, *) misfit
-       case ('multiplier'); read(value, *) multiplier
        case ('convexity') ; convexity = value
        case ('trust')     ; trust = value
        case ('scenarios') ; read(value, *) scenarios
-       case ('data')      ; data = value
-       case ('refinement'); read(value, *) refinement
        case ('delta')     ; read(value, *) delta
-       case ('check')     ; check = trim(value) == '1'
-       case ('train')     ; train = trim(value) == '1'
+       case ('check')     ; check  = trim(value) == '1'
+       case ('anchor')    ; anchor = trim(value) == '1'
+       case ('adapt')     ; adapt  = trim(value) == '1'
+       case ('catch')      ; read(value, *) catch
+       case ('catch_at')   ; read(value, *) catch_at
+       case ('catch_width'); read(value, *) catch_width
+       case ('catch_speed'); read(value, *) catch_speed
+       case ('support')    ; support = value
+       case ('patch_at')   ; read(value, *) patch_at
+       case ('entry')      ; entry = value
+       case ('support_width'); read(value, *) support_width
+       case ('support_size') ; support_size = value
        case default
           error stop 'van_der_pol_neural: an argument not known: ' // trim(key)
        end select
     end do
     if (scenarios < 1 .or. scenarios > 2) error stop 'van_der_pol_neural: scenarios=1 or scenarios=2'
-    if (trim(layers) /= 'eliminated' .and. trim(layers) /= 'stated') then
-       error stop 'van_der_pol_neural: layers=eliminated or layers=stated'
+    if (degree < 1 .or. levels < degree) error stop 'van_der_pol_neural: 1 <= degree <= levels'
+    if (trim(closure) /= 'cone' .and. trim(closure) /= 'unsigned' .and. trim(closure) /= 'free') then
+       error stop 'van_der_pol_neural: closure=cone, closure=unsigned or closure=free'
     end if
-    if (trim(data) /= 'teacher' .and. trim(data) /= 'samples') error stop 'van_der_pol_neural: data=teacher or data=samples'
-    if (refinement < 1) error stop 'van_der_pol_neural: refinement=r of one at least'
+    if (trim(closure) /= 'free' .and. degree < 2) then
+       error stop 'van_der_pol_neural: the members of the cone start at degree two'
+    end if
+    if (width < 0) error stop 'van_der_pol_neural: width=0 or more'
+    if (catch < 0.0_dp) error stop 'van_der_pol_neural: catch=0 or more, the coefficient of a dissipation'
+    if (catch_width <= 0.0_dp .or. catch_speed <= 0.0_dp) then
+       error stop 'van_der_pol_neural: catch_width and catch_speed positive'
+    end if
+    if (trim(support) /= 'none' .and. trim(support) /= 'centroid' .and. trim(support) /= 'entropy' &
+         & .and. trim(support) /= 'residual') then
+       error stop 'van_der_pol_neural: support=none, support=centroid, support=entropy or support=residual'
+    end if
+    if (trim(support_size) /= 'fixed' .and. trim(support_size) /= 'ratio') then
+       error stop 'van_der_pol_neural: support_size=fixed or support_size=ratio'
+    end if
+    if (support_width < 0.0_dp) error stop 'van_der_pol_neural: support_width not negative'
+    if (trim(entry) /= 'bulk' .and. trim(entry) /= 'events') error stop 'van_der_pol_neural: entry=bulk or entry=events'
+    if (trim(entry) == 'events' .and. trim(closure) /= 'cone') then
+       error stop 'van_der_pol_neural: the path of entry keeps the cone, entry=events with closure=cone'
+    end if
 
   end subroutine read_arguments
 

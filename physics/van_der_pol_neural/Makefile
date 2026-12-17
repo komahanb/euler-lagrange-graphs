@@ -25,7 +25,7 @@ LDFLAGS  += -L$(LIB)/ $(LIB)/libelgraph.a
 # program compiles at -Og while the library keeps -O3 (program.mk)
 F90FLAGS := $(subst -O3,-Og,$(F90FLAGS))
 
-MODULES  = network_closure.o
+MODULES  = state_families.o oscillator_models.o network_closure.o adjoint_enrichment.o
 PROGRAMS = van_der_pol_neural
 
 .DEFAULT_GOAL := all
