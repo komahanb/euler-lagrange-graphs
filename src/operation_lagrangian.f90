@@ -1289,6 +1289,15 @@ contains
   ! linearized, theta is quartered for that step, three times, and then
   ! zero: each violated inequality is then required only not to grow,
   ! which the null step meets.
+  !
+  ! A design at which a state is not solved, a block of its march whose
+  ! Newton iteration does not converge, is no iterate: the step to it is
+  ! refused as above, taken again from the design accepted before it at
+  ! most half as long, and Newton's iteration without laws on the
+  ! design, which models no merit, halves its step. The state not solved
+  ! at the design the iteration starts from stops the program, no step
+  ! having led there, as does a step halved to the round-off of the
+  ! design.
   !===================================================================!
 
   recursive subroutine lagrangian_minimize_on_points(this, estimate, solution, checkpoint, snapshots, by, converged)
@@ -2174,15 +2183,17 @@ contains
   !                         made convex along the active laws
   !        the step         quadratic_step under the inequalities
   !                         c + A d <= (1 - theta) max(c, 0)
-  !        its length       at most the trust radius: a quarter of the
-  !                         design's length at first, then by the
-  !                         minimizer's design_trust, half a step
-  !                         refused and twice a step whose merit fell
-  !                         by three quarters of the model's, or
-  !                         sqrt(max(|g|, |H d|) / L) by the
-  !                         curvature L each step d measures; the
-  !                         step scaled, the
-  !                         inequalities still met
+  !        its length       at most the trust radius, by the
+  !                         minimizer's design_trust: TRUST_BY_DOUBLING
+  !                         a quarter of the design's length at first,
+  !                         half a step refused and twice a step whose
+  !                         merit fell by three quarters of the
+  !                         model's; TRUST_BY_CURVATURE
+  !                         sqrt(max(|g|, |H d|) / L), L the change of
+  !                         the hessian along the step d, measured
+  !                         before it is taken, the first step
+  !                         included, and at most half a step refused;
+  !                         the step scaled, the inequalities still met
   !        the columns      at verbosity 1, each iteration's
   !                         stationarity, shift, radius, |d|, the
   !                         agreement rho, the merit's decrease over
@@ -2228,9 +2239,10 @@ contains
     real(dp)              :: law_tolerance
     integer               :: n, j, k, i, p, iteration, quartering, most, penalty_rule, refusal_rule, start_rule
     integer               :: convexity_rule, trust_rule
-    real(dp)              :: curvature, agreement
+    real(dp)              :: curvature, agreement, bound
+    type(discrete_field), allocatable :: accepted_solutions(:)
     logical               :: measured
-    logical               :: with_accepted, refused, quasi, solvable, met, forward_alone
+    logical               :: with_accepted, refused, quasi, solvable, met, forward_alone, solved, unmeasured
     character(len=700)    :: message
 
     ! the stop of the design, the discrete minimizer's or the defaults of
@@ -2303,6 +2315,12 @@ contains
        error stop 'operation_lagrangian: Lagrangians on one design have an objective, one at least, or a law on the design'
     end if
 
+    ! by TRUST_BY_CURVATURE the change of the hessian along a step is
+    ! measured on each manifold alone, not on the parts of a join
+    if (trust_rule == TRUST_BY_CURVATURE .and. any([(allocated(iterates(k) % parts), k = 1, size(iterates))])) then
+       error stop 'operation_lagrangian: by TRUST_BY_CURVATURE the curvature along a step is measured on one &
+            &manifold, and a join''s step is bounded by TRUST_BY_DOUBLING'
+    end if
     ! the hessian of the model: the expansion's of order one along each
     ! design coordinate, or, of order zero, the damped BFGS update's of
     ! the Lagrangian's gradient, each functional's by its own reverse
@@ -2385,7 +2403,8 @@ contains
              if (.not. quasi .and. any(of_state(first(i):first(i + 1) - 1))) &
                   & members(i) % one % functional_weight = weight(first(i):first(i + 1) - 1)
           end do
-          call marched(k)
+          call marched(k, solved)
+          if (.not. solved) exit
           do i = entered(k), entered(k + 1) - 1
              p = i - entered(k) + 1
              if (quasi) then
@@ -2409,111 +2428,121 @@ contains
           end do
           if (size(of_state) > 0 .or. quasi) objective = objective + objective_of(k)
        end do
-       call united_inequalities()
-       ! J evaluated only under inequalities or bfgs: without them the
-       ! line below states the iterate by |dJ/ds| and s
-       if (verbosity >= 1 .and. (size(of_state) > 0 .or. quasi)) &
-            & print '(a, i0, a, es24.16, a, *(es24.16))', 'design iterate ', iteration, '  J = ', objective, &
-            & '  c = ', c
-       if (any(of_state) .and. .not. (quasi .or. forward_alone)) then
-          do i = 1, size(members)
-             own(:, i) = own(:, i) - matmul(weight(first(i):first(i + 1) - 1), shared_a(first(i):first(i + 1) - 1, :))
-          end do
-       end if
-       gradient = sum(own, dim=2)
-       if (quasi) hessian = quasi_hessian
-       ! a pinned coordinate does not move: its gradient zero, its row and
-       ! column of the hessian the unit's, its column of A zero
-       gradient(pin) = 0.0_dp
-       hessian(pin, :) = 0.0_dp
-       hessian(:, pin) = 0.0_dp
-       do j = 1, size(pin)
-          hessian(pin(j), pin(j)) = 1.0_dp
-       end do
-       a(:, pin) = 0.0_dp
-       if (all(pins > 0) .and. size(c) > 0) then
-          if (maxval(violation(c)) > 1.0e-12_dp * max(1.0_dp, maxval(abs(c)))) then
-             error stop 'operation_lagrangian: every design coordinate is pinned and a law on the design is &
-                  &not met: no free coordinate can meet it'
+       ! a design at which a state is not solved is no iterate (unsolved);
+       ! Newton's iteration without laws steps again from the design solved
+       if (.not. solved) then
+          call unsolved()
+          if (size(rho) == 0 .and. .not. quasi) then
+             deallocate(cq, aq)
+             cycle
           end if
-       end if
-       if (iteration == 1) then
-          tolerance           = relative * max(1.0_dp, norm2(gradient))
-          objective_tolerance = relative * max(1.0_dp, abs(objective))
-          law_tolerance       = 1.0e-12_dp
-          if (any(equal)) law_tolerance = relative * max(1.0_dp, maxval(abs(c), mask=equal))
-       end if
-       complementarity = 0.0_dp
-       least_mu        = 0.0_dp
-       if (size(c) == 0 .and. .not. quasi) then
-          if (verbosity >= 1) print '(a, i0, a, es12.4, a, *(es24.16))', 'design iteration ', iteration, &
-               & '  |dJ/ds| = ', norm2(gradient), '  s = ', members(1) % one % points % expansion % at
-          met = norm2(gradient) < tolerance
-          if (met .or. iteration >= most) then
-             call stop_note(norm2(gradient), 0.0_dp)
-             mu = [real(dp) ::]
-             call place_multipliers()
-             return
-          end if
-          step = -linear_solution(hessian, gradient)
-          do i = 1, size(members)
-             members(i) % one % points % expansion % at = members(i) % one % points % expansion % at + step
-          end do
-          deallocate(cq, aq, c, a, shared_a)
-          cycle
-       end if
-
-       ! the iterate against the design before it: refused, the step is
-       ! taken again from there, shorter
-       refused = .false.
-       if (with_accepted) then
-          decrease = accepted_objective + dot_product(penalty, violation(accepted_c)) &
-               & - (objective + dot_product(penalty, violation(c)))
-          refused  = refusal(decrease, predicted, abs(accepted_objective) + dot_product(penalty, violation(accepted_c)))
-          agreement = 0.0_dp
-          if (predicted /= 0.0_dp) agreement = decrease / predicted
-          call measure_curvature()
-          if (refused) then
-             if (verbosity >= 1) print '(a, es12.4, a, es12.4)', 'refused: the merit decreased by ', decrease, &
-                  & ' where the model predicted ', predicted
-             radius = norm2(step) / 2.0_dp
-             if (trust_rule == TRUST_BY_CURVATURE) radius = min(radius, trusted(accepted_gradient, accepted_a))
+       else
+          call united_inequalities()
+          ! J evaluated only under inequalities or bfgs: without them the
+          ! line below states the iterate by |dJ/ds| and s
+          if (verbosity >= 1 .and. (size(of_state) > 0 .or. quasi)) &
+               & print '(a, i0, a, es24.16, a, *(es24.16))', 'design iterate ', iteration, '  J = ', objective, &
+               & '  c = ', c
+          if (any(of_state) .and. .not. (quasi .or. forward_alone)) then
              do i = 1, size(members)
-                members(i) % one % points % expansion % at = accepted
+                own(:, i) = own(:, i) - matmul(weight(first(i):first(i + 1) - 1), shared_a(first(i):first(i + 1) - 1, :))
              end do
-             gradient  = accepted_gradient
-             hessian   = accepted_hessian
-             c         = accepted_c
-             a         = accepted_a
-             objective = accepted_objective
-             if (refusal_rule == REFUSAL_BY_SHIFT) shift = max(4.0_dp * shift, reach)
-             reduction = reduction / 4.0_dp
-          else if (decrease > 0.75_dp * predicted) then
-             shift = shift / 4.0_dp
-             if (shift < 1.0e-3_dp * reach) shift = 0.0_dp
-             reduction = min(1.0_dp, 4.0_dp * reduction)
-             radius    = max(radius, 2.0_dp * norm2(step))
           end if
-          if (.not. refused .and. trust_rule == TRUST_BY_CURVATURE) radius = trusted(gradient, a)
-       end if
-       if (.not. refused) then
-          ! the update of the Lagrangian's hessian by the step accepted and
-          ! the change of its gradient, at the multipliers of that step
-          if (quasi .and. with_accepted) then
-             call bfgs_update(quasi_hessian, members(1) % one % points % expansion % at - accepted, &
-                  & gradient + matmul(transpose(a), mu) - accepted_gradient - matmul(transpose(accepted_a), mu), start_rule)
-             hessian = quasi_hessian
+          gradient = sum(own, dim=2)
+          if (quasi) hessian = quasi_hessian
+          ! a pinned coordinate does not move: its gradient zero, its row and
+          ! column of the hessian the unit's, its column of A zero
+          gradient(pin) = 0.0_dp
+          hessian(pin, :) = 0.0_dp
+          hessian(:, pin) = 0.0_dp
+          do j = 1, size(pin)
+             hessian(pin(j), pin(j)) = 1.0_dp
+          end do
+          a(:, pin) = 0.0_dp
+          if (all(pins > 0) .and. size(c) > 0) then
+             if (maxval(violation(c)) > 1.0e-12_dp * max(1.0_dp, maxval(abs(c)))) then
+                error stop 'operation_lagrangian: every design coordinate is pinned and a law on the design is &
+                     &not met: no free coordinate can meet it'
+             end if
           end if
-          accepted           = members(1) % one % points % expansion % at
-          accepted_gradient  = gradient
-          accepted_hessian   = hessian
-          accepted_c         = c
-          accepted_a         = a
-          accepted_objective = objective
-          ! the trust region of the first step a quarter of the design's
-          ! length, unbounded at a design of zero
-          if (.not. with_accepted .and. norm2(accepted) > 0.0_dp) radius = norm2(accepted) / 4.0_dp
-          with_accepted      = .true.
+          if (iteration == 1) then
+             tolerance           = relative * max(1.0_dp, norm2(gradient))
+             objective_tolerance = relative * max(1.0_dp, abs(objective))
+             law_tolerance       = 1.0e-12_dp
+             if (any(equal)) law_tolerance = relative * max(1.0_dp, maxval(abs(c), mask=equal))
+          end if
+          complementarity = 0.0_dp
+          least_mu        = 0.0_dp
+          if (size(c) == 0 .and. .not. quasi) then
+             if (verbosity >= 1) print '(a, i0, a, es12.4, a, *(es24.16))', 'design iteration ', iteration, &
+                  & '  |dJ/ds| = ', norm2(gradient), '  s = ', members(1) % one % points % expansion % at
+             met = norm2(gradient) < tolerance
+             if (met .or. iteration >= most) then
+                call stop_note(norm2(gradient), 0.0_dp)
+                mu = [real(dp) ::]
+                call place_multipliers()
+                return
+             end if
+             ! the design solved, to which a step to a state not solved returns
+             accepted      = members(1) % one % points % expansion % at
+             with_accepted = .true.
+             step = -linear_solution(hessian, gradient)
+             do i = 1, size(members)
+                members(i) % one % points % expansion % at = members(i) % one % points % expansion % at + step
+             end do
+             deallocate(cq, aq, c, a, shared_a)
+             cycle
+          end if
+
+          ! the iterate against the design before it: refused, the step is
+          ! taken again from there, shorter
+          refused = .false.
+          if (with_accepted) then
+             decrease = accepted_objective + dot_product(penalty, violation(accepted_c)) &
+                  & - (objective + dot_product(penalty, violation(c)))
+             refused  = refusal(decrease, predicted, abs(accepted_objective) + dot_product(penalty, violation(accepted_c)))
+             agreement = 0.0_dp
+             if (predicted /= 0.0_dp) agreement = decrease / predicted
+             if (trust_rule /= TRUST_BY_CURVATURE) call measure_curvature()
+             if (refused) then
+                if (verbosity >= 1) print '(a, es12.4, a, es12.4)', 'refused: the merit decreased by ', decrease, &
+                     & ' where the model predicted ', predicted
+                call refuse()
+             else if (decrease > 0.75_dp * predicted) then
+                shift = shift / 4.0_dp
+                if (shift < 1.0e-3_dp * reach) shift = 0.0_dp
+                reduction = min(1.0_dp, 4.0_dp * reduction)
+                radius    = max(radius, 2.0_dp * norm2(step))
+             end if
+             ! by the curvature, the step's length is measured along it
+             ! before it is taken (along_step): a refusal alone bounds it
+             if (.not. refused .and. trust_rule == TRUST_BY_CURVATURE) radius = huge(1.0_dp)
+          end if
+          if (.not. refused) then
+             ! the update of the Lagrangian's hessian by the step accepted and
+             ! the change of its gradient, at the multipliers of that step
+             if (quasi .and. with_accepted) then
+                call bfgs_update(quasi_hessian, members(1) % one % points % expansion % at - accepted, &
+                     & gradient + matmul(transpose(a), mu) - accepted_gradient - matmul(transpose(accepted_a), mu), start_rule)
+                hessian = quasi_hessian
+             end if
+             accepted           = members(1) % one % points % expansion % at
+             accepted_gradient  = gradient
+             accepted_hessian   = hessian
+             accepted_c         = c
+             accepted_a         = a
+             accepted_objective = objective
+             ! by TRUST_BY_DOUBLING the trust region of the first step a
+             ! quarter of the design's length, unbounded at a design of zero;
+             ! by TRUST_BY_CURVATURE the states accepted, at which the
+             ! curvature along the next step is measured (along_step)
+             if (trust_rule == TRUST_BY_CURVATURE) then
+                accepted_solutions = solutions
+             else if (.not. with_accepted .and. norm2(accepted) > 0.0_dp) then
+                radius = norm2(accepted) / 4.0_dp
+             end if
+             with_accepted      = .true.
+          end if
        end if
 
        ! the step: the hessian shifted while it is not positive definite;
@@ -2545,12 +2574,32 @@ contains
        if (.not. solvable) then
           error stop 'operation_lagrangian: no step meets the inequalities on the design, not even the null step'
        end if
-       if (norm2(step) > radius) step = step * (radius / norm2(step))
+       ! the step's length at most the trust radius, and by
+       ! TRUST_BY_CURVATURE at most the length within which the model's
+       ! gradient is right to half its size along it (along_step)
+       bound = radius
+       if (trust_rule == TRUST_BY_CURVATURE) then
+          bound = min(radius, along_step(step))
+          ! the state accepted not solved again from itself: no length is
+          ! measured along the step, and the iteration ends at the design
+          ! accepted, with its states, converged false, or stops the
+          ! program; the multipliers of the design are left unplaced
+          if (unmeasured) then
+             message = 'operation_lagrangian: by TRUST_BY_CURVATURE the state accepted is not solved again from &
+                  &itself, and no length is measured along the step; the design returned is the last accepted'
+             if (.not. present(converged)) error stop trim(message)
+             if (verbosity >= 1) print '(a)', trim(message)
+             converged = .false.
+             solutions = accepted_solutions
+             return
+          end if
+       end if
+       if (norm2(step) > bound) step = step * (bound / norm2(step))
        stationarity = norm2(gradient + matmul(transpose(a), mu))
        if (verbosity >= 1) then
           write(message, '(a, i0, a)') '(a, i0, a, es12.4, a, es12.4, 5(a, es12.4), a, ', n, 'es24.16, a, *(es24.16))'
           print trim(message), 'design iteration ', iteration, '  |dJ/ds + A^T mu| = ', stationarity, &
-               & '  shift = ', shift, '  radius = ', min(radius, huge(1.0_dp) / 2.0_dp), '  |d| = ', norm2(step), &
+               & '  shift = ', shift, '  radius = ', min(bound, huge(1.0_dp) / 2.0_dp), '  |d| = ', norm2(step), &
                & '  rho = ', agreement, '  L = ', curvature, '  theta = ', theta, &
                & '  s = ', members(1) % one % points % expansion % at, '  mu = ', mu
        end if
@@ -2588,10 +2637,71 @@ contains
        do i = 1, size(members)
           members(i) % one % points % expansion % at = accepted + step
        end do
-       deallocate(cq, aq, c, a, shared_a)
+       deallocate(cq, aq, c, a)
+       if (allocated(shared_a)) deallocate(shared_a)
     end do
 
   contains
+
+    !-----------------------------------------------------------------!
+    ! Takes the step to the iterate again from the design accepted
+    ! before it, at most half as long: the design, its gradient, its
+    ! hessian, its laws and J those of the design accepted, the radius
+    ! half the step's length, by REFUSAL_BY_SHIFT the shift raised
+    ! fourfold, and each violated law required to remove a quarter of
+    ! the fraction of its violation the step before removed
+    !-----------------------------------------------------------------!
+
+    subroutine refuse()
+
+      integer :: m
+
+      radius = norm2(step) / 2.0_dp
+      do m = 1, size(members)
+         members(m) % one % points % expansion % at = accepted
+      end do
+      gradient  = accepted_gradient
+      hessian   = accepted_hessian
+      c         = accepted_c
+      a         = accepted_a
+      objective = accepted_objective
+      if (refusal_rule == REFUSAL_BY_SHIFT) shift = max(4.0_dp * shift, reach)
+      reduction = reduction / 4.0_dp
+      refused   = .true.
+
+    end subroutine refuse
+
+    !-----------------------------------------------------------------!
+    ! Refuses the iterate at which a state is not solved, a block of its
+    ! march whose Newton iteration did not converge: it is no design,
+    ! and the step to it is taken again from the design accepted before
+    ! it, at most half as long (refuse). Newton's iteration without laws
+    ! on the design, which models no merit, halves the step itself. The
+    ! state not solved at the design the iteration starts from stops the
+    ! program, no step having led there, as does a step halved to the
+    ! round-off of the design.
+    !-----------------------------------------------------------------!
+
+    subroutine unsolved()
+
+      integer :: m
+
+      if (.not. with_accepted) error stop 'operation_lagrangian: a state is not solved at the design the &
+           &iteration starts from, which no step led to'
+      if (verbosity >= 1) print '(a, i0, a)', 'design iterate ', iteration, ': a state is not solved there, and &
+           &the step to it is refused'
+      if (size(rho) == 0 .and. .not. quasi) then
+         step = step / 2.0_dp
+         if (all(accepted + step == accepted)) error stop 'operation_lagrangian: a state is not solved along the &
+              &step of the design, halved to the round-off of the design'
+         do m = 1, size(members)
+            members(m) % one % points % expansion % at = accepted + step
+         end do
+         return
+      end if
+      call refuse()
+
+    end subroutine unsolved
 
     !-----------------------------------------------------------------!
     ! Measures the change of the curvature over the step d just taken,
@@ -2604,7 +2714,9 @@ contains
     !
     ! L is left as it was where the laws changed in number, or where the
     ! step is within the round-off of the design, |d| <= sqrt(eps)
-    ! max(1, |s|), whose miss is round-off rather than curvature.
+    ! max(1, |s|), whose miss is round-off rather than curvature. By
+    ! TRUST_BY_DOUBLING it is printed; by TRUST_BY_CURVATURE L is
+    ! measured along the step before it is taken instead (along_step).
     !-----------------------------------------------------------------!
 
     subroutine measure_curvature()
@@ -2624,29 +2736,109 @@ contains
     end subroutine measure_curvature
 
     !-----------------------------------------------------------------!
-    ! Returns the trust radius by the curvature measured: the length
-    ! within which the model's gradient is right to half its size G =
-    ! max(|g|, |H d|), g the Lagrangian's gradient at the design the
-    ! next step leaves and d the step,
+    ! Returns the length along the step d within which the model's
+    ! gradient is right to half its size, measured before the step is
+    ! taken. At the design accepted, from its states, the march along d
+    ! to order two returns the change of the Lagrangian's hessian along
+    ! d, T = d^2 g(s + e d) / de^2 at e = 0, minus the design
+    ! multipliers' second column: the forward sweep of the two columns
+    ! of the state, and the reverse sweep on them, against the factors
+    ! of each block at the state accepted. Each block begins there, its
+    ! values at the points and, where the march begins its stages from
+    ! an estimate, at the nodes of its stages, so that its Newton
+    ! iteration finds only the rates, which no estimate gives; no state
+    ! at another design is solved. The model's
+    ! gradient misses g(s + t d / |d|) by L t^2 / 2, so that
     !
-    !      D = sqrt(G / L);
+    !      L = |T| / |d|^2,        length = sqrt(G / L),
     !
-    ! the radius of TRUST_BY_DOUBLING where this step measured no L.
+    ! G = max(|g + A^T mu|, |H d|), g the Lagrangian's gradient at the
+    ! design the step leaves; unbounded where L is zero, the model's
+    ! gradient exact along d to its third order, or where no reverse
+    ! sweep reads the change, the march forward alone. A pinned
+    ! coordinate, which no step moves, is not read. Where a state
+    ! accepted is not solved again from itself, unmeasured is true.
     !-----------------------------------------------------------------!
 
-    function trusted(from_gradient, from_a) result(length)
+    function along_step(d) result(length)
 
-      real(dp), intent(in) :: from_gradient(:), from_a(:,:)
-      real(dp)             :: length, scale
+      real(dp), intent(in)    :: d(:)
+      real(dp)                :: length
 
-      length = radius
-      if (.not. measured) return
-      if (size(mu) /= size(from_a, 1)) return
-      scale  = max(norm2(from_gradient + matmul(transpose(from_a), mu)), &
-           & norm2(matmul(hessian, members(1) % one % points % expansion % at - accepted)))
+      type(discrete_minimand) :: directional
+      type(discrete_field)    :: reached, start, unknowns
+      real(dp), allocatable   :: one_kappa(:,:), change(:)
+      real(dp)                :: scale
+      integer                 :: m, level, nf
+      logical                 :: again, at_nodes
+
+      length     = huge(1.0_dp)
+      unmeasured = .false.
+      if (forward_alone .or. .not. norm2(d) > 0.0_dp) return
+      allocate(change(n), source=0.0_dp)
+      level = verbosity
+      call set_verbosity(0)
+      do m = 1, size(members)
+         directional = members(m) % one
+         directional % points % expansion = directed(members(m) % one % points % expansion, d)
+         call directional % elements_at_design()
+         call directional % points % instants_at_design()
+         ! the estimate: the unknowns of the state accepted, the first
+         ! components of its solution
+         nf    = members(m) % one % manifold % num_unknowns
+         start = discrete_field(members(m) % one % points, accepted_solutions(m) % value(:, 1:nf), &
+              & members(m) % one % manifold % unknown_name(1:nf))
+         ! and the values at the nodes of its stages, where the march
+         ! begins its stages from an estimate: not continued, its laws
+         ! at the points
+         at_nodes = allocated(accepted_solutions(m) % node_jet) .and. .not. members(m) % one % continued
+         if (at_nodes .and. allocated(members(m) % one % elements)) &
+              & at_nodes = members(m) % one % elements % num_coefficients() <= 1
+         if (at_nodes) then
+            unknowns              = accepted_solutions(m) % fields(members(m) % one % manifold % unknown_name(1:nf))
+            start % node_value    = unknowns % node_values()
+            start % node_position = unknowns % node_position
+         end if
+         call directional % zero_at_design(start, reached, kappa=one_kappa, converged=again, by=by)
+         if (.not. again) then
+            call set_verbosity(level)
+            unmeasured = .true.
+            return
+         end if
+         change = change - one_kappa(:, lbound(one_kappa, 2) + directional % points % expansion % column(1, 2))
+      end do
+      call set_verbosity(level)
+      change(pin) = 0.0_dp
+      curvature   = norm2(change) / norm2(d)**2
+      measured    = .true.
+      if (.not. curvature > 0.0_dp) return
+      scale  = max(norm2(gradient + matmul(transpose(a), mu)), norm2(matmul(hessian, d)))
       length = sqrt(scale / curvature)
 
-    end function trusted
+    end function along_step
+
+    !-----------------------------------------------------------------!
+    ! Returns the expansion of order two along the step d, at the design
+    ! of the expansion given, whose seeds are the design coordinates:
+    ! the instants that follow the design moved along d by their rates
+    !-----------------------------------------------------------------!
+
+    function directed(original, d) result(along_d)
+
+      type(expansion), intent(in) :: original
+      real(dp)       , intent(in) :: d(:)
+      type(expansion)             :: along_d
+
+      if (allocated(original % instants)) then
+         along_d = expansion(2, reshape(d, [size(d), 1]), &
+              & reshape(matmul(original % instants, d), [size(original % instants, 1), 1]))
+      else
+         along_d = expansion(2, d)
+      end if
+      if (allocated(original % at))   along_d % at   = original % at
+      if (allocated(original % name)) along_d % name = original % name
+
+    end function directed
 
     !-----------------------------------------------------------------!
     ! Makes the model, unshifted, the hessian where it is positive
@@ -2772,14 +2964,17 @@ contains
     ! Marches the k-th iterate at the design: kappa(:, :, p), the
     ! multipliers of the design of its p-th member, and, by BFGS,
     ! functional_kappa(:, m, p), -dc_m/ds of the m-th functional of an
-    ! inequality of its p-th member
+    ! inequality of its p-th member; solved false where a block of its
+    ! march did not converge, a join stopping the program there instead
     !-----------------------------------------------------------------!
 
-    subroutine marched(k)
+    subroutine marched(k, solved)
 
       integer, intent(in)   :: k
+      logical, intent(out)  :: solved
       real(dp), allocatable :: one_kappa(:,:), one_functional(:,:)
 
+      solved = .true.
       if (allocated(kappa)) deallocate(kappa)
       if (allocated(functional_kappa)) deallocate(functional_kappa)
       if (allocated(iterates(k) % parts)) then
@@ -2797,12 +2992,14 @@ contains
       end if
       if (quasi) then
          call iterates(k) % zero_at_design(estimates(entered(k)), solutions(entered(k)), checkpoint, snapshots, &
-              & one_kappa, one_functional, by=by)
+              & one_kappa, one_functional, converged=solved, by=by)
+         if (.not. solved) return
          allocate(functional_kappa(size(one_functional, 1), size(one_functional, 2), 1))
          functional_kappa(:, :, 1) = one_functional
       else
          call iterates(k) % zero_at_design(estimates(entered(k)), solutions(entered(k)), checkpoint, snapshots, &
-              & one_kappa, by=by)
+              & one_kappa, converged=solved, by=by)
+         if (.not. solved) return
       end if
       ! forward alone, no multipliers of the design
       if (.not. allocated(one_kappa)) return

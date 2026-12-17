@@ -134,20 +134,21 @@ module operation_minimization
   !        TRUST_BY_DOUBLING    half a step refused, at least twice a
   !                             step whose merit fell by three quarters
   !                             of the model's
-  !        TRUST_BY_CURVATURE   measured at each step d: the Lagrangian's
-  !                             gradient g at the multipliers of the
-  !                             step, read back from the iterate s + d
-  !                             by its hessian H, misses g(s) by at most
-  !                             L |d|^2 / 2, so that
-  !                                L = 2 |g(s) - g(s + d) + H d| / |d|^2
-  !                             is the change of the curvature the step
-  !                             reads; the radius is the length within
-  !                             which the model's gradient is right to
-  !                             half its size G = max(|g|, |H d|),
-  !                             sqrt(G / L), at most half a step
-  !                             refused; on a step within round-off,
-  !                             |d| <= sqrt(eps) max(1, |s|), which
-  !                             measures no L, by TRUST_BY_DOUBLING
+  !        TRUST_BY_CURVATURE   measured before each step d, the first
+  !                             included: at the design accepted, the
+  !                             march along d to order two, a forward
+  !                             sweep and a reverse sweep from the
+  !                             states accepted, returns the change of
+  !                             the Lagrangian's hessian along d,
+  !                                T = d^2 g(s + e d) / de^2 at e = 0,
+  !                             so that the model's gradient misses
+  !                             g(s + t d / |d|) by L t^2 / 2 with
+  !                                L = |T| / |d|^2;
+  !                             the radius is the length within which
+  !                             the model's gradient is right to half
+  !                             its size G = max(|g|, |H d|),
+  !                             sqrt(G / L), unbounded where L is zero,
+  !                             and at most half a step refused
   !-------------------------------------------------------------------!
 
   integer, parameter, public :: PENALTY_AVERAGED = 1, PENALTY_RISING = 2
