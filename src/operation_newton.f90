@@ -202,7 +202,7 @@ module operation_newton
   use util_precision         , only : dp, half_digits
   use operation_minimizer    , only : minimizer, restrict, solve_result, SOLVE_INNER_FAILED, SOLVE_CONVERGED
   use operation_minimizer    , only : coarse_space
-  use operation_minimizer    , only : SOLVE_EXHAUSTED, SOLVE_STAGNATED, balanced, relative
+  use operation_minimizer    , only : SOLVE_EXHAUSTED, SOLVE_STAGNATED, balanced, relative, absolute
   use operation_gmres        , only : gmres
   use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
   use operation_stencil      , only : stencil
@@ -211,6 +211,7 @@ module operation_newton
   use util_verbosity         , only : verbosity
   use operation_dense_direct , only : dense_direct
   use operation_elimination  , only : elimination
+  use util_factorisation     , only : dense_factorisation
   use operation_substructured, only : substructured, direct_over
   use field_stored           , only : stored_field
   use field_calculus         , only : field
@@ -226,6 +227,7 @@ module operation_newton
   public :: operator_form, dense_form, sparse_form, matrix_free_form
   public :: step_control, line_search, trust_region, pseudo_time, step_merit
   public :: derivative_construction, exact_derivative, frozen_derivative, secant_derivative
+  public :: unknown_elimination, no_elimination, linear_elimination, nonlinear_elimination
 
   ! The jacobians the chord method forms, numbered from one: a direct
   ! inner minimizer retains a factorisation for the jacobian of its own
@@ -528,6 +530,78 @@ module operation_newton
   end type pseudo_time
 
   !-------------------------------------------------------------------!
+  ! Type that models the elimination: how the unknowns x_E, declared to
+  ! enter their own rows F_E linearly, leave the step, K the others
+  !
+  !                 the step             the point
+  !      none       of every unknown     x + p
+  !      linear     of x_K, by the       x + p, the same: the same steps
+  !                 complement
+  !                 S = A_KK - A_KE A_EE^-1 A_EK
+  !      nonlinear  the same S           x_K + p_K, and x_E the zero of
+  !                                      F_E there: variable projection
+  !                                      (Golub and Pereyra)
+  !
+  ! At a point where F_E is zero the step p_K is Newton's on the rows F_K
+  ! read as functions of x_K alone, x_E(x_K) differentiated, so that the
+  ! nonlinear elimination is the linear one with x_E solved again at each
+  ! point. One solve finds that zero where F_E is linear in x_E, as the
+  ! declaration states. Where it is not, Newton's steps on x_E are
+  ! repeated to the zero, and their count, printed, shows it. F, its
+  ! zeros and the Lagrangian it is the stationarity of do not change.
+  !
+  ! The nonlinear elimination begins from the x_E that solve F_E at the
+  ! x_K of the estimate, and reads nothing the estimate states of x_E: an
+  ! estimate whose x_K are far from those of its x_E begins farther from
+  ! the zero than the others do.
+  !
+  ! The unknowns declared are their numbers in x. Unallocated, they are
+  ! those of the tying rows of the statement, which its pairing states
+  ! (operation_minimization).
+  !-------------------------------------------------------------------!
+
+  type, abstract :: unknown_elimination
+     integer, allocatable :: unknowns(:)
+   contains
+     procedure(elimination_reads), deferred :: by_complement
+     procedure(elimination_reads), deferred :: solved_at_each_point
+     procedure(elimination_name) , deferred :: name
+  end type unknown_elimination
+
+  abstract interface
+     pure logical function elimination_reads(this) result(does)
+       import :: unknown_elimination
+       class(unknown_elimination), intent(in) :: this
+     end function elimination_reads
+     pure function elimination_name(this) result(name)
+       import :: unknown_elimination
+       class(unknown_elimination), intent(in) :: this
+       character(len=:), allocatable  :: name
+     end function elimination_name
+  end interface
+
+  type, extends(unknown_elimination) :: no_elimination
+   contains
+     procedure :: by_complement        => none_by_complement
+     procedure :: solved_at_each_point => none_solved
+     procedure :: name                 => none_name
+  end type no_elimination
+
+  type, extends(unknown_elimination) :: linear_elimination
+   contains
+     procedure :: by_complement        => linear_by_complement
+     procedure :: solved_at_each_point => linear_solved
+     procedure :: name                 => linear_name
+  end type linear_elimination
+
+  type, extends(unknown_elimination) :: nonlinear_elimination
+   contains
+     procedure :: by_complement        => nonlinear_by_complement
+     procedure :: solved_at_each_point => nonlinear_solved
+     procedure :: name                 => nonlinear_name
+  end type nonlinear_elimination
+
+  !-------------------------------------------------------------------!
   ! Type that models Newton's iteration: one component beyond the
   ! family, the minimizer it controls one level down, passed one linear
   ! system per step
@@ -599,6 +673,9 @@ module operation_newton
      !                       sparse otherwise
      !      preconditioner   none: the inner minimizer's own
      !      control          a line search of eight halvings
+     !      eliminating      linear where the inner minimizer is the
+     !                       complement of operation_elimination, none
+     !                       otherwise
      !
      ! The preconditioner is an approximation of the same F, coarser:
      ! frozen, its jacobian the one formed at the first step, which the
@@ -608,6 +685,13 @@ module operation_newton
      class(operator_form), allocatable :: form
      class(approximation), allocatable :: preconditioner
      class(step_control) , allocatable :: control
+     class(unknown_elimination), allocatable :: eliminating
+
+     ! The solves for the unknowns eliminated, over the last solve, and
+     ! the factors of their own block A_EE, by whose inverse their rows
+     ! are read where the caller declares them
+     integer                           :: elimination_solves = 0
+     type(dense_factorisation), private :: own_block
 
      ! M, the metric of the step's length that the shift weighs, by its
      ! entries; unallocated, the identity on every row
@@ -638,6 +722,10 @@ module operation_newton
      procedure, private, non_overridable :: convexity_shift
      procedure, private, non_overridable :: metric_length
      procedure, private, non_overridable :: product_of
+     procedure, private, non_overridable :: unknowns_eliminated
+     procedure, private, non_overridable :: own_rows_united
+     procedure, private, non_overridable :: own_right_side
+     procedure, private, non_overridable :: projected
   end type newton
 
   ! A newton stated by its inner minimizer and its options
@@ -673,8 +761,14 @@ contains
     class(newton), intent(inout) :: this
     integer      , intent(in)    :: selected(:)
 
+    integer :: i
+
     call restrict(this, selected)
     if (allocated(this % inner)) call this % inner % restrict(selected)
+    if (.not. allocated(this % eliminating)) return
+    if (.not. allocated(this % eliminating % unknowns)) return
+    this % eliminating % unknowns = pack([(i, i = 1, size(selected))], &
+         & [(any(this % eliminating % unknowns == selected(i)), i = 1, size(selected))])
 
   end subroutine newton_restrict
 
@@ -751,8 +845,15 @@ contains
     integer           , allocatable   :: preconditioning_rows(:), preconditioning_columns(:)
     real(dp)          , allocatable   :: preconditioning_weights(:)
     integer                           :: preconditioning_version
+    integer           , allocatable   :: eliminated(:)
+    logical                           :: projecting, solved, united, regular
+    real(dp)          , allocatable   :: right(:)
 
     call this % record_event(newton_solves)
+
+    ! The unknowns eliminated, and whether they are solved at each point
+    call this % unknowns_eliminated(size(x), eliminated, projecting, united)
+    regular = .true.
 
     ! The members: those stated, and each other formed from the
     ! components; a trust region or a pseudo-time controls its own steps
@@ -785,6 +886,7 @@ contains
 
     call this % initialize_residual_history()
 
+    if (projecting) call this % projected(eliminated, rhs, x, control % convex, solved)
     call this % evaluate(x, y, inputs)
     residual = y - rhs
     ! A measure that reads the jacobian is informed of it at the start,
@@ -822,6 +924,10 @@ contains
     end if
     if (allocated(this % observer)) call this % observer % observed(x, 0)
     if (this % terminated(achieved, 0)) return
+    if (projecting .and. size(eliminated) == size(x)) then
+       call this % record_result(achieved, 0, merge(SOLVE_CONVERGED, SOLVE_STAGNATED, solved))
+       return
+    end if
 
     factor   = 1.0_dp
     slowed   = .false.
@@ -848,7 +954,16 @@ contains
           this % inner % criterion = relative
        end if
        dq = 0.0_dp
-       call this % inner % solve(-residual, dq, linear_achieved)
+       if (united .and. regular) then
+          right = -residual
+          call this % own_right_side(eliminated, right)
+          call this % inner % solve(right, dq, linear_achieved)
+       else if (united) then
+          call this % record_result(achieved, it - 1, SOLVE_INNER_FAILED)
+          return
+       else
+          call this % inner % solve(-residual, dq, linear_achieved)
+       end if
        ! The step is owned in parts: every image gathers the whole before
        ! the residual is evaluated
        call this % distribution % gather(dq)
@@ -919,6 +1034,7 @@ contains
        full_step   = this % norm(dq)
        do halving = 0, halvings
           trial = x + factor * dq
+          if (projecting) call this % projected(eliminated, rhs, trial, control % convex, solved)
           call this % evaluate(trial, y, inputs)
           residual  = y - rhs
           achieved  = this % measured(residual)
@@ -934,8 +1050,12 @@ contains
           achieved = previous
           dq       = 0.0_dp
        end if
-       x  = trial
-       dq = factor * dq
+       if (projecting) then
+          dq = trial - x
+       else
+          dq = factor * dq
+       end if
+       x = trial
        ! The secant: the jacobian solved against updated by this step and
        ! the change of F along it, Broyden's update, for the step after
        if (secant .and. decreased .and. jacobian_defined) call secant_updated(dq, residual - before_step)
@@ -1100,6 +1220,7 @@ contains
          s_columns = a_columns
          s_weights = a_weights
       end if
+      if (united) call this % own_rows_united(eliminated, s_rows, s_columns, s_weights, regular)
       jacobian = stencil(s_rows, s_columns, s_weights, &
            & spread(0.0_dp, 1, this % num_unknowns), 'explicit jacobian')
       if (numbered) then
@@ -1547,6 +1668,11 @@ contains
     logical                         :: defined, refused, bounded, solved, accepted, switched
     integer                         :: it, attempt, halvings
     type(solve_result)              :: outcome
+    integer           , allocatable :: eliminated(:)
+    real(dp)          , allocatable :: right(:)
+    logical                         :: projecting, united, regular, projection_solved
+
+    call this % unknowns_eliminated(size(x), eliminated, projecting, united)
 
     if (.not. form % entries()) error stop 'operation_newton: a trust region, a pseudo-time or a filter solves &
          &A + mu M by its entries, which the matrix-free form does not give'
@@ -1560,6 +1686,8 @@ contains
     end select
 
     call this % initialize_residual_history()
+    projection_solved = .true.
+    if (projecting) call this % projected(eliminated, rhs, x, control % convex, projection_solved)
     call this % evaluate(x, y, inputs)
     residual = y - rhs
     achieved = this % measured(residual)
@@ -1581,6 +1709,10 @@ contains
     end if
     if (allocated(this % observer)) call this % observer % observed(x, 0)
     if (this % terminated(achieved, 0)) return
+    if (projecting .and. size(eliminated) == size(x)) then
+       call this % record_result(achieved, 0, merge(SOLVE_CONVERGED, SOLVE_STAGNATED, projection_solved))
+       return
+    end if
 
     defined = .false.
     allocate(p(size(x)))
@@ -1621,6 +1753,14 @@ contains
           if (.not. solved) then
              call this % shifted_entries(rows, columns, weights, mu, control % regularization, s_rows, s_columns, &
                   & s_weights)
+             right   = -residual
+             regular = .true.
+             if (united) call this % own_rows_united(eliminated, s_rows, s_columns, s_weights, regular)
+             if (.not. regular) then
+                mu = max(4.0_dp * mu, floor)
+                cycle
+             end if
+             if (united) call this % own_right_side(eliminated, right)
              jacobians_formed = jacobians_formed + 1
              shifted = stencil(s_rows, s_columns, s_weights, spread(0.0_dp, 1, this % num_unknowns), 'shifted jacobian')
              call shifted % versioned(jacobians_formed)
@@ -1632,7 +1772,7 @@ contains
                 this % inner % criterion = relative
              end if
              p = 0.0_dp
-             call this % inner % solve(-residual, p, linear_achieved)
+             call this % inner % solve(right, p, linear_achieved)
              call this % distribution % gather(p)
              outcome = this % inner % result()
              if (outcome % failed() .or. .not. ieee_is_finite(linear_achieved)) then
@@ -1657,11 +1797,14 @@ contains
           end select
           ! the trial
           trial = x + alpha * p
+          projection_solved = .true.
+          if (projecting) call this % projected(eliminated, rhs, trial, control % convex, projection_solved)
           call this % evaluate(trial, y, trial_inputs)
           trial_residual = y - rhs
           ! a trial at which F is not a number, a statement not defined
-          ! there: refused before it is measured
-          if (.not. all(ieee_is_finite(trial_residual))) then
+          ! there, or at which the unknowns eliminated are not solved:
+          ! refused before it is measured
+          if (.not. projection_solved .or. .not. all(ieee_is_finite(trial_residual))) then
              select type (control)
              type is (trust_region)
                 control % radius = length / 4.0_dp
@@ -1977,6 +2120,350 @@ contains
     positive_definite = .true.
 
   end function positive_definite
+
+  !===================================================================!
+  ! Returns the unknowns eliminated of the n of a solve, in ascending
+  ! order, none where every unknown is stepped; projecting, whether they
+  ! are solved at each point; and united, whether the caller declared
+  ! them, so that their rows are read by the inverse of their own block
+  ! (own_rows_united), the form the complement eliminates. The flags of
+  ! the complement are set for unknowns declared, and are otherwise the
+  ! ones its pairing set. Invalid input: an unknown declared outside the
+  ! solve's or twice; none declared and no tying rows paired; every
+  ! unknown declared to a linear elimination; a statement of several
+  ! components an unknown, or parted over images, whose unknowns are
+  ! solved at each point.
+  !===================================================================!
+
+  subroutine unknowns_eliminated(this, n, eliminated, projecting, united)
+
+    class(newton)       , intent(inout) :: this
+    integer             , intent(in)    :: n
+    integer, allocatable, intent(out)   :: eliminated(:)
+    logical             , intent(out)   :: projecting, united
+
+    logical, allocatable :: flag(:)
+    integer              :: i
+
+    allocate(eliminated(0))
+    projecting = .false.
+    united     = .false.
+    this % elimination_solves = 0
+    if (.not. allocated(this % eliminating)) return
+    if (.not. this % eliminating % by_complement()) return
+    projecting = this % eliminating % solved_at_each_point()
+    if (projecting .and. (this % num_components /= 1 .or. .not. this % distribution % identity)) then
+       error stop 'operation_newton: the unknowns a nonlinear elimination solves at each point are of one component &
+            &and whole on one image'
+    end if
+
+    select type (inner => this % inner)
+    type is (elimination)
+       if (allocated(this % eliminating % unknowns)) then
+          associate (declared => this % eliminating % unknowns)
+            if (size(declared) < 1) error stop 'operation_newton: an elimination declares an unknown at least'
+            if (any(declared < 1) .or. any(declared > n)) error stop 'operation_newton: an unknown declared to an &
+                 &elimination is one of the statement''s'
+            allocate(flag(n), source=.false.)
+            flag(declared) = .true.
+            if (count(flag) /= size(declared)) error stop 'operation_newton: an unknown is declared to an &
+                 &elimination once'
+          end associate
+          if (all(flag) .and. .not. projecting) error stop 'operation_newton: a linear elimination leaves the step &
+               &an unknown at least'
+          inner % eliminated = flag
+          united = .true.
+       else
+          if (.not. allocated(inner % eliminated)) error stop 'operation_newton: an elimination that declares no &
+               &unknown is paired with rows that state their tying ones'
+          flag = inner % eliminated
+       end if
+    class default
+       error stop 'operation_newton: an elimination solves the step by the complement of operation_elimination'
+    end select
+    eliminated = pack([(i, i = 1, n)], flag)
+
+  end subroutine unknowns_eliminated
+
+  !===================================================================!
+  ! Reads the rows of the unknowns eliminated by the inverse of their
+  ! own block,
+  !
+  !      [ A_EK  A_EE ]  ->  [ A_EE^-1 A_EK   I ],
+  !
+  ! the unit block the complement of operation_elimination is stated on,
+  ! whatever the couplings among them; regular false where the block is
+  ! singular. The factors are stored for the right sides
+  ! (own_right_side).
+  !===================================================================!
+
+  subroutine own_rows_united(this, eliminated, rows, columns, weights, regular)
+
+    class(newton)        , intent(inout) :: this
+    integer              , intent(in)    :: eliminated(:)
+    integer , allocatable, intent(inout) :: rows(:), columns(:)
+    real(dp), allocatable, intent(inout) :: weights(:)
+    logical              , intent(out)   :: regular
+
+    real(dp), allocatable :: own(:,:), united(:)
+    integer , allocatable :: place(:)
+    logical , allocatable :: others(:)
+    integer               :: n, e, j, k
+
+    n = this % num_unknowns
+    allocate(place(n), source=0)
+    place(eliminated) = [(e, e = 1, size(eliminated))]
+    allocate(own(size(eliminated), n), source=0.0_dp)
+    do k = 1, size(rows)
+       if (place(rows(k)) > 0) own(place(rows(k)), columns(k)) = own(place(rows(k)), columns(k)) + weights(k)
+    end do
+    call this % own_block % factorise(own(:, eliminated), 10.0_dp * epsilon(1.0_dp), equilibrated=.true.)
+    regular = .not. this % own_block % singular()
+    if (.not. regular) return
+    others    = place(rows) == 0
+    rows    = [pack(rows, others), eliminated]
+    columns = [pack(columns, others), eliminated]
+    weights = [pack(weights, others), spread(1.0_dp, 1, size(eliminated))]
+    do j = 1, n
+       if (place(j) > 0) cycle
+       if (all(own(:, j) == 0.0_dp)) cycle
+       call this % own_block % substitute(own(:, j), united, .false.)
+       rows    = [rows, eliminated]
+       columns = [columns, spread(j, 1, size(eliminated))]
+       weights = [weights, united]
+    end do
+
+  end subroutine own_rows_united
+
+  !===================================================================!
+  ! Reads the right side of the unknowns eliminated by the inverse of
+  ! their own block, as their rows are
+  !===================================================================!
+
+  subroutine own_right_side(this, eliminated, b)
+
+    class(newton), intent(in)    :: this
+    integer      , intent(in)    :: eliminated(:)
+    real(dp)     , intent(inout) :: b(:)
+
+    real(dp), allocatable :: united(:)
+
+    call this % own_block % substitute(b(eliminated), united, .false.)
+    b(eliminated) = united
+
+  end subroutine own_right_side
+
+  !===================================================================!
+  ! Solves the rows F_E of the unknowns eliminated for them, the others
+  ! as they are in x,
+  !
+  !      A_EE d = -F_E,      x_E <- x_E + alpha d,
+  !
+  ! to the rounding of the terms the rows sum, or a tenth of an absolute
+  ! tolerance where that is larger: once where F_E is linear in x_E, and
+  ! again until it is zero where it is not, alpha halved until |F_E|
+  ! falls. With convex, A_EE is shifted by the least that makes it
+  ! positive definite along the laws among the rows that bind, as the
+  ! step's own system is (convexity_shift). solved is false where the
+  ! block is singular, the steps do not decrease |F_E| above the rounding
+  ! of its evaluation, or fifty do not reach its zero. Each solve is
+  ! counted in elimination_solves.
+  !===================================================================!
+
+  subroutine projected(this, eliminated, rhs, x, convex, solved)
+
+    class(newton), intent(inout) :: this
+    integer      , intent(in)    :: eliminated(:)
+    real(dp)     , intent(in)    :: rhs(:)
+    real(dp)     , intent(inout) :: x(:)
+    logical      , intent(in)    :: convex
+    logical      , intent(out)   :: solved
+
+    type(newton)                    :: within
+    type(dense_factorisation)       :: factors
+    type(stored_field), allocatable :: inputs(:), trial_inputs(:)
+    integer           , allocatable :: rows(:), columns(:), place(:), s_rows(:), s_columns(:), at(:)
+    real(dp)          , allocatable :: weights(:), s_weights(:), y(:), r(:), terms(:), d(:), trial(:), block(:,:)
+    real(dp)                        :: previous, achieved, first, alpha, mu
+    integer                         :: n, ne, i, k, count, halving
+    logical                         :: defined
+
+    n  = size(x)
+    ne = size(eliminated)
+    allocate(place(n), source=0)
+    place(eliminated) = [(i, i = 1, ne)]
+
+    ! the metric and the rows of multipliers among the unknowns
+    ! eliminated, which the shift of their block reads
+    within % num_unknowns = ne
+    if (allocated(this % metric_rows)) then
+       at = pack([(k, k = 1, size(this % metric_rows))], place(this % metric_rows) > 0 .and. &
+            & place(this % metric_columns) > 0)
+       within % metric_rows    = place(this % metric_rows(at))
+       within % metric_columns = place(this % metric_columns(at))
+       within % metric_weights = this % metric_weights(at)
+    end if
+    if (allocated(this % multiplier_rows)) then
+       within % multiplier_rows = pack(place(this % multiplier_rows), place(this % multiplier_rows) > 0)
+    end if
+
+    solved = .false.
+    count  = 0
+    call this % evaluate(x, y, inputs)
+    r = y(eliminated) - rhs(eliminated)
+    if (all(ieee_is_finite(r))) then
+       achieved = norm2(r)
+       first    = achieved
+       do
+          ! the rows' own block at x, and the terms they sum
+          call this % action % explicit_jacobian(this % graph, this % action % bind(inputs), 1, rows, columns, weights, &
+               & defined)
+          if (.not. defined) error stop 'operation_newton: a nonlinear elimination solves its unknowns by the &
+               &entries of their rows, which the statement does not give'
+          terms = abs(rhs(eliminated))
+          do k = 1, size(rows)
+             if (place(rows(k)) > 0) terms(place(rows(k))) = terms(place(rows(k))) + abs(weights(k) * x(columns(k)))
+          end do
+          solved = achieved <= 100.0_dp * epsilon(1.0_dp) * norm2(terms)
+          if (this % criterion == absolute) solved = solved .or. achieved <= 0.1_dp * this % tolerance
+          if (solved .or. count == 50) exit
+
+          ! the step of the unknowns eliminated
+          at      = pack([(k, k = 1, size(rows))], place(rows) > 0 .and. place(columns) > 0)
+          rows    = place(rows(at))
+          columns = place(columns(at))
+          weights = weights(at)
+          mu      = 0.0_dp
+          if (convex) mu = within % convexity_shift(rows, columns, weights)
+          call within % shifted_entries(rows, columns, weights, mu, 0.0_dp, s_rows, s_columns, s_weights)
+          if (allocated(block)) deallocate(block)
+          allocate(block(ne, ne), source=0.0_dp)
+          do k = 1, size(s_rows)
+             block(s_rows(k), s_columns(k)) = block(s_rows(k), s_columns(k)) + s_weights(k)
+          end do
+          call factors % factorise(block, 10.0_dp * epsilon(1.0_dp), equilibrated=.true.)
+          if (factors % singular()) exit
+          call factors % substitute(-r, d, .false.)
+          count = count + 1
+
+          ! taken by the fraction that decreases |F_E|
+          previous = achieved
+          alpha    = 1.0_dp
+          do halving = 0, 20
+             trial = x
+             trial(eliminated) = x(eliminated) + alpha * d
+             call this % evaluate(trial, y, trial_inputs)
+             r = y(eliminated) - rhs(eliminated)
+             achieved = huge(1.0_dp)
+             if (all(ieee_is_finite(r))) achieved = norm2(r)
+             if (achieved <= (1.0_dp - 1.0e-4_dp * alpha) * previous) exit
+             alpha = alpha / 2.0_dp
+          end do
+          if (.not. achieved <= (1.0_dp - 1.0e-4_dp * alpha) * previous) then
+             ! no fraction decreases it: the rounding of its evaluation,
+             ! or no zero along the steps
+             achieved = previous
+             solved   = previous <= half_digits * first
+             exit
+          end if
+          x      = trial
+          inputs = trial_inputs
+       end do
+    end if
+    this % elimination_solves = this % elimination_solves + count
+    if (verbosity >= 1) print '(a, i0, a, es10.3, a)', '   the unknowns eliminated: ', count, ' solves, |F_E| ', &
+         & achieved, merge('       ', ', short', solved)
+
+  end subroutine projected
+
+  !===================================================================!
+  ! Return whether each elimination steps by the complement, whether it
+  ! solves its unknowns at each point, and its name
+  !===================================================================!
+
+  pure logical function none_by_complement(this) result(does)
+
+    class(no_elimination), intent(in) :: this
+
+    associate (u1 => this); end associate
+    does = .false.
+
+  end function none_by_complement
+
+  pure logical function none_solved(this) result(does)
+
+    class(no_elimination), intent(in) :: this
+
+    associate (u1 => this); end associate
+    does = .false.
+
+  end function none_solved
+
+  pure function none_name(this) result(name)
+
+    class(no_elimination), intent(in) :: this
+    character(len=:), allocatable :: name
+
+    associate (u1 => this); end associate
+    name = 'none'
+
+  end function none_name
+
+  pure logical function linear_by_complement(this) result(does)
+
+    class(linear_elimination), intent(in) :: this
+
+    associate (u1 => this); end associate
+    does = .true.
+
+  end function linear_by_complement
+
+  pure logical function linear_solved(this) result(does)
+
+    class(linear_elimination), intent(in) :: this
+
+    associate (u1 => this); end associate
+    does = .false.
+
+  end function linear_solved
+
+  pure function linear_name(this) result(name)
+
+    class(linear_elimination), intent(in) :: this
+    character(len=:), allocatable :: name
+
+    associate (u1 => this); end associate
+    name = 'linear'
+
+  end function linear_name
+
+  pure logical function nonlinear_by_complement(this) result(does)
+
+    class(nonlinear_elimination), intent(in) :: this
+
+    associate (u1 => this); end associate
+    does = .true.
+
+  end function nonlinear_by_complement
+
+  pure logical function nonlinear_solved(this) result(does)
+
+    class(nonlinear_elimination), intent(in) :: this
+
+    associate (u1 => this); end associate
+    does = .true.
+
+  end function nonlinear_solved
+
+  pure function nonlinear_name(this) result(name)
+
+    class(nonlinear_elimination), intent(in) :: this
+    character(len=:), allocatable :: name
+
+    associate (u1 => this); end associate
+    name = 'nonlinear'
+
+  end function nonlinear_name
 
   !===================================================================!
   ! Create the linear and the quadratic approximation, of the degree
@@ -2302,10 +2789,16 @@ contains
   !      newton(gmres(preconditioner=dense_direct()), &
   !           & preconditioner=linear_approximation(frozen_derivative()))
   !      newton(dense_direct(), model=quadratic_approximation())
+  !      newton(dense_direct(), eliminating=nonlinear_elimination([1, 3]))
+  !
+  ! An elimination, linear or nonlinear, solves its step by the
+  ! complement, the inner minimizer stated solving the unknowns left:
+  ! newton(m, eliminating=linear_elimination()) is
+  ! newton(elimination(m)), the elimination of operation_elimination.
   !===================================================================!
 
   function newton_of(inner, tolerance, chord, chord_across_blocks, chord_halving, chord_tangents, model, &
-       & form, preconditioner, control) result(this)
+       & form, preconditioner, control, eliminating) result(this)
 
     class(minimizer)    , intent(in)           :: inner
     real(dp)            , intent(in), optional :: tolerance
@@ -2313,9 +2806,23 @@ contains
     class(approximation), intent(in), optional :: model, preconditioner
     class(operator_form), intent(in), optional :: form
     class(step_control) , intent(in), optional :: control
+    class(unknown_elimination), intent(in), optional :: eliminating
     type(newton)                               :: this
 
     allocate(this % inner, source=inner)
+    if (present(eliminating)) then
+       allocate(this % eliminating, source=eliminating)
+       select type (inner)
+       type is (elimination)
+          if (.not. eliminating % by_complement()) error stop 'operation_newton: an inner minimizer that is the &
+               &complement eliminates its unknowns; newton without an elimination is stated by the minimizer inside it'
+       class default
+          if (eliminating % by_complement()) then
+             deallocate(this % inner)
+             allocate(this % inner, source=elimination(inner))
+          end if
+       end select
+    end if
     if (present(model))          allocate(this % model, source=model)
     if (present(form))           allocate(this % form, source=form)
     if (present(preconditioner)) allocate(this % preconditioner, source=preconditioner)

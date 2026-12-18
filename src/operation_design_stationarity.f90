@@ -44,7 +44,7 @@ module operation_design_stationarity
   use operation_minimizer        , only : iterate_observer, solve_result, absolute, by_count
   use operation_minimizer        , only : SOLVE_CONVERGED, SOLVE_EXHAUSTED
   use operation_dense_direct     , only : dense_direct
-  use operation_newton           , only : newton, line_search, step_merit
+  use operation_newton           , only : newton, line_search, step_merit, unknown_elimination
   use operation_field            , only : discrete_field, union_shares
   use operation_minimization     , only : discrete_minimizer, bfgs_update, linear_solution
   use operation_discrete_minimand, only : discrete_minimand
@@ -353,7 +353,9 @@ contains
   ! Its step is shifted on the design rows by the least that makes the
   ! hessian positive definite along the laws that bind, and halved until
   ! a filter of J and the violation of the laws accepts the trial
-  ! (design_merit).
+  ! (design_merit). The coordinates the minimizer declares to an
+  ! elimination leave the step with the multipliers of the laws that read
+  ! them alone, whose rows state no other coordinate.
   ! Returns the solutions at the design found, each member's with its
   ! multipliers of the design (multipliers_placed); converged false
   ! where the iteration stopped short of its tolerance, which stops the
@@ -372,6 +374,7 @@ contains
     type(line_search)           :: control
     type(design_merit)          :: merit
     type(design_rows)           :: rows
+    class(unknown_elimination), allocatable :: eliminating
     type(stored_directed_graph) :: unknowns
     type(solve_result)          :: outcome
     real(dp), allocatable       :: z(:), gram(:,:)
@@ -379,6 +382,7 @@ contains
     real(dp)                    :: relative, achieved, tolerance, shift
     integer                     :: most, n, m, nz, j, g, slot
     logical                     :: stated
+    logical , allocatable       :: owned(:)
     character(len=900)          :: message
 
     if (present(converged)) converged = .true.
@@ -455,7 +459,26 @@ contains
     control % convex    = .true.
     control % halvings  = 20
     allocate(control % merit, source=merit)
-    design = newton(dense_direct(), control=control)
+    if (allocated(this % by)) then
+       if (allocated(this % by % design_elimination)) allocate(eliminating, source=this % by % design_elimination)
+    end if
+    if (allocated(eliminating)) then
+       if (.not. allocated(eliminating % unknowns)) error stop 'operation_design_stationarity: an elimination on a &
+            &design declares the numbers of the coordinates it eliminates'
+       if (this % quasi .and. eliminating % solved_at_each_point()) error stop 'operation_design_stationarity: a &
+            &nonlinear elimination on a design reads its hessian by the expansion of order one, since the BFGS update &
+            &reads the iterates newton accepts'
+       if (any(eliminating % unknowns < 1) .or. any(eliminating % unknowns > n)) error stop &
+            & 'operation_design_stationarity: an elimination on a design declares coordinates of the design'
+       associate (a => this % record % evaluation(slot) % a, declared => eliminating % unknowns)
+         owned = [(any(a(g, declared) /= 0.0_dp) .and. &
+              &    all(a(g, :) == 0.0_dp .or. [(any(declared == j), j = 1, n)]), g = 1, m)]
+       end associate
+       eliminating % unknowns = [eliminating % unknowns, pack([(n + g, g = 1, m)], owned)]
+       design = newton(dense_direct(), control=control, eliminating=eliminating)
+    else
+       design = newton(dense_direct(), control=control)
+    end if
     design % max_iterations  = most
     design % limit_kind      = by_count
     design % tolerance       = tolerance
@@ -473,6 +496,9 @@ contains
     call design % state(this, unknowns, unknowns % vertex_set(), nz)
     call design % solve(spread(0.0_dp, 1, nz), z, achieved)
     outcome = design % result()
+    if (allocated(eliminating) .and. verbosity >= 1) print '(a, i0, 3a, i0, a)', 'operation_design_stationarity: ', &
+         & outcome % iterations, ' Newton steps on the design, ', eliminating % name(), ' elimination, ', &
+         & design % elimination_solves, ' solves of the coordinates eliminated'
 
     ! the solutions at the design returned, the last evaluation's or the
     ! accepted one's, with the multipliers of the design

@@ -71,7 +71,7 @@ module operation_minimization
   use util_precision             , only : dp
   use util_verbosity             , only : verbosity, set_verbosity
   use operation_minimizer        , only : minimizer, solve_result, coarse_space, iterate_observer, balanced
-  use operation_newton           , only : newton
+  use operation_newton           , only : newton, unknown_elimination
   use operation_dense_direct     , only : dense_direct
   use operation_elimination      , only : elimination
   use operation_substructured    , only : substructured, direct_over
@@ -558,6 +558,9 @@ module operation_minimization
      ! the multipliers of the laws on the design at the first iterate,
      ! in their order; zero where absent
      real(dp), allocatable          :: design_multipliers(:)
+     ! The elimination of the design coordinates it declares to enter the
+     ! stationarity linearly, by their numbers; unallocated, none
+     class(unknown_elimination), allocatable :: design_elimination
      ! Whether the program stated the stop of the design, which the tree
      ! then prints
      logical                        :: design_stated = .false.
@@ -628,6 +631,14 @@ contains
   !
   !      discrete_minimizer(L_h, design_multipliers=[2.35_dp])
   !
+  ! The design coordinates that design_elimination declares, by their
+  ! numbers, leave newton's step on the design by its complement, and
+  ! under a nonlinear elimination are solved at every iterate
+  ! (operation_newton, unknown_elimination), with the multipliers of the laws
+  ! that read them alone:
+  !
+  !      discrete_minimizer(L_h, design_elimination=nonlinear_elimination([1, 4]))
+  !
   ! With a
   ! predictor, a minimand on the same instants and blocks, each block
   ! begins from the predictor's solution of that block, the predictor
@@ -658,7 +669,7 @@ contains
 
   function discrete_minimizer_of(data, block, design_iterations, design_tolerance, predictor, predictor_minimizer, &
        & restrictions, prolongations, monitors, design_penalty, design_refusal, bfgs_start, design_multipliers, &
-       & design_convexity, design_trust) result(this)
+       & design_convexity, design_trust, design_elimination) result(this)
 
     class(minimand) , intent(in)           :: data
     class(minimizer), intent(in), optional :: block
@@ -672,6 +683,7 @@ contains
     integer         , intent(in), optional :: design_penalty, design_refusal, bfgs_start, design_convexity
     integer         , intent(in), optional :: design_trust
     real(dp)        , intent(in), optional :: design_multipliers(:)
+    class(unknown_elimination), intent(in), optional :: design_elimination
     type(discrete_minimizer)               :: this
 
     integer, allocatable    :: from_part(:), from_vertex(:), to_part(:), to_vertex(:), read(:)
@@ -746,9 +758,10 @@ contains
             & 'operation_minimization: the multipliers a design starts from are finite'
        this % design_multipliers = design_multipliers
     end if
+    if (present(design_elimination)) allocate(this % design_elimination, source=design_elimination)
     this % design_stated = present(design_iterations) .or. present(design_tolerance) .or. present(design_penalty) &
          & .or. present(design_refusal) .or. present(bfgs_start) .or. present(design_multipliers) &
-         & .or. present(design_convexity) .or. present(design_trust)
+         & .or. present(design_convexity) .or. present(design_trust) .or. present(design_elimination)
     this % facts  = data % facts()
     this % blocks = data % num_blocks()
     allocate(from_part(0), from_vertex(0), to_part(0), to_vertex(0))
@@ -1960,6 +1973,9 @@ contains
           write(count, '(i0)') size(this % design_multipliers)
           text = text // '; the multipliers of its ' // trim(count) // ' laws from those stated'
        end if
+       if (allocated(this % design_elimination)) then
+          text = text // '; ' // this % design_elimination % name() // ' elimination of the coordinates declared'
+       end if
        text = text // new_line('a')
     end if
     write(count, '(i0)') this % blocks
@@ -1995,6 +2011,7 @@ contains
     type is (newton)
        line = '(newton) tolerance ' // trim(adjustl(number))
        if (M_b % chord) line = line // ', the chord method'
+       if (allocated(M_b % eliminating)) line = line // ', ' // M_b % eliminating % name() // ' elimination'
        text = text // indent // line
        if (allocated(M_b % inner)) text = text // minimizer_lines(M_b % inner, depth + 1, 'the jacobian of the rows')
     type is (elimination)
