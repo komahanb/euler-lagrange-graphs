@@ -202,7 +202,8 @@ module operation_newton
   use util_precision         , only : dp, half_digits
   use operation_minimizer    , only : minimizer, restrict, solve_result, SOLVE_INNER_FAILED, SOLVE_CONVERGED
   use operation_minimizer    , only : coarse_space
-  use operation_minimizer    , only : SOLVE_EXHAUSTED, SOLVE_STAGNATED, balanced
+  use operation_minimizer    , only : SOLVE_EXHAUSTED, SOLVE_STAGNATED, balanced, relative
+  use operation_gmres        , only : gmres
   use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
   use operation_stencil      , only : stencil
   use relation_correspondence, only : many_to_one
@@ -221,10 +222,10 @@ module operation_newton
   private
 
   public :: newton
-
-  ! How many halvings of a Newton step the line search tries before it
-  ! takes the last trial
-  integer, parameter :: max_halvings = 8
+  public :: approximation, linear_approximation, quadratic_approximation
+  public :: operator_form, dense_form, sparse_form, matrix_free_form
+  public :: step_control, line_search, trust_region, pseudo_time
+  public :: DERIVATIVE_EXACT, DERIVATIVE_FROZEN, DERIVATIVE_SECANT
 
   ! The jacobians the chord method forms, numbered from one: a direct
   ! inner minimizer retains a factorisation for the jacobian of its own
@@ -234,6 +235,204 @@ module operation_newton
   ! Whether the program has printed that an iterative inner minimizer
   ! ended short of its tolerance
   logical, save :: short_printed = .false.
+
+  !-------------------------------------------------------------------!
+  ! The construction of a derivative of F that the local model reads:
+  ! formed at the iterate (exact), formed once and solved against at
+  ! the iterates after it (frozen), or updated from each step and the
+  ! change of F along it, by Broyden's update (secant)
+  !-------------------------------------------------------------------!
+
+  integer, parameter :: DERIVATIVE_EXACT = 1, DERIVATIVE_FROZEN = 2, DERIVATIVE_SECANT = 3
+
+  !-------------------------------------------------------------------!
+  ! Type that models the approximation: the local model of F about the
+  ! iterate z that each step solves, and one construction for each
+  ! derivative of F it reads, the first derivative's first
+  !
+  !      linear      F + A p                     Newton's
+  !      quadratic   F + A p + F''[p, p] / 2     Halley's: a second
+  !                                              solve against the
+  !                                              same A, F''[p, p] the
+  !                                              directional product
+  !-------------------------------------------------------------------!
+
+  type, abstract :: approximation
+     integer, allocatable :: construction(:)
+   contains
+     procedure(approximation_order), deferred :: order
+     procedure :: jacobian_construction
+  end type approximation
+
+  abstract interface
+     pure integer function approximation_order(this) result(order)
+       import :: approximation
+       class(approximation), intent(in) :: this
+     end function approximation_order
+  end interface
+
+  !-------------------------------------------------------------------!
+  ! Type that models the linear approximation, Newton's
+  !-------------------------------------------------------------------!
+
+  type, extends(approximation) :: linear_approximation
+   contains
+     procedure :: order => linear_order
+  end type linear_approximation
+
+  !-------------------------------------------------------------------!
+  ! Type that models the quadratic approximation and the orders of the
+  ! Halley-Chebyshev family above it: degree two is Halley's, and each
+  ! degree more is one more derivative of F along the path, solved
+  ! against the same A
+  !-------------------------------------------------------------------!
+
+  type, extends(approximation) :: quadratic_approximation
+     integer :: degree = 2
+   contains
+     procedure :: order => quadratic_order
+  end type quadratic_approximation
+
+  !-------------------------------------------------------------------!
+  ! Type that models the operator form: how A is passed to the inner
+  ! minimizer of each step
+  !
+  !      dense          A's entries, which a direct inner minimizer
+  !                     compiles to a full matrix
+  !      sparse         A's entries, as a stencil
+  !      matrix-free    the linearization, a product A v with no
+  !                     matrix, on which the inner minimizer iterates
+  !-------------------------------------------------------------------!
+
+  type, abstract :: operator_form
+   contains
+     procedure(form_entries), deferred :: entries
+     procedure(form_name)   , deferred :: name
+  end type operator_form
+
+  abstract interface
+     pure logical function form_entries(this) result(by_entries)
+       import :: operator_form
+       class(operator_form), intent(in) :: this
+     end function form_entries
+     pure function form_name(this) result(name)
+       import :: operator_form
+       class(operator_form), intent(in) :: this
+       character(len=:), allocatable    :: name
+     end function form_name
+  end interface
+
+  type, extends(operator_form) :: dense_form
+   contains
+     procedure :: entries => dense_entries
+     procedure :: name    => dense_name
+  end type dense_form
+
+  type, extends(operator_form) :: sparse_form
+   contains
+     procedure :: entries => sparse_entries
+     procedure :: name    => sparse_name
+  end type sparse_form
+
+  type, extends(operator_form) :: matrix_free_form
+   contains
+     procedure :: entries => matrix_free_entries
+     procedure :: name    => matrix_free_name
+  end type matrix_free_form
+
+  !-------------------------------------------------------------------!
+  ! Type that models the control of the step. Each step solves
+  !
+  !      (A + mu M - delta P) p = -F,      z <- z + alpha p,
+  !
+  ! the stationarity in p and in the multipliers' step of the Newton
+  ! Lagrangian
+  !
+  !      L_N = m(p) + (mu/2) (p' M p - r^2) - (delta/2) |dlambda|^2,
+  !
+  ! m the approximation's model, M the metric of the step's length,
+  ! P the projection on the rows of multipliers and dlambda their
+  ! step. The control states four numbers:
+  !
+  !      shift mu         the multiplier of the step's length
+  !      regularization   delta, on the multipliers' rows
+  !      forcing eta      |A p + F| <= eta |F|, the inner minimizer's
+  !                       stopping test; zero, the inner's own
+  !      length alpha     the fraction of p taken
+  !
+  ! and each member chooses mu and alpha its own way:
+  !
+  !      line search    mu stated, alpha halved until |F| decreases
+  !      trust region   mu the multiplier of p'Mp <= r^2, alpha one;
+  !                     r narrowed after a step whose decrease of
+  !                     |F|^2 the model did not foretell, widened after
+  !                     one it did
+  !      pseudo-time    mu = 1/tau, alpha one, tau widened as |F|
+  !                     falls (switched evolution relaxation), M the
+  !                     mass
+  !
+  ! With convex, mu is at least the least shift that makes A + mu M
+  ! positive definite on M's rows: the step of a minimization, which
+  ! descends, rather than of a root. No penalty and no barrier enters
+  ! the step: an inequality is a row of F, and a tolerance is a
+  ! stopping test, never a row.
+  !-------------------------------------------------------------------!
+
+  type, abstract :: step_control
+     real(dp) :: shift          = 0.0_dp
+     real(dp) :: regularization = 0.0_dp
+     real(dp) :: forcing        = 0.0_dp
+     logical  :: convex         = .false.
+   contains
+     procedure(control_name), deferred :: name
+  end type step_control
+
+  abstract interface
+     pure function control_name(this) result(name)
+       import :: step_control
+       class(step_control), intent(in) :: this
+       character(len=:), allocatable   :: name
+     end function control_name
+  end interface
+
+  !-------------------------------------------------------------------!
+  ! Type that models the line search: the step halved until |F| falls
+  ! by the sufficient fraction of the step, Armijo's condition
+  !-------------------------------------------------------------------!
+
+  type, extends(step_control) :: line_search
+     integer  :: halvings   = 8
+     real(dp) :: sufficient = 1.0e-4_dp
+   contains
+     procedure :: name => line_search_name
+  end type line_search
+
+  !-------------------------------------------------------------------!
+  ! Type that models the trust region: the radius r of the step's
+  ! length in M, unbounded at first, so that a step the model foretells
+  ! is taken whole
+  !-------------------------------------------------------------------!
+
+  type, extends(step_control) :: trust_region
+     real(dp) :: radius = huge(1.0_dp)
+   contains
+     procedure :: name    => trust_region_name
+     procedure :: widened => trust_region_widened
+  end type trust_region
+
+  !-------------------------------------------------------------------!
+  ! Type that models the pseudo-time: the step of a march in a time
+  ! tau that is not the physics', M the mass, tau widened by the fall
+  ! of |F| and at most longest
+  !-------------------------------------------------------------------!
+
+  type, extends(step_control) :: pseudo_time
+     real(dp) :: tau     = 1.0_dp
+     real(dp) :: longest = huge(1.0_dp)
+   contains
+     procedure :: name    => pseudo_time_name
+     procedure :: relaxed => pseudo_time_relaxed
+  end type pseudo_time
 
   !-------------------------------------------------------------------!
   ! Type that models Newton's iteration: one component beyond the
@@ -293,6 +492,39 @@ module operation_newton
      ! The minimizer of each step's linear system
      class(minimizer), allocatable :: inner
 
+     ! The members, by composition. Stated, each governs its part of
+     ! every step; unstated, each is formed at the start of a solve from
+     ! the components above, so that a newton stated by its components
+     ! alone iterates as it always has:
+     !
+     !      model            linear, or quadratic of the degree
+     !                       higher_order_jacobian_product; its
+     !                       jacobian frozen under chord, exact
+     !                       otherwise
+     !      form             matrix-free where not explicit, dense
+     !                       where the inner minimizer is dense_direct,
+     !                       sparse otherwise
+     !      preconditioner   none: the inner minimizer's own
+     !      control          a line search of eight halvings
+     !
+     ! The preconditioner is an approximation of the same F, coarser:
+     ! frozen, its jacobian the one formed at the first step, which the
+     ! preconditioner of an iterative inner minimizer is stated with in
+     ! place of the jacobian of each step
+     class(approximation), allocatable :: model
+     class(operator_form), allocatable :: form
+     class(approximation), allocatable :: preconditioner
+     class(step_control) , allocatable :: control
+
+     ! M, the metric of the step's length that the shift weighs, by its
+     ! entries; unallocated, the identity on every row
+     integer , allocatable :: metric_rows(:), metric_columns(:)
+     real(dp), allocatable :: metric_weights(:)
+
+     ! The rows whose unknowns are multipliers, on which the
+     ! regularization acts; unallocated, none
+     integer , allocatable :: multiplier_rows(:)
+
    contains
 
      procedure :: name            => newton_name
@@ -307,6 +539,12 @@ module operation_newton
      procedure, private, non_overridable :: reported
      procedure, private, non_overridable :: scale_of_terms
      procedure, private, non_overridable :: halley_correction
+     procedure, private, non_overridable :: members_formed
+     procedure, private, non_overridable :: controlled_solve
+     procedure, private, non_overridable :: shifted_entries
+     procedure, private, non_overridable :: convexity_shift
+     procedure, private, non_overridable :: metric_length
+     procedure, private, non_overridable :: product_of
   end type newton
 
   ! A newton stated by its inner minimizer and its options
@@ -410,10 +648,38 @@ contains
     real(dp)          , allocatable :: trial(:)
     integer                         :: it, halving
     type(solve_result)              :: outcome
+    class(approximation), allocatable :: model
+    class(operator_form), allocatable :: form
+    class(step_control) , allocatable :: control
+    logical                           :: frozen, secant, explicit
+    integer                           :: order, halvings
+    real(dp)                          :: sufficient
+    real(dp)          , allocatable   :: before_step(:)
+    integer           , allocatable   :: preconditioning_rows(:), preconditioning_columns(:)
+    real(dp)          , allocatable   :: preconditioning_weights(:)
+    integer                           :: preconditioning_version
 
     call this % record_event(newton_solves)
 
-    if (this % chord .and. this % higher_order_jacobian_product > 1) then
+    ! The members: those stated, and each other formed from the
+    ! components; a trust region or a pseudo-time controls its own steps
+    call this % members_formed(model, form, control)
+    halvings   = 8
+    sufficient = 1.0e-4_dp
+    select type (control)
+    type is (line_search)
+       halvings   = control % halvings
+       sufficient = control % sufficient
+    class default
+       call this % controlled_solve(rhs, x, achieved, model, form, control)
+       return
+    end select
+    frozen   = model % jacobian_construction() == DERIVATIVE_FROZEN
+    secant   = model % jacobian_construction() == DERIVATIVE_SECANT
+    order    = model % order()
+    explicit = form % entries()
+
+    if ((frozen .or. secant) .and. order > 1) then
        error stop 'operation_newton: the chord method solves against the jacobian of an earlier step; the &
             &Halley correction is formed with the jacobian at the step'
     end if
@@ -433,7 +699,7 @@ contains
     nonzeros = 0
     ! a reused jacobian: its entries, for the scale of the terms, and
     ! its factors in the inner minimizer, for the first step
-    reused = this % chord .and. this % jacobian_reused .and. allocated(this % jacobian_weights)
+    reused = frozen .and. this % jacobian_reused .and. allocated(this % jacobian_weights)
     this % jacobian_reused = .false.
     if (reused) then
        rows             = this % jacobian_rows
@@ -473,12 +739,17 @@ contains
        ! search shortened, or after a step that slowed; otherwise the
        ! inner minimizer solves the system it was stated with. The
        ! jacobian is at the iterate where formed at this step's own iterate
-       forming = .not. this % chord .or. it == 1 .or. factor < 1.0_dp .or. slowed
+       forming = .not. (frozen .or. secant) .or. it == 1 .or. factor < 1.0_dp .or. slowed
        if (it == 1 .and. formed_at_start) forming = .false.
        if (it == 1 .and. reused) forming = .false.
        at_iterate = forming .or. (it == 1 .and. .not. reused)
 
        if (forming) call jacobian_formed()
+       ! the forcing: the inner minimizer stops where |A p + F| <= eta |F|
+       if (control % forcing > 0.0_dp) then
+          this % inner % tolerance = control % forcing
+          this % inner % criterion = relative
+       end if
        dq = 0.0_dp
        call this % inner % solve(-residual, dq, linear_achieved)
        ! The step is owned in parts: every image gathers the whole before
@@ -517,8 +788,8 @@ contains
        end if
        failed = outcome % failed() .or. .not. ieee_is_finite(linear_achieved) .or. &
             & linear_achieved > huge(1.0_dp) / 2.0_dp
-       if (.not. failed .and. this % higher_order_jacobian_product > 1) then
-          call this % halley_correction(inputs, dq, linear_achieved)
+       if (.not. failed .and. order > 1) then
+          call this % halley_correction(inputs, dq, linear_achieved, order)
           outcome = this % inner % result()
           failed = outcome % failed() .or. .not. ieee_is_finite(linear_achieved) .or. &
                & linear_achieved > huge(1.0_dp) / 2.0_dp
@@ -545,17 +816,18 @@ contains
        !      factor    1     1/2     1/4    ...    1/2^8
        !      trial     x + factor dq, until the residual decreases
        !      none decreases, jacobian not at the iterate: x unchanged
-       previous  = achieved
-       factor    = 1.0_dp
-       full_step = this % norm(dq)
-       do halving = 0, max_halvings
+       previous    = achieved
+       before_step = residual
+       factor      = 1.0_dp
+       full_step   = this % norm(dq)
+       do halving = 0, halvings
           trial = x + factor * dq
           call this % evaluate(trial, y, inputs)
           residual  = y - rhs
           achieved  = this % measured(residual)
-          decreased = achieved <= (1.0_dp - 1.0e-4_dp * factor) * previous
+          decreased = achieved <= (1.0_dp - sufficient * factor) * previous
           if (decreased) exit
-          if (halving == max_halvings) exit
+          if (halving == halvings) exit
           factor = 0.5_dp * factor
        end do
        if (.not. decreased .and. .not. at_iterate) then
@@ -567,11 +839,14 @@ contains
        end if
        x  = trial
        dq = factor * dq
+       ! The secant: the jacobian solved against updated by this step and
+       ! the change of F along it, Broyden's update, for the step after
+       if (secant .and. decreased .and. jacobian_defined) call secant_updated(dq, residual - before_step)
        ! The norm of the step is a reduction over the images, taken by
        ! every image whether or not it prints
        step_norm = this % norm(dq)
        if (verbosity >= 1) call this % reported(it, achieved, initial, step_norm, factor, jacobian_defined, nonzeros, &
-            & forming, outcome)
+            & forming, outcome, order)
        if (allocated(this % observer)) call this % observer % observed(x, it)
        ! At the rounding of the residual: no halving of the step
        ! decreases the residual, and the full step is below half the
@@ -673,7 +948,7 @@ contains
       ! applications on the 16 x 16 vortex). Any other statement is
       ! passed the linearization, a matrix-vector product.
       jacobian_defined = .false.
-      if (this % explicit) then
+      if (explicit) then
          call this % action % explicit_jacobian(this % graph, this % action % bind(inputs), &
               & 1, rows, columns, &
               & weights, jacobian_defined)
@@ -681,37 +956,135 @@ contains
       nonzeros = 0
       if (jacobian_defined) nonzeros = size(rows)
       if (jacobian_defined) then
-         jacobian = stencil(rows, columns, weights, &
-              & spread(0.0_dp, 1, this % num_unknowns), 'explicit jacobian')
-         if (this % chord) then
-            jacobians_formed = jacobians_formed + 1
-            call jacobian % versioned(jacobians_formed)
-         else
-            call jacobian % versioned(this % action % version(), this % action % transpose_version())
-         end if
-         this % inner % distribution = this % distribution
-         if (allocated(this % coupling)) then
-            call this % inner % state(jacobian, jacobian % pattern, this % unknown_domain, &
-                 & this % num_unknowns, num_components = this % num_components, &
-                 & coupling = this % coupling)
-         else
-            call this % inner % state(jacobian, jacobian % pattern, this % unknown_domain, &
-                 & this % num_unknowns, num_components = this % num_components, &
-                 & coupling = jacobian % pattern)
-         end if
+         call inner_stated(rows, columns, weights, frozen .or. secant)
       else
          call this % inner % state(linearized, this % graph, this % unknown_domain, &
               & this % num_unknowns, num_components = this % num_components)
       end if
       if (jacobian_defined .and. allocated(this % measure)) &
            & call this % measure % linearized(rows, columns, weights, size(residual))
-      if (jacobian_defined .and. this % chord) then
+      if (jacobian_defined .and. (frozen .or. secant)) then
          this % jacobian_rows    = rows
          this % jacobian_columns = columns
          this % jacobian_weights = weights
       end if
 
     end subroutine jacobian_formed
+
+    !-----------------------------------------------------------------!
+    ! States the inner minimizer with A by its entries, shifted where
+    ! the control states a shift or a regularization, or a convex step:
+    ! A + mu M - delta P. Its preconditioner, where the newton states
+    ! one and the inner minimizer preconditions, is stated with the
+    ! jacobian of the first step of the solve, the coarser
+    ! approximation. With numbered, the stencil takes the next number of
+    ! the jacobians formed, as a jacobian of an earlier iterate does,
+    ! rather than the statement's version
+    !-----------------------------------------------------------------!
+
+    subroutine inner_stated(a_rows, a_columns, a_weights, numbered)
+
+      integer , intent(in) :: a_rows(:), a_columns(:)
+      real(dp), intent(in) :: a_weights(:)
+      logical , intent(in) :: numbered
+
+      integer , allocatable :: s_rows(:), s_columns(:)
+      real(dp), allocatable :: s_weights(:)
+      real(dp)              :: mu
+      type(stencil)         :: preconditioning
+
+      mu = control % shift
+      if (control % convex) mu = max(mu, this % convexity_shift(a_rows, a_columns, a_weights))
+      if (mu /= 0.0_dp .or. control % regularization /= 0.0_dp) then
+         call this % shifted_entries(a_rows, a_columns, a_weights, mu, control % regularization, &
+              & s_rows, s_columns, s_weights)
+      else
+         s_rows    = a_rows
+         s_columns = a_columns
+         s_weights = a_weights
+      end if
+      jacobian = stencil(s_rows, s_columns, s_weights, &
+           & spread(0.0_dp, 1, this % num_unknowns), 'explicit jacobian')
+      if (numbered) then
+         jacobians_formed = jacobians_formed + 1
+         call jacobian % versioned(jacobians_formed)
+      else
+         call jacobian % versioned(this % action % version(), this % action % transpose_version())
+      end if
+      this % inner % distribution = this % distribution
+      if (allocated(this % coupling)) then
+         call this % inner % state(jacobian, jacobian % pattern, this % unknown_domain, &
+              & this % num_unknowns, num_components = this % num_components, &
+              & coupling = this % coupling)
+      else
+         call this % inner % state(jacobian, jacobian % pattern, this % unknown_domain, &
+              & this % num_unknowns, num_components = this % num_components, &
+              & coupling = jacobian % pattern)
+      end if
+
+      ! the preconditioner, coarser: the jacobian of the solve's first
+      ! step, frozen, in place of this step's
+      if (.not. allocated(this % preconditioner)) return
+      if (.not. allocated(preconditioning_rows) .or. &
+           & this % preconditioner % jacobian_construction() == DERIVATIVE_EXACT) then
+         preconditioning_rows    = s_rows
+         preconditioning_columns = s_columns
+         preconditioning_weights = s_weights
+         jacobians_formed        = jacobians_formed + 1
+         preconditioning_version = jacobians_formed
+      end if
+      select type (inner => this % inner)
+      type is (gmres)
+         if (allocated(inner % preconditioner)) then
+            preconditioning = stencil(preconditioning_rows, preconditioning_columns, preconditioning_weights, &
+                 & spread(0.0_dp, 1, this % num_unknowns), 'preconditioning jacobian')
+            call preconditioning % versioned(preconditioning_version)
+            call inner % preconditioner % state(preconditioning, preconditioning % pattern, this % unknown_domain, &
+                 & this % num_unknowns, num_components = this % num_components, &
+                 & coupling = preconditioning % pattern)
+         end if
+      end select
+
+    end subroutine inner_stated
+
+    !-----------------------------------------------------------------!
+    ! Updates the jacobian solved against by Broyden's update along the
+    ! step and the change of F it made, and states the inner minimizer
+    ! with it:
+    !
+    !      A <- A + (dF - A dq) dq' / (dq' dq)
+    !
+    ! The update fills A: its entries are those of a full matrix
+    !-----------------------------------------------------------------!
+
+    subroutine secant_updated(step, change)
+
+      real(dp), intent(in) :: step(:), change(:)
+
+      real(dp), allocatable :: a(:,:), miss(:)
+      real(dp)              :: length2
+      integer               :: i, j, k
+
+      length2 = dot_product(step, step)
+      if (.not. length2 > 0.0_dp) return
+      allocate(a(size(change), size(step)), source=0.0_dp)
+      do k = 1, size(rows)
+         a(rows(k), columns(k)) = a(rows(k), columns(k)) + weights(k)
+      end do
+      miss = change - matmul(a, step)
+      do j = 1, size(step)
+         a(:, j) = a(:, j) + miss * step(j) / length2
+      end do
+      rows     = [((i, i = 1, size(a, 1)), j = 1, size(a, 2))]
+      columns  = [((j, i = 1, size(a, 1)), j = 1, size(a, 2))]
+      weights  = reshape(a, [size(a)])
+      nonzeros = size(rows)
+      call inner_stated(rows, columns, weights, .true.)
+      this % jacobian_rows    = rows
+      this % jacobian_columns = columns
+      this % jacobian_weights = weights
+
+    end subroutine secant_updated
 
   end subroutine solve
 
@@ -801,10 +1174,10 @@ contains
   !      linear solve     outcome
   !===================================================================!
 
-  subroutine reported(this, it, achieved, initial, step_norm, factor, jacobian_defined, nonzeros, formed, outcome)
+  subroutine reported(this, it, achieved, initial, step_norm, factor, jacobian_defined, nonzeros, formed, outcome, order)
 
     class(newton)     , intent(in) :: this
-    integer           , intent(in) :: it
+    integer           , intent(in) :: it, order
     real(dp)          , intent(in) :: achieved, initial, step_norm, factor
     logical           , intent(in) :: jacobian_defined, formed
     integer           , intent(in) :: nonzeros
@@ -823,8 +1196,8 @@ contains
     end if
     factorised = merge('yes', 'no ', formed)
     halley = 'none'
-    if (this % higher_order_jacobian_product > 1) then
-       write(halley,'(a,i0)') 'order ', this % higher_order_jacobian_product
+    if (order > 1) then
+       write(halley,'(a,i0)') 'order ', order
     end if
     relative = 0.0_dp
     if (initial > 0.0_dp) relative = achieved / initial
@@ -882,12 +1255,13 @@ contains
   !      ...
   !===================================================================!
 
-  subroutine halley_correction(this, inputs, delta, achieved)
+  subroutine halley_correction(this, inputs, delta, achieved, order)
 
     class(newton)     , intent(inout) :: this
     type(stored_field), intent(in)    :: inputs(:)
     real(dp)          , intent(inout) :: delta(:)
     real(dp)          , intent(out)   :: achieved
+    integer           , intent(in)    :: order
 
     type(total_derivative)    :: total
     type(argument_path)       :: path
@@ -898,7 +1272,7 @@ contains
     integer                   :: s, p
     type(solve_result)        :: outcome
 
-    p = this % higher_order_jacobian_product
+    p = order
     achieved = 0.0_dp
 
     allocate(individual(size(delta), p))
@@ -950,6 +1324,572 @@ contains
 
   end subroutine halley_correction
 
+
+  !===================================================================!
+  ! Forms the members of a solve: each one stated, and each other from
+  ! the components, as a newton stated by its components alone has
+  ! always iterated. A form stated is refused with an inner minimizer
+  ! it does not suit: the dense form with one that is not direct, which
+  ! does not compile the entries to a full matrix; the matrix-free form
+  ! with a direct one, which factorises entries the form does not give
+  !===================================================================!
+
+  subroutine members_formed(this, model, form, control)
+
+    class(newton)                    , intent(in)  :: this
+    class(approximation), allocatable, intent(out) :: model
+    class(operator_form), allocatable, intent(out) :: form
+    class(step_control) , allocatable, intent(out) :: control
+
+    if (allocated(this % model)) then
+       allocate(model, source=this % model)
+    else
+       if (this % higher_order_jacobian_product > 1) then
+          allocate(quadratic_approximation :: model)
+          select type (model)
+          type is (quadratic_approximation)
+             model % degree = this % higher_order_jacobian_product
+          end select
+       else
+          allocate(linear_approximation :: model)
+       end if
+       model % construction = [merge(DERIVATIVE_FROZEN, DERIVATIVE_EXACT, this % chord)]
+    end if
+
+    if (allocated(this % form)) then
+       allocate(form, source=this % form)
+       select type (form)
+       type is (dense_form)
+          if (iterates(this % inner)) error stop 'operation_newton: the dense form is compiled to a full matrix by &
+               &a direct inner minimizer, dense_direct'
+       type is (matrix_free_form)
+          if (.not. iterates(this % inner)) error stop 'operation_newton: the matrix-free form gives no entries for &
+               &a direct inner minimizer to factorise'
+       end select
+    else if (.not. this % explicit) then
+       allocate(matrix_free_form :: form)
+    else
+       select type (inner => this % inner)
+       type is (dense_direct)
+          allocate(dense_form :: form)
+       class default
+          allocate(sparse_form :: form)
+       end select
+    end if
+
+    if (allocated(this % control)) then
+       allocate(control, source=this % control)
+    else
+       allocate(line_search :: control)
+    end if
+
+  end subroutine members_formed
+
+  !===================================================================!
+  ! Drives action(q) toward rhs from the given q by steps whose shift
+  ! the control chooses, a trust region's or a pseudo-time's,
+  !
+  !      (A + mu M - delta P) p = -F,      q <- q + p,
+  !
+  ! A by its entries at each iterate, or under a frozen construction
+  ! the first step's. The agreement rho of the fall of |F|^2 with the
+  ! model's, |F|^2 - |F + A p|^2, decides a trust region's step:
+  ! below 1e-4, or a trial at which F is not a number, the step is
+  ! refused, the radius narrowed to a quarter of its length and the
+  ! shift raised; above three quarters, a step on the radius widens it
+  ! twice. A pseudo-time's step is refused where F at the trial is not
+  ! a number or ten times |F|, tau then quartered; otherwise tau grows
+  ! by the fall of |F|. A shift that leaves the step longer than the
+  ! radius, or the shifted system singular, is raised fourfold, from a
+  ! thousandth of A's largest diagonal entry where it is zero. The
+  ! iteration ends by the family's test of |F|, or at a step refused
+  ! sixty times, stagnated at the iterate before it.
+  !
+  !      rho = (|F|^2 - |F(q + p)|^2) / (|F|^2 - |F + A p|^2)
+  !
+  !      trust region   rho < 1e-4      refused, r = |p|_M / 4
+  !                     rho > 3/4       r = 2 r where |p|_M = r
+  !      pseudo-time    |F(q + p)| > 10 |F|   refused, tau = tau / 4
+  !                     otherwise       tau = tau |F| / |F(q + p)|
+  !===================================================================!
+
+  subroutine controlled_solve(this, rhs, x, achieved, model, form, control)
+
+    class(newton)       , intent(inout) :: this
+    real(dp)            , intent(in)    :: rhs(:)
+    real(dp)            , intent(inout) :: x(:)
+    real(dp)            , intent(out)   :: achieved
+    class(approximation), intent(in)    :: model
+    class(operator_form), intent(in)    :: form
+    class(step_control) , intent(inout) :: control
+
+    type(stored_field), allocatable :: inputs(:), trial_inputs(:)
+    type(stencil)                   :: shifted
+    integer           , allocatable :: rows(:), columns(:), s_rows(:), s_columns(:)
+    real(dp)          , allocatable :: weights(:), s_weights(:), y(:), residual(:), trial(:), trial_residual(:)
+    real(dp)          , allocatable :: p(:)
+    real(dp)                        :: initial, previous, mu, least, floor, length, predicted, actual, agreement
+    real(dp)                        :: linear_achieved, reach
+    logical                         :: defined, refused
+    integer                         :: it, attempt
+    type(solve_result)              :: outcome
+
+    if (.not. form % entries()) error stop 'operation_newton: a trust region or a pseudo-time solves A + mu M by &
+         &its entries, which the matrix-free form does not give'
+
+    call this % initialize_residual_history()
+    call this % evaluate(x, y, inputs)
+    residual = y - rhs
+    achieved = this % measured(residual)
+    initial  = achieved
+    this % scale = 0.0_dp
+    if (verbosity >= 1) then
+       print '(a)', ' step          |F|     |F|/|F0|          |p|           mu  radius, tau          rho'
+       print '(i5,es13.4)', 0, achieved
+    end if
+    if (allocated(this % observer)) call this % observer % observed(x, 0)
+    if (this % terminated(achieved, 0)) return
+
+    defined = .false.
+    allocate(p(size(x)))
+    do it = 1, this % max_iterations
+
+       call this % record_event(primal_loops)
+
+       ! A by its entries at the iterate, or under a frozen construction
+       ! the first step's
+       if (.not. defined .or. model % jacobian_construction() /= DERIVATIVE_FROZEN) then
+          call this % action % explicit_jacobian(this % graph, this % action % bind(inputs), 1, rows, columns, &
+               & weights, defined)
+          if (.not. defined) error stop 'operation_newton: a trust region or a pseudo-time solves A + mu M by &
+               &its entries, which the statement does not give'
+       end if
+
+       ! the shift: the control's, at least the least that makes A + mu M
+       ! positive definite on M's rows where the step is a minimization's
+       least = 0.0_dp
+       if (control % convex) least = this % convexity_shift(rows, columns, weights)
+       select type (control)
+       type is (pseudo_time)
+          mu = max(1.0_dp / control % tau, control % shift, least)
+       class default
+          mu = max(control % shift, least)
+       end select
+       floor = 1.0e-3_dp * max(1.0e-12_dp, maxval(abs(weights), mask=rows == columns))
+
+       previous = achieved
+       refused  = .true.
+       do attempt = 1, 60
+          ! the step against the shifted entries
+          call this % shifted_entries(rows, columns, weights, mu, control % regularization, s_rows, s_columns, &
+               & s_weights)
+          jacobians_formed = jacobians_formed + 1
+          shifted = stencil(s_rows, s_columns, s_weights, spread(0.0_dp, 1, this % num_unknowns), 'shifted jacobian')
+          call shifted % versioned(jacobians_formed)
+          this % inner % distribution = this % distribution
+          call this % inner % state(shifted, shifted % pattern, this % unknown_domain, this % num_unknowns, &
+               & num_components = this % num_components, coupling = shifted % pattern)
+          if (control % forcing > 0.0_dp) then
+             this % inner % tolerance = control % forcing
+             this % inner % criterion = relative
+          end if
+          p = 0.0_dp
+          call this % inner % solve(-residual, p, linear_achieved)
+          call this % distribution % gather(p)
+          outcome = this % inner % result()
+          if (outcome % failed() .or. .not. ieee_is_finite(linear_achieved)) then
+             mu = max(4.0_dp * mu, floor)
+             cycle
+          end if
+          length = this % metric_length(p)
+          ! a step longer than the radius: the shift raised
+          select type (control)
+          type is (trust_region)
+             if (length > control % radius) then
+                mu = max(4.0_dp * mu, floor)
+                cycle
+             end if
+          end select
+          ! the trial, and the agreement of its fall of |F|^2 with the
+          ! model's
+          trial = x + p
+          call this % evaluate(trial, y, trial_inputs)
+          trial_residual = y - rhs
+          achieved  = this % measured(trial_residual)
+          predicted = previous**2 - this % measured(residual + this % product_of(rows, columns, weights, p))**2
+          actual    = previous**2 - achieved**2
+          agreement = 0.0_dp
+          if (predicted > 0.0_dp) agreement = actual / predicted
+          select type (control)
+          type is (trust_region)
+             if (.not. agreement > 1.0e-4_dp) then
+                control % radius = length / 4.0_dp
+                mu = max(4.0_dp * mu, floor)
+                cycle
+             end if
+             call control % widened(agreement, length)
+             reach = control % radius
+          type is (pseudo_time)
+             if (.not. achieved <= 10.0_dp * previous) then
+                control % tau = control % tau / 4.0_dp
+                mu = max(1.0_dp / control % tau, mu)
+                cycle
+             end if
+             call control % relaxed(previous, achieved)
+             reach = control % tau
+          class default
+             reach = 0.0_dp
+          end select
+          refused = .false.
+          exit
+       end do
+       if (refused) then
+          achieved = previous
+          call this % record_result(achieved, it - 1, SOLVE_STAGNATED)
+          return
+       end if
+
+       x        = trial
+       residual = trial_residual
+       inputs   = trial_inputs
+       if (verbosity >= 1) print '(i5,6es13.4)', it, achieved, achieved / max(initial, tiny(1.0_dp)), &
+            & length, mu, reach, agreement
+       if (allocated(this % observer)) call this % observer % observed(x, it)
+       if (this % terminated(achieved, it)) return
+
+    end do
+
+  end subroutine controlled_solve
+
+  !===================================================================!
+  ! Returns the entries of A + mu M - delta P: A's, M's times mu, the
+  ! identity's where M is not stated, and minus delta on the diagonal
+  ! of each row of a multiplier
+  !===================================================================!
+
+  subroutine shifted_entries(this, rows, columns, weights, mu, delta, s_rows, s_columns, s_weights)
+
+    class(newton)        , intent(in)  :: this
+    integer              , intent(in)  :: rows(:), columns(:)
+    real(dp)             , intent(in)  :: weights(:), mu, delta
+    integer , allocatable, intent(out) :: s_rows(:), s_columns(:)
+    real(dp), allocatable, intent(out) :: s_weights(:)
+
+    integer :: n, k
+
+    s_rows    = rows
+    s_columns = columns
+    s_weights = weights
+    if (mu /= 0.0_dp) then
+       if (allocated(this % metric_rows)) then
+          s_rows    = [s_rows, this % metric_rows]
+          s_columns = [s_columns, this % metric_columns]
+          s_weights = [s_weights, mu * this % metric_weights]
+       else
+          n         = this % num_unknowns * this % num_components
+          s_rows    = [s_rows, (k, k = 1, n)]
+          s_columns = [s_columns, (k, k = 1, n)]
+          s_weights = [s_weights, spread(mu, 1, n)]
+       end if
+    end if
+    if (delta /= 0.0_dp .and. allocated(this % multiplier_rows)) then
+       s_rows    = [s_rows, this % multiplier_rows]
+       s_columns = [s_columns, this % multiplier_rows]
+       s_weights = [s_weights, spread(-delta, 1, size(this % multiplier_rows))]
+    end if
+
+  end subroutine shifted_entries
+
+  !===================================================================!
+  ! Returns the least shift mu under which A + mu M is positive
+  ! definite on the rows of M, its symmetric part read: zero where A
+  ! is, and otherwise from a thousandth of its largest diagonal entry
+  ! there, raised fourfold until its factor by Cholesky exists
+  !===================================================================!
+
+  real(dp) function convexity_shift(this, rows, columns, weights) result(shift)
+
+    class(newton), intent(in) :: this
+    integer      , intent(in) :: rows(:), columns(:)
+    real(dp)     , intent(in) :: weights(:)
+
+    real(dp), allocatable :: block(:,:), metric(:,:)
+    integer , allocatable :: place(:), on(:)
+    integer               :: n, k, i, attempt
+
+    n = this % num_unknowns * this % num_components
+    allocate(place(n), source=0)
+    if (allocated(this % metric_rows)) then
+       on = pack([(k, k = 1, n)], [(any(this % metric_rows == k), k = 1, n)])
+    else
+       on = [(k, k = 1, n)]
+    end if
+    do i = 1, size(on)
+       place(on(i)) = i
+    end do
+    allocate(block(size(on), size(on)), metric(size(on), size(on)), source=0.0_dp)
+    do k = 1, size(rows)
+       if (place(rows(k)) > 0 .and. place(columns(k)) > 0) &
+            & block(place(rows(k)), place(columns(k))) = block(place(rows(k)), place(columns(k))) + weights(k)
+    end do
+    if (allocated(this % metric_rows)) then
+       do k = 1, size(this % metric_rows)
+          metric(place(this % metric_rows(k)), place(this % metric_columns(k))) = &
+               & metric(place(this % metric_rows(k)), place(this % metric_columns(k))) + this % metric_weights(k)
+       end do
+    else
+       do i = 1, size(on)
+          metric(i, i) = 1.0_dp
+       end do
+    end if
+
+    shift = 0.0_dp
+    if (positive_definite(block)) return
+    shift = 1.0e-3_dp * max(1.0_dp, maxval(abs([(block(i, i), i = 1, size(on))])))
+    do attempt = 1, 60
+       if (positive_definite(block + shift * metric)) return
+       shift = 4.0_dp * shift
+    end do
+
+  end function convexity_shift
+
+  !===================================================================!
+  ! Returns the length of a step in the metric M, sqrt(p' M p), or its
+  ! Euclidean length where M is not stated
+  !===================================================================!
+
+  real(dp) function metric_length(this, p) result(length)
+
+    class(newton), intent(in) :: this
+    real(dp)     , intent(in) :: p(:)
+
+    integer :: k
+
+    if (.not. allocated(this % metric_rows)) then
+       length = this % norm(p)
+       return
+    end if
+    length = 0.0_dp
+    do k = 1, size(this % metric_rows)
+       length = length + p(this % metric_rows(k)) * this % metric_weights(k) * p(this % metric_columns(k))
+    end do
+    length = sqrt(max(length, 0.0_dp))
+
+  end function metric_length
+
+  !===================================================================!
+  ! Returns A p, A by its entries
+  !===================================================================!
+
+  function product_of(this, rows, columns, weights, p) result(ap)
+
+    class(newton), intent(in) :: this
+    integer      , intent(in) :: rows(:), columns(:)
+    real(dp)     , intent(in) :: weights(:), p(:)
+    real(dp)                  :: ap(size(p))
+
+    integer :: k
+
+    associate (u1 => this); end associate
+    ap = 0.0_dp
+    do k = 1, size(rows)
+       ap(rows(k)) = ap(rows(k)) + weights(k) * p(columns(k))
+    end do
+
+  end function product_of
+
+  !===================================================================!
+  ! Returns whether h is positive definite, its symmetric part read:
+  ! its factor by Cholesky exists
+  !===================================================================!
+
+  pure logical function positive_definite(h)
+
+    real(dp), intent(in) :: h(:,:)
+
+    real(dp) :: l(size(h, 1), size(h, 1)), s
+    integer  :: i, j
+
+    l = 0.0_dp
+    positive_definite = .false.
+    do j = 1, size(h, 1)
+       s = h(j, j) - sum(l(j, 1:j - 1)**2)
+       if (.not. s > 0.0_dp) return
+       l(j, j) = sqrt(s)
+       do i = j + 1, size(h, 1)
+          l(i, j) = ((h(i, j) + h(j, i)) / 2.0_dp - sum(l(i, 1:j - 1) * l(j, 1:j - 1))) / l(j, j)
+       end do
+    end do
+    positive_definite = .true.
+
+  end function positive_definite
+
+  !===================================================================!
+  ! Returns the construction of the first derivative of F, the
+  ! jacobian's: exact where none is stated
+  !===================================================================!
+
+  pure integer function jacobian_construction(this) result(construction)
+
+    class(approximation), intent(in) :: this
+
+    construction = DERIVATIVE_EXACT
+    if (allocated(this % construction)) then
+       if (size(this % construction) > 0) construction = this % construction(1)
+    end if
+
+  end function jacobian_construction
+
+  !===================================================================!
+  ! Returns the order of the linear approximation, one
+  !===================================================================!
+
+  pure integer function linear_order(this) result(order)
+
+    class(linear_approximation), intent(in) :: this
+
+    associate (u1 => this); end associate
+    order = 1
+
+  end function linear_order
+
+  !===================================================================!
+  ! Returns the order of the quadratic approximation, its degree
+  !===================================================================!
+
+  pure integer function quadratic_order(this) result(order)
+
+    class(quadratic_approximation), intent(in) :: this
+
+    order = max(2, this % degree)
+
+  end function quadratic_order
+
+  !===================================================================!
+  ! Return whether each operator form passes A by its entries, and its
+  ! name
+  !===================================================================!
+
+  pure logical function dense_entries(this) result(by_entries)
+
+    class(dense_form), intent(in) :: this
+
+    associate (u1 => this); end associate
+    by_entries = .true.
+
+  end function dense_entries
+
+  pure function dense_name(this) result(name)
+
+    class(dense_form), intent(in) :: this
+    character(len=:), allocatable :: name
+
+    associate (u1 => this); end associate
+    name = 'dense'
+
+  end function dense_name
+
+  pure logical function sparse_entries(this) result(by_entries)
+
+    class(sparse_form), intent(in) :: this
+
+    associate (u1 => this); end associate
+    by_entries = .true.
+
+  end function sparse_entries
+
+  pure function sparse_name(this) result(name)
+
+    class(sparse_form), intent(in) :: this
+    character(len=:), allocatable  :: name
+
+    associate (u1 => this); end associate
+    name = 'sparse'
+
+  end function sparse_name
+
+  pure logical function matrix_free_entries(this) result(by_entries)
+
+    class(matrix_free_form), intent(in) :: this
+
+    associate (u1 => this); end associate
+    by_entries = .false.
+
+  end function matrix_free_entries
+
+  pure function matrix_free_name(this) result(name)
+
+    class(matrix_free_form), intent(in) :: this
+    character(len=:), allocatable       :: name
+
+    associate (u1 => this); end associate
+    name = 'matrix-free'
+
+  end function matrix_free_name
+
+  !===================================================================!
+  ! Return the name of each control of the step
+  !===================================================================!
+
+  pure function line_search_name(this) result(name)
+
+    class(line_search), intent(in) :: this
+    character(len=:), allocatable   :: name
+
+    associate (u1 => this); end associate
+    name = 'line search'
+
+  end function line_search_name
+
+  pure function trust_region_name(this) result(name)
+
+    class(trust_region), intent(in) :: this
+    character(len=:), allocatable    :: name
+
+    associate (u1 => this); end associate
+    name = 'trust region'
+
+  end function trust_region_name
+
+  pure function pseudo_time_name(this) result(name)
+
+    class(pseudo_time), intent(in) :: this
+    character(len=:), allocatable   :: name
+
+    associate (u1 => this); end associate
+    name = 'pseudo-time'
+
+  end function pseudo_time_name
+
+  !===================================================================!
+  ! Widens the radius twice after a step on it whose fall of |F|^2 the
+  ! model foretold to three quarters
+  !===================================================================!
+
+  pure subroutine trust_region_widened(this, agreement, length)
+
+    class(trust_region), intent(inout) :: this
+    real(dp)           , intent(in)    :: agreement, length
+
+    if (agreement > 0.75_dp .and. length >= 0.99_dp * this % radius .and. this % radius < huge(1.0_dp) / 2.0_dp) &
+         & this % radius = 2.0_dp * this % radius
+
+  end subroutine trust_region_widened
+
+  !===================================================================!
+  ! Relaxes tau by the fall of |F| over the step, switched evolution
+  ! relaxation, at most longest
+  !===================================================================!
+
+  pure subroutine pseudo_time_relaxed(this, previous, achieved)
+
+    class(pseudo_time), intent(inout) :: this
+    real(dp)          , intent(in)    :: previous, achieved
+
+    if (achieved > 0.0_dp) this % tau = min(this % tau * previous / achieved, this % longest)
+
+  end subroutine pseudo_time_relaxed
+
   !===================================================================!
   ! Binds the account of this minimizer and of its children
   !===================================================================!
@@ -973,17 +1913,32 @@ contains
   ! where chord_tangents;
   ! its tolerance balanced, measured
   ! against the residual begun at and the scale of the residual's terms
-  ! together, neither the start alone nor the residual alone
+  ! together, neither the start alone nor the residual alone. Each
+  ! member stated governs its part of the step, the others formed from
+  ! the components:
+  !
+  !      newton(dense_direct(), control=trust_region())
+  !      newton(gmres(preconditioner=dense_direct()), &
+  !           & preconditioner=linear_approximation([DERIVATIVE_FROZEN]))
+  !      newton(dense_direct(), model=quadratic_approximation())
   !===================================================================!
 
-  function newton_of(inner, tolerance, chord, chord_across_blocks, chord_halving, chord_tangents) result(this)
+  function newton_of(inner, tolerance, chord, chord_across_blocks, chord_halving, chord_tangents, model, &
+       & form, preconditioner, control) result(this)
 
-    class(minimizer), intent(in)           :: inner
-    real(dp)        , intent(in), optional :: tolerance
-    logical         , intent(in), optional :: chord, chord_across_blocks, chord_halving, chord_tangents
-    type(newton)                           :: this
+    class(minimizer)    , intent(in)           :: inner
+    real(dp)            , intent(in), optional :: tolerance
+    logical             , intent(in), optional :: chord, chord_across_blocks, chord_halving, chord_tangents
+    class(approximation), intent(in), optional :: model, preconditioner
+    class(operator_form), intent(in), optional :: form
+    class(step_control) , intent(in), optional :: control
+    type(newton)                               :: this
 
     allocate(this % inner, source=inner)
+    if (present(model))          allocate(this % model, source=model)
+    if (present(form))           allocate(this % form, source=form)
+    if (present(preconditioner)) allocate(this % preconditioner, source=preconditioner)
+    if (present(control))        allocate(this % control, source=control)
     this % criterion = balanced
     if (present(tolerance))           this % tolerance           = tolerance
     if (present(chord))               this % chord               = chord
