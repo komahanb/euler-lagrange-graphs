@@ -116,6 +116,163 @@ contains
 end module cubic_statement_fixture
 
 !=====================================================================!
+! A separable statement: the stationarity of a least-squares misfit
+! whose amplitudes c enter the model linearly and whose decays theta do
+! not,
+!
+!      J(c, theta) = sum over i of (sum over k of c_k f_k(t_i) - y_i)^2 / 2,
+!      f_k(t)      = exp(-theta_k t), or columns given, with no theta,
+!
+! F = dJ/d(c, theta), its unknowns the amplitudes, then the decays, and
+! its jacobian by entries. F is linear in c at every theta. The
+! recorder retains the distance of each iterate from the truth.
+!=====================================================================!
+
+module separable_statement_fixture
+
+  use iso_fortran_env    , only : dp => REAL64
+  use operation_action   , only : operation, binding, bound_real_vector
+  use operation_minimizer, only : iterate_observer
+  use view_directed      , only : directed_graph
+  use field_calculus     , only : field
+  use graph_fractal      , only : graph
+  use field_stored       , only : stored_field
+
+  implicit none
+
+  private
+  public :: separable_statement, distance_recorder, recorded
+
+  ! the distances of the iterates of the last solve observed
+  real(dp), allocatable :: recorded(:)
+
+  type, extends(operation) :: separable_statement
+     real(dp), allocatable :: t(:), y(:), columns(:,:)
+   contains
+     procedure :: name              => separable_name
+     procedure :: domain            => separable_domain
+     procedure :: apply             => separable_apply
+     procedure :: explicit_jacobian => separable_jacobian
+     procedure :: derivatives       => separable_derivatives
+  end type separable_statement
+
+  interface separable_statement
+     module procedure create_separable
+  end interface separable_statement
+
+  type, extends(iterate_observer) :: distance_recorder
+     real(dp), allocatable :: truth(:)
+   contains
+     procedure :: observed => distance_observed
+  end type distance_recorder
+
+contains
+
+  function create_separable(t, y, columns) result(this)
+    real(dp), intent(in)           :: t(:), y(:)
+    real(dp), intent(in), optional :: columns(:,:)
+    type(separable_statement)      :: this
+    call this % declare_arguments(1)
+    this % t = t
+    this % y = y
+    if (present(columns)) this % columns = columns
+  end function create_separable
+
+  pure function separable_name(this) result(name)
+    class(separable_statement), intent(in) :: this
+    character(len=:), allocatable :: name
+    associate (u1 => this); end associate
+    name = 'separable statement'
+  end function separable_name
+
+  subroutine separable_domain(this, input_graph, domain, num_entries)
+    class(separable_statement), intent(in)  :: this
+    class(directed_graph)     , intent(in)  :: input_graph
+    type(graph)               , intent(out) :: domain
+    integer                   , intent(out) :: num_entries
+    associate (u1 => this); end associate
+    domain      = input_graph % vertex_set()
+    num_entries = input_graph % num_vertices()
+  end subroutine separable_domain
+
+  ! The gradient and the hessian of J at x
+  subroutine separable_derivatives(this, x, gradient, hessian)
+    class(separable_statement), intent(in)  :: this
+    real(dp)                  , intent(in)  :: x(:)
+    real(dp), allocatable     , intent(out) :: gradient(:), hessian(:,:)
+    real(dp), allocatable :: r(:), slope(:,:), f(:,:)
+    integer               :: m, k
+    if (allocated(this % columns)) then
+       slope = this % columns
+       r     = matmul(slope, x) - this % y
+       gradient = matmul(r, slope)
+       hessian  = matmul(transpose(slope), slope)
+       return
+    end if
+    m = size(x) / 2
+    allocate(f(size(this % t), m), slope(size(this % t), 2*m))
+    do k = 1, m
+       f(:, k)         = exp(-x(m + k) * this % t)
+       slope(:, k)     = f(:, k)
+       slope(:, m + k) = -x(k) * this % t * f(:, k)
+    end do
+    r        = matmul(f, x(1:m)) - this % y
+    gradient = matmul(r, slope)
+    hessian  = matmul(transpose(slope), slope)
+    do k = 1, m
+       hessian(k, m + k)     = hessian(k, m + k) - sum(r * this % t * f(:, k))
+       hessian(m + k, k)     = hessian(k, m + k)
+       hessian(m + k, m + k) = hessian(m + k, m + k) + x(k) * sum(r * this % t**2 * f(:, k))
+    end do
+  end subroutine separable_derivatives
+
+  subroutine separable_apply(this, input_graph, inputs, output)
+    class(separable_statement), intent(in)           :: this
+    class(directed_graph)     , intent(in)           :: input_graph
+    type(binding)             , intent(in), optional :: inputs(:)
+    class(field), allocatable , intent(inout)        :: output
+    type(stored_field)    :: out
+    real(dp), allocatable :: x(:), gradient(:), hessian(:,:)
+    allocate(x(input_graph % num_vertices()), source=0.0_dp)
+    if (present(inputs)) call bound_real_vector(inputs, this % argument(1), x)
+    call this % derivatives(x, gradient, hessian)
+    out = stored_field('separable', input_graph % vertex_set(), size(x))
+    call out % set_real_vector(gradient)
+    if (allocated(output)) deallocate(output)
+    allocate(output, source=out)
+  end subroutine separable_apply
+
+  subroutine separable_jacobian(this, input_graph, inputs, which, rows, columns, weights, jacobian_defined)
+    class(separable_statement), intent(in)  :: this
+    class(directed_graph)     , intent(in)  :: input_graph
+    type(binding)             , intent(in)  :: inputs(:)
+    integer                   , intent(in)  :: which
+    integer , allocatable     , intent(out) :: rows(:), columns(:)
+    real(dp), allocatable     , intent(out) :: weights(:)
+    logical                   , intent(out) :: jacobian_defined
+    real(dp), allocatable :: x(:), gradient(:), hessian(:,:)
+    integer               :: i, j, n
+    associate (u1 => input_graph, u2 => which); end associate
+    call bound_real_vector(inputs, this % argument(1), x)
+    call this % derivatives(x, gradient, hessian)
+    n       = size(x)
+    rows    = [((i, i = 1, n), j = 1, n)]
+    columns = [((j, i = 1, n), j = 1, n)]
+    weights = reshape(hessian, [n * n])
+    jacobian_defined = .true.
+  end subroutine separable_jacobian
+
+  subroutine distance_observed(this, x, iteration)
+    class(distance_recorder), intent(inout) :: this
+    real(dp)                , intent(in)    :: x(:)
+    integer                 , intent(in)    :: iteration
+    if (iteration == 0) recorded = [real(dp) ::]
+    recorded = [recorded, norm2(x - this % truth)]
+  end subroutine distance_observed
+
+end module separable_statement_fixture
+
+!=====================================================================!
 ! Fixtures for solver restriction: a test-only solver composition and
 ! a two-component implicit march whose residual the temporal
 ! partition constrains to members.
@@ -320,7 +477,8 @@ program test_graph_minimization
   use operation_conjugate_gradient, only : conjugate_gradient
   use operation_gauss_seidel, only : gauss_seidel
   use operation_gmres    , only : gmres
-  use operation_newton   , only : newton
+  use operation_newton   , only : newton, no_elimination, linear_elimination, nonlinear_elimination, &
+       & unknown_elimination, line_search
   use operation_minimizer, only : minimizer, solve_result, absolute, SOLVE_EXHAUSTED, SOLVE_BREAKDOWN, &
        & SOLVE_INNER_FAILED, SOLVE_NOT_STARTED, SOLVE_STAGNATED, state_tuple
   use operation_linearization, only : linearization, jacobian_of
@@ -338,6 +496,7 @@ program test_graph_minimization
        & operator(+), operator(*), operator(**)
   use field_stored, only : typed_field_domain
   use cubic_statement_fixture, only : cubic_statement
+  use separable_statement_fixture, only : separable_statement, distance_recorder, recorded
   use restriction_fixture, only : delegating_solver, march_residual, designed_march_residual, &
        & connected_march_residual, num_restrictions
   use operation_minimization, only : block_facts, default_minimizer, system_solution
@@ -355,6 +514,7 @@ program test_graph_minimization
   call check_sweeping_family(num_failures)
   call check_gmres_family(num_failures)
   call check_newton(num_failures)
+  call check_elimination_axis(num_failures)
   call check_iteration_limits(num_failures)
   call check_scaled_gmres(num_failures)
   call check_gmres_exit(num_failures)
@@ -958,6 +1118,105 @@ contains
          & 'and the heated chain still rises monotonically', num_failures)
 
   end subroutine check_newton
+
+  ! THE ELIMINATION AXIS of newton on separable statements: the unknowns
+  ! declared are the amplitudes, which enter F linearly.
+  !
+  !      every unknown linear       the coefficients c and k of
+  !                                 v'' + c v' + k v = 0 from its motion:
+  !                                 nonlinear, one solve and no step
+  !      the shapes fixed           two decays given, amplitudes free:
+  !                                 none, one step
+  !      the truth in the class     two decays and two amplitudes free:
+  !                                 linear, the steps of none; nonlinear,
+  !                                 quadratic and in fewer steps
+  subroutine check_elimination_axis(num_failures)
+
+    integer, intent(inout) :: num_failures
+
+    real(dp)              :: t(41), c, w, x(4), by_none(4), by_linear(4)
+    real(dp), allocatable :: v(:,:), errors_none(:), errors(:)
+    integer               :: i, steps_none, steps, solves, n
+    real(dp)              :: order
+
+    t = [(0.1_dp * (i - 1), i = 1, size(t))]
+
+    ! the motion v = e^(-c t) cos(w t) of damping 2 c and stiffness c^2 + w^2
+    c = 0.1_dp
+    w = 1.2_dp
+    allocate(v(size(t), 0:2))
+    v(:, 0) = exp(-c * t) * cos(w * t)
+    v(:, 1) = exp(-c * t) * (-c * cos(w * t) - w * sin(w * t))
+    v(:, 2) = exp(-c * t) * ((c**2 - w**2) * cos(w * t) + 2.0_dp * c * w * sin(w * t))
+    x(1:2) = [3.0_dp, -2.0_dp]
+    call solved_eliminating(separable_statement(t, -v(:, 2), v(:, [1, 0])), nonlinear_elimination([1, 2]), &
+         & [2.0_dp * c, c**2 + w**2], x(1:2), steps, solves)
+    call report(steps == 0 .and. solves == 1 .and. recorded(1) < 1.0e-12_dp, &
+         & 'every unknown linear, the damping and the stiffness of a motion: a nonlinear elimination leaves newton no &
+         &step and solves once', num_failures)
+
+    ! two decays given
+    x(1:2) = [0.0_dp, 0.0_dp]
+    call solved_eliminating(separable_statement(t, 1.0_dp*exp(-t) + 0.5_dp*exp(-3.0_dp*t), &
+         & reshape([exp(-t), exp(-3.0_dp*t)], [size(t), 2])), no_elimination(), [1.0_dp, 0.5_dp], x(1:2), steps, solves)
+    call report(steps == 1 .and. recorded(2) < 1.0e-12_dp, &
+         & 'the shapes fixed and the amplitudes free: one newton step', num_failures)
+
+    ! the truth in the class
+    by_none = [1.2_dp, 0.4_dp, 1.1_dp, 2.6_dp]
+    call solved_eliminating(separable_statement(t, 1.0_dp*exp(-t) + 0.5_dp*exp(-3.0_dp*t)), no_elimination(), &
+         & [1.0_dp, 0.5_dp, 1.0_dp, 3.0_dp], by_none, steps_none, solves)
+    errors_none = recorded
+    print '(a, i0, a, *(es9.2))', '   none       ', steps_none, ' steps, |x - truth| ', errors_none
+
+    by_linear = [1.2_dp, 0.4_dp, 1.1_dp, 2.6_dp]
+    call solved_eliminating(separable_statement(t, 1.0_dp*exp(-t) + 0.5_dp*exp(-3.0_dp*t)), linear_elimination([1, 2]), &
+         & [1.0_dp, 0.5_dp, 1.0_dp, 3.0_dp], by_linear, steps, solves)
+    n = min(size(recorded), size(errors_none))
+    call report(steps == steps_none .and. all(abs(recorded(1:n) - errors_none(1:n)) < 1.0e-9_dp), &
+         & 'a linear elimination takes the newton steps of none', num_failures)
+
+    x = [1.2_dp, 0.4_dp, 1.1_dp, 2.6_dp]
+    call solved_eliminating(separable_statement(t, 1.0_dp*exp(-t) + 0.5_dp*exp(-3.0_dp*t)), nonlinear_elimination([1, 2]), &
+         & [1.0_dp, 0.5_dp, 1.0_dp, 3.0_dp], x, steps, solves)
+    print '(a, i0, a, i0, a, *(es9.2))', '   nonlinear  ', steps, ' steps, ', solves, ' solves, |x - truth| ', recorded
+    errors = pack(recorded, recorded > 1.0e-11_dp)
+    n      = size(errors)
+    order  = 0.0_dp
+    if (n > 2) order = log(errors(n) / errors(n - 1)) / log(errors(n - 1) / errors(n - 2))
+    print '(a, f5.2)', '   nonlinear, the order of the last steps above the rounding: ', order
+    call report(recorded(size(recorded)) < 1.0e-9_dp .and. steps < steps_none .and. order > 1.7_dp, &
+         & 'the truth in the class: a nonlinear elimination converges quadratically, in fewer steps than none', &
+         & num_failures)
+    call report(solves >= steps + 1, 'a nonlinear elimination solves its unknowns at the start and at every step', &
+         & num_failures)
+
+  end subroutine check_elimination_axis
+
+  ! Solves a separable statement from x by newton with the elimination
+  ! given, and returns the steps it took and the solves it made
+  subroutine solved_eliminating(statement, eliminating, truth, x, steps, solves)
+    type(separable_statement), intent(in)    :: statement
+    class(unknown_elimination)  , intent(in)    :: eliminating
+    real(dp)                 , intent(in)    :: truth(:)
+    real(dp)                 , intent(inout) :: x(:)
+    integer                  , intent(out)   :: steps, solves
+    type(newton)                :: by
+    type(distance_recorder)     :: recorder
+    type(stored_directed_graph) :: unknowns
+    type(solve_result)          :: outcome
+    real(dp)                    :: achieved
+    by = newton(dense_direct(), tolerance=1.0e-14_dp, control=line_search(convex=.true.), eliminating=eliminating)
+    by % max_iterations = 50
+    recorder % truth = truth
+    allocate(by % observer, source=recorder)
+    unknowns = stored_directed_graph(size(x), tails=[integer ::], heads=[integer ::])
+    call by % state(statement, unknowns, unknowns % vertex_set(), size(x))
+    call by % solve(spread(0.0_dp, 1, size(x)), x, achieved)
+    outcome = by % result()
+    steps   = outcome % iterations
+    solves  = by % elimination_solves
+  end subroutine solved_eliminating
 
   !===================================================================!
   ! SOLVER RESTRICTION. A nested composition over the march of n
