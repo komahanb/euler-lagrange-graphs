@@ -46,11 +46,16 @@
 ! rest, so that every nonnegative sum of them is a dissipation
 ! function: the admissibility is -w_k <= 0, one law a coefficient.
 !
-! THE PERCEPTRON. The second dissipation model (network_closure) is the
-! library's dense network of one layer of cosh - 1 units, read as a
-! dissipation function, the even part of its output in the rate less
-! its value at rest, its output weights nonnegative. It is trained
-! against the same teacher.
+! THE PERCEPTRON. The second dissipation model (network_closure) is a
+! perceptron of one layer read as a dissipation function, its output
+! weights nonnegative. Its units are normalized by default,
+! c_k cosh(a_k q + d_k) (cosh(b_k p) - 1) / b_k^2, whose p^2 coefficient
+! is c_k cosh(a_k q + d_k) / 2 at every b_k, so that b_k = 0 is an
+! ordinary member and a law of p^2 alone needs no infinite weight. With
+! unit=cosh it is the library's dense network of one layer of cosh - 1
+! units instead, the even part of its output in the rate less its value
+! at rest, which reaches p^2 alone only as b_k -> 0 with c_k b_k^2
+! fixed. It is trained against the same teacher.
 !
 ! THE ENRICHMENT (adjoint_enrichment). Each round adds every candidate
 ! the cone admits at zero coefficient and pins every coordinate. One
@@ -139,7 +144,9 @@
 ! convexity and trust (rules the design iteration retired when it
 ! became newton on its stationarity: accepted, they choose nothing),
 ! delta, width
-! (the perceptron's units, 4; 0 leaves it out), check, anchor, adapt;
+! (the perceptron's units, 4; 0 leaves it out), unit (normalized, the
+! default, each unit c_k cosh(a_k q + d_k) (cosh(b_k p) - 1) / b_k^2,
+! or cosh, the network of cosh - 1 units), check, anchor, adapt;
 ! catch (the coefficient of the catch, 0, none, the default), catch_at,
 ! catch_width, catch_speed (q*, w and v: -1, 0.3 and 1), support (none,
 ! centroid, entropy or residual), support_width (a residual patch's
@@ -171,7 +178,7 @@ program van_der_pol_neural
   use state_families        , only : pooled_family, polynomial_family, harmonic_family, patch_family
   use oscillator_models     , only : basis_model, dissipation_cone, van_der_pol_dissipation, van_der_pol_pumping, &
        &                             oscillator, summand, model_sum
-  use network_closure       , only : perceptron_dissipation
+  use network_closure       , only : perceptron_dissipation, normalized_perceptron_dissipation
   use adjoint_enrichment    , only : basis_enrichment, local_support, entry_path
 
   implicit none
@@ -209,7 +216,7 @@ program van_der_pol_neural
 
   ! the arguments and their defaults
   character(len=32) :: families = 'polynomial', convexity = 'shift', trust = 'curvature', closure = 'cone', &
-       &               support = 'none', entry = 'bulk', support_size = 'fixed'
+       &               support = 'none', entry = 'bulk', support_size = 'fixed', unit = 'normalized'
   ! the evaluations of the paths of entry, over the rounds
   integer           :: path_solves = 0
   integer           :: instants = 161, order = 1, most = 100, scenarios = 1, rounds = 8, degree = 2, levels = 6, &
@@ -481,7 +488,12 @@ program van_der_pol_neural
        type(oscillator)             :: perceptron
        type(parameter), allocatable :: weights(:)
        real(dp)       , allocatable :: s_p(:)
-       perceptron = oscillator(T_P, V_P, perceptron_dissipation(width), F_P)
+       if (trim(unit) == 'cosh') then
+          perceptron = oscillator(T_P, V_P, perceptron_dissipation(width), F_P)
+       else
+          perceptron = oscillator(T_P, V_P, normalized_perceptron_dissipation(width), F_P)
+       end if
+       print '(a)', '(g) the units of the perceptron: ' // trim(unit)
        weights    = perceptron % design()
        s_p        = [(weights(k) % value, k = 1, size(weights))]
        call stated(physics, perceptron, s_p, horizon, starts(:, 1), instants, order, .false., radius > 0.0_dp, st, &
@@ -1564,6 +1576,8 @@ contains
        case ('support')    ; support = value
        case ('patch_at')   ; read(value, *) patch_at
        case ('entry')      ; entry = value
+       case ('unit')
+          unit = value
        case ('support_width'); read(value, *) support_width
        case ('support_size') ; support_size = value
        case default
@@ -1579,6 +1593,9 @@ contains
        error stop 'van_der_pol_neural: the members of the cone start at degree two'
     end if
     if (width < 0) error stop 'van_der_pol_neural: width=0 or more'
+    if (trim(unit) /= 'normalized' .and. trim(unit) /= 'cosh') then
+       error stop 'van_der_pol_neural: unit=normalized or unit=cosh'
+    end if
     if (catch < 0.0_dp) error stop 'van_der_pol_neural: catch=0 or more, the coefficient of a dissipation'
     if (catch_width <= 0.0_dp .or. catch_speed <= 0.0_dp) then
        error stop 'van_der_pol_neural: catch_width and catch_speed positive'

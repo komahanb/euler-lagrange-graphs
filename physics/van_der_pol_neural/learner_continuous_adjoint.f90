@@ -1,7 +1,8 @@
 !=====================================================================!
 ! THE CONTINUOUS ADJOINT OF THE LEARNER, against the discrete one. The
 ! learner of van_der_pol_neural, its dissipation the perceptron of
-! cosh - 1 units (network_closure), obeys
+! cosh - 1 units or of their normalization (cosh - 1)/b^2
+! (network_closure), obeys
 !
 !      r_u = u_tt + u + dR_N/dp (u, u_t; w) - F(u_t) = 0,
 !
@@ -49,6 +50,12 @@
 !         81       4.21E-04     1.90
 !        161       1.08E-04     1.96
 !
+! The normalized units, (cosh - 1)/b^2, start as the same function of
+! the state, their outer weights c b^2, so that J is the same, whereas
+! dJ/dw differs in the outer and the rate weights. Their difference
+! falls as 3.34E-03, 1.08E-03, 2.98E-04 and 7.71E-05 over the same
+! levels, the order 1.95 at the last.
+!
 ! and over the training horizon of van_der_pol_neural, [0, 6.6], from
 ! 41 instants to 641: 5.42E-03, 9.57E-04, 1.73E-04, 3.83E-05 and
 ! 9.03E-06, the order 2.08 at the last. There the discrete J at 161
@@ -78,7 +85,7 @@ program learner_continuous_adjoint
   use operation_minimization, only : discrete_minimizer
   use state_families        , only : pooled_family, polynomial_family
   use oscillator_models     , only : basis_model, van_der_pol_dissipation, van_der_pol_pumping, oscillator
-  use network_closure       , only : perceptron_dissipation
+  use network_closure       , only : perceptron_dissipation, normalized_perceptron_dissipation
 
   implicit none
 
@@ -94,8 +101,9 @@ program learner_continuous_adjoint
   type(parameter), allocatable :: weights(:)
   real(dp)       , allocatable :: s(:), continuous(:), discrete(:)
   real(dp)                     :: horizon, J_continuous, J_discrete, difference, difference_before, scale
-  integer                      :: first, levels, width, level, n, k
-  logical                      :: falls
+  integer                      :: first, levels, width, level, n, k, unit
+  logical                      :: falls, agree
+  character(len=14), parameter :: units(2) = [character(len=14) :: 'cosh - 1', '(cosh - 1)/b^2']
 
   first   = nint(argument(1, 21.0_dp))
   levels  = nint(argument(2, 4.0_dp))
@@ -116,47 +124,59 @@ program learner_continuous_adjoint
   R_P     = van_der_pol_dissipation(mu=mu)
   F_P     = van_der_pol_pumping(mu=mu, a=a)
   teacher = oscillator(T_P, V_P, R_P, F_P)
-  learner = oscillator(T_P, V_P, perceptron_dissipation(width), F_P)
-  weights = learner % design()
-  s       = [(weights(k) % value, k = 1, size(weights))]
-
-  print '(a, i0, a, f6.3, a, i0, a)', 'the learner of a perceptron of width ', width, ' on [0, ', horizon, &
-       & '], its ', size(s), ' weights at their start'
-  print '(a)', ' instants   J continuous            J discrete              max |dJ/dw continuous - discrete| / max |dJ/dw|'
-
-  ! the levels: the steps halved from one to the next
-  difference_before = huge(1.0_dp)
-  falls = .true.
-  do level = 1, levels
-     n = (first - 1) * 2**(level - 1) + 1
-     call continuous_sensitivity(n, continuous, J_continuous)
-     call discrete_sensitivity(n, discrete, J_discrete)
-     scale      = maxval(abs(discrete))
-     difference = maxval(abs(continuous - discrete)) / scale
-     if (level == 1) then
-        print '(i9, 2es24.15, es14.4)', n, J_continuous, J_discrete, difference
+  ! the units of the perceptron in turn, cosh - 1 and their normalization
+  ! (cosh - 1)/b^2, whose p^2 coefficient is one half at every b: each
+  ! learner with its weights at their start
+  agree = .true.
+  do unit = 1, size(units)
+     if (unit == 1) then
+        learner = oscillator(T_P, V_P, perceptron_dissipation(width), F_P)
      else
-        print '(i9, 2es24.15, es14.4, a, f6.2)', n, J_continuous, J_discrete, difference, '   order ', &
-             & log(difference_before / difference) / log(2.0_dp)
-        falls = falls .and. difference < difference_before / 3.0_dp
+        learner = oscillator(T_P, V_P, normalized_perceptron_dissipation(width), F_P)
      end if
-     difference_before = difference
-  end do
+     weights = learner % design()
+     s       = [(weights(k) % value, k = 1, size(weights))]
 
-  ! the gradient at the finest level, weight by weight
-  print '(a, i0, a)', 'dJ/dw at ', n, ' instants:'
-  print '(a)', ' weight              continuous adjoint      discrete adjoint, -kappa'
-  do k = 1, size(s)
-     print '(1x, a12, 2es24.15)', weights(k) % name, continuous(k), discrete(k)
+     print '(a, i0, a, f6.3, a, i0, a)', 'the learner of a perceptron of width ', width, ' on [0, ', horizon, &
+          & '], its ', size(s), ' weights at their start'
+     print '(a)', 'its units ' // trim(units(unit))
+     print '(a)', ' instants   J continuous            J discrete              max |dJ/dw continuous - discrete| / max |dJ/dw|'
+
+     ! the levels: the steps halved from one to the next
+     difference_before = huge(1.0_dp)
+     falls = .true.
+     do level = 1, levels
+        n = (first - 1) * 2**(level - 1) + 1
+        call continuous_sensitivity(n, continuous, J_continuous)
+        call discrete_sensitivity(n, discrete, J_discrete)
+        scale      = maxval(abs(discrete))
+        difference = maxval(abs(continuous - discrete)) / scale
+        if (level == 1) then
+           print '(i9, 2es24.15, es14.4)', n, J_continuous, J_discrete, difference
+        else
+           print '(i9, 2es24.15, es14.4, a, f6.2)', n, J_continuous, J_discrete, difference, '   order ', &
+                & log(difference_before / difference) / log(2.0_dp)
+           falls = falls .and. difference < difference_before / 3.0_dp
+        end if
+        difference_before = difference
+     end do
+
+     ! the gradient at the finest level, weight by weight
+     print '(a, i0, a)', 'dJ/dw at ', n, ' instants:'
+     print '(a)', ' weight              continuous adjoint      discrete adjoint, -kappa'
+     do k = 1, size(s)
+        print '(1x, a12, 2es24.15)', weights(k) % name, continuous(k), discrete(k)
+     end do
+     if (falls) then
+        print '(a)', ' PASS : with the units ' // trim(units(unit)) // ', the continuous and the discrete adjoints &
+             &agree under refinement, their difference falling by more than three at each halving of the step'
+     else
+        print '(a)', ' FAIL : with the units ' // trim(units(unit)) // ', the difference of the continuous and the &
+             &discrete adjoints does not fall by three at each halving of the step'
+     end if
+     agree = agree .and. falls
   end do
-  if (falls) then
-     print '(a)', ' PASS : the continuous and the discrete adjoints agree under refinement, their difference falling &
-          &by more than three at each halving of the step'
-  else
-     print '(a)', ' FAIL : the difference of the continuous and the discrete adjoints does not fall by three at each &
-          &halving of the step'
-     error stop 1
-  end if
+  if (.not. agree) error stop 1
 
 contains
 

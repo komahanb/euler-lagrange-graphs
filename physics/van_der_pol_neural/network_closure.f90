@@ -47,6 +47,31 @@
 ! 1.1e-1 and cosh - 1 reached J = 3.8e-3; from (0.5, 0), their J were
 ! 4.8 and 3.0e-2.
 !
+! THE NORMALIZED UNIT. The unit c_k cosh(z_k) (cosh(b_k p) - 1) =
+! c_k cosh(z_k) (b_k^2 p^2 / 2 + b_k^4 p^4 / 24 + ...) reaches the
+! teacher's p^2 only as b_k -> 0 with c_k b_k^2 fixed, c_k -> infinity,
+! so that the class of the units is not closed along the route the
+! training takes, and its best member lies at infinite weights. The
+! program's unit is therefore a scale times a normalized basis
+! function of the rate,
+!
+!      c_k cosh(a_k q + d_k) phi(b_k, p),
+!      phi(b, p) = (cosh(b p) - 1) / b^2 = p^2 S(b p) / 2,
+!
+! S the library's normalized cosh 2 (cosh x - 1) / x^2, one at zero and
+! the sum of its series at every x, so that phi(0, p) = p^2 / 2 is a
+! member at finite weights, and the p^2 coefficient of each unit is
+! c_k cosh(z_k) / 2 whatever b_k. The unit is convex in p where c_k >=
+! 0, even in p, zero and least at rest, and the laws -c_k <= 0 are the
+! perceptron's. Where b_k /= 0 the unit is the cosh - 1 unit of output
+! weight c_k / b_k^2, so that the two classes differ by their closure
+! at b_k = 0 alone, and the normalized perceptron starts from the
+! function the other starts from, its scale c_k = c b_k^2 for the
+! output weight c of perceptron_start. The route d_k -> infinity with
+! c_k cosh(d_k) fixed, along which cosh(a_k q + d_k) becomes the one-
+! sided exponential of a_k q, is not closed by it. unit=cosh states the
+! network of cosh - 1 units instead.
+!
 ! The cubic damping w_1 p + w_2 q^2 p of the earlier program is gone:
 ! the pumping and the dissipation it mixed are two slots of the
 ! oscillator, the pumping declared and the dissipation learned.
@@ -56,7 +81,8 @@
 !
 !      a1 b1 d1 c1 | a2 b2 d2 c2 | ... | aH bH dH cH,
 !
-! 4 H of them, named w1_k_1, w1_k_2, w1_k_3 and w2_1_k by the library.
+! 4 H of them, named w1_k_1, w1_k_2, w1_k_3 and w2_1_k by the library,
+! and the normalized units take the same names in the same order.
 ! They start from fixed values, small and nonzero (perceptron_start),
 ! the output weights positive, so that the start is admissible, every
 ! weight of every unit has a nonzero derivative of J at the start, and
@@ -66,15 +92,15 @@
 module network_closure
 
   use util_precision    , only : dp
-  use operation_manifold, only : continuous_manifold
-  use operation_field   , only : continuous_field, exp, operator(+), operator(-), operator(*), operator(/)
+  use operation_manifold, only : continuous_manifold, parameter
+  use operation_field   , only : continuous_field, exp, normalized_cosh, operator(+), operator(-), operator(*), operator(/)
   use operation_network , only : dense_network
   use oscillator_models , only : scalar_model
 
   implicit none
 
   private
-  public :: perceptron_dissipation
+  public :: perceptron_dissipation, normalized_perceptron_dissipation
 
   !-------------------------------------------------------------------!
   ! Type that models the dissipation function of a perceptron: the
@@ -94,6 +120,21 @@ module network_closure
   interface perceptron_dissipation
      module procedure create_perceptron_dissipation
   end interface perceptron_dissipation
+
+  !-------------------------------------------------------------------!
+  ! Type that models the dissipation function of the perceptron of
+  ! normalized units, each c_k cosh(a_k q + d_k) phi(b_k, p): the
+  ! perceptron's width, weights and admissibility, its network unread
+  !-------------------------------------------------------------------!
+
+  type, extends(perceptron_dissipation) :: normalized_perceptron_dissipation
+   contains
+     procedure :: formula => normalized_perceptron_formula
+  end type normalized_perceptron_dissipation
+
+  interface normalized_perceptron_dissipation
+     module procedure create_normalized_perceptron_dissipation
+  end interface normalized_perceptron_dissipation
 
 contains
 
@@ -115,6 +156,42 @@ contains
     allocate(this % unknown(size(this % parameters)), source=.true.)
 
   end function create_perceptron_dissipation
+
+  !===================================================================!
+  ! Creates the perceptron of normalized units of the width given, its
+  ! weights unknown, named and ordered as the network's, at the start
+  ! of the network of cosh - 1 units with each output weight c read as
+  ! the scale c b_k^2, so that the two perceptrons start from one
+  ! function. Invalid input: a width below one.
+  !===================================================================!
+
+  function create_normalized_perceptron_dissipation(width) result(this)
+
+    integer, intent(in)                     :: width
+    type(normalized_perceptron_dissipation) :: this
+
+    character(len=32) :: name(4)
+    real(dp)          :: start(4*width)
+    integer           :: k, j, i
+
+    if (width < 1) error stop 'network_closure: a perceptron has one unit at least'
+    this % width = width
+    start        = perceptron_start(width)
+    allocate(this % parameters(4*width))
+    do k = 1, width
+       j = 4*(k - 1)
+       start(j + 4) = start(j + 4) * start(j + 2)**2
+       write(name(1), '(a, i0, a)') 'w1_', k, '_1'
+       write(name(2), '(a, i0, a)') 'w1_', k, '_2'
+       write(name(3), '(a, i0, a)') 'w1_', k, '_3'
+       write(name(4), '(a, i0)') 'w2_1_', k
+       do i = 1, 4
+          this % parameters(j + i) = parameter(trim(name(i)), start(j + i))
+       end do
+    end do
+    allocate(this % unknown(size(this % parameters)), source=.true.)
+
+  end function create_normalized_perceptron_dissipation
 
   !===================================================================!
   ! Returns R(q, p) = (N(q, p) + N(q, -p)) / 2 - N(q, 0)
@@ -143,6 +220,37 @@ contains
     f = (forward % output(1) + backward % output(1)) / 2.0_dp - rest % output(1)
 
   end function perceptron_formula
+
+  !===================================================================!
+  ! Returns R(q, p) = sum over k of c_k cosh(a_k q + d_k) phi(b_k, p),
+  ! phi(b, p) = (cosh(b p) - 1) / b^2 = p^2 S(b p) / 2, S the normalized
+  ! cosh, so that b_k = 0 reads c_k cosh(a_k q + d_k) p^2 / 2
+  !===================================================================!
+
+  function normalized_perceptron_formula(this, q, p) result(f)
+
+    class(normalized_perceptron_dissipation), intent(in) :: this
+    type(continuous_field)                  , intent(in) :: q, p
+    type(continuous_field)                               :: f
+
+    type(continuous_field) :: z, unit
+    integer                :: k, j
+
+    if (.not. allocated(this % coefficient)) error stop 'network_closure: a perceptron is read once connected'
+    associate (w => this % coefficient)
+      do k = 1, this % width
+         j    = 4*(k - 1)
+         z    = w(j + 1) * q + w(j + 3)
+         unit = w(j + 4) * ((exp(z) + exp((-1.0_dp)*z)) / 2.0_dp) * (p * p) * normalized_cosh(w(j + 2) * p) / 2.0_dp
+         if (k == 1) then
+            f = unit
+         else
+            f = f + unit
+         end if
+      end do
+    end associate
+
+  end function normalized_perceptron_formula
 
   !===================================================================!
   ! Returns the laws -c_k <= 0 of the output weights
