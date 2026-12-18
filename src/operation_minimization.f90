@@ -99,56 +99,23 @@ module operation_minimization
   ! The rules of the iteration on a free design, each a choice of the
   ! discrete minimizer, the first of each its default:
   !
-  !      the penalty of the merit, at least twice its multiplier
-  !        PENALTY_AVERAGED     the mean of its last value and twice
-  !                             the multiplier (Powell's): it falls with
-  !                             a multiplier that falls and settles
-  !                             where the multipliers settle
-  !        PENALTY_RISING       at least its last value: it never falls
-  !      a refused step, taken again from the design accepted
-  !        REFUSAL_BY_RADIUS    at most half as long
-  !        REFUSAL_BY_SHIFT     at most half as long, the shift of the
-  !                             hessian raised fourfold from at least
-  !                             |dJ/ds| / (0.1 max(1, |s|))
   !      the first hessian of the BFGS update, the identity times
   !        BFGS_START_STEP      s.y / s.s, the curvature along the first
   !                             step
   !        BFGS_START_GRADIENT  y.y / s.y, the largest curvature the
   !                             first step reads
-  !      the model of a step, where the hessian is not positive definite
-  !        CONVEXITY_BY_SHIFT   the hessian plus sigma I, sigma from at
-  !                             least |dJ/ds| / (0.1 max(1, |s|)),
-  !                             doubled until positive definite
-  !        CONVEXITY_ALONG_LAWS the hessian plus rho A_a^T A_a, A_a the
-  !                             rows of the laws active at the iterate,
-  !                             rho quadrupled until positive definite:
-  !                             on those laws linearized A_a d is fixed,
-  !                             so that the step is the hessian's own,
-  !                             and a rho exists where the hessian is
-  !                             positive definite along them (Finsler);
-  !                             unshifted at each iterate where the
-  !                             hessian or that model is positive
-  !                             definite, and where neither is, the
-  !                             shift
-  !      the trust radius of a step, which no step is longer than
-  !        TRUST_BY_DOUBLING    half a step refused, at least twice a
-  !                             step whose merit fell by three quarters
-  !                             of the model's
-  !        TRUST_BY_CURVATURE   measured before each step d, the first
-  !                             included: at the design accepted, the
-  !                             march along d to order two, a forward
-  !                             sweep and a reverse sweep from the
-  !                             states accepted, returns the change of
-  !                             the Lagrangian's hessian along d,
-  !                                T = d^2 g(s + e d) / de^2 at e = 0,
-  !                             so that the model's gradient misses
-  !                             g(s + t d / |d|) by L t^2 / 2 with
-  !                                L = |T| / |d|^2;
-  !                             the radius is the length within which
-  !                             the model's gradient is right to half
-  !                             its size G = max(|g|, |H d|),
-  !                             sqrt(G / L), unbounded where L is zero,
-  !                             and at most half a step refused
+  !
+  ! The design is found by newton on its stationarity, z = (s, mu)
+  ! (operation_design_stationarity): an inequality is a row of F by
+  ! Fischer-Burmeister, the step is convex along the laws that bind, and
+  ! a filter of J and the violation of the laws accepts its trials, with
+  ! no penalty and no trust radius. The rules of the iteration it
+  ! replaces, the penalty of the merit (PENALTY_AVERAGED,
+  ! PENALTY_RISING), the refused step (REFUSAL_BY_RADIUS,
+  ! REFUSAL_BY_SHIFT), the model's convexity (CONVEXITY_BY_SHIFT,
+  ! CONVEXITY_ALONG_LAWS) and the trust radius (TRUST_BY_DOUBLING,
+  ! TRUST_BY_CURVATURE), are retired: a minimizer that states them is
+  ! accepted, and they choose nothing.
   !-------------------------------------------------------------------!
 
   integer, parameter, public :: PENALTY_AVERAGED = 1, PENALTY_RISING = 2
@@ -549,14 +516,13 @@ module operation_minimization
   ! choose the default. The march visits the blocks in the order of the
   ! digraph of the blocks and the data each one writes and reads.
   !
-  ! A free design is found by an iteration above the march, each
-  ! iterate one march at the design. Its stop is stated here as a
-  ! block's minimizer states its own: at most design_iterations
-  ! iterates, and the conditions of Karush, Kuhn and Tucker met, the
-  ! stationarity below design_tolerance times the larger of one and
-  ! its first value, and each product of a multiplier and its
-  ! inequality below design_tolerance times the larger of one and the
-  ! first |J|.
+  ! A free design is found by newton on its stationarity above the
+  ! march, each iterate one march at the design. Its stop is stated here
+  ! as a block's minimizer states its own: at most design_iterations
+  ! iterates, and the conditions of Karush, Kuhn and Tucker met, |F| of
+  ! the stationarity, each equality and each inequality by
+  ! Fischer-Burmeister below design_tolerance times the larger of one
+  ! and the first stationarity.
   !-------------------------------------------------------------------!
 
   type :: discrete_minimizer
@@ -642,11 +608,15 @@ contains
   ! Creates the discrete minimizer of a minimand, with the minimizer
   ! stated for the rows of every block, or with none for the default,
   ! and the stop of a free design, design_iterations and
-  ! design_tolerance, and the rules of its iteration, design_penalty,
-  ! design_refusal, bfgs_start, design_convexity and design_trust, each at its
-  ! default where absent:
+  ! design_tolerance, and the first hessian of its BFGS update,
+  ! bfgs_start, each at its default where absent:
   !
-  !      discrete_minimizer(L_h, design_iterations=100, design_penalty=PENALTY_RISING)
+  !      discrete_minimizer(L_h, design_iterations=100)
+  !
+  ! design_penalty, design_refusal, design_convexity and design_trust,
+  ! the rules of the iteration that newton on the stationarity of the
+  ! design replaces, are retired: a minimizer that states them is
+  ! accepted, and they choose nothing.
   !
   ! The multipliers of the laws on the design start from
   ! design_multipliers, one for each law in the order the Lagrangian
@@ -1979,15 +1949,13 @@ contains
     text = ''
     if (this % design_stated) then
        write(count, '(i0)') this % design_iterations
-       text = '(design) at most ' // trim(count) // ' iterates, each a march at the design, tolerance '
+       text = '(design) newton on its stationarity, at most ' // trim(count) // ' iterates, each a march at the &
+            &design, tolerance '
        write(count, '(es9.2)') this % design_tolerance
-       text = text // trim(adjustl(count)) // ' of the first stationarity and of the first J; the penalty '
-       text = text // trim(merge('averaged', 'rising  ', this % design_penalty == PENALTY_AVERAGED)) // ', a refusal by '
-       text = text // trim(merge('the radius          ', 'the radius and shift', this % design_refusal == REFUSAL_BY_RADIUS))
+       text = text // trim(adjustl(count)) // ' of the first stationarity; the step convex along the laws that bind, &
+            &its trials accepted by a filter of J and the violation of the laws'
        text = text // ', a BFGS update, where one, from the identity times '
        text = text // merge('s.y / s.s', 'y.y / s.y', this % bfgs_start == BFGS_START_STEP)
-       if (this % design_convexity == CONVEXITY_ALONG_LAWS) text = text // '; the model convex along the active laws'
-       if (this % design_trust == TRUST_BY_CURVATURE) text = text // '; the trust radius by the curvature measured'
        if (allocated(this % design_multipliers)) then
           write(count, '(i0)') size(this % design_multipliers)
           text = text // '; the multipliers of its ' // trim(count) // ' laws from those stated'

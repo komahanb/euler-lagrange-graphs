@@ -192,18 +192,20 @@ program test_network
        &     multipliers=[reaction])
   call report(converged .and. maxval(abs(w_found - w_least)) < 1.0e-6_dp, 'Newton''s iteration begun from the least &
        &weights moved by one per cent and from their multiplier finds them again in eight iterates')
-  ! its model made convex along the law of the misfit, not shifted
+  ! the retired rule of convexity along the laws stated, the convexity
+  ! every step of the design now has
   w = w_least*1.01_dp
   call train(shallow, w, 10.0_dp, J_found, w_found, converged, misfit=1.0e-4_dp, order=1, iterations=6, &
        &     multipliers=[reaction], convexity=CONVEXITY_ALONG_LAWS)
-  call report(converged .and. maxval(abs(w_found - w_least)) < 1.0e-6_dp, 'with its model unshifted wherever the &
-       &hessian, or the hessian convex along the law of the misfit, is positive definite, in six iterates')
-  ! its trust radius measured along each step before it is taken
+  call report(converged .and. maxval(abs(w_found - w_least)) < 1.0e-6_dp, 'with the retired rule of convexity along &
+       &the law of the misfit stated, the convexity every step now has, in six iterates')
+  ! the retired rule of the trust radius by curvature stated besides,
+  ! which chooses nothing
   w = w_least*1.01_dp
   call train(shallow, w, 10.0_dp, J_found, w_found, converged, misfit=1.0e-4_dp, order=1, iterations=6, &
        &     multipliers=[reaction], convexity=CONVEXITY_ALONG_LAWS, trust=TRUST_BY_CURVATURE)
-  call report(converged .and. maxval(abs(w_found - w_least)) < 1.0e-6_dp, 'with its trust radius measured along &
-       &each step before it is taken, the first included, in six iterates')
+  call report(converged .and. maxval(abs(w_found - w_least)) < 1.0e-6_dp, 'with the retired rule of the trust &
+       &radius by curvature stated besides, which chooses nothing, in six iterates')
 
   ! the law learned from its residual
   call learned_law(error, converged)

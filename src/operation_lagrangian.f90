@@ -76,7 +76,7 @@ module operation_lagrangian
   use token_identity                    , only : token
   use operation_field                   , only : continuous_field, discrete_field, WHOLE, TIME_FACE
   use operation_field                   , only : restriction, prolongation
-  use operation_field                   , only : operator(+), union_shares
+  use operation_field                   , only : operator(+)
   use operation_manifold                , only : continuous_manifold, discrete_manifold, points
   use operation_pairing                 , only : residual_term, integrated_pairing
   use operation_pairing                 , only : stated_term, stated_laws, stated_pairs, united_terms
@@ -89,9 +89,8 @@ module operation_lagrangian
   use operation_derivative_approximation, only : derivative_approximation
   use util_verbosity                    , only : verbosity, set_verbosity
   use operation_minimization            , only : minimand, discrete_minimizer
-  use operation_minimization            , only : REFUSAL_BY_SHIFT, CONVEXITY_ALONG_LAWS, TRUST_BY_CURVATURE
-  use operation_minimization            , only : quadratic_step, positive_definite, bfgs_update, shifted, linear_solution
   use operation_minimization            , only : merit_penalty, refusal
+  use operation_design_stationarity     , only : design_stationarity
   use relation_correspondence           , only : identity
 
   implicit none
@@ -519,17 +518,6 @@ module operation_lagrangian
   interface discrete_lagrangian
      module procedure lagrangian_composing
   end interface discrete_lagrangian
-
-  !-------------------------------------------------------------------!
-  ! Type that models a member of an iteration on a design: a discrete
-  ! Lagrangian on one manifold, an iterate of its own or a part of the
-  ! join an iterate is, and the iterate whose march solves it
-  !-------------------------------------------------------------------!
-
-  type :: design_member
-     class(discrete_minimand), pointer :: one     => null()
-     integer                           :: iterate = 0
-  end type design_member
 
 contains
 
@@ -1387,61 +1375,56 @@ contains
   !      a placement         its member places the instants (placed)
   !      every coordinate    zero_at_design
   !        pinned
-  !      a free coordinate   design_iteration, Newton's iteration on s
-  !        or an inequality
+  !      a free coordinate   newton on the stationarity of the design
+  !        or an inequality    (design_stationarity)
   !
-  ! Free design. The design is found by Newton's iteration on s from
-  ! the value the manifold states, each iterate the zero with the
-  ! design prescribed there, the gradient -kappa and the hessian
-  ! -dkappa/ds from the expansion of order one along each design
-  ! coordinate: the reduced-space method.
+  ! Free design. The design is found by newton on the stationarity of
+  ! the design (design_stationarity), from the value the manifold
+  ! states, each iterate the zero with the design prescribed there, the
+  ! gradient -kappa and the hessian -dkappa/ds from the expansion of
+  ! order one along each design coordinate: the reduced-space method.
+  ! Its unknowns are z = (s, mu), the design and one multiplier for each
+  ! law on the design, and its rows
   !
-  !      s_(n+1) = s_n - H^(-1) g,    g = dJ/ds = -kappa,
-  !                                   H = -dkappa/ds
+  !      F(z) = [ dJ/ds + A^T mu                         ]
+  !             [ c_k                    each equality   ]
+  !             [ phi(mu_k, -c_k)        each inequality ]
   !
-  ! The iteration ends where |dJ/ds| is below the tolerance of the
-  ! design times the larger of one and its first value, and the
-  ! solution is the zero at that design. A free design requires an
-  ! objective, the equations paired with their multiplier, and the
-  ! expansion of order one along each design coordinate.
+  !      phi(a, b) = a + b - sqrt(a^2 + b^2),   Fischer and Burmeister,
   !
-  ! The stop. The discrete minimizer by states the tolerance of the
-  ! design and the most iterates, 1e-10 and 50 where by is absent or
-  ! does not state them. An iteration that reaches the most iterates
-  ! unconverged stops the program, or, with converged present, returns
-  ! it false with the last design accepted: the solution is the zero at
-  ! that design, and the multipliers are those of the design there, by
-  ! least squares on the inequalities active in its step. They are not
-  ! the rates of J, which the multipliers are at a stationary point
-  ! alone. The conditions reached are printed with the iteration.
+  ! zero where mu_k >= 0, c_k <= 0 and mu_k c_k = 0. No penalty and no
+  ! barrier enters it: an inequality is a row of F. Each step solves
+  !
+  !      (A + sigma M) p = -F,    z <- z + alpha p,
+  !
+  ! A the jacobian of F, M the identity on the design rows and sigma
+  ! the least shift that makes the hessian positive definite along the
+  ! laws that bind, alpha halved until a filter of J and the violation
+  ! of the laws accepts the trial (Fletcher and Leyffer; Wachter and
+  ! Biegler).
+  !
+  ! The stop. The iteration ends where |F| is below the tolerance of the
+  ! design times the larger of one and |dJ/ds + A^T mu| at the start,
+  ! and the solution is the zero at that design. The discrete minimizer
+  ! by states the tolerance of the design and the most iterates, 1e-10
+  ! and 50 where by is absent or does not state them. An iteration that
+  ! reaches the most iterates unconverged, or whose every trial from an
+  ! iterate is refused, stops the program, or, with converged present,
+  ! returns it false with the last design accepted: the solution is the
+  ! zero at that design, and the multipliers are those of that iterate.
+  ! They are not the rates of J, which the multipliers are at a
+  ! stationary point alone. The conditions reached are printed with the
+  ! iteration.
   !
   !      reached           converged present   converged absent
   !      the tolerance     true                the solution
   !      the most          false, the last     the program stops
   !        iterates          design accepted
   !
-  ! Under inequalities c(s) <= 0 on the design factor, each step is the
-  ! minimizer of the quadratic model of J under the inequalities
-  ! linearized at the iterate, c + A d <= 0, with their multipliers mu,
-  ! nonnegative and zero where an inequality is not active. The
-  ! multipliers are returned under the inequality's name, those of the
-  ! design returned: the stationarity of L = J + mu . c in the design
-  ! there, by least squares on the inequalities active in the step.
-  ! The iteration ends where the conditions of Karush, Kuhn and Tucker
-  ! are met at the design and the multipliers it returns:
-  !
-  !      stationarity      |dJ/ds + A^T mu| below the same tolerance
-  !      feasibility       no inequality above 1e-12 of its scale
-  !      sign              every mu_k |A_k| above minus that tolerance
-  !      complementarity   every |mu_k c_k| below the tolerance of J
-  !
-  ! A product mu_k c_k is a part of L - J, so that it is a quantity of
-  ! J. Its tolerance is the tolerance of the design times the larger
-  ! of one and |J| at the first iterate, as the tolerance of the
-  ! stationarity is that times the larger of one and its first value.
-  ! mu_k |A_k| is the part of the stationarity the multiplier makes, so
-  ! that a negative multiplier smaller than the stationarity's
-  ! tolerance in it is zero to the precision of the stationarity.
+  ! The multipliers are returned under the law's name, those of the
+  ! design returned. A free design requires an objective or a law on the
+  ! design, the equations paired with their multiplier, and the
+  ! expansion of order one along each design coordinate.
   !
   ! Pins. An equality on the design pins design coordinates at the
   ! values the manifold states, nu_k - nu_k0 = 0. The step is along
@@ -1460,55 +1443,19 @@ contains
   ! iterate, or those of the minimizer's design_multipliers: with the
   ! hessian by the expansion, the first iterate's is the Lagrangian's at
   ! them, so that a design begun from an earlier iteration's weights
-  ! and multipliers takes Newton's step of the Lagrangian at once, and
-  ! the merit's penalties begin at least twice them, so that the first
-  ! step is refused where it violates the laws more than it lowers J.
+  ! and multipliers takes Newton's step of the Lagrangian at once.
   !
   ! An inequality on a functional of the state (an integral or a smooth
   ! maximum over the manifold) has its value and its gradient from the
   ! expansion of the state, and enters the reverse sweep times its
-  ! multiplier of the step before: the hessian of the model is that of
-  ! the Lagrangian J + mu . c. The merit of an iterate is J plus each
-  ! violation times its penalty, at least twice the inequality's own
-  ! multiplier, the mean of its last value and twice the multiplier
-  ! (the minimizer's design_penalty, PENALTY_AVERAGED, Powell's), so
-  ! that a multiplier inflated by a shifted step leaves no penalty
-  ! whose curvature of the inequality the model omits, zero while it
-  ! has not been active (the next step's linearization then restores
-  ! it): the inequalities are of their own units, and one penalty of
-  ! the largest multiplier weighed the rotor's smooth maximum of the
-  ! stress, of multiplier 0.04, by the 34.6 of its bounds on the
-  ! thickness.
-  !
-  !      merit = J + p_1 max(0, c_1) + p_2 max(0, c_2) + ...,
-  !              p_j >= 2 mu_j
-  !
-  ! A step that does not decrease the merit by a tenth of the decrease
-  ! its model predicts is taken again from the design before it, at
-  ! most half as long (the minimizer's design_refusal,
-  ! REFUSAL_BY_RADIUS; by REFUSAL_BY_SHIFT, the hessian also shifted by
-  ! sigma times the identity, sigma raised fourfold from at least
-  ! |dJ/ds| / (0.1 max(1, |s|))), and with each violated inequality
-  ! linearized to remove a quarter of the fraction of its violation the
-  ! step before removed, c + A d <= (1 - theta) c; the shift does not
-  ! shorten a step its active inequalities fix. A hessian that is not
-  ! positive definite is shifted from that value too, and the shift
-  ! falls and theta rises fourfold, to one, after a step that decreases
-  ! the merit by more than three quarters of its prediction. A positive
-  ! definite hessian whose steps all decrease the merit is never
-  ! shifted, and theta is one. Where no step meets the inequalities
-  ! linearized, theta is quartered for that step, three times, and then
-  ! zero: each violated inequality is then required only not to grow,
-  ! which the null step meets.
+  ! multiplier: the hessian of the model is that of the Lagrangian
+  ! J + mu . c.
   !
   ! A design at which a state is not solved, a block of its march whose
-  ! Newton iteration does not converge, is no iterate: the step to it is
-  ! refused as above, taken again from the design accepted before it at
-  ! most half as long, and Newton's iteration without laws on the
-  ! design, which models no merit, halves its step. The state not solved
-  ! at the design the iteration starts from stops the program, no step
-  ! having led there, as does a step halved to the round-off of the
-  ! design.
+  ! Newton iteration does not converge, is no iterate: F there is not a
+  ! number, and the trial to it is refused and halved. The state not
+  ! solved at the design the iteration starts from stops the program,
+  ! no step having led there.
   !===================================================================!
 
   recursive subroutine lagrangian_minimize_on_points(this, estimate, solution, checkpoint, snapshots, by, converged)
@@ -1524,6 +1471,7 @@ contains
     type(discrete_field)                  :: estimates(1), solutions(1)
     type(discrete_lagrangian)             :: on_instants
     class(instant_placement), allocatable :: placement
+    type(design_stationarity)             :: stationarity
 
     if (present(converged)) converged = .true.
     ! the instants placed by the placement, which reads the Lagrangian
@@ -1551,7 +1499,8 @@ contains
     ! the estimate in an array of its own: a constructor passed straight
     ! as an argument is a temporary the compiler in use mishandles
     estimates(1) = estimate
-    call design_iteration(iterate, estimates, solutions, checkpoint, snapshots, by=by, converged=converged)
+    stationarity = design_stationarity(iterate, estimates, checkpoint, snapshots, by)
+    call stationarity % zero(solutions, converged)
     solution = solutions(1)
 
   end subroutine lagrangian_minimize_on_points
@@ -1561,7 +1510,7 @@ contains
   ! parts, the march as stated: where a design coordinate is fixed by
   ! the pin of no part, or a part states a law that constrains the
   ! design, the design is found by the iteration on it, each part a
-  ! member (design_iteration); otherwise the join is solved at the
+  ! member (design_stationarity); otherwise the join is solved at the
   ! design its pins state, the image's own minimization. Invalid input:
   ! a part with a placement, which would move its instants.
   !===================================================================!
@@ -1574,8 +1523,9 @@ contains
     type(discrete_minimizer)  , intent(in) , optional :: by
     logical                   , intent(out), optional :: converged
 
-    type(discrete_minimand) :: iterates(1)
-    integer                 :: p
+    type(discrete_minimand)   :: iterates(1)
+    type(design_stationarity) :: stationarity
+    integer                   :: p
 
     select type (parts => this % parts)
     type is (discrete_lagrangian)
@@ -1593,7 +1543,8 @@ contains
     ! a design coordinate that a pin of no part fixes, or a law on the
     ! design: the iteration on the design, each part a member of it
     iterates(1) = this % discrete_minimand
-    call design_iteration(iterates, estimates, solutions, by=by, converged=converged)
+    stationarity = design_stationarity(iterates, estimates, by=by)
+    call stationarity % zero(solutions, converged)
 
   end subroutine lagrangian_minimize_on_parts
 
@@ -3194,7 +3145,7 @@ contains
   !
   ! Invalid input: not one estimate and one solution for each member;
   ! members of different design coordinates, or none with an
-  ! objective (design_iteration).
+  ! objective (design_stationarity).
   !===================================================================!
 
   subroutine minimize_together(lagrangians, estimates, solutions, checkpoint, snapshots, continued, by, converged, start, &
@@ -3210,6 +3161,7 @@ contains
     integer                  , intent(in) , optional :: start, start_of_space
 
     type(discrete_minimand)  , allocatable :: iterates(:)
+    type(design_stationarity)              :: stationarity
     integer                                :: k
 
     iterates = lagrangians % discrete_minimand
@@ -3217,983 +3169,10 @@ contains
        call iterates(k) % validate()
        call iterates(k) % continues(continued, start, start_of_space)
     end do
-    call design_iteration(iterates, estimates, solutions, checkpoint, snapshots, by=by, converged=converged)
+    stationarity = design_stationarity(iterates, estimates, checkpoint, snapshots, by)
+    call stationarity % zero(solutions, converged)
 
   end subroutine minimize_together
-
-  !===================================================================!
-  ! Iterates on the free design of one residual or of several on one
-  ! design, as minimize states it: the gradient and the hessian the
-  ! sums of every member's, the inequalities those of all, the merit
-  ! the sum of the objectives plus each violation times its penalty.
-  ! The members are the iterates on one manifold and the parts of each
-  ! iterate that is a join, the estimates and the solutions one on the
-  ! manifold of each member in that order: an iterate is marched as a
-  ! whole, the parts of a join together (joined_zero_at_design), and
-  ! each member reads its multipliers of the design, its inequalities
-  ! and its objective on its own solution. The smooth maxima of one
-  ! union on the parts of a join (united) are one functional: the
-  ! pieces of an objective their union's value (joined_objective), and
-  ! the pieces of inequalities one inequality, the union of their
-  ! values, whose gradient is the sum of the pieces' each times its
-  ! share, and whose multiplier weighs every piece in the reverse
-  ! sweep, which applies the shares (lagrangian_differential).
-  !
-  !      at each iterate s
-  !        every member     zero_at_design: kappa, and its
-  !                         inequalities c and their gradients A
-  !        a union          c = U(c_q), A = sum_q pi_q A_q
-  !        gradient         -(kappa_1 + kappa_2 + ...), less each
-  !                         functional's gradient times its multiplier
-  !        hessian          the expansion's, or the BFGS update's from
-  !                         the minimizer's bfgs_start
-  !        penalty          each at least twice its multiplier, by the
-  !                         minimizer's design_penalty
-  !        pins             a pinned coordinate's gradient zero, its
-  !                         hessian the unit's, its column of A zero
-  !        refused          back to the design accepted, the step at
-  !                         most half as long, by REFUSAL_BY_SHIFT the
-  !                         shift raised
-  !        the model        the hessian, shifted where not positive
-  !                         definite, or by CONVEXITY_ALONG_LAWS first
-  !                         made convex along the active laws
-  !        the step         quadratic_step under the inequalities
-  !                         c + A d <= (1 - theta) max(c, 0)
-  !        its length       at most the trust radius, by the
-  !                         minimizer's design_trust: TRUST_BY_DOUBLING
-  !                         a quarter of the design's length at first,
-  !                         half a step refused and twice a step whose
-  !                         merit fell by three quarters of the
-  !                         model's; TRUST_BY_CURVATURE
-  !                         sqrt(max(|g|, |H d|) / L), L the change of
-  !                         the hessian along the step d, measured
-  !                         before it is taken, the first step
-  !                         included, and at most half a step refused;
-  !                         the step scaled, the inequalities still met
-  !        the columns      at verbosity 1, each iteration's
-  !                         stationarity, shift, radius, |d|, the
-  !                         agreement rho, the merit's decrease over
-  !                         the model's for the step before, L, and
-  !                         theta, the fraction of each violation the
-  !                         step is required to remove
-  !        the end          |dJ/ds + A^T mu| < tolerance, every c <= 0,
-  !                         and at the multipliers of the design every
-  !                         mu_k |A_k| > -tolerance and every |mu_k c_k|
-  !                         below the tolerance of J;
-  !                         each pin's multiplier -(dJ/dnu_k + (A^T mu)_k),
-  !                         of the sum where one member pins nu_k
-  !        the most         at an iterate accepted, the stop of
-  !          iterates       minimize: converged false and that design,
-  !                         or the program stopped
-  !
-  ! Invalid input: not one estimate and one solution for each member; a
-  ! part of a join that is not a discretization; members of different
-  ! design coordinates or designs, or with their equations not paired
-  ! with their multipliers; no member with an objective; the pieces of
-  ! one union on different iterates.
-  !===================================================================!
-
-  subroutine design_iteration(iterates, estimates, solutions, checkpoint, snapshots, by, converged)
-    type(discrete_minimizer) , intent(in) , optional :: by
-    logical                  , intent(out), optional :: converged
-
-    type(discrete_minimand)  , intent(inout), target :: iterates(:)
-    type(discrete_field)     , intent(in)            :: estimates(:)
-    type(discrete_field)     , intent(out)           :: solutions(:)
-    integer                  , intent(in) , optional :: checkpoint, snapshots
-
-    type(discrete_minimizer)         :: defaults
-    type(design_member), allocatable :: members(:)
-    real(dp), allocatable :: kappa(:,:,:), gradient(:), hessian(:,:), c(:), a(:,:), step(:), mu(:), weight(:)
-    real(dp), allocatable :: accepted(:), accepted_gradient(:), accepted_hessian(:,:), accepted_c(:), accepted_a(:,:)
-    real(dp), allocatable :: ck(:), ak(:,:), functional_kappa(:,:,:), quasi_hessian(:,:), penalty(:)
-    real(dp), allocatable :: own(:,:), lambda(:), mu_design(:), cq(:), aq(:,:), shared_a(:,:), rho(:), model(:,:)
-    integer , allocatable :: active(:), first(:), pin(:), pins(:), entered(:), group(:)
-    logical , allocatable :: of_state(:), equal(:)
-    real(dp)              :: tolerance, stationarity, objective, accepted_objective, shift, reach, predicted, decrease
-    real(dp)              :: reduction, radius, theta, relative, objective_tolerance, complementarity, least_mu
-    real(dp)              :: law_tolerance
-    integer               :: n, j, k, i, p, iteration, quartering, most, penalty_rule, refusal_rule, start_rule
-    integer               :: convexity_rule, trust_rule
-    real(dp)              :: curvature, agreement, bound
-    type(discrete_field), allocatable :: accepted_solutions(:)
-    logical               :: measured
-    logical               :: with_accepted, refused, quasi, solvable, met, forward_alone, solved, unmeasured
-    character(len=700)    :: message
-
-    ! the stop of the design, the discrete minimizer's or the defaults of
-    ! one that states none
-    if (present(converged)) converged = .true.
-    most         = defaults % design_iterations
-    relative     = defaults % design_tolerance
-    penalty_rule = defaults % design_penalty
-    refusal_rule = defaults % design_refusal
-    start_rule   = defaults % bfgs_start
-    convexity_rule = defaults % design_convexity
-    trust_rule     = defaults % design_trust
-    if (present(by)) then
-       most         = by % design_iterations
-       relative     = by % design_tolerance
-       penalty_rule = by % design_penalty
-       refusal_rule = by % design_refusal
-       start_rule   = by % bfgs_start
-       convexity_rule = by % design_convexity
-       trust_rule     = by % design_trust
-    end if
-
-    ! the members, each iterate on one manifold and each part of a join
-    ! in turn, entered(k) the first of the k-th iterate's
-    allocate(entered(size(iterates) + 1))
-    entered(1) = 1
-    do k = 1, size(iterates)
-       entered(k + 1) = entered(k) + 1
-       if (allocated(iterates(k) % parts)) entered(k + 1) = entered(k) + size(iterates(k) % parts)
-    end do
-    allocate(members(entered(size(iterates) + 1) - 1))
-    do k = 1, size(iterates)
-       members(entered(k):entered(k + 1) - 1) % iterate = k
-       if (.not. allocated(iterates(k) % parts)) then
-          members(entered(k)) % one => iterates(k)
-          cycle
-       end if
-       ! each member's pointer assigned alone: a member formed by its
-       ! constructor in an array constructor stops the compiler in use
-       select type (parts => iterates(k) % parts)
-       class is (discrete_minimand)
-          do p = 1, size(parts)
-             members(entered(k) + p - 1) % one => parts(p)
-          end do
-       end select
-    end do
-    if (size(estimates) /= size(members) .or. size(solutions) /= size(members)) then
-       error stop 'operation_lagrangian: a design iteration reads one estimate on the manifold of each member, each &
-            &Lagrangian on one manifold and each part of a join in turn, and forms one solution on each'
-    end if
-    do i = 1, size(members)
-       if (.not. associated(members(i) % one)) then
-          error stop 'operation_lagrangian: the parts of a join on a design are discretizations'
-       end if
-       associate (one => members(i) % one)
-         if (.not. one % with_adjoint) then
-            error stop 'operation_lagrangian: Lagrangians on one design have their equations paired with their &
-                 &multiplier'
-         end if
-         if (one % points % expansion % num_designs() /= members(1) % one % points % expansion % num_designs()) then
-            error stop 'operation_lagrangian: Lagrangians on one design have the same design coordinates'
-         end if
-         if (any(one % points % expansion % values() /= members(1) % one % points % expansion % values())) then
-            error stop 'operation_lagrangian: Lagrangians on one design begin at the same design'
-         end if
-       end associate
-    end do
-    if (.not. any([(allocated(members(i) % one % objective) .or. members(i) % one % constrained_design(), &
-         & i = 1, size(members))])) then
-       error stop 'operation_lagrangian: Lagrangians on one design have an objective, one at least, or a law on the design'
-    end if
-
-    ! by TRUST_BY_CURVATURE the change of the hessian along a step is
-    ! measured on each manifold alone, not on the parts of a join
-    if (trust_rule == TRUST_BY_CURVATURE .and. any([(allocated(iterates(k) % parts), k = 1, size(iterates))])) then
-       error stop 'operation_lagrangian: by TRUST_BY_CURVATURE the curvature along a step is measured on one &
-            &manifold, and a join''s step is bounded by TRUST_BY_DOUBLING'
-    end if
-    ! the hessian of the model: the expansion's of order one along each
-    ! design coordinate, or, of order zero, the damped BFGS update's of
-    ! the Lagrangian's gradient, each functional's by its own reverse
-    ! sweep
-    quasi = all([(members(i) % one % points % expansion % order == 0, i = 1, size(members))])
-    do i = 1, size(members)
-       if (.not. quasi .and. (members(i) % one % points % expansion % order < 1 .or. &
-            & .not. members(i) % one % points % expansion % along_each_coordinate())) then
-          error stop 'operation_lagrangian: a free design is found by Newton''s iteration, whose hessian is the &
-               &expansion of order one along each design coordinate, or, of order zero, its BFGS update'
-       end if
-    end do
-    ! with no objective and the hessian by the expansion, the march goes
-    ! forward alone: the law's jacobian A is the expansion's, and the
-    ! reverse sweep's source, dJ/dq + mu dc/dq, is zero, for dJ/dq is
-    ! and the multipliers mu of the laws are too, A^T mu = -H s - dJ/ds
-    ! with H = sum of mu_k times c_k's hessian zero from the start
-    forward_alone = .not. quasi .and. .not. any([(allocated(members(i) % one % objective), i = 1, size(members))])
-    do i = 1, size(members)
-       members(i) % one % forward_alone = forward_alone
-    end do
-    if (forward_alone .and. verbosity >= 1) print '(a)', '(design) no objective: each march forward alone, its &
-         &reverse sweep of no source'
-    n = members(1) % one % points % expansion % num_designs()
-    allocate(gradient(n), hessian(n, n), quasi_hessian(n, n), own(n, size(members)), source=0.0_dp)
-    ! the coordinates a pin of any member fixes, pins(j) the number of
-    ! members that pin the coordinate j
-    allocate(pins(n), source=0)
-    do i = 1, size(members)
-       pin = members(i) % one % pinned_coordinates()
-       pins(pin) = pins(pin) + 1
-    end do
-    pin = pack([(j, j = 1, n)], pins > 0)
-    tolerance = 0.0_dp
-    ! the inequalities of every member in turn, first(i) the first of
-    ! the i-th member's, and the inequality of the iteration each is
-    ! (grouped)
-    allocate(of_state(0), first(size(members) + 1))
-    first(1) = 1
-    do i = 1, size(members)
-       of_state = [of_state, members(i) % one % functional_laws()]
-       first(i + 1) = size(of_state) + 1
-    end do
-    call grouped()
-    allocate(weight(size(of_state)), penalty(size(rho)), source=0.0_dp)
-    ! the multipliers stated for the first iterate: the weights of their
-    ! functionals in its reverse sweep, and the penalties of the merit
-    ! at least twice each, as after every step
-    if (present(by)) then
-       if (allocated(by % design_multipliers)) then
-          if (size(by % design_multipliers) /= size(rho)) error stop 'operation_lagrangian: the multipliers a &
-               &design starts from are one for each law on the design'
-          weight  = merge(by % design_multipliers(group), 0.0_dp, of_state)
-          penalty = merit_penalty(penalty, abs(by % design_multipliers), penalty_rule)
-       end if
-    end if
-    shift     = 0.0_dp
-    reduction = 1.0_dp
-    predicted = 0.0_dp
-    radius    = huge(1.0_dp)
-    curvature = 0.0_dp
-    agreement = 0.0_dp
-    measured  = .false.
-    with_accepted = .false.
-    ! the iterates are counted to the most, and the iteration ends at the
-    ! first accepted from there: a refused iterate is not a design
-    iteration = 0
-    do
-       iteration = iteration + 1
-       gradient  = 0.0_dp
-       hessian   = 0.0_dp
-       objective = 0.0_dp
-       allocate(cq(0), aq(0, n))
-       do k = 1, size(iterates)
-          ! the elements of each member at the design, where the points
-          ! move with it, and the weights of its functionals
-          do i = entered(k), entered(k + 1) - 1
-             call members(i) % one % elements_at_design()
-             call members(i) % one % points % instants_at_design()
-             if (.not. quasi .and. any(of_state(first(i):first(i + 1) - 1))) &
-                  & members(i) % one % functional_weight = weight(first(i):first(i + 1) - 1)
-          end do
-          call marched(k, solved)
-          if (.not. solved) exit
-          do i = entered(k), entered(k + 1) - 1
-             p = i - entered(k) + 1
-             if (quasi) then
-                call members(i) % one % design_laws_at(solutions(i), ck, ak, -functional_kappa(:, :, p))
-             else
-                call members(i) % one % design_laws_at(solutions(i), ck, ak)
-             end if
-             cq = [cq, ck]
-             aq = reshape([transpose(aq), transpose(ak)], [size(cq), n], order=[2, 1])
-             ! each member's gradient of J: the Lagrangian's less the
-             ! functionals' times the multipliers the reverse sweep read;
-             ! forward alone, zero, and no term of the hessian
-             own(:, i) = 0.0_dp
-             if (forward_alone) cycle
-             own(:, i) = -kappa(:, 0, p)
-             if (.not. quasi) then
-                do j = 1, n
-                   hessian(:, j) = hessian(:, j) - kappa(:, members(i) % one % points % expansion % column(j, 1), p)
-                end do
-             end if
-          end do
-          if (size(of_state) > 0 .or. quasi) objective = objective + objective_of(k)
-       end do
-       ! a design at which a state is not solved is no iterate (unsolved);
-       ! Newton's iteration without laws steps again from the design solved
-       if (.not. solved) then
-          call unsolved()
-          if (size(rho) == 0 .and. .not. quasi) then
-             deallocate(cq, aq)
-             cycle
-          end if
-       else
-          call united_inequalities()
-          ! J evaluated only under inequalities or bfgs: without them the
-          ! line below states the iterate by |dJ/ds| and s
-          if (verbosity >= 1 .and. (size(of_state) > 0 .or. quasi)) &
-               & print '(a, i0, a, es24.16, a, *(es24.16))', 'design iterate ', iteration, '  J = ', objective, &
-               & '  c = ', c
-          if (any(of_state) .and. .not. (quasi .or. forward_alone)) then
-             do i = 1, size(members)
-                own(:, i) = own(:, i) - matmul(weight(first(i):first(i + 1) - 1), shared_a(first(i):first(i + 1) - 1, :))
-             end do
-          end if
-          gradient = sum(own, dim=2)
-          if (quasi) hessian = quasi_hessian
-          ! a pinned coordinate does not move: its gradient zero, its row and
-          ! column of the hessian the unit's, its column of A zero
-          gradient(pin) = 0.0_dp
-          hessian(pin, :) = 0.0_dp
-          hessian(:, pin) = 0.0_dp
-          do j = 1, size(pin)
-             hessian(pin(j), pin(j)) = 1.0_dp
-          end do
-          a(:, pin) = 0.0_dp
-          if (all(pins > 0) .and. size(c) > 0) then
-             if (maxval(violation(c)) > 1.0e-12_dp * max(1.0_dp, maxval(abs(c)))) then
-                error stop 'operation_lagrangian: every design coordinate is pinned and a law on the design is &
-                     &not met: no free coordinate can meet it'
-             end if
-          end if
-          if (iteration == 1) then
-             tolerance           = relative * max(1.0_dp, norm2(gradient))
-             objective_tolerance = relative * max(1.0_dp, abs(objective))
-             law_tolerance       = 1.0e-12_dp
-             if (any(equal)) law_tolerance = relative * max(1.0_dp, maxval(abs(c), mask=equal))
-          end if
-          complementarity = 0.0_dp
-          least_mu        = 0.0_dp
-          if (size(c) == 0 .and. .not. quasi) then
-             if (verbosity >= 1) print '(a, i0, a, es12.4, a, *(es24.16))', 'design iteration ', iteration, &
-                  & '  |dJ/ds| = ', norm2(gradient), '  s = ', members(1) % one % points % expansion % at
-             met = norm2(gradient) < tolerance
-             if (met .or. iteration >= most) then
-                call stop_note(norm2(gradient), 0.0_dp)
-                mu = [real(dp) ::]
-                call place_multipliers()
-                return
-             end if
-             ! the design solved, to which a step to a state not solved returns
-             accepted      = members(1) % one % points % expansion % at
-             with_accepted = .true.
-             step = -linear_solution(hessian, gradient)
-             do i = 1, size(members)
-                members(i) % one % points % expansion % at = members(i) % one % points % expansion % at + step
-             end do
-             deallocate(cq, aq, c, a, shared_a)
-             cycle
-          end if
-
-          ! the iterate against the design before it: refused, the step is
-          ! taken again from there, shorter
-          refused = .false.
-          if (with_accepted) then
-             decrease = accepted_objective + dot_product(penalty, violation(accepted_c)) &
-                  & - (objective + dot_product(penalty, violation(c)))
-             refused  = refusal(decrease, predicted, abs(accepted_objective) + dot_product(penalty, violation(accepted_c)))
-             agreement = 0.0_dp
-             if (predicted /= 0.0_dp) agreement = decrease / predicted
-             if (trust_rule /= TRUST_BY_CURVATURE) call measure_curvature()
-             if (refused) then
-                if (verbosity >= 1) print '(a, es12.4, a, es12.4)', 'refused: the merit decreased by ', decrease, &
-                     & ' where the model predicted ', predicted
-                call refuse()
-             else if (decrease > 0.75_dp * predicted) then
-                shift = shift / 4.0_dp
-                if (shift < 1.0e-3_dp * reach) shift = 0.0_dp
-                reduction = min(1.0_dp, 4.0_dp * reduction)
-                radius    = max(radius, 2.0_dp * norm2(step))
-             end if
-             ! by the curvature, the step's length is measured along it
-             ! before it is taken (along_step): a refusal alone bounds it
-             if (.not. refused .and. trust_rule == TRUST_BY_CURVATURE) radius = huge(1.0_dp)
-          end if
-          if (.not. refused) then
-             ! the update of the Lagrangian's hessian by the step accepted and
-             ! the change of its gradient, at the multipliers of that step
-             if (quasi .and. with_accepted) then
-                call bfgs_update(quasi_hessian, members(1) % one % points % expansion % at - accepted, &
-                     & gradient + matmul(transpose(a), mu) - accepted_gradient - matmul(transpose(accepted_a), mu), start_rule)
-                hessian = quasi_hessian
-             end if
-             accepted           = members(1) % one % points % expansion % at
-             accepted_gradient  = gradient
-             accepted_hessian   = hessian
-             accepted_c         = c
-             accepted_a         = a
-             accepted_objective = objective
-             ! by TRUST_BY_DOUBLING the trust region of the first step a
-             ! quarter of the design's length, unbounded at a design of zero;
-             ! by TRUST_BY_CURVATURE the states accepted, at which the
-             ! curvature along the next step is measured (along_step)
-             if (trust_rule == TRUST_BY_CURVATURE) then
-                accepted_solutions = solutions
-             else if (.not. with_accepted .and. norm2(accepted) > 0.0_dp) then
-                radius = norm2(accepted) / 4.0_dp
-             end if
-             with_accepted      = .true.
-          end if
-       end if
-
-       ! the step: the hessian shifted while it is not positive definite;
-       ! at a zero gradient, as at a start where J is stationary and a
-       ! condition is not met, the curvature of J's own scale, J / s^2,
-       ! and the least positive shift where J is zero, so that the
-       ! doubling ends
-       reach = norm2(gradient) / (0.1_dp * max(1.0_dp, maxval(abs(accepted))))
-       if (.not. reach > 0.0_dp) reach = abs(objective) / max(1.0_dp, maxval(abs(accepted)))**2
-       ! the model of the step the hessian, or by CONVEXITY_ALONG_LAWS,
-       ! where it is not positive definite, the hessian convex along the
-       ! laws active at the iterate (convex_along_laws)
-       model = hessian
-       if (convexity_rule == CONVEXITY_ALONG_LAWS) call convex_along_laws()
-       if (.not. positive_definite(model, shift)) shift = max(shift, reach, tiny(1.0_dp))
-       do while (.not. positive_definite(model, shift))
-          shift = 2.0_dp * shift
-       end do
-       ! where no step meets the inequalities linearized, each violated
-       ! one is required to remove a quarter of its fraction, three
-       ! times, and then only not to grow, which the null step meets
-       theta = reduction
-       do quartering = 0, 4
-          call quadratic_step(shifted(model, shift), gradient, c - (1.0_dp - theta) * merge(c, max(c, 0.0_dp), equal), &
-               & a, step, mu, solvable, equal)
-          if (solvable) exit
-          theta = merge(0.0_dp, theta / 4.0_dp, quartering == 3)
-       end do
-       if (.not. solvable) then
-          error stop 'operation_lagrangian: no step meets the inequalities on the design, not even the null step'
-       end if
-       ! the step's length at most the trust radius, and by
-       ! TRUST_BY_CURVATURE at most the length within which the model's
-       ! gradient is right to half its size along it (along_step)
-       bound = radius
-       if (trust_rule == TRUST_BY_CURVATURE) then
-          bound = min(radius, along_step(step))
-          ! the state accepted not solved again from itself: no length is
-          ! measured along the step, and the iteration ends at the design
-          ! accepted, with its states, converged false, or stops the
-          ! program; the multipliers of the design are left unplaced
-          if (unmeasured) then
-             message = 'operation_lagrangian: by TRUST_BY_CURVATURE the state accepted is not solved again from &
-                  &itself, and no length is measured along the step; the design returned is the last accepted'
-             if (.not. present(converged)) error stop trim(message)
-             if (verbosity >= 1) print '(a)', trim(message)
-             converged = .false.
-             solutions = accepted_solutions
-             return
-          end if
-       end if
-       if (norm2(step) > bound) step = step * (bound / norm2(step))
-       stationarity = norm2(gradient + matmul(transpose(a), mu))
-       if (verbosity >= 1) then
-          write(message, '(a, i0, a)') '(a, i0, a, es12.4, a, es12.4, 5(a, es12.4), a, ', n, 'es24.16, a, *(es24.16))'
-          print trim(message), 'design iteration ', iteration, '  |dJ/ds + A^T mu| = ', stationarity, &
-               & '  shift = ', shift, '  radius = ', min(bound, huge(1.0_dp) / 2.0_dp), '  |d| = ', norm2(step), &
-               & '  rho = ', agreement, '  L = ', curvature, '  theta = ', theta, &
-               & '  s = ', members(1) % one % points % expansion % at, '  mu = ', mu
-       end if
-       met = stationarity < tolerance
-       if (any(.not. equal)) met = met .and. maxval(c, mask=.not. equal) <= 1.0e-12_dp * max(1.0_dp, maxval(abs(c)))
-       if (any(equal))       met = met .and. maxval(abs(c), mask=equal) <= law_tolerance
-       if (.not. refused .and. (met .or. iteration >= most)) then
-          ! the multipliers of the design returned, not of the step:
-          ! dJ/ds + A^T mu = 0 by least squares on the active inequalities
-          mu_design = mu
-          active = pack([(j, j = 1, size(c))], mu > 0.0_dp .or. equal)
-          if (size(active) > 0) mu_design(active) = linear_solution(matmul(a(active, :), transpose(a(active, :))), &
-               & -matmul(a(active, :), gradient))
-          ! the sign and the complementarity of the multipliers returned
-          if (any(.not. equal)) then
-             least_mu        = minval(mu_design * norm2(a, dim=2), mask=.not. equal)
-             complementarity = maxval(abs(mu_design * c), mask=.not. equal)
-          end if
-          met = met .and. least_mu > -tolerance .and. complementarity < objective_tolerance
-          if (met .or. iteration >= most) then
-             call stop_note(stationarity, maxval(violation(c)))
-             mu = mu_design
-             call place_multipliers()
-             return
-          end if
-       end if
-       ! each penalty at least twice its multiplier, and the decrease of
-       ! the merit the model predicts for the step
-       penalty   = merit_penalty(penalty, abs(mu), penalty_rule)
-       predicted = -(dot_product(gradient, step) + dot_product(step, matmul(hessian, step)) / 2.0_dp) &
-            & + dot_product(penalty, violation(c) - violation(c + matmul(a, step)))
-       ! the weight of each functional in the next reverse sweep, its
-       ! inequality's multiplier
-       weight = merge(mu(group), 0.0_dp, of_state)
-       do i = 1, size(members)
-          members(i) % one % points % expansion % at = accepted + step
-       end do
-       deallocate(cq, aq, c, a)
-       if (allocated(shared_a)) deallocate(shared_a)
-    end do
-
-  contains
-
-    !-----------------------------------------------------------------!
-    ! Takes the step to the iterate again from the design accepted
-    ! before it, at most half as long: the design, its gradient, its
-    ! hessian, its laws and J those of the design accepted, the radius
-    ! half the step's length, by REFUSAL_BY_SHIFT the shift raised
-    ! fourfold, and each violated law required to remove a quarter of
-    ! the fraction of its violation the step before removed
-    !-----------------------------------------------------------------!
-
-    subroutine refuse()
-
-      integer :: m
-
-      radius = norm2(step) / 2.0_dp
-      do m = 1, size(members)
-         members(m) % one % points % expansion % at = accepted
-      end do
-      gradient  = accepted_gradient
-      hessian   = accepted_hessian
-      c         = accepted_c
-      a         = accepted_a
-      objective = accepted_objective
-      if (refusal_rule == REFUSAL_BY_SHIFT) shift = max(4.0_dp * shift, reach)
-      reduction = reduction / 4.0_dp
-      refused   = .true.
-
-    end subroutine refuse
-
-    !-----------------------------------------------------------------!
-    ! Refuses the iterate at which a state is not solved, a block of its
-    ! march whose Newton iteration did not converge: it is no design,
-    ! and the step to it is taken again from the design accepted before
-    ! it, at most half as long (refuse). Newton's iteration without laws
-    ! on the design, which models no merit, halves the step itself. The
-    ! state not solved at the design the iteration starts from stops the
-    ! program, no step having led there, as does a step halved to the
-    ! round-off of the design.
-    !-----------------------------------------------------------------!
-
-    subroutine unsolved()
-
-      integer :: m
-
-      if (.not. with_accepted) error stop 'operation_lagrangian: a state is not solved at the design the &
-           &iteration starts from, which no step led to'
-      if (verbosity >= 1) print '(a, i0, a)', 'design iterate ', iteration, ': a state is not solved there, and &
-           &the step to it is refused'
-      if (size(rho) == 0 .and. .not. quasi) then
-         step = step / 2.0_dp
-         if (all(accepted + step == accepted)) error stop 'operation_lagrangian: a state is not solved along the &
-              &step of the design, halved to the round-off of the design'
-         do m = 1, size(members)
-            members(m) % one % points % expansion % at = accepted + step
-         end do
-         return
-      end if
-      call refuse()
-
-    end subroutine unsolved
-
-    !-----------------------------------------------------------------!
-    ! Measures the change of the curvature over the step d just taken,
-    ! from s, the design accepted, to s + d, the iterate: the
-    ! Lagrangian's gradient g = dJ/ds + A^T mu, at the multipliers of the
-    ! step, read back from s + d by the iterate's hessian H, misses
-    ! g(s) by at most L |d|^2 / 2, so that
-    !
-    !      L = 2 |g(s) - g(s + d) + H d| / |d|^2.
-    !
-    ! L is left as it was where the laws changed in number, or where the
-    ! step is within the round-off of the design, |d| <= sqrt(eps)
-    ! max(1, |s|), whose miss is round-off rather than curvature. By
-    ! TRUST_BY_DOUBLING it is printed; by TRUST_BY_CURVATURE L is
-    ! measured along the step before it is taken instead (along_step).
-    !-----------------------------------------------------------------!
-
-    subroutine measure_curvature()
-
-      real(dp), allocatable :: d(:), miss(:)
-
-      measured = .false.
-      if (.not. allocated(mu)) return
-      if (size(mu) /= size(c) .or. size(a, 1) /= size(accepted_a, 1)) return
-      d = members(1) % one % points % expansion % at - accepted
-      if (.not. norm2(d) > sqrt(epsilon(1.0_dp)) * max(1.0_dp, norm2(accepted))) return
-      miss = accepted_gradient + matmul(transpose(accepted_a), mu) &
-           & - (gradient + matmul(transpose(a), mu) - matmul(hessian, d))
-      curvature = 2.0_dp * norm2(miss) / norm2(d)**2
-      measured  = curvature > 0.0_dp
-
-    end subroutine measure_curvature
-
-    !-----------------------------------------------------------------!
-    ! Returns the length along the step d within which the model's
-    ! gradient is right to half its size, measured before the step is
-    ! taken. At the design accepted, from its states, the march along d
-    ! to order two returns the change of the Lagrangian's hessian along
-    ! d, T = d^2 g(s + e d) / de^2 at e = 0, minus the design
-    ! multipliers' second column: the forward sweep of the two columns
-    ! of the state, and the reverse sweep on them, against the factors
-    ! of each block at the state accepted. Each block begins there, its
-    ! values at the points and, where the march begins its stages from
-    ! an estimate, at the nodes of its stages, so that its Newton
-    ! iteration finds only the rates, which no estimate gives; no state
-    ! at another design is solved. The model's
-    ! gradient misses g(s + t d / |d|) by L t^2 / 2, so that
-    !
-    !      L = |T| / |d|^2,        length = sqrt(G / L),
-    !
-    ! G = max(|g + A^T mu|, |H d|), g the Lagrangian's gradient at the
-    ! design the step leaves; unbounded where L is zero, the model's
-    ! gradient exact along d to its third order, or where no reverse
-    ! sweep reads the change, the march forward alone. A pinned
-    ! coordinate, which no step moves, is not read. Where a state
-    ! accepted is not solved again from itself, unmeasured is true.
-    !-----------------------------------------------------------------!
-
-    function along_step(d) result(length)
-
-      real(dp), intent(in)    :: d(:)
-      real(dp)                :: length
-
-      type(discrete_minimand) :: directional
-      type(discrete_field)    :: reached, start, unknowns
-      real(dp), allocatable   :: one_kappa(:,:), change(:)
-      real(dp)                :: scale
-      integer                 :: m, level, nf
-      logical                 :: again, at_nodes
-
-      length     = huge(1.0_dp)
-      unmeasured = .false.
-      if (forward_alone .or. .not. norm2(d) > 0.0_dp) return
-      allocate(change(n), source=0.0_dp)
-      level = verbosity
-      call set_verbosity(0)
-      do m = 1, size(members)
-         directional = members(m) % one
-         directional % points % expansion = directed(members(m) % one % points % expansion, d)
-         call directional % elements_at_design()
-         call directional % points % instants_at_design()
-         ! the estimate: the unknowns of the state accepted, the first
-         ! components of its solution
-         nf    = members(m) % one % manifold % num_unknowns
-         start = discrete_field(members(m) % one % points, accepted_solutions(m) % value(:, 1:nf), &
-              & members(m) % one % manifold % unknown_name(1:nf))
-         ! and the values at the nodes of its stages, where the march
-         ! begins its stages from an estimate: not continued, its laws
-         ! at the points
-         at_nodes = allocated(accepted_solutions(m) % node_jet) .and. .not. members(m) % one % continued
-         if (at_nodes .and. allocated(members(m) % one % elements)) &
-              & at_nodes = members(m) % one % elements % num_coefficients() <= 1
-         if (at_nodes) then
-            unknowns              = accepted_solutions(m) % fields(members(m) % one % manifold % unknown_name(1:nf))
-            start % node_value    = unknowns % node_values()
-            start % node_position = unknowns % node_position
-         end if
-         call directional % zero_at_design(start, reached, kappa=one_kappa, converged=again, by=by)
-         if (.not. again) then
-            call set_verbosity(level)
-            unmeasured = .true.
-            return
-         end if
-         change = change - one_kappa(:, lbound(one_kappa, 2) + directional % points % expansion % column(1, 2))
-      end do
-      call set_verbosity(level)
-      change(pin) = 0.0_dp
-      curvature   = norm2(change) / norm2(d)**2
-      measured    = .true.
-      if (.not. curvature > 0.0_dp) return
-      scale  = max(norm2(gradient + matmul(transpose(a), mu)), norm2(matmul(hessian, d)))
-      length = sqrt(scale / curvature)
-
-    end function along_step
-
-    !-----------------------------------------------------------------!
-    ! Returns the expansion of order two along the step d, at the design
-    ! of the expansion given, whose seeds are the design coordinates:
-    ! the instants that follow the design moved along d by their rates
-    !-----------------------------------------------------------------!
-
-    function directed(original, d) result(along_d)
-
-      type(expansion), intent(in) :: original
-      real(dp)       , intent(in) :: d(:)
-      type(expansion)             :: along_d
-
-      if (allocated(original % instants)) then
-         along_d = expansion(2, reshape(d, [size(d), 1]), &
-              & reshape(matmul(original % instants, d), [size(original % instants, 1), 1]))
-      else
-         along_d = expansion(2, d)
-      end if
-      if (allocated(original % at))   along_d % at   = original % at
-      if (allocated(original % name)) along_d % name = original % name
-
-    end function directed
-
-    !-----------------------------------------------------------------!
-    ! Makes the model, unshifted, the hessian where it is positive
-    ! definite, or the hessian plus rho A_a^T A_a, A_a the rows of the
-    ! laws active at the iterate: the equalities, the inequalities met
-    ! or violated, those of a positive multiplier at the step before
-    ! and, at the first, those of a positive penalty. rho begins at a
-    ! thousandth of the hessian's largest entry over the largest |A_k|^2
-    ! and is quadrupled until the model is positive definite; where
-    ! thirty fail, the model is left the hessian and the iteration
-    ! shifts it, from the shift it had. At verbosity 1 the rho found,
-    ! or the failure, is printed.
-    !-----------------------------------------------------------------!
-
-    subroutine convex_along_laws()
-
-      logical , allocatable :: binding(:)
-      real(dp), allocatable :: rows(:,:), along(:,:)
-      real(dp)              :: rho_laws
-      integer               :: m
-
-      if (positive_definite(hessian, 0.0_dp)) then
-         shift = 0.0_dp
-         return
-      end if
-      binding = equal .or. c >= 0.0_dp
-      if (allocated(mu)) then
-         if (size(mu) == size(c)) binding = binding .or. mu > 0.0_dp
-      else if (size(penalty) == size(c)) then
-         binding = binding .or. penalty > 0.0_dp
-      end if
-      if (.not. any(binding)) return
-      rows     = a(pack([(m, m = 1, size(c))], binding), :)
-      along    = matmul(transpose(rows), rows)
-      rho_laws = 1.0e-3_dp * max(1.0_dp, maxval(abs(hessian))) / max(maxval(sum(rows**2, dim=2)), tiny(1.0_dp))
-      do m = 1, 30
-         if (positive_definite(hessian + rho_laws * along, 0.0_dp)) then
-            model = hessian + rho_laws * along
-            shift = 0.0_dp
-            if (verbosity >= 1) print '(a, i0, a, es12.4)', '(design) the model convex along ', size(rows, 1), &
-                 & ' active laws, rho = ', rho_laws
-            return
-         end if
-         rho_laws = 4.0_dp * rho_laws
-      end do
-      if (verbosity >= 1) print '(a)', '(design) the hessian is not positive definite along the active laws: shifted'
-
-    end subroutine convex_along_laws
-
-    !-----------------------------------------------------------------!
-    ! Returns the violation of each law on the design at its values:
-    ! an inequality's positive part, an equality's magnitude
-    !-----------------------------------------------------------------!
-
-    function violation(value) result(v)
-
-      real(dp), intent(in) :: value(:)
-      real(dp)             :: v(size(value))
-
-      v = merge(abs(value), max(value, 0.0_dp), equal)
-
-    end function violation
-
-    !-----------------------------------------------------------------!
-    ! States the stop with the conditions reached, at verbosity 1. Met:
-    ! the iterate that met them. At the most iterates short of them:
-    ! the program stopped, or, with converged present, converged false.
-    !-----------------------------------------------------------------!
-
-    subroutine stop_note(reached, largest)
-
-      real(dp), intent(in)          :: reached, largest
-      character(len=:), allocatable :: conditions
-      character(len=200)            :: line
-
-      write(line, '(2(a, es10.3))') '|dJ/ds + A^T mu| is ', reached, ' against the tolerance ', tolerance
-      conditions = trim(line)
-      if (size(c) > 0) then
-         write(line, '(4(a, es10.3))') ', the largest violation ', largest, ', the least mu_k |A_k| ', least_mu, &
-              & ', the largest |mu_k c_k| ', complementarity, ' against the tolerance of J ', objective_tolerance
-         conditions = conditions // trim(line)
-      end if
-      if (met) then
-         if (verbosity >= 1) print '(a, i0, a)', 'operation_lagrangian: the design iteration met the conditions of &
-              &Karush, Kuhn and Tucker at its iterate ', iteration, ': ' // conditions
-         return
-      end if
-      write(message, '(a, i0, a)') 'operation_lagrangian: the design iteration ended at its most iterates, ', most, &
-           & ', short of its tolerance:'
-      message = trim(message) // ' ' // conditions // '. The design returned is the last it accepted. Its &
-           &multipliers are those of that iterate, not the rates of J, which they are at a stationary point alone'
-      if (.not. present(converged)) error stop trim(message)
-      converged = .false.
-      if (verbosity >= 1) print '(a)', trim(message)
-
-    end subroutine stop_note
-
-    !-----------------------------------------------------------------!
-    ! Writes each member's multipliers of the design into its solution:
-    ! the inequalities' mu, a piece of a union its union's, and each
-    ! pin's, the stationarity of L in its coordinate,
-    ! lambda_k = -(dJ/dnu_k + (A^T mu)_k). lambda_k is the sum's where
-    ! one member pins nu_k, and each member's own share where several
-    ! do, a piece's share of A^T mu its own.
-    !-----------------------------------------------------------------!
-
-    subroutine place_multipliers()
-
-      real(dp), allocatable :: mu_q(:)
-
-      mu_q = mu(group)
-      do i = 1, size(members)
-         own(:, i) = own(:, i) + matmul(mu_q(first(i):first(i + 1) - 1), shared_a(first(i):first(i + 1) - 1, :))
-      end do
-      do i = 1, size(members)
-         lambda = -merge(sum(own, dim=2), own(:, i), pins == 1)
-         call members(i) % one % place_design_multipliers(mu_q(first(i):first(i + 1) - 1), lambda, solutions(i))
-      end do
-
-    end subroutine place_multipliers
-
-    !-----------------------------------------------------------------!
-    ! Marches the k-th iterate at the design: kappa(:, :, p), the
-    ! multipliers of the design of its p-th member, and, by BFGS,
-    ! functional_kappa(:, m, p), -dc_m/ds of the m-th functional of an
-    ! inequality of its p-th member; solved false where a block of its
-    ! march did not converge, a join stopping the program there instead
-    !-----------------------------------------------------------------!
-
-    subroutine marched(k, solved)
-
-      integer, intent(in)   :: k
-      logical, intent(out)  :: solved
-      real(dp), allocatable :: one_kappa(:,:), one_functional(:,:)
-
-      solved = .true.
-      if (allocated(kappa)) deallocate(kappa)
-      if (allocated(functional_kappa)) deallocate(functional_kappa)
-      if (allocated(iterates(k) % parts)) then
-         if (present(checkpoint) .or. present(snapshots)) then
-            error stop 'operation_lagrangian: a join is solved without a schedule of checkpoints or snapshots'
-         end if
-         if (quasi) then
-            call iterates(k) % joined_zero_at_design(estimates(entered(k):entered(k + 1) - 1), &
-                 & solutions(entered(k):entered(k + 1) - 1), kappa, functional_kappa, by)
-         else
-            call iterates(k) % joined_zero_at_design(estimates(entered(k):entered(k + 1) - 1), &
-                 & solutions(entered(k):entered(k + 1) - 1), kappa, by=by)
-         end if
-         return
-      end if
-      if (quasi) then
-         call iterates(k) % zero_at_design(estimates(entered(k)), solutions(entered(k)), checkpoint, snapshots, &
-              & one_kappa, one_functional, converged=solved, by=by)
-         if (.not. solved) return
-         allocate(functional_kappa(size(one_functional, 1), size(one_functional, 2), 1))
-         functional_kappa(:, :, 1) = one_functional
-      else
-         call iterates(k) % zero_at_design(estimates(entered(k)), solutions(entered(k)), checkpoint, snapshots, &
-              & one_kappa, converged=solved, by=by)
-         if (.not. solved) return
-      end if
-      ! forward alone, no multipliers of the design
-      if (.not. allocated(one_kappa)) return
-      allocate(kappa(size(one_kappa, 1), 0:ubound(one_kappa, 2), 1))
-      kappa(:, :, 1) = one_kappa
-
-    end subroutine marched
-
-    !-----------------------------------------------------------------!
-    ! Returns the objective of the k-th iterate at its solutions: of
-    ! one on one manifold, its objective's value, zero without one; of
-    ! a join, the sum of its parts' (joined_objective)
-    !-----------------------------------------------------------------!
-
-    real(dp) function objective_of(k)
-
-      integer, intent(in)  :: k
-      type(discrete_field) :: functional
-
-      if (allocated(iterates(k) % parts)) then
-         objective_of = iterates(k) % joined_objective(solutions(entered(k):entered(k + 1) - 1))
-         return
-      end if
-      objective_of = 0.0_dp
-      if (.not. allocated(iterates(k) % objective)) return
-      functional   = iterates(k) % objective % at(solutions(entered(k)))
-      objective_of = functional % value(1, 1)
-
-    end function objective_of
-
-    !-----------------------------------------------------------------!
-    ! Forms the laws of the iteration from the members' own, cq and aq:
-    ! each its own, or the union of the pieces of one, the sum of
-    ! integrals or the smooth maximum of the weight rho(g), c_g = U(c_q) and A_g the sum of shared_a over the
-    ! pieces, shared_a(q, :) = pi_q A_q, the share of each piece in the
-    ! union's gradient. By BFGS a piece's gradient is its own reverse
-    ! sweep's, in which the shares are applied, and shared_a is it.
-    !-----------------------------------------------------------------!
-
-    subroutine united_inequalities()
-
-      real(dp), allocatable :: value(:,:), union(:), share(:,:)
-      integer , allocatable :: pieces(:)
-      integer               :: g, q
-
-      allocate(c(size(rho)), a(size(rho), n))
-      shared_a = aq
-      do g = 1, size(rho)
-         pieces = pack([(q, q = 1, size(cq))], group == g)
-         if (.not. rho(g) > 0.0_dp .and. size(pieces) == 1) then
-            c(g)    = cq(pieces(1))
-            a(g, :) = aq(pieces(1), :)
-            cycle
-         end if
-         allocate(value(size(pieces), 1))
-         value(:, 1) = cq(pieces)
-         call union_shares(rho(g), value, union, share)
-         deallocate(value)
-         c(g) = union(1)
-         if (.not. quasi) then
-            do q = 1, size(pieces)
-               shared_a(pieces(q), :) = share(q, 1) * aq(pieces(q), :)
-            end do
-         end if
-         a(g, :) = sum(shared_a(pieces, :), dim=1)
-      end do
-
-    end subroutine united_inequalities
-
-    !-----------------------------------------------------------------!
-    ! Groups the members' inequalities into the iteration's: group(q)
-    ! the law the q-th is, its own or the union of the functionals of
-    ! its declaration (united), rho(g) the weight of the g-th where it
-    ! is a union of smooth maxima, zero where it is a union of integrals
-    ! or a law of its own
-    !-----------------------------------------------------------------!
-
-    subroutine grouped()
-
-      type(token), allocatable :: declared(:)
-      integer    , allocatable :: iterate_of(:)
-      integer                  :: q, g, e, m
-
-      allocate(group(size(of_state)), rho(0), declared(0), iterate_of(0), equal(0))
-      q = 0
-      do i = 1, size(members)
-         associate (one => members(i) % one)
-           do j = 1, size(one % condition)
-              if (.not. one % condition(j) % constrains_design()) cycle
-              do e = 1, size(one % condition(j) % equation)
-                 q = q + 1
-                 associate (piece => one % condition(j) % equation(e))
-                   g = 0
-                   if (piece % declaration % declared()) then
-                      do m = 1, size(declared)
-                         if (declared(m) % matches(piece % declaration)) g = m
-                      end do
-                   end if
-                   if (g == 0) then
-                      declared   = [declared, piece % declaration]
-                      iterate_of = [iterate_of, members(i) % iterate]
-                      rho        = [rho, 0.0_dp]
-                      equal      = [equal, .not. one % condition(j) % inequality]
-                      g          = size(declared)
-                      if (piece % declaration % declared()) rho(g) = piece % weight
-                   else if (iterate_of(g) /= members(i) % iterate) then
-                      error stop 'operation_lagrangian: the pieces of a union are on the parts of one join'
-                   end if
-                   group(q) = g
-                 end associate
-              end do
-           end do
-         end associate
-      end do
-
-    end subroutine grouped
-
-  end subroutine design_iteration
 
   !===================================================================!
   ! Returns the scale of a tolerance on an integral over time, the sum

@@ -90,8 +90,8 @@
 ! support covers that peak: centred on the residual's basin about the
 ! peak, of the width support_width, or else the residual's spread in q
 ! over that basin. With support_size=ratio each patch's support grows
-! or shrinks after each round by the ratio the trust radius of
-! TRUST_BY_DOUBLING reads, here of the reduction of the law's residual
+! or shrinks after each round by the ratio a trust region reads,
+! here of the reduction of the law's residual
 ! inside the support, actual to predicted: below a tenth it halves, at
 ! three quarters or more it grows to at least twice the extent of the
 ! patch's own correction, and at most to the spread of the teacher's q.
@@ -136,8 +136,9 @@
 ! first round ends the enrichment), order (the training's expansion;
 ! 1 is Newton's method), scenarios (1 or 2: the start (0.5, 0) inside
 ! the cycle added), instants, horizon, iterations, tolerance, radius,
-! convexity, trust (curvature, the default: each step's length
-! measured along it before it is taken; or doubling), delta, width
+! convexity and trust (rules the design iteration retired when it
+! became newton on its stationarity: accepted, they choose nothing),
+! delta, width
 ! (the perceptron's units, 4; 0 leaves it out), check, anchor, adapt;
 ! catch (the coefficient of the catch, 0, none, the default), catch_at,
 ! catch_width, catch_speed (q*, w and v: -1, 0.3 and 1), support (none,
@@ -345,8 +346,8 @@ program van_der_pol_neural
      print '(a, es10.2)', 'max |H - differences of kappa| / max |H|     = ', &
           & maxval(abs(hessian - hessian_differences)) / maxval(abs(hessian))
 
-     ! the change of the hessian along a direction d, which the design
-     ! iteration measures before each step by TRUST_BY_CURVATURE: the
+     ! the change of the hessian along a direction d, which the retired
+     ! rule TRUST_BY_CURVATURE measured before each step: the
      ! expansion of order two along d, minus the second column of kappa
      ! along it, T = d^2 g(c_0 + e d)/de^2, against the central
      ! difference of H d along d

@@ -224,7 +224,7 @@ module operation_newton
   public :: newton
   public :: approximation, linear_approximation, quadratic_approximation
   public :: operator_form, dense_form, sparse_form, matrix_free_form
-  public :: step_control, line_search, trust_region, pseudo_time
+  public :: step_control, line_search, trust_region, pseudo_time, step_merit
   public :: DERIVATIVE_EXACT, DERIVATIVE_FROZEN, DERIVATIVE_SECANT
 
   ! The jacobians the chord method forms, numbered from one: a direct
@@ -362,7 +362,8 @@ module operation_newton
   !
   ! and each member chooses mu and alpha its own way:
   !
-  !      line search    mu stated, alpha halved until |F| decreases
+  !      line search    mu stated, alpha halved until |F| decreases,
+  !                     or until a merit's filter accepts the trial
   !      trust region   mu the multiplier of p'Mp <= r^2, alpha one;
   !                     r narrowed after a step whose decrease of
   !                     |F|^2 the model did not foretell, widened after
@@ -396,13 +397,49 @@ module operation_newton
   end interface
 
   !-------------------------------------------------------------------!
+  ! Type that models the measures by which a line search accepts a step
+  ! where its statement is the stationarity of an objective f under
+  ! laws: f and the violation h of the laws at a point the statement was
+  ! last applied at, and the fall of f that the linear model foretells
+  ! along a step, -grad f . p. A filter of the pairs (h, f) accepts the
+  ! trial, and no penalty weighs one against the other (Fletcher and
+  ! Leyffer; the line search of Wachter and Biegler): the trial lowers
+  ! h or f against the iterate and against every pair the filter has
+  ! taken, and where the violation is slight and the model foretells a
+  ! fall of f that it does not outweigh, f falls by a part of the fall
+  ! foretold, Armijo's condition, and the filter takes no pair.
+  !-------------------------------------------------------------------!
+
+  type, abstract :: step_merit
+   contains
+     procedure(merit_measured), deferred :: measured
+     procedure(merit_foretold), deferred :: foretold
+  end type step_merit
+
+  abstract interface
+     subroutine merit_measured(this, x, f, h)
+       import :: step_merit, dp
+       class(step_merit), intent(in)  :: this
+       real(dp)         , intent(in)  :: x(:)
+       real(dp)         , intent(out) :: f, h
+     end subroutine merit_measured
+     real(dp) function merit_foretold(this, x, p)
+       import :: step_merit, dp
+       class(step_merit), intent(in) :: this
+       real(dp)         , intent(in) :: x(:), p(:)
+     end function merit_foretold
+  end interface
+
+  !-------------------------------------------------------------------!
   ! Type that models the line search: the step halved until |F| falls
-  ! by the sufficient fraction of the step, Armijo's condition
+  ! by the sufficient fraction of the step, Armijo's condition, or,
+  ! where a merit is stated, until its filter accepts the trial
   !-------------------------------------------------------------------!
 
   type, extends(step_control) :: line_search
-     integer  :: halvings   = 8
-     real(dp) :: sufficient = 1.0e-4_dp
+     integer                        :: halvings   = 8
+     real(dp)                       :: sufficient = 1.0e-4_dp
+     class(step_merit), allocatable :: merit
    contains
      procedure :: name => line_search_name
   end type line_search
@@ -670,6 +707,10 @@ contains
     type is (line_search)
        halvings   = control % halvings
        sufficient = control % sufficient
+       if (allocated(control % merit)) then
+          call this % controlled_solve(rhs, x, achieved, model, form, control)
+          return
+       end if
     class default
        call this % controlled_solve(rhs, x, achieved, model, form, control)
        return
@@ -1387,30 +1428,41 @@ contains
 
   !===================================================================!
   ! Drives action(q) toward rhs from the given q by steps whose shift
-  ! the control chooses, a trust region's or a pseudo-time's,
+  ! and length the control chooses, a trust region's, a pseudo-time's,
+  ! or a line search's whose trials a merit's filter accepts,
   !
-  !      (A + mu M - delta P) p = -F,      q <- q + p,
+  !      (A + mu M - delta P) p = -F,      q <- q + alpha p,
   !
   ! A by its entries at each iterate, or under a frozen construction
   ! the first step's. The agreement rho of the fall of |F|^2 with the
   ! model's, |F|^2 - |F + A p|^2, decides a trust region's step:
   ! below 1e-4, or a trial at which F is not a number, the step is
   ! refused, the radius narrowed to a quarter of its length and the
-  ! shift raised; above three quarters, a step on the radius widens it
-  ! twice. A pseudo-time's step is refused where F at the trial is not
-  ! a number or ten times |F|, tau then quartered; otherwise tau grows
-  ! by the fall of |F|. A shift that leaves the step longer than the
-  ! radius, or the shifted system singular, is raised fourfold, from a
-  ! thousandth of A's largest diagonal entry where it is zero. The
-  ! iteration ends by the family's test of |F|, or at a step refused
-  ! sixty times, stagnated at the iterate before it.
+  ! shift raised; above three quarters, a step the radius bounded, its
+  ! shift raised for its length or after a refusal, widens it twice. A
+  ! pseudo-time's step is refused where F at the trial is not a number
+  ! or ten times |F|, tau then quartered; otherwise tau grows by the
+  ! fall of |F|. A line search with a merit solves its step once and
+  ! halves alpha until the filter of the pairs (h, f) accepts the
+  ! trial, at most its halvings. A shift that leaves the step longer
+  ! than the radius, or the shifted system singular, is raised
+  ! fourfold, from a thousandth of A's largest diagonal entry where it
+  ! is zero. The iteration ends by the family's test of |F|, or at a
+  ! step refused sixty times, or halved past the line search's
+  ! halvings, stagnated at the iterate before it.
   !
   !      rho = (|F|^2 - |F(q + p)|^2) / (|F|^2 - |F + A p|^2)
   !
   !      trust region   rho < 1e-4      refused, r = |p|_M / 4
-  !                     rho > 3/4       r = 2 r where |p|_M = r
+  !                     rho > 3/4       r = 2 r where the step was bounded
   !      pseudo-time    |F(q + p)| > 10 |F|   refused, tau = tau / 4
   !                     otherwise       tau = tau |F| / |F(q + p)|
+  !      line search    the filter's pairs below 10^4 max(1, h_0) at
+  !      with a merit   first; where h <= 10^-4 max(1, h_0) and
+  !                     alpha fall^2.3 > h^1.1, f falls by 10^-4 alpha
+  !                     fall; elsewhere h falls by 10^-5 h or f by
+  !                     10^-5 h, and the filter takes the pair; each
+  !                     fall less 10 epsilon of its reference value
   !===================================================================!
 
   subroutine controlled_solve(this, rhs, x, achieved, model, form, control)
@@ -1425,17 +1477,27 @@ contains
 
     type(stored_field), allocatable :: inputs(:), trial_inputs(:)
     type(stencil)                   :: shifted
+    class(step_merit) , allocatable :: merit
     integer           , allocatable :: rows(:), columns(:), s_rows(:), s_columns(:)
     real(dp)          , allocatable :: weights(:), s_weights(:), y(:), residual(:), trial(:), trial_residual(:)
-    real(dp)          , allocatable :: p(:)
+    real(dp)          , allocatable :: p(:), filter_h(:), filter_f(:)
     real(dp)                        :: initial, previous, mu, least, floor, length, predicted, actual, agreement
-    real(dp)                        :: linear_achieved, reach
-    logical                         :: defined, refused
-    integer                         :: it, attempt
+    real(dp)                        :: linear_achieved, reach, alpha, f, h, f_trial, h_trial, fall, slight
+    real(dp), parameter             :: roundoff = 10.0_dp * epsilon(1.0_dp)
+    logical                         :: defined, refused, bounded, solved, accepted, switched
+    integer                         :: it, attempt, halvings
     type(solve_result)              :: outcome
 
-    if (.not. form % entries()) error stop 'operation_newton: a trust region or a pseudo-time solves A + mu M by &
-         &its entries, which the matrix-free form does not give'
+    if (.not. form % entries()) error stop 'operation_newton: a trust region, a pseudo-time or a filter solves &
+         &A + mu M by its entries, which the matrix-free form does not give'
+
+    ! a line search's merit and halvings
+    halvings = 0
+    select type (control)
+    type is (line_search)
+       if (allocated(control % merit)) allocate(merit, source=control % merit)
+       halvings = control % halvings
+    end select
 
     call this % initialize_residual_history()
     call this % evaluate(x, y, inputs)
@@ -1443,8 +1505,18 @@ contains
     achieved = this % measured(residual)
     initial  = achieved
     this % scale = 0.0_dp
+
+    ! the filter at first: every pair whose violation is below 10^4 the
+    ! first's, and f may fall alone where the violation is below 10^-4
+    ! of it (Wachter and Biegler)
+    if (allocated(merit)) then
+       call merit % measured(x, f, h)
+       filter_h = [1.0e4_dp * max(1.0_dp, h)]
+       filter_f = [-huge(1.0_dp)]
+       slight   = 1.0e-4_dp * max(1.0_dp, h)
+    end if
     if (verbosity >= 1) then
-       print '(a)', ' step          |F|     |F|/|F0|          |p|           mu  radius, tau          rho'
+       print '(a)', ' step          |F|     |F|/|F0|          |p|           mu  r, tau, alpha          rho'
        print '(i5,es13.4)', 0, achieved
     end if
     if (allocated(this % observer)) call this % observer % observed(x, 0)
@@ -1461,8 +1533,8 @@ contains
        if (.not. defined .or. model % jacobian_construction() /= DERIVATIVE_FROZEN) then
           call this % action % explicit_jacobian(this % graph, this % action % bind(inputs), 1, rows, columns, &
                & weights, defined)
-          if (.not. defined) error stop 'operation_newton: a trust region or a pseudo-time solves A + mu M by &
-               &its entries, which the statement does not give'
+          if (.not. defined) error stop 'operation_newton: a trust region, a pseudo-time or a filter solves &
+               &A + mu M by its entries, which the statement does not give'
        end if
 
        ! the shift: the control's, at least the least that makes A + mu M
@@ -1479,55 +1551,131 @@ contains
 
        previous = achieved
        refused  = .true.
+       bounded  = .false.
+       solved   = .false.
+       alpha    = 1.0_dp
        do attempt = 1, 60
-          ! the step against the shifted entries
-          call this % shifted_entries(rows, columns, weights, mu, control % regularization, s_rows, s_columns, &
-               & s_weights)
-          jacobians_formed = jacobians_formed + 1
-          shifted = stencil(s_rows, s_columns, s_weights, spread(0.0_dp, 1, this % num_unknowns), 'shifted jacobian')
-          call shifted % versioned(jacobians_formed)
-          this % inner % distribution = this % distribution
-          call this % inner % state(shifted, shifted % pattern, this % unknown_domain, this % num_unknowns, &
-               & num_components = this % num_components, coupling = shifted % pattern)
-          if (control % forcing > 0.0_dp) then
-             this % inner % tolerance = control % forcing
-             this % inner % criterion = relative
+          ! the step against the shifted entries; a line search with a
+          ! merit solves it once and halves it
+          if (.not. solved) then
+             call this % shifted_entries(rows, columns, weights, mu, control % regularization, s_rows, s_columns, &
+                  & s_weights)
+             jacobians_formed = jacobians_formed + 1
+             shifted = stencil(s_rows, s_columns, s_weights, spread(0.0_dp, 1, this % num_unknowns), 'shifted jacobian')
+             call shifted % versioned(jacobians_formed)
+             this % inner % distribution = this % distribution
+             call this % inner % state(shifted, shifted % pattern, this % unknown_domain, this % num_unknowns, &
+                  & num_components = this % num_components, coupling = shifted % pattern)
+             if (control % forcing > 0.0_dp) then
+                this % inner % tolerance = control % forcing
+                this % inner % criterion = relative
+             end if
+             p = 0.0_dp
+             call this % inner % solve(-residual, p, linear_achieved)
+             call this % distribution % gather(p)
+             outcome = this % inner % result()
+             if (outcome % failed() .or. .not. ieee_is_finite(linear_achieved)) then
+                mu = max(4.0_dp * mu, floor)
+                cycle
+             end if
+             length = this % metric_length(p)
+             if (allocated(merit)) then
+                solved = .true.
+                call merit % measured(x, f, h)
+                fall = merit % foretold(x, p)
+             end if
           end if
-          p = 0.0_dp
-          call this % inner % solve(-residual, p, linear_achieved)
-          call this % distribution % gather(p)
-          outcome = this % inner % result()
-          if (outcome % failed() .or. .not. ieee_is_finite(linear_achieved)) then
-             mu = max(4.0_dp * mu, floor)
-             cycle
-          end if
-          length = this % metric_length(p)
           ! a step longer than the radius: the shift raised
           select type (control)
           type is (trust_region)
              if (length > control % radius) then
                 mu = max(4.0_dp * mu, floor)
+                bounded = .true.
                 cycle
              end if
           end select
-          ! the trial, and the agreement of its fall of |F|^2 with the
-          ! model's
-          trial = x + p
+          ! the trial
+          trial = x + alpha * p
           call this % evaluate(trial, y, trial_inputs)
           trial_residual = y - rhs
-          achieved  = this % measured(trial_residual)
+          ! a trial at which F is not a number, a statement not defined
+          ! there: refused before it is measured
+          if (.not. all(ieee_is_finite(trial_residual))) then
+             select type (control)
+             type is (trust_region)
+                control % radius = length / 4.0_dp
+                mu = max(4.0_dp * mu, floor)
+                bounded = .true.
+             type is (pseudo_time)
+                control % tau = control % tau / 4.0_dp
+                mu = max(1.0_dp / control % tau, mu)
+             class default
+                if (allocated(merit)) then
+                   if (attempt > halvings) exit
+                   alpha = alpha / 2.0_dp
+                else
+                   mu = max(4.0_dp * mu, floor)
+                end if
+             end select
+             cycle
+          end if
+          achieved = this % measured(trial_residual)
+
+          ! a line search with a merit: the trial below each of the
+          ! filter's pairs in h or in f; where the violation is slight and
+          ! the fall of f foretold outweighs it, f falls by a part of it,
+          ! and elsewhere h or f falls against the iterate, each fall less
+          ! ten units of round-off of its reference value, so that near
+          ! the zero of F a fall below the round-off of f or h does not
+          ! refuse the step (Wachter and Biegler)
+          if (allocated(merit)) then
+             call merit % measured(trial, f_trial, h_trial)
+             accepted = all(h_trial < filter_h .or. f_trial < filter_f)
+             switched = h <= slight .and. fall > 0.0_dp .and. alpha * fall**2.3_dp > h**1.1_dp
+             if (switched) then
+                accepted = accepted .and. f_trial <= f - 1.0e-4_dp * alpha * fall + roundoff * abs(f)
+             else
+                accepted = accepted .and. ((h > 0.0_dp .and. h_trial <= (1.0_dp - 1.0e-5_dp) * h + roundoff * h) &
+                     & .or. f_trial <= f - 1.0e-5_dp * h + roundoff * abs(f))
+             end if
+             ! the trial at verbosity 2: alpha, f and h there and at the
+             ! iterate, the fall foretold, the switch and the acceptance
+             if (verbosity >= 2) print '(a, i3, 6es13.4, 2l2)', '   trial', attempt, alpha, f_trial, &
+                  & h_trial, f, h, fall, switched, accepted
+             if (.not. accepted) then
+                if (attempt > halvings) exit
+                alpha = alpha / 2.0_dp
+                cycle
+             end if
+             if (.not. switched) then
+                filter_h = [filter_h, (1.0_dp - 1.0e-5_dp) * h]
+                filter_f = [filter_f, f - 1.0e-5_dp * h]
+             end if
+             length    = alpha * length
+             reach     = alpha
+             agreement = 0.0_dp
+             if (fall > 0.0_dp) agreement = (f - f_trial) / (alpha * fall)
+             refused = .false.
+             exit
+          end if
+
+          ! the agreement of the fall of |F|^2 with the model's
           predicted = previous**2 - this % measured(residual + this % product_of(rows, columns, weights, p))**2
           actual    = previous**2 - achieved**2
           agreement = 0.0_dp
           if (predicted > 0.0_dp) agreement = actual / predicted
+          ! the trial at verbosity 2: mu, |p|_M, |F| there, the fall of
+          ! |F|^2 foretold and rho
+          if (verbosity >= 2) print '(a, i3, 5es13.4)', '   trial', attempt, mu, length, achieved, predicted, agreement
           select type (control)
           type is (trust_region)
              if (.not. agreement > 1.0e-4_dp) then
                 control % radius = length / 4.0_dp
                 mu = max(4.0_dp * mu, floor)
+                bounded = .true.
                 cycle
              end if
-             call control % widened(agreement, length)
+             call control % widened(agreement, bounded)
              reach = control % radius
           type is (pseudo_time)
              if (.not. achieved <= 10.0_dp * previous) then
@@ -1602,9 +1750,21 @@ contains
 
   !===================================================================!
   ! Returns the least shift mu under which A + mu M is positive
-  ! definite on the rows of M, its symmetric part read: zero where A
-  ! is, and otherwise from a thousandth of its largest diagonal entry
-  ! there, raised fourfold until its factor by Cholesky exists
+  ! definite on the rows of M along the laws that bind, its symmetric
+  ! part read: zero where it already is, and otherwise from a
+  ! thousandth of its largest diagonal entry there, raised fourfold
+  ! until its factor by Cholesky exists. The laws that bind are the
+  ! rows of the multipliers whose entry in their own multiplier is at
+  ! most a half: an equality's, zero, and an inequality's by phi where
+  ! its multiplier is the larger part of its length. The model of the
+  ! step is then convex on the null space Z of their rows B in the
+  ! columns of M,
+  !
+  !      Z' (H + mu M) Z  positive definite,
+  !
+  ! tested as P (H + mu M) P + Q' Q, Q an orthonormal basis of the
+  ! rows of B and P = I - Q' Q. Where no row of a multiplier is
+  ! stated, it is tested on the whole of the rows of M.
   !===================================================================!
 
   real(dp) function convexity_shift(this, rows, columns, weights) result(shift)
@@ -1613,9 +1773,10 @@ contains
     integer      , intent(in) :: rows(:), columns(:)
     real(dp)     , intent(in) :: weights(:)
 
-    real(dp), allocatable :: block(:,:), metric(:,:)
+    real(dp), allocatable :: block(:,:), metric(:,:), basis(:,:), law(:), projector(:,:), range(:,:)
     integer , allocatable :: place(:), on(:)
-    integer               :: n, k, i, attempt
+    real(dp)              :: stated
+    integer               :: n, k, i, j, attempt, r, bound
 
     n = this % num_unknowns * this % num_components
     allocate(place(n), source=0)
@@ -1643,11 +1804,43 @@ contains
        end do
     end if
 
+    ! the rows of the laws that bind, in the columns of M, made
+    ! orthonormal one by one, a row dependent on those before dropped
+    bound = 0
+    r     = 0
+    if (allocated(this % multiplier_rows)) r = size(this % multiplier_rows)
+    allocate(basis(r, size(on)), law(size(on)), source=0.0_dp)
+    if (allocated(this % multiplier_rows)) then
+       do i = 1, size(this % multiplier_rows)
+          r = this % multiplier_rows(i)
+          if (abs(sum(weights, mask=rows == r .and. columns == r)) > 0.5_dp) cycle
+          law = 0.0_dp
+          do k = 1, size(rows)
+             if (rows(k) == r .and. place(columns(k)) > 0) law(place(columns(k))) = law(place(columns(k))) + weights(k)
+          end do
+          stated = norm2(law)
+          if (.not. stated > 0.0_dp) cycle
+          do attempt = 1, 2
+             do j = 1, bound
+                law = law - dot_product(basis(j, :), law) * basis(j, :)
+             end do
+          end do
+          if (.not. norm2(law) > 1.0e-10_dp * stated) cycle
+          bound = bound + 1
+          basis(bound, :) = law / norm2(law)
+       end do
+    end if
+    range     = matmul(transpose(basis(1:bound, :)), basis(1:bound, :))
+    projector = -range
+    do i = 1, size(on)
+       projector(i, i) = projector(i, i) + 1.0_dp
+    end do
+
     shift = 0.0_dp
-    if (positive_definite(block)) return
+    if (positive_definite(matmul(projector, matmul(block, projector)) + range)) return
     shift = 1.0e-3_dp * max(1.0_dp, maxval(abs([(block(i, i), i = 1, size(on))])))
     do attempt = 1, 60
-       if (positive_definite(block + shift * metric)) return
+       if (positive_definite(matmul(projector, matmul(block + shift * metric, projector)) + range)) return
        shift = 4.0_dp * shift
     end do
 
@@ -1862,16 +2055,18 @@ contains
   end function pseudo_time_name
 
   !===================================================================!
-  ! Widens the radius twice after a step on it whose fall of |F|^2 the
-  ! model foretold to three quarters
+  ! Widens the radius twice after a step it bounded, a step whose shift
+  ! was raised for its length or after a refusal, whose fall of |F|^2
+  ! the model foretold to three quarters
   !===================================================================!
 
-  pure subroutine trust_region_widened(this, agreement, length)
+  pure subroutine trust_region_widened(this, agreement, bounded)
 
     class(trust_region), intent(inout) :: this
-    real(dp)           , intent(in)    :: agreement, length
+    real(dp)           , intent(in)    :: agreement
+    logical            , intent(in)    :: bounded
 
-    if (agreement > 0.75_dp .and. length >= 0.99_dp * this % radius .and. this % radius < huge(1.0_dp) / 2.0_dp) &
+    if (agreement > 0.75_dp .and. bounded .and. this % radius < huge(1.0_dp) / 2.0_dp) &
          & this % radius = 2.0_dp * this % radius
 
   end subroutine trust_region_widened
