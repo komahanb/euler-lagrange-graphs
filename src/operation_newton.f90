@@ -225,7 +225,7 @@ module operation_newton
   public :: approximation, linear_approximation, quadratic_approximation
   public :: operator_form, dense_form, sparse_form, matrix_free_form
   public :: step_control, line_search, trust_region, pseudo_time, step_merit
-  public :: DERIVATIVE_EXACT, DERIVATIVE_FROZEN, DERIVATIVE_SECANT
+  public :: derivative_construction, exact_derivative, frozen_derivative, secant_derivative
 
   ! The jacobians the chord method forms, numbered from one: a direct
   ! inner minimizer retains a factorisation for the jacobian of its own
@@ -237,18 +237,65 @@ module operation_newton
   logical, save :: short_printed = .false.
 
   !-------------------------------------------------------------------!
-  ! The construction of a derivative of F that the local model reads:
-  ! formed at the iterate (exact), formed once and solved against at
-  ! the iterates after it (frozen), or updated from each step and the
-  ! change of F along it, by Broyden's update (secant)
+  ! Type that models the construction of the derivative of F that the
+  ! local model reads: how A follows the iterate
+  !
+  !                formed at each   updated by
+  !                iterate          each step
+  !      exact     yes              no          A = F'(z_k)
+  !      frozen    no               no          A formed once, solved
+  !                                             against at the iterates
+  !                                             after it
+  !      secant    no               yes         A updated from the step
+  !                                             and the change of F along
+  !                                             it, by Broyden's update
   !-------------------------------------------------------------------!
 
-  integer, parameter :: DERIVATIVE_EXACT = 1, DERIVATIVE_FROZEN = 2, DERIVATIVE_SECANT = 3
+  type, abstract :: derivative_construction
+   contains
+     procedure(construction_follows), deferred :: formed_at_each_iterate
+     procedure(construction_follows), deferred :: updated_by_each_step
+     procedure(construction_name)   , deferred :: name
+  end type derivative_construction
+
+  abstract interface
+     pure logical function construction_follows(this) result(follows)
+       import :: derivative_construction
+       class(derivative_construction), intent(in) :: this
+     end function construction_follows
+     pure function construction_name(this) result(name)
+       import :: derivative_construction
+       class(derivative_construction), intent(in) :: this
+       character(len=:), allocatable              :: name
+     end function construction_name
+  end interface
+
+  type, extends(derivative_construction) :: exact_derivative
+   contains
+     procedure :: formed_at_each_iterate => exact_formed
+     procedure :: updated_by_each_step   => exact_updated
+     procedure :: name                   => exact_name
+  end type exact_derivative
+
+  type, extends(derivative_construction) :: frozen_derivative
+   contains
+     procedure :: formed_at_each_iterate => frozen_formed
+     procedure :: updated_by_each_step   => frozen_updated
+     procedure :: name                   => frozen_name
+  end type frozen_derivative
+
+  type, extends(derivative_construction) :: secant_derivative
+   contains
+     procedure :: formed_at_each_iterate => secant_formed
+     procedure :: updated_by_each_step   => secant_updated_by_step
+     procedure :: name                   => secant_name
+  end type secant_derivative
 
   !-------------------------------------------------------------------!
   ! Type that models the approximation: the local model of F about the
-  ! iterate z that each step solves, and one construction for each
-  ! derivative of F it reads, the first derivative's first
+  ! iterate z that each step solves, and the construction of the first
+  ! derivative of F, the jacobian A, exact where none is stated; the
+  ! derivatives above it are formed at the iterate
   !
   !      linear      F + A p                     Newton's
   !      quadratic   F + A p + F''[p, p] / 2     Halley's: a second
@@ -258,10 +305,11 @@ module operation_newton
   !-------------------------------------------------------------------!
 
   type, abstract :: approximation
-     integer, allocatable :: construction(:)
+     class(derivative_construction), allocatable :: construction
    contains
      procedure(approximation_order), deferred :: order
-     procedure :: jacobian_construction
+     procedure :: formed_at_each_iterate => approximation_formed
+     procedure :: updated_by_each_step   => approximation_updated
   end type approximation
 
   abstract interface
@@ -280,6 +328,10 @@ module operation_newton
      procedure :: order => linear_order
   end type linear_approximation
 
+  interface linear_approximation
+     module procedure linear_by
+  end interface linear_approximation
+
   !-------------------------------------------------------------------!
   ! Type that models the quadratic approximation and the orders of the
   ! Halley-Chebyshev family above it: degree two is Halley's, and each
@@ -292,6 +344,10 @@ module operation_newton
    contains
      procedure :: order => quadratic_order
   end type quadratic_approximation
+
+  interface quadratic_approximation
+     module procedure quadratic_by
+  end interface quadratic_approximation
 
   !-------------------------------------------------------------------!
   ! Type that models the operator form: how A is passed to the inner
@@ -715,8 +771,8 @@ contains
        call this % controlled_solve(rhs, x, achieved, model, form, control)
        return
     end select
-    frozen   = model % jacobian_construction() == DERIVATIVE_FROZEN
-    secant   = model % jacobian_construction() == DERIVATIVE_SECANT
+    secant   = model % updated_by_each_step()
+    frozen   = .not. (model % formed_at_each_iterate() .or. secant)
     order    = model % order()
     explicit = form % entries()
 
@@ -1067,7 +1123,7 @@ contains
       ! step, frozen, in place of this step's
       if (.not. allocated(this % preconditioner)) return
       if (.not. allocated(preconditioning_rows) .or. &
-           & this % preconditioner % jacobian_construction() == DERIVATIVE_EXACT) then
+           & this % preconditioner % formed_at_each_iterate()) then
          preconditioning_rows    = s_rows
          preconditioning_columns = s_columns
          preconditioning_weights = s_weights
@@ -1394,7 +1450,11 @@ contains
        else
           allocate(linear_approximation :: model)
        end if
-       model % construction = [merge(DERIVATIVE_FROZEN, DERIVATIVE_EXACT, this % chord)]
+       if (this % chord) then
+          allocate(frozen_derivative :: model % construction)
+       else
+          allocate(exact_derivative :: model % construction)
+       end if
     end if
 
     if (allocated(this % form)) then
@@ -1529,8 +1589,9 @@ contains
        call this % record_event(primal_loops)
 
        ! A by its entries at the iterate, or under a frozen construction
-       ! the first step's
-       if (.not. defined .or. model % jacobian_construction() /= DERIVATIVE_FROZEN) then
+       ! the first step's. A secant's is formed at the iterate too: its
+       ! update is of an A solved against without a shift
+       if (.not. defined .or. model % formed_at_each_iterate() .or. model % updated_by_each_step()) then
           call this % action % explicit_jacobian(this % graph, this % action % bind(inputs), 1, rows, columns, &
                & weights, defined)
           if (.not. defined) error stop 'operation_newton: a trust region, a pseudo-time or a filter solves &
@@ -1918,20 +1979,145 @@ contains
   end function positive_definite
 
   !===================================================================!
-  ! Returns the construction of the first derivative of F, the
-  ! jacobian's: exact where none is stated
+  ! Create the linear and the quadratic approximation, of the degree
+  ! given, two where none is, whose jacobian is formed by the
+  ! construction, exact where none is stated. Each constructor is a
+  ! function, since the compiler in use leaves the type of a polymorphic
+  ! component unset in a structure constructor passed as an argument.
   !===================================================================!
 
-  pure integer function jacobian_construction(this) result(construction)
+  function linear_by(construction) result(this)
+
+    class(derivative_construction), intent(in), optional :: construction
+    type(linear_approximation)                           :: this
+
+    if (present(construction)) allocate(this % construction, source=construction)
+
+  end function linear_by
+
+  function quadratic_by(construction, degree) result(this)
+
+    class(derivative_construction), intent(in), optional :: construction
+    integer                       , intent(in), optional :: degree
+    type(quadratic_approximation)                        :: this
+
+    if (present(construction)) allocate(this % construction, source=construction)
+    if (present(degree)) this % degree = degree
+
+  end function quadratic_by
+
+  !===================================================================!
+  ! Return whether the jacobian the model reads is formed at each
+  ! iterate, and whether it is updated by each step: its construction's,
+  ! exact where none is stated
+  !===================================================================!
+
+  pure logical function approximation_formed(this) result(formed)
 
     class(approximation), intent(in) :: this
 
-    construction = DERIVATIVE_EXACT
-    if (allocated(this % construction)) then
-       if (size(this % construction) > 0) construction = this % construction(1)
-    end if
+    formed = .true.
+    if (allocated(this % construction)) formed = this % construction % formed_at_each_iterate()
 
-  end function jacobian_construction
+  end function approximation_formed
+
+  pure logical function approximation_updated(this) result(updated)
+
+    class(approximation), intent(in) :: this
+
+    updated = .false.
+    if (allocated(this % construction)) updated = this % construction % updated_by_each_step()
+
+  end function approximation_updated
+
+  !===================================================================!
+  ! Return whether each construction forms A at each iterate, whether
+  ! it updates A by each step, and its name
+  !===================================================================!
+
+  pure logical function exact_formed(this) result(formed)
+
+    class(exact_derivative), intent(in) :: this
+
+    associate (u1 => this); end associate
+    formed = .true.
+
+  end function exact_formed
+
+  pure logical function exact_updated(this) result(updated)
+
+    class(exact_derivative), intent(in) :: this
+
+    associate (u1 => this); end associate
+    updated = .false.
+
+  end function exact_updated
+
+  pure function exact_name(this) result(name)
+
+    class(exact_derivative), intent(in) :: this
+    character(len=:), allocatable     :: name
+
+    associate (u1 => this); end associate
+    name = 'exact'
+
+  end function exact_name
+
+  pure logical function frozen_formed(this) result(formed)
+
+    class(frozen_derivative), intent(in) :: this
+
+    associate (u1 => this); end associate
+    formed = .false.
+
+  end function frozen_formed
+
+  pure logical function frozen_updated(this) result(updated)
+
+    class(frozen_derivative), intent(in) :: this
+
+    associate (u1 => this); end associate
+    updated = .false.
+
+  end function frozen_updated
+
+  pure function frozen_name(this) result(name)
+
+    class(frozen_derivative), intent(in) :: this
+    character(len=:), allocatable      :: name
+
+    associate (u1 => this); end associate
+    name = 'frozen'
+
+  end function frozen_name
+
+  pure logical function secant_formed(this) result(formed)
+
+    class(secant_derivative), intent(in) :: this
+
+    associate (u1 => this); end associate
+    formed = .false.
+
+  end function secant_formed
+
+  pure logical function secant_updated_by_step(this) result(updated)
+
+    class(secant_derivative), intent(in) :: this
+
+    associate (u1 => this); end associate
+    updated = .true.
+
+  end function secant_updated_by_step
+
+  pure function secant_name(this) result(name)
+
+    class(secant_derivative), intent(in) :: this
+    character(len=:), allocatable      :: name
+
+    associate (u1 => this); end associate
+    name = 'secant'
+
+  end function secant_name
 
   !===================================================================!
   ! Returns the order of the linear approximation, one
@@ -2114,7 +2300,7 @@ contains
   !
   !      newton(dense_direct(), control=trust_region())
   !      newton(gmres(preconditioner=dense_direct()), &
-  !           & preconditioner=linear_approximation([DERIVATIVE_FROZEN]))
+  !           & preconditioner=linear_approximation(frozen_derivative()))
   !      newton(dense_direct(), model=quadratic_approximation())
   !===================================================================!
 
