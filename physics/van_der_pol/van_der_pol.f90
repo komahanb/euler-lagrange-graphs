@@ -376,7 +376,21 @@
 ! formula, then the whole as a tree. It then prints tree(M_bar),
 ! showing the march over the blocks and the minimizer of a block.
 ! The command line sets the instant count, u_0, u_t_0, expansion order
-! and trim target, with defaults 11, 2, 0, 1 and 0.5.
+! and trim target, with defaults 11, 2, 0, 1 and 0.5. The sixth and the
+! seventh are Newton's tolerance, 1e-13, and the ranking of the pool,
+! lagrangian or accuracy; the eighth is the elimination of the tying
+! rows from Newton's step on each block, tying by default, or none,
+! linear or nonlinear (operation_newton, unknown_elimination).
+!
+! The tying rows are affine, so that the members differ in the start
+! alone. At the defaults, none, linear and tying take the same 42 steps
+! in (a) and reach J = 3.135946904565068 in (b), and their steps differ
+! by one in the 4463 to (i). nonlinear takes 37 steps in (a) and 3950 to
+! (i), its J within 3e-14 of theirs. It begins each block from the
+! displacements its estimated accelerations give, and not from the
+! displacements estimated: at a nu the trim of (j) tries, a block
+! begun there stagnates, the trial is refused, and the iteration of the
+! trim stops short at nu = -0.8, where the others reach -1.078.
 !
 ! The figures in the past tense were recorded with the implicit
 ! midpoint rule as dirk(2) and Crouzeix's tableaus as dirk(3) and
@@ -400,7 +414,7 @@ program van_der_pol
        &                             operator(*), equidistribution, joined_lagrangian
   use operation_family      , only : family, dirk, bdf, adams, chain, blend, DISSIPATION
   use view_residual         , only : formula, tree
-  use operation_newton      , only : newton
+  use operation_newton      , only : newton, no_elimination, linear_elimination, nonlinear_elimination
   use operation_elimination , only : elimination
   use operation_dense_direct, only : dense_direct
   use operation_minimization, only : discrete_minimizer
@@ -442,7 +456,7 @@ program van_der_pol
   type(discrete_field)        :: windowed_bar, unwindowed_bar
   real(dp)                    :: a, b, edges(2, 4), halves(2)
   real(dp)                    :: newton_tolerance
-  character(len=12)           :: ranking
+  character(len=12)           :: ranking, eliminating
 
   num_instants = nint(argument(1, 11.0_dp))
   u_0          = argument(2, 2.0_dp)
@@ -454,6 +468,11 @@ program van_der_pol
   newton_tolerance = argument(6, 1.0e-13_dp)
   ranking          = 'lagrangian'
   if (command_argument_count() >= 7) call get_command_argument(7, ranking)
+  ! how the tying rows leave Newton's step on each block: tying, the
+  ! elimination of those rows inside Newton, or the same question put to
+  ! Newton's own axis, none, linear or nonlinear
+  eliminating = 'tying'
+  if (command_argument_count() >= 8) call get_command_argument(8, eliminating)
 
   ! We need the motion over time and its dependence on nu. Define
   ! that domain first, then its coordinates and the unknown u.
@@ -497,7 +516,19 @@ program van_der_pol
 
   ! Use Newton with elimination and a dense solve for every block.
   ! Retain this M_bar for the questions that follow.
-  M_bar = discrete_minimizer(L_bar, newton(elimination(dense_direct()), tolerance=newton_tolerance))
+  select case (trim(eliminating))
+  case ('tying')
+     M_bar = discrete_minimizer(L_bar, newton(elimination(dense_direct()), tolerance=newton_tolerance))
+  case ('none')
+     M_bar = discrete_minimizer(L_bar, newton(dense_direct(), tolerance=newton_tolerance, eliminating=no_elimination()))
+  case ('linear')
+     M_bar = discrete_minimizer(L_bar, newton(dense_direct(), tolerance=newton_tolerance, eliminating=linear_elimination()))
+  case ('nonlinear')
+     M_bar = discrete_minimizer(L_bar, newton(dense_direct(), tolerance=newton_tolerance, &
+          &                             eliminating=nonlinear_elimination()))
+  case default
+     error stop 'van_der_pol: the elimination is tying, none, linear or nonlinear'
+  end select
   call L_bar % minimize(estimate, solution, by=M_bar)
 
   u_bar            = solution % fields(['u'])
