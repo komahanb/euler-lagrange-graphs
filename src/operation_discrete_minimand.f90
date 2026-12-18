@@ -165,6 +165,8 @@ module operation_discrete_minimand
      procedure :: curvature_errors
      procedure :: chain_of_enrichment
      procedure :: placement_instants
+     procedure :: stepped_march
+     procedure :: local_errors
 
      ! The march at a design
      procedure, private :: field_named
@@ -245,6 +247,46 @@ module operation_discrete_minimand
      procedure, private :: adjoint_right_side_of
      procedure, private, non_overridable :: solution_completed
   end type discrete_minimand
+
+  !-------------------------------------------------------------------!
+  ! Type that models the choice of the steps of a march marched one step
+  ! at a time (stepped_march): after each step is solved, from the march
+  ! so far, the unknowns solved through the step and the local
+  ! error of the step, whether the step is accepted, and the length of
+  ! the next step, or of the step again where it is refused. The march
+  ! estimates the local error only for a choice that reads it
+  ! (reads_error).
+  !-------------------------------------------------------------------!
+
+  type, abstract, public :: step_choice
+   contains
+     procedure(step_chosen), deferred :: chosen
+     procedure :: reads_error => choice_reads_error
+  end type step_choice
+
+  abstract interface
+     subroutine step_chosen(this, march, solved, b, error, accepted, next)
+       import :: step_choice, discrete_minimand, discrete_field, dp
+       class(step_choice)      , intent(inout) :: this
+       class(discrete_minimand), intent(in)    :: march
+       type(discrete_field)    , intent(in)    :: solved
+       integer                 , intent(in)    :: b
+       real(dp)                , intent(in)    :: error
+       logical                 , intent(out)   :: accepted
+       real(dp)                , intent(out)   :: next
+     end subroutine step_chosen
+  end interface
+
+  !-------------------------------------------------------------------!
+  ! Type that models the steps of instants given, each accepted: the
+  ! march stepped at them reads the local error of each (local_errors)
+  !-------------------------------------------------------------------!
+
+  type, extends(step_choice) :: given_steps
+     real(dp), allocatable :: instant(:)
+   contains
+     procedure :: chosen => given_step_chosen
+  end type given_steps
 
   !-------------------------------------------------------------------!
   ! Type that models the observer of a block's iterates that follows
@@ -3136,6 +3178,17 @@ contains
     solution % node_image       = with_nodes % node_image
     solution % nodes_divided    = with_nodes % nodes_divided
     solution % over_images      = with_nodes % over_images
+    ! each step's share of the nodes' weights, which a functional over a
+    ! window of time reads
+    if (allocated(with_nodes % step_node)) then
+       solution % step_node    = with_nodes % step_node
+       solution % step_group   = with_nodes % step_group
+       solution % step_measure = with_nodes % step_measure
+       solution % step_from    = with_nodes % step_from
+       solution % step_to      = with_nodes % step_to
+       solution % step_volume  = with_nodes % step_volume
+       solution % step_staged  = with_nodes % step_staged
+    end if
 
   end subroutine solution_completed
 
@@ -6328,6 +6381,446 @@ contains
     end do
 
   end function chain_of_enrichment
+
+  !===================================================================!
+  ! Marches the chain one step at a time, the instants chosen as it goes
+  ! (a step_choice). From the first instant, each step is solved from
+  ! the values at the instants behind it; where the choice reads it, the
+  ! local error of the step is estimated; and the choice accepts the
+  ! step, or refuses it, and gives the length of the next step, or of
+  ! the step again. The first step is the image's first, and no step
+  ! passes the last instant of the interval: a longer one is cut to it.
+  !
+  !      t_1 ... t_(b-1) --h--> t_b     the choice: accepted, next
+  !                 ^                              |
+  !                 +------ refused: h = next -----+
+  !
+  ! The local error of a step is the largest difference, over the values
+  ! of the unknowns at the instant the step reaches, between the step of
+  ! the enrichment's family (chain_of_enrichment), solved from the same
+  ! values behind it, and the step itself, at each cell: the estimate of
+  ! an embedded pair, the enrichment's step solved on its own, since no
+  ! family of the library states embedded weights. It reads the values
+  ! alone, not their derivatives along time. A step whose Newton
+  ! iteration does not converge, or whose enrichment's does not, is
+  ! refused, the next length half its own. Each step begins from the
+  ! values at the instant before it; the instants ahead of the step are
+  ! provisional, their count doubled where the march needs more.
+  !
+  ! The instants chosen, the march is solved once more on them, its
+  ! expansions and its adjoint with it (zero_at_design), where solution
+  ! is present. errors is the local error at each point of the instants
+  ! chosen, zero at the first instant and wherever the choice reads
+  ! none. work is the solves of every step marched, those refused and
+  ! the enrichment's included, and of that last march: the stages of
+  ! each step's family, as chain % work counts them. The state is solved
+  ! at the design of the image's points, which no step moves. Invalid
+  ! input: a join, a chain of other than one block per instant, a march
+  ! continued.
+  !===================================================================!
+
+  subroutine stepped_march(this, estimate, choice, solution, errors, work, by)
+
+    class(discrete_minimand), intent(in)            :: this
+    type(discrete_field)    , intent(in)            :: estimate
+    class(step_choice)      , intent(inout)         :: choice
+    type(discrete_field)    , intent(out), optional :: solution
+    real(dp), allocatable   , intent(out), optional :: errors(:)
+    integer                 , intent(out), optional :: work
+    type(discrete_minimizer), intent(in) , optional :: by
+
+    type(discrete_minimand)         :: march, plus
+    type(discrete_minimizer)        :: M_h, M_plus
+    class(march_state), allocatable :: state, state_plus
+    type(discrete_field)            :: estimates(1), solved
+    real(dp), allocatable           :: t(:), error_at(:,:), cell_error(:), first_values(:,:)
+    character(len=32), allocatable  :: names(:)
+    integer          , allocatable  :: value_at(:)
+    real(dp)                        :: t_last, h, next
+    integer                         :: n, b, k, c, nf, ncells, solves, provisional, copied
+    logical                         :: accepted, reads, met
+
+    if (allocated(this % parts)) error stop 'operation_lagrangian: a march stepped one step at a time is of one manifold'
+    if (.not. this % with_chain) then
+       error stop 'operation_lagrangian: a march stepped one step at a time is of a chain along time'
+    end if
+    n = this % points % num_instants()
+    if (n < 2) error stop 'operation_lagrangian: a march stepped one step at a time begins with a step, two instants'
+    if (this % schemes % num_blocks() /= n) then
+       error stop 'operation_lagrangian: a march stepped one step at a time is of a chain of one block per instant'
+    end if
+    if (any(this % schemes % from /= [(k, k = 1, n)])) then
+       error stop 'operation_lagrangian: a march stepped one step at a time is of a chain of one block per instant'
+    end if
+    if (this % continued) error stop 'operation_lagrangian: a march stepped one step at a time begins each step from &
+         &the values before it; a continued march extrapolates them'
+
+    ! the unknowns, the component of each one's value in the tuple, and
+    ! their values at the first instant
+    nf       = this % manifold % num_unknowns
+    ncells   = this % points % num_cells()
+    allocate(names(nf))
+    names    = this % manifold % unknown_name(1:nf)
+    value_at = [(this % rule % offset_of_field(k) + 1, k = 1, nf)]
+    allocate(first_values(ncells, nf))
+    do c = 1, ncells
+       first_values(c, :) = estimate % value(this % points % point_of(1, c), 1:nf)
+    end do
+    march  = this
+    t      = this % points % instant
+    t_last = t(n)
+    h      = t(2) - t(1)
+    reads  = choice % reads_error()
+    solves = 0
+    provisional   = n
+    copied = 0
+    allocate(error_at(ncells, provisional), source=0.0_dp)
+    call begin(0)
+
+    ! the first instant: its block, the data's rows
+    call step_solved(1, march, state, M_h, met)
+    if (.not. met) error stop 'operation_lagrangian: the block of the first instant of a stepped march does not converge'
+    b = 2
+    do
+       ! the step from t(b - 1), cut to the last instant, and the
+       ! instants after it provisional, of the same step
+       if (h >= (t_last - t(b - 1)) * (1.0_dp - 64.0_dp * epsilon(1.0_dp))) h = t_last - t(b - 1)
+       if (b > provisional) call begin(b - 1)
+       t(b) = t(b - 1) + h
+       if (h == t_last - t(b - 1)) t(b) = t_last
+       do k = b + 1, provisional
+          t(k) = t(k - 1) + h
+       end do
+       call march % points % set_instants(t)
+       call step_begun(state, b)
+       call step_solved(b, march, state, M_h, met)
+       solves = solves + march % schemes % scheme(b) % num_stages()
+       allocate(cell_error(ncells), source=0.0_dp)
+       if (met .and. reads) then
+          call plus % points % set_instants(t)
+          call history_copied(b - 1)
+          call step_begun(state_plus, b)
+          call step_solved(b, plus, state_plus, M_plus, met)
+          solves = solves + plus % schemes % scheme(b) % num_stages()
+          if (met) cell_error = difference_at(b)
+       end if
+       if (met) then
+          solved = unknowns_through(b)
+          call choice % chosen(march, solved, b, maxval(cell_error), accepted, next)
+       else
+          accepted = .false.
+          next     = h / 2.0_dp
+       end if
+       if (accepted) then
+          error_at(:, b) = cell_error
+          deallocate(cell_error)
+          if (t(b) == t_last) exit
+          b = b + 1
+          h = next
+       else
+          deallocate(cell_error)
+          ! a step refused is taken again shorter
+          if (.not. next < h) next = h / 2.0_dp
+          h = next
+          if (h <= 64.0_dp * epsilon(1.0_dp) * max(abs(t(b - 1)), abs(t_last - t(1)))) then
+             error stop 'operation_lagrangian: a step of a stepped march is refused to the round-off of its instant'
+          end if
+       end if
+    end do
+
+    ! the instants chosen, the march solved on them once more
+    n = b
+    march % schemes = this % schemes % extension(n)
+    call march % points % set_instants(t(1:n))
+    if (present(errors)) then
+       allocate(errors(march % points % num_points()), source=0.0_dp)
+       do k = 1, n
+          do c = 1, ncells
+             errors(march % points % point_of(k, c)) = error_at(c, k)
+          end do
+       end do
+    end if
+    if (present(solution)) then
+       estimates(1) = unknowns_through(n)
+       call march % zero_at_design(estimates(1), solution, by=by)
+       solves = solves + march % schemes % work()
+    end if
+    if (present(work)) work = solves
+
+  contains
+
+    !-----------------------------------------------------------------!
+    ! Begins the march's state, and the enrichment's where the local
+    ! error is read: at first, of the count of instants given; again,
+    ! of twice the count, the tuples and the stages of the instants
+    ! through the last one solved moved into it
+    !-----------------------------------------------------------------!
+
+    subroutine begin(through)
+
+      integer, intent(in) :: through
+
+      class(march_state), allocatable :: old, old_plus
+      real(dp)          , allocatable :: v(:,:), grown(:,:)
+      integer                         :: j, i
+
+      if (through > 0) then
+         call move_alloc(state, old)
+         if (reads) call move_alloc(state_plus, old_plus)
+         provisional = 2 * provisional
+         t = [t(1:through), (t(through) + h * real(j, dp), j = 1, provisional - through)]
+         allocate(grown(ncells, provisional), source=0.0_dp)
+         grown(:, 1:through) = error_at(:, 1:through)
+         call move_alloc(grown, error_at)
+      end if
+      march % schemes = this % schemes % extension(provisional)
+      call march % points % set_instants(t)
+      allocate(v(march % points % num_points(), nf))
+      do j = 1, provisional
+         do i = 1, ncells
+            v(march % points % point_of(j, i), :) = first_values(i, :)
+         end do
+      end do
+      estimates(1) = discrete_field(march % points, v, names)
+      call march % begun(estimates, state)
+      M_h = march % minimizer_paired(by)
+      if (reads) then
+         plus = march
+         plus % schemes = march % chain_of_enrichment()
+         call plus % begun(estimates, state_plus)
+         M_plus = plus % minimizer_paired(by)
+      end if
+      if (through > 0) then
+         call tuples_moved(old, state, through)
+         if (reads) call tuples_moved(old_plus, state_plus, through)
+         copied = min(copied, through)
+      end if
+
+    end subroutine begin
+
+    !-----------------------------------------------------------------!
+    ! Moves the tuples and the stages of the instants through the last
+    ! one solved from one state into another begun of more instants
+    !-----------------------------------------------------------------!
+
+    subroutine tuples_moved(from, to, through)
+
+      class(march_state), intent(in)    :: from
+      class(march_state), intent(inout) :: to
+      integer           , intent(in)    :: through
+
+      integer :: top
+
+      select type (from)
+      type is (chain_state)
+         select type (to)
+         type is (chain_state)
+            to % tuple(:, :, 1:through, :) = from % tuple(:, :, 1:through, :)
+            top = min(size(from % stages, 3), size(to % stages, 3))
+            to % stages(:, :, 1:top, 1:through, :) = from % stages(:, :, 1:top, 1:through, :)
+         end select
+      end select
+
+    end subroutine tuples_moved
+
+    !-----------------------------------------------------------------!
+    ! Copies the tuples of the instants through j, not yet copied, from
+    ! the march's state into the enrichment's: the history its step
+    ! reads
+    !-----------------------------------------------------------------!
+
+    subroutine history_copied(j)
+
+      integer, intent(in) :: j
+
+      if (j <= copied) return
+      select type (state)
+      type is (chain_state)
+         select type (state_plus)
+         type is (chain_state)
+            state_plus % tuple(:, :, copied + 1:j, :) = state % tuple(:, :, copied + 1:j, :)
+         end select
+      end select
+      copied = j
+
+    end subroutine history_copied
+
+    !-----------------------------------------------------------------!
+    ! Begins step j of a state from the values at the instant before it
+    !-----------------------------------------------------------------!
+
+    subroutine step_begun(s, j)
+
+      class(march_state), intent(inout) :: s
+      integer           , intent(in)    :: j
+
+      select type (s)
+      type is (chain_state)
+         s % tuple(:, :, j, 0) = s % tuple(:, :, j - 1, 0)
+      end select
+
+    end subroutine step_begun
+
+    !-----------------------------------------------------------------!
+    ! Solves block j of a march on its state, from its history: its
+    ! loads formed again, since the step may have changed
+    !-----------------------------------------------------------------!
+
+    subroutine step_solved(j, on, s, M, met)
+
+      integer                 , intent(in)    :: j
+      type(discrete_minimand) , intent(in)    :: on
+      class(march_state)      , intent(inout) :: s
+      type(discrete_minimizer), intent(in)    :: M
+      logical                 , intent(out)   :: met
+
+      type(chain_block)             :: blk
+      class(minimizer), allocatable :: M_b
+
+      select type (s)
+      type is (chain_state)
+         if (allocated(s % loads)) then
+            if (j <= size(s % loads)) s % loads(j) % formed = .false.
+         end if
+      end select
+      call on % block_system(j, s, .false., blk)
+      call minimizer_of(blk % rows, on % facts(), M_b, M)
+      call system_solution(M_b, blk % rows, on % facts(), blk % design, blk % q, met, owners=on % unknown_owners(blk))
+      if (met) call on % written(blk, blk % q, 0, s)
+
+    end subroutine step_solved
+
+    !-----------------------------------------------------------------!
+    ! Returns the largest difference over the values of the unknowns at
+    ! instant j between the enrichment's step and the march's, at each
+    ! cell
+    !-----------------------------------------------------------------!
+
+    function difference_at(j) result(difference)
+
+      integer, intent(in)   :: j
+      real(dp), allocatable :: difference(:)
+
+      integer :: i
+
+      allocate(difference(ncells), source=0.0_dp)
+      select type (state)
+      type is (chain_state)
+         select type (state_plus)
+         type is (chain_state)
+            do i = 1, ncells
+               difference(i) = maxval(abs(state_plus % tuple(value_at, i, j, 0) - state % tuple(value_at, i, j, 0)))
+            end do
+         end select
+      end select
+
+    end function difference_at
+
+    !-----------------------------------------------------------------!
+    ! Returns the unknowns at the points of the march's instants, those
+    ! solved through instant j, and after it the values at j, with the
+    ! jet of each point, so that a field is evaluated on them
+    !-----------------------------------------------------------------!
+
+    function unknowns_through(j) result(field)
+
+      integer, intent(in)  :: j
+      type(discrete_field) :: field
+
+      real(dp), allocatable :: v(:,:), jet(:,:,:)
+      integer               :: i, l
+
+      allocate(v(march % points % num_points(), nf))
+      select type (state)
+      type is (chain_state)
+         allocate(jet(size(state % tuple, 1), march % points % num_points(), size(state % tuple, 4)), source=0.0_dp)
+         do i = 1, march % points % num_instants()
+            do l = 1, ncells
+               v(march % points % point_of(i, l), :)     = state % tuple(value_at, l, min(i, j), 0)
+               jet(:, march % points % point_of(i, l), :) = state % tuple(:, l, min(i, j), :)
+            end do
+         end do
+      end select
+      field = discrete_field(march % points, v, names)
+      if (allocated(jet)) then
+         field % jet  = jet
+         field % slot = value_at
+         field % rule = march % rule
+      end if
+
+    end function unknowns_through
+
+  end subroutine stepped_march
+
+  !===================================================================!
+  ! Returns the local error at each point of a solution's instants, as
+  ! the march stepped at them estimates it (stepped_march), every step
+  ! accepted; work is the solves of the march and of the enrichment's
+  ! steps
+  !===================================================================!
+
+  function local_errors(this, solution, work, by) result(errors)
+
+    class(discrete_minimand), intent(in)            :: this
+    type(discrete_field)    , intent(in)            :: solution
+    integer                 , intent(out), optional :: work
+    type(discrete_minimizer), intent(in) , optional :: by
+    real(dp), allocatable                           :: errors(:)
+
+    type(discrete_minimand)        :: at_points
+    type(given_steps)              :: given
+    type(discrete_field)           :: start
+    character(len=32), allocatable :: names(:)
+    integer                        :: nf
+
+    at_points = this
+    select type (on => solution % on)
+    type is (discrete_manifold)
+       at_points % points = on
+    class default
+       error stop 'operation_lagrangian: the local errors are read at the points of a manifold'
+    end select
+    nf = at_points % manifold % num_unknowns
+    allocate(names(nf))
+    names = at_points % manifold % unknown_name(1:nf)
+    start = discrete_field(at_points % points, solution % value(:, 1:nf), names)
+    given % instant = at_points % points % instant
+    call at_points % stepped_march(start, given, errors=errors, work=work, by=by)
+
+  end function local_errors
+
+  !===================================================================!
+  ! Returns whether a choice of the steps reads the local error of each
+  ! step: by default it does
+  !===================================================================!
+
+  pure logical function choice_reads_error(this)
+
+    class(step_choice), intent(in) :: this
+
+    choice_reads_error = .true.
+
+  end function choice_reads_error
+
+  !===================================================================!
+  ! Accepts each step of the instants given, the next the given one
+  !===================================================================!
+
+  subroutine given_step_chosen(this, march, solved, b, error, accepted, next)
+
+    class(given_steps)      , intent(inout) :: this
+    class(discrete_minimand), intent(in)    :: march
+    type(discrete_field)    , intent(in)    :: solved
+    integer                 , intent(in)    :: b
+    real(dp)                , intent(in)    :: error
+    logical                 , intent(out)   :: accepted
+    real(dp)                , intent(out)   :: next
+
+    accepted = .true.
+    next     = 0.0_dp
+    if (b < size(this % instant)) next = this % instant(b + 1) - this % instant(b)
+
+  end subroutine given_step_chosen
 
   !===================================================================!
   ! Returns the disagreement along time of a solution Q with the

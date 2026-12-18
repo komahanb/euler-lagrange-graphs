@@ -23,6 +23,14 @@
 #
 #     van_der_pol 21 2 0 3
 #
+# The third run strikes the oscillator with a narrow pulse of force no
+# placement is told, and runs every placement of the instants under
+# every measure of the error, for J and for a goal late in the
+# horizon, against a reference of order three. It first checks that
+# the march stepped one step at a time is the march at once:
+#
+#     van_der_pol_placement
+#
 # Use run.sh for one process. With IMAGES=n, the library and programs
 # are built with COARRAY=lib and run by mpiexec.mpich -np n on n
 # coarray images. MPIRUN names another launcher and MPIRUN_FLAGS
@@ -57,3 +65,4 @@ launch() {
 
 launch van_der_pol
 launch van_der_pol 21 2 0 3
+launch van_der_pol_placement

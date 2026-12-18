@@ -85,7 +85,7 @@ module operation_lagrangian
   use operation_family                  , only : family, chain, refinement
   use operation_family_pool             , only : family_pool, curvature_expansion
   use operation_discretization          , only : discretized
-  use operation_discrete_minimand       , only : discrete_minimand
+  use operation_discrete_minimand       , only : discrete_minimand, step_choice
   use operation_derivative_approximation, only : derivative_approximation
   use util_verbosity                    , only : verbosity, set_verbosity
   use operation_minimization            , only : minimand, discrete_minimizer
@@ -99,7 +99,8 @@ module operation_lagrangian
   private
   public :: continuous_residual, discrete_residual, continuous_lagrangian, discrete_lagrangian
   public :: minimize_together, joined_lagrangian, joined_residual
-  public :: equidistribution
+  public :: instant_placement, equidistribution, fixed_steps, stability_limit, error_controller
+  public :: error_measure, local_error, goal_error, design_error
 
   interface joined_residual
      module procedure joined_discrete
@@ -220,30 +221,139 @@ module operation_lagrangian
   end interface sum
 
   !-------------------------------------------------------------------!
+  ! Type that models the measure of the error a placement of the
+  ! instants reads: of a solution on its instants, each point's part of
+  ! the error, the uncertainty of their sum, and the scale a tolerance
+  ! is relative to. The members:
+  !
+  !      local_error    the local error of each step, the enrichment's
+  !                     step from the solution's values behind it less
+  !                     the solution's own (local_errors); relative to
+  !                     the largest value of the unknowns, at least one
+  !      goal_error     the error of the objective, each step's part of
+  !                     the disagreement along time (time_disagreement);
+  !                     relative to the objective
+  !      design_error   the error of the design found, the design free
+  !                     (design_disagreement), relative to the design;
+  !                     the design pinned, the error of the gradient of
+  !                     the objective in the design, each step's part of
+  !                     the disagreement expanded along each design
+  !                     coordinate, relative to the gradient
+  !
+  ! A placement that states no measure reads the error of the
+  ! objective, and of the design found where the design is free. The
+  ! goal and the design weigh the local error of each step by its
+  ! influence on the objective; the local error is read alone
+  ! (weighted).
+  !-------------------------------------------------------------------!
+
+  type, abstract :: error_measure
+   contains
+     procedure(error_contributions), deferred :: contributions
+     procedure :: weighted => measure_weighted
+  end type error_measure
+
+  type, extends(error_measure) :: local_error
+   contains
+     procedure :: contributions => local_contributions
+     procedure :: weighted      => local_weighted
+  end type local_error
+
+  type, extends(error_measure) :: goal_error
+   contains
+     procedure :: contributions => goal_contributions
+  end type goal_error
+
+  type, extends(error_measure) :: design_error
+   contains
+     procedure :: contributions => design_contributions
+  end type design_error
+
+  !-------------------------------------------------------------------!
+  ! Type that models a placement of the instants of the manifold's
+  ! image, which minimize moves; the Lagrangian reads neither the
+  ! member nor its measure. Each member declares its reach, the span of
+  ! time one decision of the placement reads:
+  !
+  !      REACH_STEP      one step, decided after the step is solved,
+  !                      from the march behind it alone (causal)
+  !      REACH_WINDOW    a window of steps
+  !      REACH_HORIZON   the whole horizon, decided from a solution at
+  !                      every instant
+  !
+  ! The members: equidistribution and fixed_steps of the horizon;
+  ! stability_limit and error_controller of one step; none of a window
+  ! yet. The measure is a second axis, independent of the first: any
+  ! member reads any measure (error_measure). With a tolerance, the
+  ! placement places as many instants as place the sum of the measure's
+  ! parts within the tolerance times the measure's scale, or within the
+  ! tolerance where absolute.
+  !-------------------------------------------------------------------!
+
+  integer, parameter, public :: REACH_STEP = 1, REACH_WINDOW = 2, REACH_HORIZON = 3
+
+  type, abstract :: instant_placement
+     class(error_measure), allocatable :: measure
+     real(dp)                          :: tolerance = 0.0_dp
+     logical                           :: absolute  = .false.
+   contains
+     procedure(placement_reach) , deferred :: reach
+     procedure(instants_placed) , deferred :: placed
+     procedure :: measure_of
+     procedure :: round_measured
+  end type instant_placement
+
+  abstract interface
+
+     subroutine error_contributions(this, image, solution, enriched, eta, round, part, uncertainty, scale, work, by)
+       import :: error_measure, discrete_minimand, discrete_field, discrete_minimizer, dp
+       class(error_measure)    , intent(in)           :: this
+       class(discrete_minimand), intent(in)           :: image
+       type(discrete_field)    , intent(in)           :: solution, enriched
+       real(dp)                , intent(in)           :: eta(:)
+       integer                 , intent(in)           :: round
+       real(dp), allocatable   , intent(out)          :: part(:)
+       real(dp)                , intent(out)          :: uncertainty, scale
+       integer                 , intent(inout)        :: work
+       type(discrete_minimizer), intent(in), optional :: by
+     end subroutine error_contributions
+
+     pure integer function placement_reach(this)
+       import :: instant_placement
+       class(instant_placement), intent(in) :: this
+     end function placement_reach
+
+     subroutine instants_placed(this, image, estimate, solution, work, by)
+       import :: instant_placement, discrete_minimand, discrete_field, discrete_minimizer
+       class(instant_placement), intent(in)            :: this
+       class(discrete_minimand), intent(in)            :: image
+       type(discrete_field)    , intent(in)            :: estimate
+       type(discrete_field)    , intent(out)           :: solution
+       integer                 , intent(out), optional :: work
+       type(discrete_minimizer), intent(in) , optional :: by
+     end subroutine instants_placed
+
+  end interface
+
+  !-------------------------------------------------------------------!
   ! Type that models the equidistribution, a placement of the instants
-  ! of a discrete image of L in place of their positions: the count of
-  ! the instants of the manifold's image, the instants moved by
-  ! minimize until the estimate of the error of the objective is the
-  ! same over every step of the chain, the step density proportional to
-  ! the local error density to the power 1/(p + 1), p the order of the
-  ! step's family.
+  ! of the whole horizon: minimize moves the instants of the manifold's
+  ! image until the measure of the error is the same over every step
+  ! of the chain, the step density proportional to the density of the
+  ! measure to the power 1/(p + 1), p the order of the step's family.
   !
   !      e(t)       ___/\_______/\___
   !      instants   |  |||  |  |||  |      denser where e(t) is
   !                                         larger
   !
   ! With a tolerance the count is free: the instants are as many as
-  ! place the estimate within the tolerance, relative to the size of
-  ! the objective, or of the design when the design is free, unless
-  ! absolute. With a pool of families, each step's family is chosen
-  ! from the pool with the instants (pool_iteration), to the least work
-  ! within a tolerance, or to the least error at a work, a number of
-  ! solves.
+  ! place the measure within the tolerance, relative to its scale. With
+  ! a pool of families, each step's family is chosen from the pool with
+  ! the instants (pool_iteration), to the least work within a
+  ! tolerance, or to the least error at a work, a number of solves.
   !-------------------------------------------------------------------!
 
-  type :: equidistribution
-     real(dp)                  :: tolerance = 0.0_dp
-     logical                   :: absolute  = .false.
+  type, extends(instant_placement) :: equidistribution
      type(family), allocatable :: pool(:)
      integer                   :: work      = 0
      ! the decay rate sigma of the fastest mode, an expression of the
@@ -258,7 +368,105 @@ module operation_lagrangian
      ! equals it where the accuracy sets n_f and exceeds it by less than
      ! the factor 1 + 1/p_f where the stability does
      character(len=12) :: ranking = 'lagrangian'
+   contains
+     procedure :: reach  => equidistribution_reach
+     procedure :: placed => equidistribution_placed
+     procedure, private :: pool_iteration
   end type equidistribution
+
+  !-------------------------------------------------------------------!
+  ! Type that models equal steps, a placement of the whole horizon: the
+  ! instants equally spaced over the interval, at the image's count or,
+  ! with a tolerance, at the count whose measure meets it
+  !-------------------------------------------------------------------!
+
+  type, extends(instant_placement) :: fixed_steps
+   contains
+     procedure :: reach  => fixed_steps_reach
+     procedure :: placed => fixed_steps_placed
+  end type fixed_steps
+
+  !-------------------------------------------------------------------!
+  ! Type that models the stability limit, a placement of one step: each
+  ! step the longest at which the next step's family does not amplify
+  ! the fastest mode, h max(sigma, 0) within the family's interval of
+  ! absolute stability s_f, sigma the decay rate the stiffness states
+  ! at the state just solved, and at most the longest step,
+  !
+  !      h_(n+1) = min(longest, s_f / max(sigma(q_n), 0)),
+  !
+  ! the longest the image's first step where none is stated. The
+  ! measure does not move a step; with a tolerance it shortens the
+  ! longest step until the sum of its parts meets the tolerance.
+  !-------------------------------------------------------------------!
+
+  type, extends(instant_placement) :: stability_limit
+     type(continuous_field), allocatable :: stiffness
+     real(dp)                            :: longest = 0.0_dp
+   contains
+     procedure :: reach  => stability_limit_reach
+     procedure :: placed => stability_limit_placed
+  end type stability_limit
+
+  !-------------------------------------------------------------------!
+  ! Type that models the error controller, a placement of one step: a
+  ! PI controller of the error per unit step (Gustafsson), each step
+  ! accepted or refused by the local error of an embedded pair, the
+  ! enrichment's step from the same values, and the next step's ratio
+  ! to it bounded as the step is taken: by the least and largest
+  ! ratios, by one after a refusal, and by the bound the next step's
+  ! family states. The gains are of the error to the power one over the
+  ! order of the step's family.
+  !-------------------------------------------------------------------!
+
+  type, extends(instant_placement) :: error_controller
+     real(dp) :: safety            = 0.9_dp
+     real(dp) :: least_ratio       = 0.2_dp
+     real(dp) :: largest_ratio     = 5.0_dp
+     real(dp) :: integral_gain     = 0.7_dp
+     real(dp) :: proportional_gain = 0.4_dp
+   contains
+     procedure :: reach  => error_controller_reach
+     procedure :: placed => error_controller_placed
+  end type error_controller
+
+  !-------------------------------------------------------------------!
+  ! Type that models the choice of each step by the stability limit
+  ! (stability_limit), which reads no local error
+  !-------------------------------------------------------------------!
+
+  type, extends(step_choice) :: stability_steps
+     type(continuous_field), allocatable :: stiffness
+     real(dp)                            :: longest = 0.0_dp
+   contains
+     procedure :: chosen      => stability_step_chosen
+     procedure :: reads_error => stability_reads_error
+  end type stability_steps
+
+  !-------------------------------------------------------------------!
+  ! Type that models the choice of each step by the error controller
+  ! (error_controller): the local error allowed per unit time, the
+  ! controller's constants, the weight of the local error along time
+  ! from the sweep before (unallocated, one), and the controller's
+  ! memory, the error of the step accepted before and whether the step
+  ! before was refused
+  !-------------------------------------------------------------------!
+
+  type, extends(step_choice) :: controlled_steps
+     real(dp)              :: allowed           = 0.0_dp
+     real(dp)              :: t_last            = 0.0_dp
+     real(dp)              :: safety            = 0.9_dp
+     real(dp)              :: least_ratio       = 0.2_dp
+     real(dp)              :: largest_ratio     = 5.0_dp
+     real(dp)              :: integral_gain     = 0.7_dp
+     real(dp)              :: proportional_gain = 0.4_dp
+     real(dp), allocatable :: weight_instant(:), weight(:)
+     real(dp)              :: error_before      = 1.0_dp
+     logical               :: refused           = .false.
+     integer               :: num_refused       = 0
+   contains
+     procedure :: chosen => controlled_step_chosen
+  end type controlled_steps
 
   !-------------------------------------------------------------------!
   ! Type that models the discrete residual: a residual discretized,
@@ -293,9 +501,10 @@ module operation_lagrangian
      ! the terms as stated, each with its chain: the sum of two
      ! discrete Lagrangians is the image of all their terms
      type(stated_term)     , allocatable :: stated(:)
-     ! the placement of the instants, an equidistribution, minimize
-     ! moving them; unallocated, the instants are the image's
-     type(equidistribution), allocatable :: placement
+     ! the placement of the instants, minimize moving them, a member
+     ! of the placements with its measure, which the Lagrangian does
+     ! not read; unallocated, the instants are the image's
+     class(instant_placement), allocatable :: placement
    contains
      procedure :: disagreement
      procedure, private :: image_of
@@ -303,8 +512,6 @@ module operation_lagrangian
      ! families of its pool and the design the pins leave free
      procedure :: minimize_on_points => lagrangian_minimize_on_points
      procedure :: minimize_on_parts  => lagrangian_minimize_on_parts
-     procedure, private :: placement_iteration
-     procedure, private :: pool_iteration
   end type discrete_lagrangian
 
   ! The discrete Lagrangian of a finer tier, composing its coarser tier
@@ -854,7 +1061,7 @@ contains
     type(discrete_manifold)        , intent(in)           :: points
     type(chain)                    , intent(in), optional :: time
     class(derivative_approximation), intent(in), optional :: space
-    type(equidistribution)         , intent(in), optional :: placement
+    class(instant_placement)       , intent(in), optional :: placement
     type(discrete_lagrangian)                             :: image
 
     image % stated = stated_pairs(this % pair, time)
@@ -1104,7 +1311,7 @@ contains
     class(discrete_lagrangian)     , intent(inout)        :: this
     type(discrete_manifold)        , intent(in)           :: points
     class(derivative_approximation), intent(in), optional :: space
-    type(equidistribution)         , intent(in), optional :: placement
+    class(instant_placement)       , intent(in), optional :: placement
 
     type(stated_term)     , allocatable :: stated(:), term(:)
     type(continuous_field), allocatable :: objective
@@ -1120,7 +1327,10 @@ contains
        if (nf <= size(reads) .and. size(term(physics) % equation) < nf) then
           this % points = points
           if (present(space)) allocate(this % differences, source=space)
-          if (present(placement)) this % placement = placement
+          if (present(placement)) then
+             if (allocated(this % placement)) deallocate(this % placement)
+             allocate(this % placement, source=placement)
+          end if
           this % over_images = identity(1, everywhere=.true.)
           return
        end if
@@ -1128,19 +1338,20 @@ contains
     call discretized(this, stated, points, space, objective)
 
     ! the placement, of the instants of laws of one chain, by the error
-    ! of the objective
+    ! of the objective or of the steps
     if (present(placement)) then
        if (allocated(this % unknown_schemes)) then
-          error stop 'operation_lagrangian: an equidistribution places the instants of laws of one chain'
+          error stop 'operation_lagrangian: a placement places the instants of laws of one chain'
        end if
        if (.not. this % with_chain) then
-          error stop 'operation_lagrangian: an equidistribution places instants; the manifold has no time'
+          error stop 'operation_lagrangian: a placement places instants; the manifold has no time'
        end if
        if (.not. allocated(this % objective)) then
-          error stop 'operation_lagrangian: an equidistribution places the instants by the error of the objective; &
+          error stop 'operation_lagrangian: a placement places the instants by the error of the objective; &
                &the Lagrangian has none'
        end if
-       this % placement = placement
+       if (allocated(this % placement)) deallocate(this % placement)
+       allocate(this % placement, source=placement)
     end if
 
   end subroutine image_of
@@ -1173,7 +1384,7 @@ contains
   ! along the free coordinates, the stationarity of L_h in the design
   ! once the pins that would fix them are removed.
   !
-  !      a placement         placement_iteration
+  !      a placement         its member places the instants (placed)
   !      every coordinate    zero_at_design
   !        pinned
   !      a free coordinate   design_iteration, Newton's iteration on s
@@ -1309,12 +1520,22 @@ contains
     type(discrete_minimizer)  , intent(in) , optional :: by
     logical                   , intent(out), optional :: converged
 
-    type(discrete_minimand) :: iterate(1)
-    type(discrete_field)    :: estimates(1), solutions(1)
+    type(discrete_minimand)               :: iterate(1)
+    type(discrete_field)                  :: estimates(1), solutions(1)
+    type(discrete_lagrangian)             :: on_instants
+    class(instant_placement), allocatable :: placement
 
     if (present(converged)) converged = .true.
+    ! the instants placed by the placement, which reads the Lagrangian
+    ! on the instants as they stand
     if (allocated(this % placement)) then
-       call this % placement_iteration(estimate, solution, checkpoint, snapshots, by=by)
+       if (present(checkpoint) .or. present(snapshots)) then
+          error stop 'operation_lagrangian: a placement of the instants reads the stages of every step, which a &
+               &checkpoint or snapshot schedule does not retain'
+       end if
+       on_instants = this
+       call move_alloc(on_instants % placement, placement)
+       call placement % placed(on_instants, estimate, solution, by=by)
        return
     end if
     if (.not. this % seeks_design()) then
@@ -1377,18 +1598,296 @@ contains
   end subroutine lagrangian_minimize_on_parts
 
   !===================================================================!
-  ! Minimizes by the rounds of an equidistribution. Each round solves
-  ! the Lagrangian on the instants as they stand (the design free, from
-  ! the design the round before found) and estimates the error of the
-  ! objective step by step, eta_k, by the disagreement along time.
-  ! A = |eta_1| + |eta_2| + ... is the measure the placement lowers;
-  ! the uncertainty of the estimate is the difference of
-  ! eta_1 + eta_2 + ... from J+(Q+) - J(Q), Q+ the solution of the
-  ! enrichment on the same instants. With the design free, the measure
-  ! is that of the error of the design found, its part of each step and
-  ! its uncertainty by design_disagreement, in place of eta_k.
+  ! Returns the reach of each member of the placements: the whole
+  ! horizon, an equidistribution's and equal steps'; one step, the
+  ! stability limit's and the error controller's
+  !===================================================================!
+
+  pure integer function equidistribution_reach(this) result(reach)
+
+    class(equidistribution), intent(in) :: this
+
+    reach = REACH_HORIZON
+
+  end function equidistribution_reach
+
+  pure integer function fixed_steps_reach(this) result(reach)
+
+    class(fixed_steps), intent(in) :: this
+
+    reach = REACH_HORIZON
+
+  end function fixed_steps_reach
+
+  pure integer function stability_limit_reach(this) result(reach)
+
+    class(stability_limit), intent(in) :: this
+
+    reach = REACH_STEP
+
+  end function stability_limit_reach
+
+  pure integer function error_controller_reach(this) result(reach)
+
+    class(error_controller), intent(in) :: this
+
+    reach = REACH_STEP
+
+  end function error_controller_reach
+
+  !===================================================================!
+  ! Returns whether a measure weighs the local error of each step by
+  ! its influence: the goal's and the design's do, the local error's is
+  ! the local error itself
+  !===================================================================!
+
+  pure logical function measure_weighted(this)
+
+    class(error_measure), intent(in) :: this
+
+    measure_weighted = .true.
+
+  end function measure_weighted
+
+  pure logical function local_weighted(this)
+
+    class(local_error), intent(in) :: this
+
+    local_weighted = .false.
+
+  end function local_weighted
+
+  !===================================================================!
+  ! Returns the measure of a placement: the one it states, or without
+  ! one the error of the objective, and of the design found where the
+  ! design is free
+  !===================================================================!
+
+  function measure_of(this, image) result(measure)
+
+    class(instant_placement), intent(in) :: this
+    class(discrete_minimand), intent(in) :: image
+    class(error_measure), allocatable    :: measure
+
+    if (allocated(this % measure)) then
+       allocate(measure, source=this % measure)
+    else if (image % free_design()) then
+       allocate(design_error :: measure)
+    else
+       allocate(goal_error :: measure)
+    end if
+
+  end function measure_of
+
+  !===================================================================!
+  ! Measures the error of a solution of the Lagrangian on its own
+  ! instants by the placement's measure: each point's part, the
+  ! uncertainty of their sum and the scale, one where absolute. Every
+  ! measure may read the solution's disagreement along time and the
+  ! enrichment solved on the same instants at the design found, Q+;
+  ! work adds the solves of the enrichment's march and of the measure.
   !
-  !      solve on the instants --> eta_k --> A --> place the instants
+  !      placement round r: instants n  measure A  sum eta S
+  !                         J+(Q+) - J D  uncertainty U
+  !===================================================================!
+
+  recursive subroutine round_measured(this, image, solution, part, uncertainty, scale, round, work, by)
+
+    class(instant_placement), intent(in)           :: this
+    class(discrete_minimand), intent(in)           :: image
+    type(discrete_field)    , intent(in)           :: solution
+    real(dp), allocatable   , intent(out)          :: part(:)
+    real(dp)                , intent(out)          :: uncertainty, scale
+    integer                 , intent(in)           :: round
+    integer                 , intent(inout)        :: work
+    type(discrete_minimizer), intent(in), optional :: by
+
+    class(discrete_minimand), allocatable :: on_points
+    class(error_measure)    , allocatable :: measure
+    type(discrete_minimand)               :: plus
+    type(discrete_field)                  :: at_points, enriched, objective_field
+    real(dp), allocatable                 :: eta(:), total(:), total_plus(:)
+    character(len=32), allocatable        :: names(:)
+    integer                               :: nf, count
+
+    ! the Lagrangian on the solution's instants, its chain of as many
+    ! blocks
+    allocate(on_points, source=image)
+    select type (on => solution % on)
+    type is (discrete_manifold)
+       on_points % points = on
+    end select
+    count = on_points % points % num_instants()
+    if (on_points % schemes % num_blocks() /= count) on_points % schemes = on_points % schemes % extension(count)
+    nf = on_points % manifold % num_unknowns
+    allocate(names(nf))
+    names = on_points % manifold % unknown_name(1:nf)
+    eta   = on_points % time_disagreement(solution, by=by)
+
+    ! the enrichment solved on the same instants, at the design found
+    plus = on_points
+    plus % schemes      = on_points % chain_of_enrichment()
+    plus % with_adjoint = .false.
+    at_points = discrete_field(plus % points, solution % value(:, 1:nf), names)
+    call plus % zero_at_design(at_points, enriched, by=by)
+    work = work + plus % schemes % work()
+
+    ! the measure's parts, the uncertainty and the scale
+    allocate(measure, source=this % measure_of(on_points))
+    call measure % contributions(on_points, solution, enriched, eta, round, part, uncertainty, scale, work, by=by)
+    if (this % absolute) scale = 1.0_dp
+    objective_field = on_points % objective % at(solution)
+    total           = objective_field % value(1, :)
+    objective_field = plus % objective % at(enriched)
+    total_plus      = objective_field % value(1, :)
+    if (verbosity >= 1) print '(a, i0, a, i0, a, es12.4, a, es12.4, a, es12.4, a, es10.2)', 'placement round ', &
+         & round, ': instants ', count, '  measure ', sum(part), '  sum eta ', sum(eta), '  J+(Q+) - J ', &
+         & total_plus(1) - total(1), '  uncertainty ', uncertainty
+
+  end subroutine round_measured
+
+  !===================================================================!
+  ! Returns the parts of the local error: at each point the local error
+  ! of the step into it (local_errors), its uncertainty none, its scale
+  ! the largest value of the unknowns, at least one
+  !===================================================================!
+
+  subroutine local_contributions(this, image, solution, enriched, eta, round, part, uncertainty, scale, work, by)
+
+    class(local_error)      , intent(in)           :: this
+    class(discrete_minimand), intent(in)           :: image
+    type(discrete_field)    , intent(in)           :: solution, enriched
+    real(dp)                , intent(in)           :: eta(:)
+    integer                 , intent(in)           :: round
+    real(dp), allocatable   , intent(out)          :: part(:)
+    real(dp)                , intent(out)          :: uncertainty, scale
+    integer                 , intent(inout)        :: work
+    type(discrete_minimizer), intent(in), optional :: by
+
+    integer :: solves, nf
+
+    part        = image % local_errors(solution, work=solves, by=by)
+    work        = work + solves
+    uncertainty = 0.0_dp
+    nf          = image % manifold % num_unknowns
+    scale       = max(1.0_dp, maxval(abs(solution % value(:, 1:nf))))
+
+  end subroutine local_contributions
+
+  !===================================================================!
+  ! Returns the parts of the error of the objective: at each point
+  ! |eta|, its part of the disagreement along time; the uncertainty the
+  ! difference of the sum of eta from J+(Q+) - J(Q); the scale |J| for
+  ! an objective on a face or weighted, the sum of |w f| over the
+  ! quadrature's nodes otherwise
+  !===================================================================!
+
+  subroutine goal_contributions(this, image, solution, enriched, eta, round, part, uncertainty, scale, work, by)
+
+    class(goal_error)       , intent(in)           :: this
+    class(discrete_minimand), intent(in)           :: image
+    type(discrete_field)    , intent(in)           :: solution, enriched
+    real(dp)                , intent(in)           :: eta(:)
+    integer                 , intent(in)           :: round
+    real(dp), allocatable   , intent(out)          :: part(:)
+    real(dp)                , intent(out)          :: uncertainty, scale
+    integer                 , intent(inout)        :: work
+    type(discrete_minimizer), intent(in), optional :: by
+
+    type(discrete_field)  :: objective_field
+    real(dp), allocatable :: total(:), total_plus(:), gradient(:,:,:), partial(:,:), density(:)
+
+    part            = abs(eta)
+    objective_field = image % objective % at(solution)
+    total           = objective_field % value(1, :)
+    objective_field = image % objective % at(enriched)
+    total_plus      = objective_field % value(1, :)
+    uncertainty     = abs(sum(eta) - (total_plus(1) - total(1)))
+    if (image % objective % integrated_part == TIME_FACE .or. image % objective % weight > 0.0_dp) then
+       scale = abs(total(1))
+    else
+       call image % objective % differential(solution, gradient, partial, density)
+       scale = stepwise_scale(solution % node_weight, density, solution % node_position, image % points % instant)
+    end if
+
+  end subroutine goal_contributions
+
+  !===================================================================!
+  ! Returns the parts of the error of the design. The design free, the
+  ! error of the design found (design_disagreement): at each point
+  ! |H^(-1) d eta / dnu|, the uncertainty of their sum, and the scale
+  ! the norm of the design. The design pinned, the error of the
+  ! gradient of the objective in the design: at each point the norm of
+  ! d eta / dnu, its part of the disagreement expanded along each design
+  ! coordinate; the uncertainty the distance of their sum from the
+  ! difference of the gradients of J+ at Q+ and of J at Q; the scale
+  ! the norm of the gradient. Invalid input: the design pinned, an
+  ! expansion other than one of order one at least along each design
+  ! coordinate.
+  !===================================================================!
+
+  subroutine design_contributions(this, image, solution, enriched, eta, round, part, uncertainty, scale, work, by)
+
+    class(design_error)     , intent(in)           :: this
+    class(discrete_minimand), intent(in)           :: image
+    type(discrete_field)    , intent(in)           :: solution, enriched
+    real(dp)                , intent(in)           :: eta(:)
+    integer                 , intent(in)           :: round
+    real(dp), allocatable   , intent(out)          :: part(:)
+    real(dp)                , intent(out)          :: uncertainty, scale
+    integer                 , intent(inout)        :: work
+    type(discrete_minimizer), intent(in), optional :: by
+
+    type(discrete_field)  :: objective_field
+    real(dp), allocatable :: total(:), total_plus(:), slope(:), slope_plus(:), shift(:), derivative(:,:), again(:)
+    integer , allocatable :: column(:)
+    integer               :: nd, i, p
+
+    objective_field = image % objective % at(solution)
+    total           = objective_field % value(1, :)
+    objective_field = image % objective % at(enriched)
+    total_plus      = objective_field % value(1, :)
+    nd         = size(image % points % expansion % at)
+    slope      = [(total(1 + image % points % expansion % column(i, 1)), i = 1, nd)]
+    slope_plus = [(total_plus(1 + image % points % expansion % column(i, 1)), i = 1, nd)]
+    if (image % free_design()) then
+       call image % design_disagreement(solution, slope, slope_plus, part, uncertainty, shift, by=by)
+       work = work + image % schemes % work()
+       if (verbosity >= 1) print '(a, i0, a, *(es12.4))', 'placement round ', round, ': nu* - nu_h estimated ', shift
+       scale = norm2(image % points % expansion % at)
+       return
+    end if
+
+    ! the design pinned: the error of the gradient
+    if (.not. image % points % expansion % along_each_coordinate() .or. image % points % expansion % order < 1) then
+       error stop 'operation_lagrangian: the error of the gradient in a pinned design is read by the expansion along &
+            &each design coordinate, of order one at least'
+    end if
+    again  = image % time_disagreement(solution, derivative=derivative, by=by)
+    column = [(image % points % expansion % column(i, 1), i = 1, nd)]
+    allocate(part(size(derivative, 1)))
+    do p = 1, size(derivative, 1)
+       part(p) = norm2(derivative(p, column))
+    end do
+    uncertainty = norm2(sum(derivative(:, column), dim=1) - (slope_plus - slope))
+    scale       = norm2(slope)
+
+  end subroutine design_contributions
+
+  !===================================================================!
+  ! Places the instants by the rounds of an equidistribution. Each
+  ! round solves the Lagrangian on the instants as they stand (the
+  ! design free, from the design the round before found) and measures
+  ! the error of its solution, step by step, by the placement's measure
+  ! (round_measured): e_k, the uncertainty of their sum and the scale.
+  ! A = e_1 + e_2 + ... is the measure the placement lowers. Stated no
+  ! measure, e_k is |eta_k|, the disagreement along time, its
+  ! uncertainty the difference of eta_1 + eta_2 + ... from J+(Q+) -
+  ! J(Q), Q+ the solution of the enrichment on the same instants; with
+  ! the design free, the error of the design found, its part of each
+  ! step and its uncertainty by design_disagreement.
+  !
+  !      solve on the instants --> e_k --> A --> place the instants
   !        ^                                            |
   !        +--------------------------------------------+
   !
@@ -1399,12 +1898,11 @@ contains
   ! (taken): the placement at that count is then settled.
   !
   ! To a tolerance the settled placement is returned, met, where its A
-  ! is within the tolerance times the scale: the sum of |w f| over the
-  ! nodes for the objective, |J| on a face, the norm of the design for
-  ! the design, one when absolute. Otherwise the count of steps is
-  ! raised to the one at which A, falling as the steps to the power -r,
-  ! would meet the tolerance, at least by one, r the lowest order of
-  ! the chain's families until two counts observe the order themselves;
+  ! is within the tolerance times the measure's scale. Otherwise the
+  ! count of steps is raised to the one at which A, falling as the
+  ! steps to the power -r, would meet the tolerance, at least by one, r
+  ! the lowest order of the chain's families until two counts observe
+  ! the order themselves;
   !
   !      steps' = max(steps + 1, ceil(steps (A / (tol scale))^(1/r)))
   !
@@ -1416,126 +1914,88 @@ contains
   ! unmet, the refinement no longer resolved by the estimate.
   !
   ! A density zero over every step returns the placement. No stop is a
-  ! chosen number. Invalid input: a checkpoint or snapshot schedule,
-  ! under which the stages of the steps are not retained.
+  ! chosen number. work is the solves of the marches of every round,
+  ! the solution's at the design found and the enrichment's, and of
+  ! the measure's; with a pool, which counts its own, none. Invalid
+  ! input: with a pool, a measure other than the error of the
+  ! objective, by which the pool chooses its families.
   !===================================================================!
 
-  recursive subroutine placement_iteration(this, estimate, solution, checkpoint, snapshots, by)
-    type(discrete_minimizer)  , intent(in), optional :: by
+  recursive subroutine equidistribution_placed(this, image, estimate, solution, work, by)
 
-    class(discrete_lagrangian), intent(in)           :: this
-    type(discrete_field)      , intent(in)           :: estimate
-    type(discrete_field)      , intent(out)          :: solution
-    integer                   , intent(in), optional :: checkpoint, snapshots
+    class(equidistribution) , intent(in)            :: this
+    class(discrete_minimand), intent(in)            :: image
+    type(discrete_field)    , intent(in)            :: estimate
+    type(discrete_field)    , intent(out)           :: solution
+    integer                 , intent(out), optional :: work
+    type(discrete_minimizer), intent(in) , optional :: by
 
-    type(discrete_lagrangian)      :: iterate
-    type(discrete_minimand)        :: plus
-    type(discrete_field)           :: start, trial, enriched, at_points, settled, objective_field
-    type(equidistribution)         :: placement
-    real(dp), allocatable          :: eta(:), goal(:), accepted_goal(:), position(:), total(:), total_plus(:)
-    real(dp), allocatable          :: gradient(:,:,:), partial(:,:), slope(:), slope_plus(:), shift(:), density(:)
-    character(len=32), allocatable :: names(:)
-    real(dp)                       :: measure, measure_before, accepted, uncertainty, accepted_uncertainty, scale, accepted_scale
-    real(dp)                       :: settled_measure, signed, rate
-    integer                        :: round, rounds, nf, i, nd, b, count, settled_count
-    logical                        :: free, taken
+    class(discrete_minimand), allocatable :: iterate
+    type(discrete_field)                  :: start, trial, settled
+    real(dp), allocatable                 :: goal(:), accepted_goal(:), position(:)
+    character(len=32), allocatable        :: names(:)
+    real(dp)                              :: measure, measure_before, accepted, uncertainty, accepted_uncertainty
+    real(dp)                              :: scale, accepted_scale, settled_measure, rate
+    integer                               :: round, rounds, nf, b, count, settled_count, solves
 
-    if (present(checkpoint) .or. present(snapshots)) then
-       error stop 'operation_lagrangian: an equidistribution reads the stages of every step, which a checkpoint or &
-            &snapshot schedule does not retain'
-    end if
-    iterate = this
-    placement = iterate % placement
-    deallocate(iterate % placement)
-    if (allocated(placement % pool)) then
-       call iterate % pool_iteration(placement, estimate, solution, by=by)
+    if (present(work)) work = 0
+    if (allocated(this % pool)) then
+       if (allocated(this % measure)) then
+          select type (measure => this % measure)
+          type is (goal_error)
+          class default
+             error stop 'operation_lagrangian: a pool of families is chosen by the error of the objective (goal_error)'
+          end select
+       end if
+       call this % pool_iteration(image, estimate, solution, by=by)
        return
     end if
-    if (placement % work > 0) then
+    if (this % work > 0) then
        error stop 'operation_lagrangian: the least error at a work is chosen with a pool of families'
     end if
-    free  = iterate % free_design()
+    allocate(iterate, source=image)
     nf    = iterate % manifold % num_unknowns
     allocate(names(nf))
     names = iterate % manifold % unknown_name(1:nf)
     ! the order A falls at with the count of steps until two counts
     ! observe one: the lowest of the chain's families
-    rate = real(huge(1), dp)
-    do b = 1, iterate % schemes % num_blocks()
-       rate = min(rate, real(iterate % schemes % scheme(b) % accuracy(), dp))
-    end do
+    rate = lowest_accuracy(iterate % schemes)
     start = estimate
     settled_count = 0
     round  = 0
     rounds = 0
+    solves = 0
     measure_before = huge(1.0_dp)
     do
        round  = round + 1
        rounds = rounds + 1
        count  = iterate % points % num_instants()
        call iterate % minimize(start, trial, by=by)
-       eta    = iterate % time_disagreement(trial, by=by)
-       signed = sum(eta)
-       ! the enrichment solved on the same instants, at the design found
-       plus = iterate % discrete_minimand
-       select type (on => trial % on)
-       type is (discrete_manifold)
-          plus % points = on
-       end select
-       plus % schemes      = iterate % chain_of_enrichment()
-       plus % with_adjoint = .false.
-       at_points = discrete_field(plus % points, trial % value(:, 1:nf), names)
-       call plus % zero_at_design(at_points, enriched, by=by)
-       objective_field = iterate % objective % at(trial)
-       total           = objective_field % value(1, :)
-       objective_field = plus % objective % at(enriched)
-       total_plus      = objective_field % value(1, :)
-       if (free) then
-          nd = size(plus % points % expansion % at)
-          slope      = [(total(1 + plus % points % expansion % column(i, 1)), i = 1, nd)]
-          slope_plus = [(total_plus(1 + plus % points % expansion % column(i, 1)), i = 1, nd)]
-          call iterate % design_disagreement(trial, slope, slope_plus, goal, uncertainty, shift, by=by)
-          if (verbosity >= 1) print '(a, i0, a, *(es12.4))', 'placement round ', rounds, &
-               & ': nu* - nu_h estimated ', shift
-          scale = norm2(plus % points % expansion % at)
-       else
-          goal = abs(eta)
-          uncertainty = abs(signed - (total_plus(1) - total(1)))
-          if (iterate % objective % integrated_part == TIME_FACE .or. iterate % objective % weight > 0.0_dp) then
-             scale = abs(total(1))
-          else
-             call iterate % objective % differential(trial, gradient, partial, density)
-             scale = stepwise_scale(trial % node_weight, density, trial % node_position, plus % points % instant)
-          end if
-       end if
-       if (placement % absolute) scale = 1.0_dp
+       solves = solves + iterate % schemes % work()
+       call this % round_measured(iterate, trial, goal, uncertainty, scale, rounds, solves, by=by)
        measure = sum(goal)
-       if (verbosity >= 1) print '(a, i0, a, i0, a, es12.4, a, es12.4, a, es12.4, a, es10.2)', 'placement round ', &
-            & rounds, ': instants ', count, '  measure ', measure, '  sum eta ', signed, '  J+(Q+) - J ', &
-            & total_plus(1) - total(1), '  uncertainty ', uncertainty
 
        ! at the count: the round taken, or the round before
-       taken = round == 1 .or. measure < measure_before
-       if (taken) then
+       if (round == 1 .or. measure < measure_before) then
           solution = trial
           accepted = measure
           accepted_goal = goal
           accepted_uncertainty = uncertainty
           accepted_scale = scale
-       end if
-       if (taken .and. .not. (round > 1 .and. measure_before - measure < accepted_uncertainty)) then
-          measure_before = measure
-          position = iterate % placement_instants(solution, accepted_goal, count)
-          if (size(position) == 0) then
-             if (verbosity >= 1) print '(a)', 'placement: the estimate is zero over every step'
-             exit
+          if (.not. (round > 1 .and. measure_before - measure < accepted_uncertainty)) then
+             measure_before = measure
+             position = iterate % placement_instants(solution, accepted_goal, count)
+             if (size(position) == 0) then
+                if (verbosity >= 1) print '(a)', 'placement: the estimate is zero over every step'
+                exit
+             end if
+             call place(position)
+             cycle
           end if
-          call place(position)
-          cycle
        end if
 
        ! the placement at the count settled
-       if (placement % tolerance <= 0.0_dp) exit
+       if (this % tolerance <= 0.0_dp) exit
        if (settled_count > 0) then
           if (accepted >= settled_measure) then
              solution = settled
@@ -1545,7 +2005,7 @@ contains
           end if
           rate = log(settled_measure / accepted) / log(real(count - 1, dp) / real(settled_count - 1, dp))
        end if
-       if (accepted <= placement % tolerance * accepted_scale) then
+       if (accepted <= this % tolerance * accepted_scale) then
           if (verbosity >= 1) print '(a)', 'placement met: the measure is within the tolerance'
           exit
        end if
@@ -1556,7 +2016,7 @@ contains
        settled         = solution
        settled_measure = accepted
        settled_count   = count
-       count = 1 + max(count, ceiling(real(count - 1, dp) * (accepted / (placement % tolerance * accepted_scale)) &
+       count = 1 + max(count, ceiling(real(count - 1, dp) * (accepted / (this % tolerance * accepted_scale)) &
             & **(1.0_dp / rate)))
        position = iterate % placement_instants(solution, accepted_goal, count)
        if (size(position) == 0) then
@@ -1567,6 +2027,7 @@ contains
        round = 0
        measure_before = huge(1.0_dp)
     end do
+    if (present(work)) work = solves
 
   contains
 
@@ -1585,54 +2046,669 @@ contains
       end select
       if (size(t) /= iterate % points % num_instants()) iterate % schemes = iterate % schemes % extension(size(t))
       call iterate % points % set_instants(t)
-      start = discrete_field(iterate % points, values_along(solution, iterate % points), names)
+      start = discrete_field(iterate % points, values_along(solution, iterate % points, nf), names)
 
     end subroutine place
 
+  end subroutine equidistribution_placed
+
+  !===================================================================!
+  ! Places the instants at equal steps over the interval, at the count
+  ! of the image's instants, or with a tolerance at the count whose
+  ! measure meets it: each round solves the Lagrangian at equal steps
+  ! and measures the error of its solution (round_measured), and the
+  ! count is raised as an equidistribution raises it, by the order the
+  ! measure falls at with the count, the lowest of the chain's families
+  ! until two counts observe it,
+  !
+  !      steps' = max(steps + 1, ceil(steps (A / (tol scale))^(1/r))).
+  !
+  ! A measure that does not fall returns the count before, and one
+  ! within the uncertainty of its estimate is returned, both unmet.
+  ! work is the solves of every round's marches and measures.
+  !===================================================================!
+
+  recursive subroutine fixed_steps_placed(this, image, estimate, solution, work, by)
+
+    class(fixed_steps)      , intent(in)            :: this
+    class(discrete_minimand), intent(in)            :: image
+    type(discrete_field)    , intent(in)            :: estimate
+    type(discrete_field)    , intent(out)           :: solution
+    integer                 , intent(out), optional :: work
+    type(discrete_minimizer), intent(in) , optional :: by
+
+    class(discrete_minimand), allocatable :: iterate
+    type(discrete_field)                  :: start, trial, before
+    real(dp), allocatable                 :: part(:)
+    character(len=32), allocatable        :: names(:)
+    real(dp)                              :: measure, measure_before, uncertainty, scale, rate, t_first, t_last
+    integer                               :: nf, count, count_before, rounds, solves
+
+    allocate(iterate, source=image)
+    nf = iterate % manifold % num_unknowns
+    allocate(names(nf))
+    names   = iterate % manifold % unknown_name(1:nf)
+    rate    = lowest_accuracy(iterate % schemes)
+    count   = iterate % points % num_instants()
+    t_first = iterate % points % instant(1)
+    t_last  = iterate % points % instant(count)
+    count_before   = 0
+    measure_before = huge(1.0_dp)
+    rounds = 0
+    solves = 0
+    call equal_steps(count, estimate)
+    do
+       rounds = rounds + 1
+       call iterate % minimize(start, trial, by=by)
+       solves = solves + iterate % schemes % work()
+       solution = trial
+       if (this % tolerance <= 0.0_dp) exit
+       call this % round_measured(iterate, trial, part, uncertainty, scale, rounds, solves, by=by)
+       measure = sum(part)
+       if (count_before > 0) then
+          if (measure >= measure_before) then
+             solution = before
+             if (verbosity >= 1) print '(a)', 'equal steps unmet: the refinement does not lower the measure; the count &
+                  &before returned'
+             exit
+          end if
+          rate = log(measure_before / measure) / log(real(count - 1, dp) / real(count_before - 1, dp))
+       end if
+       if (measure <= this % tolerance * scale) then
+          if (verbosity >= 1) print '(a)', 'equal steps met: the measure is within the tolerance'
+          exit
+       end if
+       if (measure <= uncertainty) then
+          if (verbosity >= 1) print '(a)', 'equal steps unmet: the measure is within the uncertainty of the estimate'
+          exit
+       end if
+       before         = trial
+       measure_before = measure
+       count_before   = count
+       count = 1 + max(count, ceiling(real(count - 1, dp) * (measure / (this % tolerance * scale))**(1.0_dp / rate)))
+       call equal_steps(count, trial)
+    end do
+    if (present(work)) work = solves
+
+  contains
+
     !-----------------------------------------------------------------!
-    ! Returns the unknowns of a field on the points of another manifold
-    ! of the same cells, at its instants t, linear along time between
-    ! the field's instants s
-    !
-    !      v(t_j) = (1 - w) field(s_k) + w field(s_(k+1)),
-    !      w = (t_j - s_k) / (s_(k+1) - s_k)
+    ! Sets n instants equally spaced over the interval, the chain
+    ! extended to them, and the estimate a field's values along time
+    ! there
     !-----------------------------------------------------------------!
 
-    function values_along(field, to) result(v)
+    subroutine equal_steps(n, from)
 
-      type(discrete_field)   , intent(in) :: field
-      type(discrete_manifold), intent(in) :: to
-      real(dp), allocatable               :: v(:,:)
+      integer             , intent(in) :: n
+      type(discrete_field), intent(in) :: from
 
-      real(dp), allocatable :: s(:), t(:)
-      integer , allocatable :: point(:,:)
-      real(dp)              :: w
-      integer               :: j, k, c, ncells
+      integer :: k
 
-      ! the field's point of each cell at each instant
+      if (n /= iterate % points % num_instants()) iterate % schemes = iterate % schemes % extension(n)
+      call iterate % points % set_instants([(t_first + (t_last - t_first) * real(k - 1, dp) / real(n - 1, dp), k = 1, n)])
+      start = discrete_field(iterate % points, values_along(from, iterate % points, nf), names)
+
+    end subroutine equal_steps
+
+  end subroutine fixed_steps_placed
+
+  !===================================================================!
+  ! Places the instants one step at a time at the stability limit
+  ! (stability_steps), the march stepped (stepped_march) from the
+  ! image's first instant, its first step the longest; the design free,
+  ! the Lagrangian is then minimized on the instants placed. With a
+  ! tolerance, the solution's measure (round_measured) shortens the
+  ! longest step by the order it falls at, as fixed steps raise their
+  ! count,
+  !
+  !      longest' = longest min((n - 1) / n, (tol scale / A)^(1/r)),
+  !
+  ! until the measure meets the tolerance; a measure that does not fall,
+  ! or a count that does not change, the limit setting every step,
+  ! returns the placement before, unmet. work is the solves of every
+  ! march and measure.
+  !===================================================================!
+
+  recursive subroutine stability_limit_placed(this, image, estimate, solution, work, by)
+
+    class(stability_limit)  , intent(in)            :: this
+    class(discrete_minimand), intent(in)            :: image
+    type(discrete_field)    , intent(in)            :: estimate
+    type(discrete_field)    , intent(out)           :: solution
+    integer                 , intent(out), optional :: work
+    type(discrete_minimizer), intent(in) , optional :: by
+
+    class(discrete_minimand), allocatable :: iterate
+    type(stability_steps)                 :: choice
+    type(discrete_field)                  :: start, trial, before
+    real(dp), allocatable                 :: part(:)
+    character(len=32), allocatable        :: names(:)
+    real(dp)                              :: measure, measure_before, uncertainty, scale, rate, longest
+    integer                               :: nf, count, count_before, rounds, solves, marched
+
+    allocate(iterate, source=image)
+    nf = iterate % manifold % num_unknowns
+    allocate(names(nf))
+    names   = iterate % manifold % unknown_name(1:nf)
+    rate    = lowest_accuracy(iterate % schemes)
+    longest = this % longest
+    if (longest <= 0.0_dp) longest = iterate % points % instant(2) - iterate % points % instant(1)
+    if (allocated(this % stiffness)) choice % stiffness = this % stiffness
+    count_before   = 0
+    measure_before = huge(1.0_dp)
+    rounds = 0
+    solves = 0
+    do
+       rounds = rounds + 1
+       choice % longest = longest
+       call first_step_set(iterate, estimate, longest, names, start)
+       call iterate % stepped_march(start, choice, solution=trial, work=marched, by=by)
+       solves = solves + marched
+       call design_found(iterate, trial, names, solves, by)
+       count = instants_of(trial)
+       if (verbosity >= 1) print '(a, i0, a, i0, a, es12.4)', 'stability limit round ', rounds, ': instants ', count, &
+            & '  longest step ', longest
+       solution = trial
+       if (this % tolerance <= 0.0_dp) exit
+       call this % round_measured(iterate, trial, part, uncertainty, scale, rounds, solves, by=by)
+       measure = sum(part)
+       if (count_before > 0) then
+          if (measure >= measure_before .or. count == count_before) then
+             solution = before
+             if (verbosity >= 1) print '(a)', 'stability limit unmet: a shorter longest step does not lower the &
+                  &measure; the placement before returned'
+             exit
+          end if
+          rate = log(measure_before / measure) / log(real(count - 1, dp) / real(count_before - 1, dp))
+       end if
+       if (measure <= this % tolerance * scale) then
+          if (verbosity >= 1) print '(a)', 'stability limit met: the measure is within the tolerance'
+          exit
+       end if
+       if (measure <= uncertainty) then
+          if (verbosity >= 1) print '(a)', 'stability limit unmet: the measure is within the uncertainty of the &
+               &estimate'
+          exit
+       end if
+       before         = trial
+       measure_before = measure
+       count_before   = count
+       longest = longest * min(real(count - 1, dp) / real(count, dp), (this % tolerance * scale / measure)**(1.0_dp / rate))
+    end do
+    if (present(work)) work = solves
+
+  end subroutine stability_limit_placed
+
+  !===================================================================!
+  ! Places the instants one step at a time by the error controller, the
+  ! march stepped (stepped_march) from the image's first instant. After
+  ! each step, solved with its local error l_n, the enrichment's step
+  ! from the same values, the step is accepted where its error per
+  ! unit step relative to the error allowed is at most one,
+  !
+  !      e_n = w(t_n) l_n / (allowed h_n),
+  !      allowed = tol scale / (t_N - t_1),
+  !
+  ! so that the parts of the steps sum within the tolerance, and the
+  ! next step is (Gustafsson; Hairer and Wanner, Solving Ordinary
+  ! Differential Equations II, Section IV.2)
+  !
+  !      h_(n+1) = h_n fac e_n^(-alpha) e_(n-1)^beta,
+  !      alpha = 0.7 / p, beta = 0.4 / p,
+  !
+  ! p the order of the step's family, the ratio between the least and
+  ! the largest, at most one after a refusal, and at most the bound
+  ! the next step's family states on its ratio to the step before,
+  ! applied as the march goes, never by revisiting a step. A step
+  ! refused is taken again at h_n fac e_n^(-1/p). Where the interval
+  ! left is less than two steps the last two are made equal.
+  !
+  ! The weight. Of the local error, w is one, and one sweep places the
+  ! instants, its scale the estimate's. Of the objective or the design,
+  ! w is c_k / l_k, the measure's part of each step over its local error
+  ! there, from the sweep before, linear in t between its instants: the
+  ! first sweep solves the image's instants and measures them, each
+  ! sweep after it is the controller's, measured in turn
+  ! (round_measured). The sweeps end where a sweep's measure meets the
+  ! tolerance, where the count of instants does not change, or where a
+  ! sweep does not lower the measure, the sweep before returned. The
+  ! design free, the Lagrangian is minimized on the instants of each
+  ! sweep. work is the solves of every march, refused steps and the
+  ! enrichment's steps included, and of every measure. Invalid input:
+  ! a tolerance of zero.
+  !===================================================================!
+
+  recursive subroutine error_controller_placed(this, image, estimate, solution, work, by)
+
+    class(error_controller) , intent(in)            :: this
+    class(discrete_minimand), intent(in)            :: image
+    type(discrete_field)    , intent(in)            :: estimate
+    type(discrete_field)    , intent(out)           :: solution
+    integer                 , intent(out), optional :: work
+    type(discrete_minimizer), intent(in) , optional :: by
+
+    class(discrete_minimand), allocatable :: iterate
+    class(error_measure)    , allocatable :: measure
+    type(controlled_steps)                :: choice
+    type(discrete_field)                  :: start, trial, before
+    real(dp), allocatable                 :: part(:), local(:), t(:)
+    character(len=32), allocatable        :: names(:)
+    real(dp)                              :: total, total_before, uncertainty, scale, first
+    integer                               :: nf, sweeps, solves, marched, count, count_before
+    logical                               :: weighted
+
+    if (this % tolerance <= 0.0_dp) then
+       error stop 'operation_lagrangian: an error controller places the steps to a tolerance, greater than zero'
+    end if
+    allocate(iterate, source=image)
+    allocate(measure, source=this % measure_of(image))
+    weighted = measure % weighted()
+    nf = iterate % manifold % num_unknowns
+    allocate(names(nf))
+    names = iterate % manifold % unknown_name(1:nf)
+    t     = iterate % points % instant
+    first = t(2) - t(1)
+    choice % t_last            = t(size(t))
+    choice % safety            = this % safety
+    choice % least_ratio       = this % least_ratio
+    choice % largest_ratio     = this % largest_ratio
+    choice % integral_gain     = this % integral_gain
+    choice % proportional_gain = this % proportional_gain
+    solves = 0
+
+    ! the scale, and the weight of the first sweep: of the local error,
+    ! the estimate's largest value; of the objective or the design, the
+    ! image's instants solved and measured
+    if (weighted) then
+       call iterate % minimize(estimate, trial, by=by)
+       solves = solves + iterate % schemes % work()
+       local  = iterate % local_errors(trial, work=marched, by=by)
+       solves = solves + marched
+       call this % round_measured(iterate, trial, part, uncertainty, scale, 0, solves, by=by)
+       call weighed(trial, part, local)
+    else
+       scale = max(1.0_dp, maxval(abs(estimate % value(:, 1:nf))))
+       if (this % absolute) scale = 1.0_dp
+    end if
+
+    ! the sweeps of the controller
+    count_before = 0
+    total_before = huge(1.0_dp)
+    sweeps = 0
+    do
+       sweeps = sweeps + 1
+       choice % allowed      = this % tolerance * scale / (choice % t_last - t(1))
+       choice % error_before = 1.0_dp
+       choice % refused      = .false.
+       choice % num_refused  = 0
+       call first_step_set(iterate, estimate, first, names, start)
+       call iterate % stepped_march(start, choice, solution=trial, errors=local, work=marched, by=by)
+       solves = solves + marched
+       call design_found(iterate, trial, names, solves, by)
+       count = instants_of(trial)
+       if (verbosity >= 1) print '(a, i0, a, i0, a, i0, a, es12.4)', 'error controller sweep ', sweeps, ': instants ', &
+            & count, '  refused ', choice % num_refused, '  sum of local errors ', sum(local)
+       if (.not. weighted) then
+          solution = trial
+          exit
+       end if
+       call this % round_measured(iterate, trial, part, uncertainty, scale, sweeps, solves, by=by)
+       total = sum(part)
+       if (sweeps > 1 .and. total >= total_before) then
+          solution = before
+          if (verbosity >= 1) print '(a)', 'error controller unmet: the sweep does not lower the measure; the sweep &
+               &before returned'
+          exit
+       end if
+       solution = trial
+       if (total <= this % tolerance * scale) then
+          if (verbosity >= 1) print '(a)', 'error controller met: the measure is within the tolerance'
+          exit
+       end if
+       if (count == count_before) then
+          if (verbosity >= 1) print '(a)', 'error controller settled: the count of instants does not change'
+          exit
+       end if
+       if (total <= uncertainty) then
+          if (verbosity >= 1) print '(a)', 'error controller unmet: the measure is within the uncertainty of the &
+               &estimate'
+          exit
+       end if
+       before       = trial
+       total_before = total
+       count_before = count
+       call weighed(trial, part, local)
+       select type (on => trial % on)
+       type is (discrete_manifold)
+          first = on % instant(2) - on % instant(1)
+       end select
+    end do
+    if (present(work)) work = solves
+
+  contains
+
+    !-----------------------------------------------------------------!
+    ! Sets the weight of the local error along time, c_k / l_k at the
+    ! instants of a solution where its local error is not zero
+    !-----------------------------------------------------------------!
+
+    subroutine weighed(field, part, local)
+
+      type(discrete_field), intent(in) :: field
+      real(dp)            , intent(in) :: part(:), local(:)
+
+      real(dp), allocatable :: s(:), c(:), l(:)
+      integer               :: k, i, ncells
+
       select type (on => field % on)
       type is (discrete_manifold)
-         s = on % instant
+         s      = on % instant
          ncells = on % num_cells()
-         point = reshape([((on % point_of(k, c), c = 1, ncells), k = 1, size(s))], [ncells, size(s)])
+         allocate(c(size(s)), l(size(s)), source=0.0_dp)
+         do k = 1, size(s)
+            do i = 1, ncells
+               c(k) = c(k) + part(on % point_of(k, i))
+               l(k) = l(k) + local(on % point_of(k, i))
+            end do
+         end do
       end select
-      t = to % instant
-      allocate(v(to % num_points(), nf))
-      k = 1
-      do j = 1, size(t)
-         do while (k < size(s) - 1 .and. s(k + 1) < t(j))
-            k = k + 1
-         end do
-         w = (t(j) - s(k)) / (s(k + 1) - s(k))
-         do c = 1, ncells
-            v(to % point_of(j, c), :) = (1.0_dp - w) * field % value(point(c, k), 1:nf) &
-                 & + w * field % value(point(c, k + 1), 1:nf)
-         end do
-      end do
+      if (.not. any(l > 0.0_dp)) then
+         if (allocated(choice % weight)) deallocate(choice % weight, choice % weight_instant)
+         return
+      end if
+      choice % weight_instant = pack(s, l > 0.0_dp)
+      choice % weight         = pack(c, l > 0.0_dp) / pack(l, l > 0.0_dp)
 
-    end function values_along
+    end subroutine weighed
 
-  end subroutine placement_iteration
+  end subroutine error_controller_placed
+
+  !===================================================================!
+  ! Chooses the step after step b at the stability limit: every step
+  ! accepted, the next the longest, or s_f / sigma where shorter, sigma
+  ! the largest decay rate over the cells at instant b and s_f the
+  ! interval of absolute stability of the next step's family
+  !===================================================================!
+
+  subroutine stability_step_chosen(this, march, solved, b, error, accepted, next)
+
+    class(stability_steps)  , intent(inout) :: this
+    class(discrete_minimand), intent(in)    :: march
+    type(discrete_field)    , intent(in)    :: solved
+    integer                 , intent(in)    :: b
+    real(dp)                , intent(in)    :: error
+    logical                 , intent(out)   :: accepted
+    real(dp)                , intent(out)   :: next
+
+    type(discrete_field) :: sigma_field
+    real(dp)             :: sigma, bound
+    integer              :: c
+
+    accepted = .true.
+    next     = this % longest
+    if (.not. allocated(this % stiffness)) return
+    sigma_field = this % stiffness % at(solved)
+    sigma = 0.0_dp
+    do c = 1, march % points % num_cells()
+       sigma = max(sigma, sigma_field % value(march % points % point_of(b, c), 1))
+    end do
+    bound = march % schemes % scheme(min(b + 1, march % schemes % num_blocks())) % stability_bound()
+    if (sigma > 0.0_dp .and. bound < huge(1.0_dp)) next = min(next, bound / sigma)
+
+  end subroutine stability_step_chosen
+
+  !===================================================================!
+  ! Returns that the stability limit reads no local error
+  !===================================================================!
+
+  pure logical function stability_reads_error(this)
+
+    class(stability_steps), intent(in) :: this
+
+    stability_reads_error = .false.
+
+  end function stability_reads_error
+
+  !===================================================================!
+  ! Chooses the step after step b by the controller (error_controller):
+  ! accepted where e_b, the weighted local error per unit step relative
+  ! to the error allowed, is at most one, and the next step, or the
+  ! step again where refused
+  !===================================================================!
+
+  subroutine controlled_step_chosen(this, march, solved, b, error, accepted, next)
+
+    class(controlled_steps) , intent(inout) :: this
+    class(discrete_minimand), intent(in)    :: march
+    type(discrete_field)    , intent(in)    :: solved
+    integer                 , intent(in)    :: b
+    real(dp)                , intent(in)    :: error
+    logical                 , intent(out)   :: accepted
+    real(dp)                , intent(out)   :: next
+
+    real(dp) :: h, w, e, p, ratio, left
+    integer  :: nb
+
+    h  = march % points % instant(b) - march % points % instant(b - 1)
+    nb = march % schemes % num_blocks()
+    p  = real(max(1, march % schemes % scheme(b) % accuracy()), dp)
+    w  = 1.0_dp
+    if (allocated(this % weight)) w = weight_along(this % weight_instant, this % weight, march % points % instant(b))
+    e  = w * error / (this % allowed * h)
+    accepted = e <= 1.0_dp
+    if (.not. accepted) then
+       ! refused: the step again, shorter
+       this % refused     = .true.
+       this % num_refused = this % num_refused + 1
+       next = h * max(this % least_ratio, min(1.0_dp, this % safety * e**(-1.0_dp / p)))
+       return
+    end if
+
+    ! accepted: the next step by the PI controller, its ratio bounded
+    if (e > 0.0_dp) then
+       ratio = this % safety * e**(-this % integral_gain / p) * this % error_before**(this % proportional_gain / p)
+    else
+       ratio = this % largest_ratio
+    end if
+    ratio = min(this % largest_ratio, max(this % least_ratio, ratio))
+    if (this % refused) ratio = min(ratio, 1.0_dp)
+    ratio = min(ratio, march % schemes % scheme(min(b + 1, nb)) % step_ratio_bound())
+    this % refused      = .false.
+    this % error_before = max(e, 1.0e-4_dp)
+    next = h * ratio
+
+    ! the end of the interval: the last two steps equal
+    left = this % t_last - march % points % instant(b)
+    if (left > next .and. left < 2.0_dp * next) next = 0.5_dp * left
+
+  end subroutine controlled_step_chosen
+
+  !===================================================================!
+  ! Returns the lowest order of the families of a chain
+  !===================================================================!
+
+  real(dp) function lowest_accuracy(schemes) result(rate)
+
+    class(chain), intent(in) :: schemes
+
+    integer :: b
+
+    rate = real(huge(1), dp)
+    do b = 1, schemes % num_blocks()
+       rate = min(rate, real(schemes % scheme(b) % accuracy(), dp))
+    end do
+
+  end function lowest_accuracy
+
+  !===================================================================!
+  ! Returns the count of instants of a field's manifold
+  !===================================================================!
+
+  integer function instants_of(field) result(n)
+
+    class(discrete_field), intent(in) :: field
+
+    n = 0
+    select type (on => field % on)
+    type is (discrete_manifold)
+       n = on % num_instants()
+    end select
+
+  end function instants_of
+
+  !===================================================================!
+  ! Returns a weight given at instants, at t: linear between them, the
+  ! nearest one's beyond them
+  !===================================================================!
+
+  pure real(dp) function weight_along(instant, weight, t) result(w)
+
+    real(dp), intent(in) :: instant(:), weight(:), t
+
+    integer :: k
+
+    if (t <= instant(1)) then
+       w = weight(1)
+       return
+    end if
+    if (t >= instant(size(instant))) then
+       w = weight(size(weight))
+       return
+    end if
+    k = 1
+    do while (instant(k + 1) < t)
+       k = k + 1
+    end do
+    w = weight(k) + (weight(k + 1) - weight(k)) * (t - instant(k)) / (instant(k + 1) - instant(k))
+
+  end function weight_along
+
+  !===================================================================!
+  ! Sets the instants a march stepped one step at a time begins from
+  ! (stepped_march): the estimate's first instant, a first step after
+  ! it, at most half the interval, and the interval's end, the instants
+  ! between equally spaced and as many as the chain has blocks; and
+  ! returns the estimate, the values the given one has at its first
+  ! instant, at every instant. Invalid input: a chain of fewer than
+  ! three blocks.
+  !===================================================================!
+
+  subroutine first_step_set(iterate, estimate, first, names, start)
+
+    class(discrete_minimand), intent(inout) :: iterate
+    class(discrete_field)   , intent(in)    :: estimate
+    real(dp)                , intent(in)    :: first
+    character(len=*)        , intent(in)    :: names(:)
+    type(discrete_field)    , intent(out)   :: start
+
+    real(dp), allocatable :: s(:), t(:), v(:,:), at_first(:,:)
+    real(dp)              :: h
+    integer               :: n, k, c, nf, ncells
+
+    n  = iterate % schemes % num_blocks()
+    nf = size(names)
+    if (n < 3) error stop 'operation_lagrangian: a march stepped one step at a time begins from three instants'
+    select type (on => estimate % on)
+    type is (discrete_manifold)
+       s      = on % instant
+       ncells = on % num_cells()
+       allocate(at_first(ncells, nf))
+       do c = 1, ncells
+          at_first(c, :) = estimate % value(on % point_of(1, c), 1:nf)
+       end do
+    class default
+       error stop 'operation_lagrangian: a march stepped one step at a time begins from an estimate on a manifold'
+    end select
+    h = min(first, 0.5_dp * (s(size(s)) - s(1)))
+    t = [s(1), s(1) + h, (s(1) + h + (s(size(s)) - s(1) - h) * real(k - 2, dp) / real(n - 2, dp), k = 3, n)]
+    t(n) = s(size(s))
+    call iterate % points % set_instants(t)
+    allocate(v(iterate % points % num_points(), nf))
+    do k = 1, n
+       do c = 1, ncells
+          v(iterate % points % point_of(k, c), :) = at_first(c, :)
+       end do
+    end do
+    start = discrete_field(iterate % points, v, names)
+
+  end subroutine first_step_set
+
+  !===================================================================!
+  ! Minimizes the Lagrangian on the instants of a solution where its
+  ! design is free, from the solution's values, and returns the
+  ! solution at the design found; work adds the solves of a march. The
+  ! design pinned, the solution is the one given.
+  !===================================================================!
+
+  recursive subroutine design_found(iterate, solution, names, work, by)
+
+    class(discrete_minimand), intent(inout)        :: iterate
+    type(discrete_field)    , intent(inout)        :: solution
+    character(len=*)        , intent(in)           :: names(:)
+    integer                 , intent(inout)        :: work
+    type(discrete_minimizer), intent(in), optional :: by
+
+    type(discrete_field) :: start, found
+    integer              :: n
+
+    if (.not. iterate % free_design()) return
+    select type (on => solution % on)
+    type is (discrete_manifold)
+       iterate % points = on
+    end select
+    n = iterate % points % num_instants()
+    if (iterate % schemes % num_blocks() /= n) iterate % schemes = iterate % schemes % extension(n)
+    start = discrete_field(iterate % points, solution % value(:, 1:size(names)), names)
+    call iterate % minimize(start, found, by=by)
+    work     = work + iterate % schemes % work()
+    solution = found
+
+  end subroutine design_found
+
+  !===================================================================!
+  ! Returns the unknowns of a field on the points of another manifold
+  ! of the same cells, at its instants t, linear along time between
+  ! the field's instants s
+  !
+  !      v(t_j) = (1 - w) field(s_k) + w field(s_(k+1)),
+  !      w = (t_j - s_k) / (s_(k+1) - s_k)
+  !===================================================================!
+
+  function values_along(field, to, nf) result(v)
+
+    class(discrete_field)   , intent(in) :: field
+    class(discrete_manifold), intent(in) :: to
+    integer                 , intent(in) :: nf
+    real(dp), allocatable                :: v(:,:)
+
+    real(dp), allocatable :: s(:), t(:)
+    integer , allocatable :: point(:,:)
+    real(dp)              :: w
+    integer               :: j, k, c, ncells
+
+    ! the field's point of each cell at each instant
+    select type (on => field % on)
+    type is (discrete_manifold)
+       s = on % instant
+       ncells = on % num_cells()
+       point = reshape([((on % point_of(k, c), c = 1, ncells), k = 1, size(s))], [ncells, size(s)])
+    end select
+    t = to % instant
+    allocate(v(to % num_points(), nf))
+    k = 1
+    do j = 1, size(t)
+       do while (k < size(s) - 1 .and. s(k + 1) < t(j))
+          k = k + 1
+       end do
+       w = (t(j) - s(k)) / (s(k + 1) - s(k))
+       do c = 1, ncells
+          v(to % point_of(j, c), :) = (1.0_dp - w) * field % value(point(c, k), 1:nf) &
+               & + w * field % value(point(c, k + 1), 1:nf)
+       end do
+    end do
+
+  end function values_along
 
   !===================================================================!
   ! Minimizes by the choice of each step's family from a pool, with
@@ -1693,11 +2769,11 @@ contains
   ! instant, fewer than four instants.
   !===================================================================!
 
-  subroutine pool_iteration(this, placement, estimate, solution, by)
+  subroutine pool_iteration(this, image, estimate, solution, by)
     type(discrete_minimizer)  , intent(in), optional :: by
 
-    class(discrete_lagrangian), intent(in)           :: this
-    type(equidistribution)    , intent(in)           :: placement
+    class(equidistribution)   , intent(in)           :: this
+    class(discrete_minimand)  , intent(in)           :: image
     type(discrete_field)      , intent(in)           :: estimate
     type(discrete_field)      , intent(out)          :: solution
 
@@ -1729,30 +2805,30 @@ contains
     integer                        :: nf, top, g, n, k, round, returned, level, accepted
     logical                        :: converged, refused, at_work
 
-    if (this % free_design()) then
+    if (image % free_design()) then
        error stop 'operation_lagrangian: a pool of families is chosen for a design fixed by an equality'
     end if
-    if ((placement % tolerance > 0.0_dp) .eqv. (placement % work > 0)) then
+    if ((this % tolerance > 0.0_dp) .eqv. (this % work > 0)) then
        error stop 'operation_lagrangian: a pool of families is chosen to a tolerance on the error of J or at a work, &
             &a number of solves, one of the two'
     end if
-    at_work = placement % work > 0
-    if (.not. allocated(this % objective)) then
+    at_work = this % work > 0
+    if (.not. allocated(image % objective)) then
        error stop 'operation_lagrangian: a pool of families is chosen by the error of the objective; the residual &
             &has none'
     end if
-    if (.not. this % with_adjoint) then
+    if (.not. image % with_adjoint) then
        error stop 'operation_lagrangian: a pool of families reads the multipliers of the pins of the instants; the &
             &equations are paired with their multiplier'
     end if
-    iterate = this % discrete_minimand
+    iterate = image
     nf   = iterate % manifold % num_unknowns
     top  = iterate % rule % top_degree(nf)
     allocate(names(nf))
     names = iterate % manifold % unknown_name(1:nf)
     ! the pool, and its base family: of one step, the highest order, the
     ! fewest stages
-    measured = family_pool(placement % pool, top, placement % ranking, placement % work)
+    measured = family_pool(this % pool, top, this % ranking, this % work)
     base     = measured % member(measured % base)
     original = iterate % points % expansion
     if (iterate % schemes % num_blocks() /= iterate % points % num_instants()) then
@@ -1779,8 +2855,8 @@ contains
        call solve_base(converged)
        if (converged) then
           ! the decay rate of the fastest mode at each instant, where stated
-          if (allocated(placement % stiffness)) then
-             sigma_field = placement % stiffness % at(base_solution)
+          if (allocated(this % stiffness)) then
+             sigma_field = this % stiffness % at(base_solution)
              measured % decay = [(max(sigma_field % value(k, 1), 0.0_dp), k = 1, n)]
           end if
           ! the error of each family at each step, and of the present design
@@ -1797,7 +2873,7 @@ contains
           ! the tolerance, relative to the sum over the steps of |w f|
           ! over the base family's nodes of the step, unless absolute
           scale = 1.0_dp
-          if (.not. placement % absolute) then
+          if (.not. this % absolute) then
              if (iterate % objective % integrated_part == TIME_FACE) then
                 scale = abs(j_base)
              else
@@ -1806,13 +2882,13 @@ contains
                      & measured % instant)
              end if
           end if
-          tol = placement % tolerance * scale
+          tol = this % tolerance * scale
           designs = [designs, design_record(measured % instant, iterate % schemes, iterate % schemes % work(), &
                & error_current, error_current <= tol, tol)]
-          if (at_work) designs(round) % met = designs(round) % work <= placement % work
+          if (at_work) designs(round) % met = designs(round) % work <= this % work
           if (level >= 1 .and. at_work) then
              print '(a, i0, a, i0, a, es12.4, a, es10.2, a, i0, a, i0)', 'pool round ', round, ': instants ', n, &
-                  & '  error ', error_current, '  uncertainty ', uncertainty, '  work ', placement % work, &
+                  & '  error ', error_current, '  uncertainty ', uncertainty, '  work ', this % work, &
                   & '  solves ', designs(round) % work
           else if (level >= 1) then
              print '(a, i0, a, i0, a, es12.4, a, es10.2, a, es12.4, a, i0)', 'pool round ', round, ': instants ', n, &
@@ -1949,7 +3025,7 @@ contains
             & '  solves ', iterate % schemes % work(), '  steps', iterate % schemes % family_runs()
        if (at_work) then
           print '(a, es12.4, a, es10.2, a, i0)', 'pool: the error of J estimated ', sum(e_base) - (j_final - j_base), &
-               & '  uncertainty ', uncertainty, '  work ', placement % work
+               & '  uncertainty ', uncertainty, '  work ', this % work
        else
           print '(a, es12.4, a, es10.2, a, es12.4)', 'pool: the error of J estimated ', sum(e_base) - (j_final - j_base), &
                & '  uncertainty ', uncertainty, '  tolerance ', tol
@@ -2031,7 +3107,7 @@ contains
       type(design_record), intent(in) :: record
 
       if (at_work) then
-         merit = record % error + penalty * max(real(record % work - placement % work, dp), 0.0_dp)
+         merit = record % error + penalty * max(real(record % work - this % work, dp), 0.0_dp)
       else
          merit = real(record % work, dp) + penalty * max(record % error - record % tolerance, 0.0_dp)
       end if
@@ -2053,7 +3129,7 @@ contains
       work = sum([(measured % member(families(j)) % num_stages(), j = 2, size(placed))])
       if (at_work) then
          modelled_merit = measured % modelled_error(placed, families) &
-              & + penalty * max(real(work - placement % work, dp), 0.0_dp)
+              & + penalty * max(real(work - this % work, dp), 0.0_dp)
       else
          modelled_merit = real(work, dp) + penalty * max(measured % modelled_error(placed, families) &
               & - designs(accepted) % tolerance, 0.0_dp)
