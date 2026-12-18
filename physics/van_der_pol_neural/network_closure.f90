@@ -76,8 +76,10 @@
 ! unit is at least one, and every nonnegative sum of such factors is
 ! log-convex in q, f(1)^2 <= f(0) f(2), whereas the teacher's q^2 is
 ! not. As b_k -> 0 the damping of either perceptron is f(q) p, and no
-! weights, finite or infinite, bring f within mu/6 of mu q^2 at q = 0,
-! 1 and 2 together. unit=product normalizes the position as the rate,
+! weights, finite or infinite, bring f closer than mu/6 to mu q^2 at
+! q = 0, 1 and 2 together: (mu/6) 5^q, a limit of infinite bias,
+! reaches mu/6 there exactly. unit=product normalizes the position as
+! the rate,
 !
 !      c_k phi(a_k, q) phi(b_k, p),
 !

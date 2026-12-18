@@ -57,7 +57,8 @@
 ! levels, the order 1.95 at the last. The product units,
 ! phi(a, q) phi(b, p), start from another function, their biases
 ! dropped, and their difference falls as 4.13E-03, 4.04E-04, 9.72E-05
-! and 2.79E-05 over the same levels, the order 1.80 at the last.
+! and 2.79E-05 over the same levels, the order 1.80 at the last, and
+! 7.13E-06 at a fifth level of 321 instants, the order 1.97.
 !
 ! and over the training horizon of van_der_pol_neural, [0, 6.6], from
 ! 41 instants to 641: 5.42E-03, 9.57E-04, 1.73E-04, 3.83E-05 and
