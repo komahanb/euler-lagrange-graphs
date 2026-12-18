@@ -14,6 +14,6 @@ vpath %.f90 ../../telemetry
 
 MODULES  = telemetry_link.o
 PROGRAMS = van_der_pol coupled_van_der_pol van_der_pol_studies van_der_pol_schemes van_der_pol_stiff van_der_pol_cost \
-           van_der_pol_placement
+           van_der_pol_placement van_der_pol_pendulum
 
 include ../../program.mk

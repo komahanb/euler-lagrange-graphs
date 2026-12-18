@@ -31,6 +31,14 @@
 #
 #     van_der_pol_placement
 #
+# The fourth run swings the oscillator as a pendulum on a circle, its
+# damping along the arc, against a stop met by a row of Fischer and
+# Burmeister. It checks that the circle is met, that the circle's
+# multiplier is the tension, and that the stop's force is never
+# negative and zero off the stop:
+#
+#     van_der_pol_pendulum
+#
 # Use run.sh for one process. With IMAGES=n, the library and programs
 # are built with COARRAY=lib and run by mpiexec.mpich -np n on n
 # coarray images. MPIRUN names another launcher and MPIRUN_FLAGS
@@ -66,3 +74,4 @@ launch() {
 launch van_der_pol
 launch van_der_pol 21 2 0 3
 launch van_der_pol_placement
+launch van_der_pol_pendulum
