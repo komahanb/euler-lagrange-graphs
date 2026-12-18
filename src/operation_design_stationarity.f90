@@ -346,7 +346,8 @@ contains
   !===================================================================!
   ! Finds the design: newton from the design the members state and the
   ! multipliers stated for it, or else their least-squares estimate
-  ! there, an inequality's at least zero, to a zero of F, at most
+  ! there over the laws violated or nearly binding, the others zero, an
+  ! inequality's at least zero, to a zero of F, at most
   ! design_iterations iterates and |F| below design_tolerance times the
   ! larger of one and the stationarity |dJ/ds + A^T mu| at the start.
   ! Its step is shifted on the design rows by the least that makes the
@@ -374,6 +375,7 @@ contains
     type(stored_directed_graph) :: unknowns
     type(solve_result)          :: outcome
     real(dp), allocatable       :: z(:), gram(:,:)
+    integer , allocatable       :: seeded(:)
     real(dp)                    :: relative, achieved, tolerance, shift
     integer                     :: most, n, m, nz, j, g, slot
     logical                     :: stated
@@ -418,19 +420,27 @@ contains
     tolerance = relative * max(1.0_dp, norm2(this % record % evaluation(slot) % residual(1:n)))
 
     ! the multipliers no caller stated: dJ/ds + A^T mu = 0 by least
-    ! squares at the start, an inequality's at least zero, so that a law
-    ! slack at the start but binding at the design enters the first
-    ! step, which phi at mu = 0 would leave out; the gram matrix A A^T
-    ! shifted by 1e-12 of its largest diagonal entry, so that a law on
-    ! pinned coordinates alone has the multiplier zero
+    ! squares at the start over the laws that bind there, each equality
+    ! and each inequality violated or within 1e-3 of the larger of one
+    ! and |s| of its boundary along its row, an inequality's at least
+    ! zero, so that a law slack at the start but binding at the design
+    ! enters the first step, which phi at mu = 0 would leave out; a law
+    ! farther from its boundary starts at zero, since its least-squares
+    ! multiplier would only fit the gradient; the gram matrix shifted by
+    ! 1e-12 of its largest diagonal entry, so that a law on pinned
+    ! coordinates alone has the multiplier zero
     if (m > 0 .and. .not. stated) then
        associate (start => this % record % evaluation(slot))
-         gram  = matmul(start % a, transpose(start % a))
-         shift = 1.0e-12_dp * max(maxval([(gram(g, g), g = 1, m)]), tiny(1.0_dp))
-         do g = 1, m
-            gram(g, g) = gram(g, g) + shift
-         end do
-         z(n + 1:) = linear_solution(gram, -matmul(start % a, start % gradient))
+         seeded = pack([(g, g = 1, m)], [(this % equal(g) .or. start % c(g) >= -1.0e-3_dp * &
+              & max(1.0_dp, norm2(z(1:n))) * norm2(start % a(g, :)), g = 1, m)])
+         if (size(seeded) > 0) then
+            gram  = matmul(start % a(seeded, :), transpose(start % a(seeded, :)))
+            shift = 1.0e-12_dp * max(maxval([(gram(g, g), g = 1, size(seeded))]), tiny(1.0_dp))
+            do g = 1, size(seeded)
+               gram(g, g) = gram(g, g) + shift
+            end do
+            z(n + seeded) = linear_solution(gram, -matmul(start % a(seeded, :), start % gradient))
+         end if
        end associate
        where (.not. this % equal) z(n + 1:) = max(z(n + 1:), 0.0_dp)
     end if
