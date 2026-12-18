@@ -26,7 +26,7 @@ for suite in graph-contract graph-robustness graph-minimization graph-multigrid 
     echo "Verifying $suite"
     "./test/$suite/run.sh"
 done
-for problem in van_der_pol beam taylor_green; do
+for problem in van_der_pol van_der_pol_neural beam taylor_green; do
     echo "Verifying physics/$problem"
     "./physics/$problem/run.sh"
 done

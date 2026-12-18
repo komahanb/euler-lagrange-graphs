@@ -26,7 +26,7 @@ LDFLAGS  += -L$(LIB)/ $(LIB)/libelgraph.a
 F90FLAGS := $(subst -O3,-Og,$(F90FLAGS))
 
 MODULES  = state_families.o oscillator_models.o network_closure.o adjoint_enrichment.o
-PROGRAMS = van_der_pol_neural
+PROGRAMS = van_der_pol_neural learner_continuous_adjoint
 
 .DEFAULT_GOAL := all
 all: $(PROGRAMS)
