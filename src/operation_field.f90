@@ -41,7 +41,7 @@ module operation_field
   use operation_expression , only : FIRST_COORDINATE
   use operation_expression , only : expression_vertex, VERTEX_CONSTANT
   use operation_expression , only : operator(+), operator(-), operator(*), operator(/), operator(**)
-  use operation_expression , only : sin, cos, exp, log, sqrt, heaviside, max
+  use operation_expression , only : sin, cos, exp, log, sqrt, heaviside, max, normalized_cosh
   use view_expression      , only : expression_view
   use relation_correspondence, only : one_to_one
 
@@ -65,7 +65,7 @@ module operation_field
   integer, parameter :: WHOLE = 0, TIME_FACE = 1, TIME_FACTOR = 2, SPACE_FACTOR = 3, DESIGN_FACTOR = 4, &
        & SPACE_FACE = 5
   public :: operator(+), operator(-), operator(*), operator(/), operator(**)
-  public :: sin, cos, exp, log, sqrt, tanh, heaviside, max
+  public :: sin, cos, exp, log, sqrt, tanh, heaviside, max, normalized_cosh
 
   !-------------------------------------------------------------------!
   ! Type that models a continuous support, known to a field by its
@@ -576,6 +576,10 @@ module operation_field
   interface tanh
      module procedure hyperbolic_tangent_of
   end interface tanh
+
+  interface normalized_cosh
+     module procedure normalized_cosh_of
+  end interface normalized_cosh
 
   interface sqrt
      module procedure root_of
@@ -4464,6 +4468,22 @@ contains
     this = 1.0_dp - 2.0_dp / (1.0_dp + exp(2.0_dp * a))
 
   end function hyperbolic_tangent_of
+
+  !===================================================================!
+  ! Returns the normalized cosh 2 (cosh a - 1) / a^2, one at zero and
+  ! the sum of its series at every a (operation_expression)
+  !===================================================================!
+
+  function normalized_cosh_of(a) result(this)
+
+    type(continuous_field), intent(in) :: a
+    type(continuous_field)             :: this
+
+    call require_scalar(a, 'normalized_cosh')
+    call require_linear(a, 'normalized_cosh')
+    this = composed(a, normalized_cosh(a % component(1)))
+
+  end function normalized_cosh_of
 
   !===================================================================!
   ! Returns log(a)

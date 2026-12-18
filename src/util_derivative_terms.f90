@@ -125,6 +125,7 @@ module util_derivative_terms
   integer, parameter :: LOGARITHM   = 4
   integer, parameter :: SQUARE_ROOT = 5
   integer, parameter :: POSITIVE_PART = 7
+  integer, parameter :: NORMALIZED_HYPERBOLIC_COSINE = 8
   public :: operator(+), operator(-), operator(*), operator(/), operator(**)
   public :: sin, cos, exp, log, sqrt
 
@@ -852,23 +853,28 @@ contains
   ! order. sin and cos cycle through four; exp is its own; log and a
   ! power recur by one division of the value each, so no factorial is
   ! formed; sqrt is the power one half from its own value. A power is
-  ! named by its exponent. Nothing is refused here: the jets refuse
-  ! the values where a derivative is not defined.
+  ! named by its exponent. The normalized cosh S is named with the
+  ! order m of the derivative its vertex denotes, its index, and its
+  ! table is S^(m), ..., S^(m + n), each order the sum of its own
+  ! series (normalized_cosh_derivative). Nothing is refused here: the
+  ! jets refuse the values where a derivative is not defined.
   !
   !      sin    sin, cos, -sin, -cos, ...
   !      log    log x, 1 / x, -f^(k-1) (k - 1) / x
   !      x^p    x^p, f^(k-1) (p - k + 1) / x
+  !      S^(m)  S^(m), S^(m+1), ..., S^(m+n)
   !===================================================================!
 
-  pure function derivative_table(f, x, n, exponent) result(table)
+  pure function derivative_table(f, x, n, exponent, index) result(table)
 
     integer , intent(in)           :: f, n
     real(dp), intent(in)           :: x
     real(dp), intent(in), optional :: exponent
+    integer , intent(in), optional :: index
     real(dp)                       :: table(0:n)
 
     real(dp) :: p, rotation(0:3)
-    integer  :: k
+    integer  :: k, first
 
     ! a power: its value, then one division of the value an order
     if (present(exponent) .or. f == SQUARE_ROOT) then
@@ -896,6 +902,10 @@ contains
        table = 0.0_dp
        table(0) = max(0.0_dp, x)
        if (n >= 1) table(1) = merge(1.0_dp, 0.0_dp, x >= 0.0_dp)
+    case (NORMALIZED_HYPERBOLIC_COSINE)
+       first = 0
+       if (present(index)) first = index
+       table = [(normalized_cosh_derivative(x, first + k), k = 0, n)]
     case (LOGARITHM)
        table(0) = log(x)
        if (n >= 1) table(1) = 1.0_dp / x
@@ -909,17 +919,61 @@ contains
   end function derivative_table
 
   !===================================================================!
-  ! Returns an elementary function on the coefficients: its derivative
-  ! table at the value composed with them. log, sqrt and a real power
-  ! at a value that is not positive stop the program.
+  ! Returns S^(m)(x), the derivative of order m of the normalized cosh
+  !
+  !      S(x) = 2 (cosh x - 1) / x^2 = sum over j of 2 x^(2j) / (2j + 2)!,
+  !
+  ! twice the integral over t in [0, 1] of (1 - t) cosh(x t), so that
+  !
+  !      S^(m)(x) = sum over i = m mod 2, m mod 2 + 2, ... of
+  !                 2 x^i / (i! (m + i + 1) (m + i + 2)).
+  !
+  ! Every term has the sign of x^m, so that no order cancels at any x:
+  ! neither near zero, where the quotient would, nor far from it, where
+  ! the closed forms of the derivatives would. The sum ends past its
+  ! largest term, once a term is below epsilon of the sum. Below 1e-100
+  ! in magnitude, x reads its first term alone, the next below 1e-200
+  ! of it.
   !===================================================================!
 
-  pure subroutine function_terms(a, f, g, exponent)
+  pure function normalized_cosh_derivative(x, m) result(s)
+
+    real(dp), intent(in) :: x
+    integer , intent(in) :: m
+    real(dp)             :: s
+
+    real(dp) :: power, term
+    integer  :: i
+
+    ! power is x^i / i!, from the first i of the parity of m
+    i     = mod(m, 2)
+    power = merge(x, 1.0_dp, i == 1)
+    s     = 0.0_dp
+    do
+       term = 2.0_dp * power / (real(m + i + 1, dp) * real(m + i + 2, dp))
+       s    = s + term
+       if (abs(x) < 1.0e-100_dp) exit
+       if (real(i, dp) > abs(x) .and. abs(term) <= epsilon(1.0_dp) * abs(s)) exit
+       power = power * (x / real(i + 1, dp)) * (x / real(i + 2, dp))
+       i     = i + 2
+    end do
+
+  end function normalized_cosh_derivative
+
+  !===================================================================!
+  ! Returns an elementary function on the coefficients: its derivative
+  ! table at the value composed with them, the normalized cosh's from
+  ! the order of its derivative given, its index. log, sqrt and a real
+  ! power at a value that is not positive stop the program.
+  !===================================================================!
+
+  pure subroutine function_terms(a, f, g, exponent, index)
 
     real(dp), intent(in)           :: a(0:)
     integer , intent(in)           :: f
     real(dp), intent(out)          :: g(0:)
     real(dp), intent(in), optional :: exponent
+    integer , intent(in), optional :: index
 
     if (a(0) <= 0.0_dp .and. f == LOGARITHM .and. .not. present(exponent)) then
        error stop 'util_derivative_terms: a % terms(1) is not positive - log is only &
@@ -929,7 +983,7 @@ contains
        error stop 'util_derivative_terms: a % terms(1) is not positive - a real power is only &
             &differentiated at a positive value'
     end if
-    call composed_terms(a, derivative_table(f, a(0), trailz(size(a)), exponent), g)
+    call composed_terms(a, derivative_table(f, a(0), trailz(size(a)), exponent, index), g)
 
   end subroutine function_terms
 

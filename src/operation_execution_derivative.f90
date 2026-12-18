@@ -64,7 +64,7 @@ module operation_execution_derivative
   use operation_execution, only : EXEC_ARGUMENT_STATE, EXEC_ARGUMENT_DESIGN, EXEC_ARGUMENT_MULTIPLIER
   use operation_execution, only : EXEC_ARGUMENT_COORDINATE
   use operation_execution, only : EXEC_SINE, EXEC_COSINE, EXEC_EXPONENTIAL, EXEC_LOGARITHM, EXEC_SQUARE_ROOT
-  use operation_execution, only : EXEC_UNIT_STEP, EXEC_POSITIVE_PART
+  use operation_execution, only : EXEC_UNIT_STEP, EXEC_POSITIVE_PART, EXEC_NORMALIZED_HYPERBOLIC_COSINE
   use operation_execution_accumulation, only : accumulation_partition
   implicit none
   private
@@ -473,6 +473,9 @@ contains
          partial = binary(EXEC_VERTEX_QUOTIENT, c, f)
       case (EXEC_POSITIVE_PART)
          partial = unary(EXEC_VERTEX_FUNCTION, f, EXEC_UNIT_STEP, 0.0_dp)
+      case (EXEC_NORMALIZED_HYPERBOLIC_COSINE)
+         ! S^(m) differentiates to S^(m + 1), the order its coefficient
+         partial = unary(EXEC_VERTEX_FUNCTION, f, EXEC_NORMALIZED_HYPERBOLIC_COSINE, node(i) % coefficient + 1.0_dp)
       case default
          sense = 0
       end select
@@ -1439,7 +1442,7 @@ contains
     case (EXEC_VERTEX_FUNCTION)
        select case (v % order)
        case (EXEC_SINE, EXEC_COSINE, EXEC_EXPONENTIAL, EXEC_LOGARITHM, EXEC_SQUARE_ROOT, EXEC_UNIT_STEP, &
-            EXEC_POSITIVE_PART)
+            EXEC_POSITIVE_PART, EXEC_NORMALIZED_HYPERBOLIC_COSINE)
           linearizable = .true.
        case default
           linearizable = .false.

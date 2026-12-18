@@ -132,6 +132,7 @@ module operation_expression
   use operation_execution, only : EXEC_SQUARE_ROOT
   use operation_execution, only : EXEC_UNIT_STEP
   use operation_execution, only : EXEC_POSITIVE_PART
+  use operation_execution, only : EXEC_NORMALIZED_HYPERBOLIC_COSINE
   use util_precision       , only : dp
   use operation_action     , only : operation, variation, contract
   use operation_action     , only : binding, seeded_argument, emit_real, bound_real_vector
@@ -152,7 +153,7 @@ module operation_expression
   public :: stationarity, boundary_terms, orders_of
   public :: flux_form, coefficient_form
   public :: operator(+), operator(-), operator(*), operator(/), operator(**)
-  public :: sin, cos, exp, log, sqrt, heaviside, max
+  public :: sin, cos, exp, log, sqrt, heaviside, max, normalized_cosh
 
   ! The vertex kinds
   integer, parameter, public :: VERTEX_LEAF          = EXEC_VERTEX_LEAF
@@ -201,6 +202,7 @@ module operation_expression
   integer, parameter, public :: SQUARE_ROOT = EXEC_SQUARE_ROOT
   integer, parameter, public :: UNIT_STEP   = EXEC_UNIT_STEP
   integer, parameter, public :: POSITIVE_PART = EXEC_POSITIVE_PART
+  integer, parameter, public :: NORMALIZED_HYPERBOLIC_COSINE = EXEC_NORMALIZED_HYPERBOLIC_COSINE
 
   !-------------------------------------------------------------------!
   ! Type that models one vertex as a value, for a view: the kind, the
@@ -425,6 +427,10 @@ module operation_expression
   interface sqrt
      module procedure root_of
   end interface sqrt
+
+  interface normalized_cosh
+     module procedure normalized_cosh_of
+  end interface normalized_cosh
 
   ! The stationarity of a Lagrangian in one multiplier, or in each
   interface euler_lagrange
@@ -1715,6 +1721,10 @@ contains
                   &measure, not a function'
           case (POSITIVE_PART)
              d(i) = product_of(operation(VERTEX_FUNCTION, primal(a), 0, UNIT_STEP), da)
+          case (NORMALIZED_HYPERBOLIC_COSINE)
+             ! S^(m) differentiates to S^(m + 1), the order its coefficient
+             p    = operation(VERTEX_FUNCTION, primal(a), 0, NORMALIZED_HYPERBOLIC_COSINE, x % coefficient(i) + 1.0_dp)
+             d(i) = product_of(p, da)
           case default
              error stop 'operation_expression: the function is not one this module differentiates'
           end select
@@ -3327,6 +3337,25 @@ contains
     this = applied(a, VERTEX_FUNCTION, SQUARE_ROOT, 0.0_dp)
 
   end function root_of
+
+  !===================================================================!
+  ! Returns the normalized cosh S(a) = 2 (cosh a - 1) / a^2, the excess
+  ! of cosh over one divided by its leading term a^2 / 2: one at zero,
+  ! even and convex. A vertex of it names by its coefficient the order
+  ! m of the derivative it denotes, zero here, so that the derivative
+  ! of S^(m) is S^(m + 1) and the derivatives of every order are
+  ! vertices of the one function, each evaluated as the sum of its
+  ! series (util_derivative_terms), which no quotient cancels near zero
+  !===================================================================!
+
+  function normalized_cosh_of(a) result(this)
+
+    type(expression), intent(in) :: a
+    type(expression)             :: this
+
+    this = applied(a, VERTEX_FUNCTION, NORMALIZED_HYPERBOLIC_COSINE, 0.0_dp)
+
+  end function normalized_cosh_of
 
   !===================================================================!
   ! Returns max(c, a), the larger of the number c and a: c plus the

@@ -11,11 +11,15 @@
 !      R_1 = s^2 + z q_1             R_4 = q_0/q_1 + q_1^3 + sqrt(q_1) + cos q_0
 !      R_2 = exp(s) - x q_0          R_5 = log(q_0) q_1^1.5 + max(0, q_0 - 0.1)
 !      R_3 = s                       R_6 = H(x) q_1 + 2.5
+!
+! and, in a fixture of its own, R_7 = S(q_0), S the normalized cosh
+! 2 (cosh x - 1) / x^2 (check_normalized_cosh).
 module execution_derivative_propositions
   use util_precision, only : dp
+  use iso_fortran_env, only : real128
   use operation_expression, only : expression, unknown, design, coordinate, multiplier, on_domain, euler_lagrange
   use operation_expression, only : operator(+), operator(-), operator(*), operator(/), operator(**)
-  use operation_expression, only : sin, cos, exp, log, sqrt, max, heaviside
+  use operation_expression, only : sin, cos, exp, log, sqrt, max, heaviside, normalized_cosh, partial_in_component
   use operation_execution, only : execution_plan, execution_vertex, execution_workspace, cpu_backend, evaluate_vertices
   use operation_execution, only : EXEC_VERTEX_LEAF, EXEC_VERTEX_PRODUCT, EXEC_VERTEX_DIFFERENCE, EXEC_VERTEX_SUM
   use operation_execution, only : EXEC_VERTEX_FUNCTION, EXEC_UNIT_STEP
@@ -47,6 +51,7 @@ contains
     call check_backend_and_schedule()
     call check_singular_partials()
     call check_original_reads()
+    call check_normalized_cosh()
     num_failures = num_failures + failures
     if (failures == 0) print *, 'ALL EXECUTION DERIVATIVE PROPOSITIONS ARE TRUE'
   end subroutine
@@ -586,6 +591,139 @@ contains
     call close(g(1), 0.0_dp, 'the partial in q_1 of the stationarity, 2 lambda_1 = 0')
     call close(g(1), rg(1), 'the partial in q_1 equals gradient_of_output')
   end subroutine
+
+  !-------------------------------------------------------------------!
+  ! The normalized cosh S(x) = 2 (cosh x - 1) / x^2 of R_7 = S(q_0),
+  ! a vertex that names by its coefficient the order of the derivative
+  ! it denotes, at x = 1.3, -9.5 and 1e-9: its value, its derivatives
+  ! along q_0 to the fourth order (the Taylor terms of the CPU backend),
+  ! its partial by the linearized plan, the emitted Jacobian entry (the
+  ! vertex of S', of the order one) and its Taylor terms to the third
+  ! order, and the symbolic partial of R_7 in q_0, each to 1e-13 of the
+  ! closed form, Leibniz' rule on 2 (cosh x - 1) x^-2 in quadruple
+  ! precision, and at 1e-9, where that form cancels, of the leading
+  ! terms of the series 1 + x^2/12 + x^4/360 + ...: 1, x/6, 1/6, x/15
+  ! and 1/15
+  !-------------------------------------------------------------------!
+  subroutine check_normalized_cosh()
+    real(dp), parameter :: arguments(3) = [1.3_dp, -9.5_dp, 1.0e-9_dp], relative = 1.0e-13_dp
+    type(expression) :: q0, q1, base, law, slope
+    type(execution_plan) :: plans(1), plan, jacobian, slope_plan
+    type(execution_linearization) :: lin
+    type(linearization_workspace) :: work
+    type(execution_workspace) :: reference, jacobian_work, slope_work
+    type(cpu_backend) :: cpu
+    type(derivative_terms) :: qj(0:1), zj(1), results(1)
+    type(derivative_terms), allocatable :: entries(:)
+    integer, allocatable :: entry_output(:), entry_argument(:), entry_index(:)
+    real(dp), allocatable :: entry_values(:)
+    real(dp) :: at(0:1), expected(0:4), values(1), g(0:1), value
+    integer :: j, n, e
+
+    q0   = unknown(1)
+    q1   = unknown(2)
+    base = q0 + q1 + design()
+    law  = on_domain(normalized_cosh(q0), base)
+    plans(1) = law % execution()
+    plan     = execution_plan(plans)
+    lin      = execution_linearization(plan)
+    call lin % emitted_jacobian(jacobian, entry_output, entry_argument, entry_index, state=.true.)
+    e = findloc(entry_argument == EXEC_ARGUMENT_STATE .and. entry_index == 0, .true., 1)
+    call check(e > 0 .and. size(entry_output) == 1, 'the normalized cosh of q_0 has one Jacobian entry, in q_0')
+    slope      = on_domain(partial_in_component(law, 1, [0]), base)
+    plans(1)   = slope % execution()
+    slope_plan = execution_plan(plans)
+    allocate(entry_values(size(entry_output)), entries(size(entry_output)))
+
+    do j = 1, size(arguments)
+       at = [arguments(j), point(1)]
+       if (abs(arguments(j)) < 1.0e-6_dp) then
+          expected = [1.0_dp, arguments(j) / 6.0_dp, 1.0_dp / 6.0_dp, arguments(j) / 15.0_dp, 1.0_dp / 15.0_dp]
+       else
+          expected = [(leibniz_normalized_cosh(arguments(j), n), n = 0, 4)]
+       end if
+
+       ! the value, and the derivatives along q_0 to the fourth order
+       call cpu % evaluate_outputs(plan, at, design_value, reference, values)
+       call relative_close(values(1), expected(0), 'the normalized cosh')
+       do n = 1, 4
+          call directed(at, n, qj, zj)
+          call cpu % terms_of_outputs(plan, qj, zj, reference, results)
+          call relative_close(mixed_partial(results(1)), expected(n), 'a derivative of the normalized cosh, its Taylor term')
+       end do
+
+       ! the partial of the linearized plan, and the Jacobian entry, the
+       ! vertex of S', with its Taylor terms
+       call lin % evaluate(work, at, design_value, values)
+       g = 0.0_dp
+       call lin % gradient(work, 1, value, g)
+       call relative_close(g(0), expected(1), 'the partial of the normalized cosh by the linearized plan')
+       call cpu % evaluate_outputs(jacobian, at, design_value, jacobian_work, entry_values)
+       call relative_close(entry_values(e), expected(1), 'the Jacobian entry of the normalized cosh, the vertex of S''')
+       do n = 1, 3
+          call directed(at, n, qj, zj)
+          call cpu % terms_of_outputs(jacobian, qj, zj, jacobian_work, entries)
+          call relative_close(mixed_partial(entries(e)), expected(n + 1), 'a Taylor term of the vertex of S''')
+       end do
+
+       ! the symbolic partial in q_0
+       call cpu % evaluate_outputs(slope_plan, at, design_value, slope_work, values)
+       call relative_close(values(1), expected(1), 'the symbolic partial of the normalized cosh in q_0')
+    end do
+
+  contains
+
+    ! the tuple at a point with n directions, each along q_0
+    subroutine directed(at, n, qj, zj)
+      real(dp), intent(in) :: at(0:1)
+      integer, intent(in) :: n
+      type(derivative_terms), intent(out) :: qj(0:1), zj(1)
+      integer :: k
+      qj(0) = derivative_terms(at(0), n)
+      qj(1) = derivative_terms(at(1), n)
+      do k = 1, n
+         call qj(0) % set_direction(k, 1.0_dp)
+         call qj(1) % set_direction(k, 0.0_dp)
+      end do
+      zj(1) = derivative_terms(design_value(1), n)
+    end subroutine
+
+    subroutine relative_close(actual, expected, label)
+      real(dp), intent(in) :: actual, expected
+      character(len=*), intent(in) :: label
+      call check(abs(actual - expected) <= relative * abs(expected), label)
+      if (.not. abs(actual - expected) <= relative * abs(expected)) print *, '  actual/expected:', actual, expected
+    end subroutine
+
+  end subroutine
+
+  ! S^(n)(x) of S(x) = 2 (cosh x - 1) x^-2 by Leibniz' rule in quadruple
+  ! precision: 2 times the sum over k of C(n, k) u^(k) (x^-2)^(n - k),
+  ! u = cosh - 1, u^(k) sinh or cosh for k >= 1, (x^-2)^(j) = (-1)^j
+  ! (j + 1)! x^(-2 - j)
+  function leibniz_normalized_cosh(x, n) result(s)
+    real(dp), intent(in) :: x
+    integer, intent(in) :: n
+    real(dp) :: s
+    real(real128) :: y, u, total, binomial
+    integer :: k, j
+    y        = real(x, real128)
+    total    = 0.0_real128
+    binomial = 1.0_real128
+    do k = 0, n
+       if (k == 0) then
+          u = cosh(y) - 1.0_real128
+       else if (mod(k, 2) == 0) then
+          u = cosh(y)
+       else
+          u = sinh(y)
+       end if
+       j        = n - k
+       total    = total + binomial * u * (-1.0_real128)**j * gamma(real(j + 2, real128)) * y**(-2 - j)
+       binomial = binomial * real(n - k, real128) / real(k + 1, real128)
+    end do
+    s = real(2.0_real128 * total, dp)
+  end function
 
   !-------------------------------------------------------------------!
   ! The Taylor terms of order n of the chosen Jacobian entries along

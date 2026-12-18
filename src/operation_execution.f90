@@ -70,6 +70,7 @@ module operation_execution
   integer, parameter, public :: EXEC_SQUARE_ROOT = 5
   integer, parameter, public :: EXEC_UNIT_STEP = 6
   integer, parameter, public :: EXEC_POSITIVE_PART = 7
+  integer, parameter, public :: EXEC_NORMALIZED_HYPERBOLIC_COSINE = 8
 
   ! A resolved instruction, exported by value for another backend to
   ! compile once. State leaves read component; other leaves read field.
@@ -1141,12 +1142,13 @@ contains
                * multiplier_partial(f)
        case (EXEC_VERTEX_FUNCTION)
           select case (order(i))
-          case (EXEC_SINE, EXEC_COSINE, EXEC_EXPONENTIAL, EXEC_LOGARITHM, EXEC_SQUARE_ROOT, EXEC_POSITIVE_PART)
+          case (EXEC_SINE, EXEC_COSINE, EXEC_EXPONENTIAL, EXEC_LOGARITHM, EXEC_SQUARE_ROOT, EXEC_POSITIVE_PART, &
+               EXEC_NORMALIZED_HYPERBOLIC_COSINE)
              if (differentiated) then
-                table = derivative_table(order(i), vertex_value(f), 1)
+                table = derivative_table(order(i), vertex_value(f), 1, index=nint(coefficient(i)))
                 multiplier_partial(i) = table(1) * multiplier_partial(f)
              else
-                table(0:0) = derivative_table(order(i), vertex_value(f), 0)
+                table(0:0) = derivative_table(order(i), vertex_value(f), 0, index=nint(coefficient(i)))
              end if
              vertex_value(i) = table(0)
           case (EXEC_UNIT_STEP)
@@ -1380,9 +1382,9 @@ contains
           if (varied > 0) dd = 0.0_dp
           if (order(i) /= EXEC_UNIT_STEP) then
              if (varied > 0) then
-                table = derivative_table(order(i), vertex_value(f), 2)
+                table = derivative_table(order(i), vertex_value(f), 2, index=nint(coefficient(i)))
              else
-                table(0:1) = derivative_table(order(i), vertex_value(f), 1)
+                table(0:1) = derivative_table(order(i), vertex_value(f), 1, index=nint(coefficient(i)))
              end if
              d = table(1)
              if (varied > 0) dd = table(2) * multiplier_partial(f)
@@ -1501,8 +1503,9 @@ contains
           call function_terms(coefficients(:, f), 0, coefficients(:, i), exponent=coefficient(i))
        case (EXEC_VERTEX_FUNCTION)
           select case (order(i))
-          case (EXEC_SINE, EXEC_COSINE, EXEC_EXPONENTIAL, EXEC_LOGARITHM, EXEC_SQUARE_ROOT, EXEC_POSITIVE_PART)
-             call function_terms(coefficients(:, f), order(i), coefficients(:, i))
+          case (EXEC_SINE, EXEC_COSINE, EXEC_EXPONENTIAL, EXEC_LOGARITHM, EXEC_SQUARE_ROOT, EXEC_POSITIVE_PART, &
+               EXEC_NORMALIZED_HYPERBOLIC_COSINE)
+             call function_terms(coefficients(:, f), order(i), coefficients(:, i), index=nint(coefficient(i)))
           case (EXEC_UNIT_STEP)
              if (any(coefficients(1:, f) /= 0.0_dp)) error stop 'operation_expression: a step is differentiated &
                   &along a direction its argument reads, where its derivative is a measure'

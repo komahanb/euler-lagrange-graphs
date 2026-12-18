@@ -134,6 +134,9 @@ directory. The propositions check:
 - reverse accumulation through shared operands;
 - forward and transpose solves;
 - elementary functions and multiplier stationarity;
+- the normalized hyperbolic cosine 2(cosh x - 1)/x^2: its value, its Taylor
+  terms and its symbolic, linearized and emitted partials at x = 1.3, -9.5
+  and 1e-9, against a quadruple-precision reference;
 - workspace reuse, domain invalidation and the existing
   operation/linearization interfaces;
 - for several outputs on one tuple: analytic values and local partials

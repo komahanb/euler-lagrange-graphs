@@ -60,6 +60,7 @@ module view_expression
   use operation_expression, only : VERTEX_REAL_POWER, VERTEX_FUNCTION, VERTEX_DERIVATIVE
   use operation_expression, only : ARGUMENT_DESIGN, ARGUMENT_MULTIPLIER, ARGUMENT_COORDINATE, ALONG_SEVERAL
   use operation_expression, only : SINE, COSINE, EXPONENTIAL, LOGARITHM, SQUARE_ROOT, UNIT_STEP, POSITIVE_PART
+  use operation_expression, only : NORMALIZED_HYPERBOLIC_COSINE
 
   implicit none
 
@@ -298,6 +299,8 @@ contains
        case (SQUARE_ROOT); text = 'sqrt'
        case (UNIT_STEP);   text = 'heaviside'
        case (POSITIVE_PART); text = 'positive_part'
+       case (NORMALIZED_HYPERBOLIC_COSINE)
+          text = 'normalized_cosh' // repeat('''', nint(u % coefficient))
        case default
           error stop 'view_expression: this vertex names a function that is not one of those defined'
        end select
