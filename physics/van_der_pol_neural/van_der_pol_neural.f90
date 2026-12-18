@@ -58,8 +58,15 @@
 ! fixed. With unit=product each unit is c_k phi(a_k, q) phi(b_k, p),
 ! phi(a, x) = (cosh(a x) - 1) / a^2, the position normalized as the
 ! rate, so that the teacher's (mu/2) q^2 p^2 is the member a_k = b_k =
-! 0 with the c_k summing to 2 mu. It is trained against the same
-! teacher.
+! 0 with the c_k summing to 2 mu. With unit=reference each shape is
+! divided by its value at unit distance, c_k psi(a_k, q - d_k)
+! psi(b_k, p), psi(a, x) = (cosh(a x) - 1) / (cosh a - 1), so that the
+! size of a unit is in its amplitude alone and twice the sum of the
+! amplitudes is mu at the teacher, and unit=squares states the same
+! units by the squares of their scales, about which the convergence of
+! Newton at the teacher is quadratic (network_closure). For both the
+! program prints J and its hessian at the teacher's member first. It is
+! trained against the same teacher.
 !
 ! THE ENRICHMENT (adjoint_enrichment). Each round adds every candidate
 ! the cone admits at zero coefficient and pins every coordinate. One
@@ -150,8 +157,9 @@
 ! delta, width
 ! (the perceptron's units, 4; 0 leaves it out), unit (normalized, the
 ! default, each unit c_k cosh(a_k q + d_k) (cosh(b_k p) - 1) / b_k^2,
-! cosh, the network of cosh - 1 units, or product, each unit
-! c_k phi(a_k, q) phi(b_k, p)), check, anchor, adapt;
+! cosh, the network of cosh - 1 units, product, each unit
+! c_k phi(a_k, q) phi(b_k, p), reference or squares, the units
+! normalized at a reference), check, anchor, adapt;
 ! catch (the coefficient of the catch, 0, none, the default), catch_at,
 ! catch_width, catch_speed (q*, w and v: -1, 0.3 and 1), support (none,
 ! centroid, entropy or residual), support_width (a residual patch's
@@ -183,7 +191,8 @@ program van_der_pol_neural
   use state_families        , only : pooled_family, polynomial_family, harmonic_family, patch_family
   use oscillator_models     , only : basis_model, dissipation_cone, van_der_pol_dissipation, van_der_pol_pumping, &
        &                             oscillator, summand, model_sum
-  use network_closure       , only : perceptron_dissipation, normalized_perceptron_dissipation, product_perceptron_dissipation
+  use network_closure       , only : perceptron_dissipation, normalized_perceptron_dissipation, &
+       &                             product_perceptron_dissipation, reference_perceptron_dissipation
   use adjoint_enrichment    , only : basis_enrichment, local_support, entry_path
 
   implicit none
@@ -492,8 +501,12 @@ program van_der_pol_neural
      block
        type(oscillator)             :: perceptron
        type(parameter), allocatable :: weights(:)
-       real(dp)       , allocatable :: s_p(:)
+       real(dp)       , allocatable :: s_p(:), kappa_member(:), hessian_member(:,:)
+       real(dp)                     :: J_member
+       integer        , allocatable :: amplitudes(:)
        select case (trim(unit))
+       case ('reference', 'squares')
+          perceptron = oscillator(T_P, V_P, reference_perceptron_dissipation(width, squares=trim(unit) == 'squares'), F_P)
        case ('cosh')
           perceptron = oscillator(T_P, V_P, perceptron_dissipation(width), F_P)
        case ('product')
@@ -504,6 +517,24 @@ program van_der_pol_neural
        print '(a)', '(g) the units of the perceptron: ' // trim(unit)
        weights    = perceptron % design()
        s_p        = [(weights(k) % value, k = 1, size(weights))]
+       ! the amplitudes, by their numbers
+       select type (R => perceptron % dissipation)
+       class is (perceptron_dissipation)
+          amplitudes = pack([(k, k = 1, size(weights))], [(any(R % amplitudes() == weights(k) % name), k = 1, size(weights))])
+       end select
+       ! the teacher's member of the units normalized at a reference, and
+       ! the hessian there, whose zero rows make Newton's convergence
+       ! linear
+       if (trim(unit) == 'reference' .or. trim(unit) == 'squares') then
+          allocate(kappa_member(size(s_p)), hessian_member(size(s_p), size(s_p)))
+          call solved_at(physics, perceptron, merge(mu / 2.0_dp / width, 0.0_dp, [(any(amplitudes == k), k = 1, size(s_p))]), &
+               &         horizon, starts(:, 1), instants, J_member, kappa_member, error_max, hessian_member)
+          print '(a, 2es12.4)', '(g) at the teacher''s member, J and max |dJ/dw| = ', J_member, maxval(abs(kappa_member))
+          print '(a)', '(g) the hessian of J at the teacher''s member:'
+          do k = 1, size(s_p)
+             print '(8x, a12, *(es12.4))', weights(k) % name, hessian_member(k, :)
+          end do
+       end if
        call stated(physics, perceptron, s_p, horizon, starts(:, 1), instants, order, .false., radius > 0.0_dp, st, &
             &      admissible=.true.)
        M_h = trainer(st % L_h)
@@ -520,6 +551,9 @@ program van_der_pol_neural
        do k = 1, size(s_p)
           print '(8x, a12, es24.15)', weights(k) % name, s_p(k)
        end do
+       if (trim(unit) == 'reference' .or. trim(unit) == 'squares') print '(a, es24.15, a, es10.2)', &
+            & '(g) mu by twice the sum of the amplitudes = ', 2.0_dp * sum(s_p(amplitudes)), ', less the teacher''s ', &
+            & 2.0_dp * sum(s_p(amplitudes)) - mu
        print '(a)', '(g) the perceptron against the teacher                   J     max |u - v|'
        call tested(perceptron, s_p)
        print '(a)', '(g) the books of the perceptron, from the training''s start:'
@@ -1601,8 +1635,9 @@ contains
        error stop 'van_der_pol_neural: the members of the cone start at degree two'
     end if
     if (width < 0) error stop 'van_der_pol_neural: width=0 or more'
-    if (trim(unit) /= 'normalized' .and. trim(unit) /= 'cosh' .and. trim(unit) /= 'product') then
-       error stop 'van_der_pol_neural: unit=normalized, unit=cosh or unit=product'
+    if (trim(unit) /= 'normalized' .and. trim(unit) /= 'cosh' .and. trim(unit) /= 'product' &
+         & .and. trim(unit) /= 'reference' .and. trim(unit) /= 'squares') then
+       error stop 'van_der_pol_neural: unit=normalized, cosh, product, reference or squares'
     end if
     if (catch < 0.0_dp) error stop 'van_der_pol_neural: catch=0 or more, the coefficient of a dissipation'
     if (catch_width <= 0.0_dp .or. catch_speed <= 0.0_dp) then

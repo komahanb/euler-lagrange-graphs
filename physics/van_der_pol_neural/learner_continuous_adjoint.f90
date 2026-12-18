@@ -1,8 +1,10 @@
 !=====================================================================!
 ! THE CONTINUOUS ADJOINT OF THE LEARNER, against the discrete one. The
 ! learner of van_der_pol_neural, its dissipation the perceptron of
-! cosh - 1 units, of their normalization (cosh - 1)/b^2 or of products
-! of two normalized factors (network_closure), obeys
+! cosh - 1 units, of their normalization (cosh - 1)/b^2, of products
+! of two normalized factors or of products of shapes one at unit
+! distance, by their scales or by the squares of their scales
+! (network_closure), obeys
 !
 !      r_u = u_tt + u + dR_N/dp (u, u_t; w) - F(u_t) = 0,
 !
@@ -89,7 +91,8 @@ program learner_continuous_adjoint
   use operation_minimization, only : discrete_minimizer
   use state_families        , only : pooled_family, polynomial_family
   use oscillator_models     , only : basis_model, van_der_pol_dissipation, van_der_pol_pumping, oscillator
-  use network_closure       , only : perceptron_dissipation, normalized_perceptron_dissipation, product_perceptron_dissipation
+  use network_closure       , only : perceptron_dissipation, normalized_perceptron_dissipation, &
+       &                             product_perceptron_dissipation, reference_perceptron_dissipation
 
   implicit none
 
@@ -107,7 +110,8 @@ program learner_continuous_adjoint
   real(dp)                     :: horizon, J_continuous, J_discrete, difference, difference_before, scale
   integer                      :: first, levels, width, level, n, k, unit
   logical                      :: falls, agree
-  character(len=19), parameter :: units(3) = [character(len=19) :: 'cosh - 1', '(cosh - 1)/b^2', 'phi(a, q) phi(b, p)']
+  character(len=36), parameter :: units(5) = [character(len=36) :: 'cosh - 1', '(cosh - 1)/b^2', 'phi(a, q) phi(b, p)', &
+       &                                      'psi(a, q - d) psi(b, p)', 'psi(sqrt(s), q - d) psi(sqrt(t), p)']
 
   first   = nint(argument(1, 21.0_dp))
   levels  = nint(argument(2, 4.0_dp))
@@ -130,8 +134,10 @@ program learner_continuous_adjoint
   teacher = oscillator(T_P, V_P, R_P, F_P)
   ! the units of the perceptron in turn: cosh - 1, their normalization
   ! (cosh - 1)/b^2, whose p^2 coefficient is one half at every b, and the
-  ! product phi(a, q) phi(b, p) of two normalized factors, each learner
-  ! with its weights at their start
+  ! product phi(a, q) phi(b, p) of two normalized factors, and the
+  ! product of shapes psi one at unit distance, by their scales and by
+  ! the squares of their scales, each learner with its weights at their
+  ! start
   agree = .true.
   do unit = 1, size(units)
      select case (unit)
@@ -139,8 +145,10 @@ program learner_continuous_adjoint
         learner = oscillator(T_P, V_P, perceptron_dissipation(width), F_P)
      case (2)
         learner = oscillator(T_P, V_P, normalized_perceptron_dissipation(width), F_P)
-     case default
+     case (3)
         learner = oscillator(T_P, V_P, product_perceptron_dissipation(width), F_P)
+     case default
+        learner = oscillator(T_P, V_P, reference_perceptron_dissipation(width, squares=unit == 5), F_P)
      end select
      weights = learner % design()
      s       = [(weights(k) % value, k = 1, size(weights))]

@@ -94,6 +94,44 @@
 ! conditions of Karush, Kuhn and Tucker at iterate 353 at J = 1.0e-7,
 ! where the normalized unit meets them at iterate 100 at J = 1.6e-3.
 !
+! THE UNIT NORMALIZED AT A REFERENCE. The factors of the product unit
+! are normalized at zero, so that the size of a unit at the states the
+! motion visits is in its amplitude and in its shapes both, and the
+! training trades the one against the other. unit=reference divides
+! each shape by its value at unit distance instead,
+!
+!      c_k psi(a_k, q - d_k) psi(b_k, p),
+!      psi(a, x) = (cosh(a x) - 1) / (cosh a - 1) = x^2 S(a x) / S(a),
+!
+! one at |x| = 1 for every a, so that c_k is the dissipation of the unit
+! at one from its centre and at the rate one, and all of its size is in
+! c_k: the scales of the shapes are pinned, and the shift d_k of the
+! position is free, whereas the rate has none, since a shift of p would
+! not leave rest the least. psi(0, x) = x^2, and the teacher's
+! (mu/2) q^2 p^2 is the member a_k = b_k = d_k = 0 with the c_k summing
+! to mu/2. The unit is convex in p where c_k >= 0, even in p, zero and
+! least at rest. Its weights are a1 b1 d1 c1 | ... in the order of the
+! normalized units, from perceptron_start, the amplitude c_k the output
+! weight there as it is.
+!
+! psi is even in a, so that J is even in a_k and in b_k about the
+! teacher, where its second derivatives along them are zero: Newton's
+! step there takes a third of the distance, and the convergence is
+! linear. unit=squares states the same class by the squares of the
+! scales, psi(sqrt(s_k), q - d_k) psi(sqrt(t_k), p), S read as the series
+! sum over i of 2 (s x^2)^i / (2i + 2)!, so that the derivatives along
+! s_k and t_k at zero are not zero. Its law -t_k <= 0 states the rate's
+! scale as a square, under which the unit is convex in p, and s_k is
+! free, the cosine of a negative s_k included.
+!
+! Against the teacher from (2, 0), at width 1 with no bound, unit=reference
+! meets the conditions of Karush, Kuhn and Tucker at iterate 46 at J =
+! 8.5e-14 and reads mu to 9.4e-7, and unit=squares at iterate 12 at J =
+! 2.3e-20, mu to 3.3e-10, the last three |F| 3.5e-3, 1.6e-5 and 1.9e-9.
+! At width 4 neither meets them in 400 iterates, at J = 3.4e-6 and
+! 1.6e-6: every split of mu/2 among the units is the teacher, so that the
+! hessian there is singular.
+!
 ! The cubic damping w_1 p + w_2 q^2 p of the earlier program is gone:
 ! the pumping and the dissipation it mixed are two slots of the
 ! oscillator, the pumping declared and the dissipation learned.
@@ -123,6 +161,7 @@ module network_closure
 
   private
   public :: perceptron_dissipation, normalized_perceptron_dissipation, product_perceptron_dissipation
+  public :: reference_perceptron_dissipation
 
   !-------------------------------------------------------------------!
   ! Type that models the dissipation function of a perceptron: the
@@ -137,6 +176,7 @@ module network_closure
    contains
      procedure :: formula       => perceptron_formula
      procedure :: admissibility => perceptron_admissibility
+     procedure :: amplitudes    => perceptron_amplitudes
   end type perceptron_dissipation
 
   interface perceptron_dissipation
@@ -172,6 +212,25 @@ module network_closure
   interface product_perceptron_dissipation
      module procedure create_product_perceptron_dissipation
   end interface product_perceptron_dissipation
+
+  !-------------------------------------------------------------------!
+  ! Type that models the dissipation function of the perceptron of
+  ! units normalized at a reference, each c_k psi(a_k, q - d_k)
+  ! psi(b_k, p), its shapes one at unit distance, or with squares the
+  ! same units by the squares of their scales: four weights a unit, its
+  ! network unread
+  !-------------------------------------------------------------------!
+
+  type, extends(perceptron_dissipation) :: reference_perceptron_dissipation
+     logical :: squares = .false.
+   contains
+     procedure :: formula       => reference_perceptron_formula
+     procedure :: admissibility => reference_perceptron_admissibility
+  end type reference_perceptron_dissipation
+
+  interface reference_perceptron_dissipation
+     module procedure create_reference_perceptron_dissipation
+  end interface reference_perceptron_dissipation
 
 contains
 
@@ -265,6 +324,43 @@ contains
   end function create_product_perceptron_dissipation
 
   !===================================================================!
+  ! Creates the perceptron of units normalized at a reference, of the
+  ! width given, its weights unknown and named and ordered as the
+  ! normalized units', at perceptron_start, or with squares at the
+  ! squares of its scales. Invalid input: a width below one.
+  !===================================================================!
+
+  function create_reference_perceptron_dissipation(width, squares) result(this)
+
+    integer, intent(in)                    :: width
+    logical, intent(in), optional          :: squares
+    type(reference_perceptron_dissipation) :: this
+
+    character(len=32) :: name(4)
+    real(dp)          :: start(4*width)
+    integer           :: k, j, i
+
+    if (width < 1) error stop 'network_closure: a perceptron has one unit at least'
+    if (present(squares)) this % squares = squares
+    this % width = width
+    start        = perceptron_start(width)
+    allocate(this % parameters(4*width))
+    do k = 1, width
+       j = 4*(k - 1)
+       if (this % squares) start(j + 1:j + 2) = start(j + 1:j + 2)**2
+       write(name(1), '(a, i0, a)') 'w1_', k, '_1'
+       write(name(2), '(a, i0, a)') 'w1_', k, '_2'
+       write(name(3), '(a, i0, a)') 'w1_', k, '_3'
+       write(name(4), '(a, i0)') 'w2_1_', k
+       do i = 1, 4
+          this % parameters(j + i) = parameter(trim(name(i)), start(j + i))
+       end do
+    end do
+    allocate(this % unknown(size(this % parameters)), source=.true.)
+
+  end function create_reference_perceptron_dissipation
+
+  !===================================================================!
   ! Returns R(q, p) = (N(q, p) + N(q, -p)) / 2 - N(q, 0)
   !===================================================================!
 
@@ -352,6 +448,99 @@ contains
     end associate
 
   end function product_perceptron_formula
+
+  !===================================================================!
+  ! Returns R(q, p) = sum over k of c_k psi(a_k, q - d_k) psi(b_k, p),
+  ! psi(a, x) = x^2 S(a x) / S(a), S the normalized cosh, or with squares
+  ! psi(sqrt(s_k), q - d_k) psi(sqrt(t_k), p), S by its series in s x^2
+  !===================================================================!
+
+  function reference_perceptron_formula(this, q, p) result(f)
+
+    class(reference_perceptron_dissipation), intent(in) :: this
+    type(continuous_field)                 , intent(in) :: q, p
+    type(continuous_field)                              :: f
+
+    type(continuous_field) :: x, unit
+    integer                :: k, j
+
+    if (.not. allocated(this % coefficient)) error stop 'network_closure: a perceptron is read once connected'
+    associate (w => this % coefficient)
+      do k = 1, this % width
+         j = 4*(k - 1)
+         x = q - w(j + 3)
+         if (this % squares) then
+            unit = w(j + 4) * ((x * x) * cosh_series(w(j + 1) * (x * x)) / cosh_series(w(j + 1))) &
+                 & * ((p * p) * cosh_series(w(j + 2) * (p * p)) / cosh_series(w(j + 2)))
+         else
+            unit = w(j + 4) * ((x * x) * normalized_cosh(w(j + 1) * x) / normalized_cosh(w(j + 1))) &
+                 & * ((p * p) * normalized_cosh(w(j + 2) * p) / normalized_cosh(w(j + 2)))
+         end if
+         if (k == 1) then
+            f = unit
+         else
+            f = f + unit
+         end if
+      end do
+    end associate
+
+  end function reference_perceptron_formula
+
+  !===================================================================!
+  ! Returns the series of the normalized cosh in the square y of its
+  ! argument, sum over i of 2 y^i / (2i + 2)!, to i = 14, by Horner: at
+  ! y = 25 its first term left out is below 1e-13 of the sum
+  !===================================================================!
+
+  function cosh_series(y) result(s)
+
+    type(continuous_field), intent(in) :: y
+    type(continuous_field)             :: s
+
+    integer :: i
+
+    s = y / real(30 * 29, dp) + 1.0_dp
+    do i = 13, 1, -1
+       s = s * y / real((2*i + 2) * (2*i + 1), dp) + 1.0_dp
+    end do
+
+  end function cosh_series
+
+  !===================================================================!
+  ! Returns the names of the amplitudes, the output weights, in which R
+  ! and the law of motion are linear
+  !===================================================================!
+
+  function perceptron_amplitudes(this) result(names)
+
+    class(perceptron_dissipation), intent(in) :: this
+    character(len=32)           , allocatable :: names(:)
+
+    integer :: k
+
+    allocate(names(this % width))
+    do k = 1, this % width
+       write(names(k), '(a, i0)') 'w2_1_', k
+    end do
+
+  end function perceptron_amplitudes
+
+  !===================================================================!
+  ! Returns the laws -c_k <= 0 of the amplitudes, and with squares the
+  ! laws -t_k <= 0 of the squares of the rate's scales
+  !===================================================================!
+
+  function reference_perceptron_admissibility(this) result(laws)
+
+    class(reference_perceptron_dissipation), intent(in)  :: this
+    type(continuous_field)                 , allocatable :: laws(:)
+
+    integer :: k
+
+    laws = this % perceptron_dissipation % admissibility()
+    if (this % squares) laws = [laws, ((-1.0_dp) * this % coefficient(4*(k - 1) + 2), k = 1, this % width)]
+
+  end function reference_perceptron_admissibility
 
   !===================================================================!
   ! Returns the laws -c_k <= 0 of the output weights
