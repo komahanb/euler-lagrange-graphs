@@ -48,7 +48,7 @@
 !
 ! THE PERCEPTRON. The second dissipation model (network_closure) is a
 ! perceptron of one layer read as a dissipation function, its output
-! weights nonnegative. Its units are normalized by default,
+! weights nonnegative. With unit=normalized its units are
 ! c_k cosh(a_k q + d_k) (cosh(b_k p) - 1) / b_k^2, whose p^2 coefficient
 ! is c_k cosh(a_k q + d_k) / 2 at every b_k, so that b_k = 0 is an
 ! ordinary member and a law of p^2 alone needs no infinite weight. With
@@ -62,11 +62,15 @@
 ! divided by its value at unit distance, c_k psi(a_k, q - d_k)
 ! psi(b_k, p), psi(a, x) = (cosh(a x) - 1) / (cosh a - 1), so that the
 ! size of a unit is in its amplitude alone and twice the sum of the
-! amplitudes is mu at the teacher, and unit=squares states the same
-! units by the squares of their scales, about which the convergence of
-! Newton at the teacher is quadratic (network_closure). For both the
-! program prints J and its hessian at the teacher's member first. It is
-! trained against the same teacher.
+! amplitudes is mu at the teacher, and unit=squares, the default,
+! states the same units by the squares of their scales, about which the
+! convergence of Newton at the teacher is quadratic at width 1
+! (network_closure). At the default width of 4 the hessian there is
+! singular, and the design iteration ends at its hundredth iterate
+! short of its tolerance, at J = 6.0e-6, where unit=normalized meets it
+! at J = 1.6e-3. For both units normalized at a reference the program
+! prints J and its hessian at the teacher's member first. It is trained
+! against the same teacher.
 !
 ! THE AMPLITUDES ELIMINATED. The law of the learner is linear in the
 ! amplitudes c_k, and elimination=linear or nonlinear declares them to
@@ -168,11 +172,12 @@
 ! convexity and trust (rules the design iteration retired when it
 ! became newton on its stationarity: accepted, they choose nothing),
 ! delta, width
-! (the perceptron's units, 4; 0 leaves it out), unit (normalized, the
-! default, each unit c_k cosh(a_k q + d_k) (cosh(b_k p) - 1) / b_k^2,
-! cosh, the network of cosh - 1 units, product, each unit
-! c_k phi(a_k, q) phi(b_k, p), reference or squares, the units
-! normalized at a reference), elimination (none, the default, linear or
+! (the perceptron's units, 4; 0 leaves it out), unit (squares, the
+! default, the units normalized at a reference by the squares of their
+! scales, reference, the same by their scales, normalized, each unit
+! c_k cosh(a_k q + d_k) (cosh(b_k p) - 1) / b_k^2, cosh, the network of
+! cosh - 1 units, or product, each unit c_k phi(a_k, q) phi(b_k, p)),
+! elimination (none, the default, linear or
 ! nonlinear, of the perceptron's amplitudes), check, anchor, adapt;
 ! catch (the coefficient of the catch, 0, none, the default), catch_at,
 ! catch_width, catch_speed (q*, w and v: -1, 0.3 and 1), support (none,
@@ -245,7 +250,7 @@ program van_der_pol_neural
 
   ! the arguments and their defaults
   character(len=32) :: families = 'polynomial', convexity = 'shift', trust = 'curvature', closure = 'cone', &
-       &               support = 'none', entry = 'bulk', support_size = 'fixed', unit = 'normalized', &
+       &               support = 'none', entry = 'bulk', support_size = 'fixed', unit = 'squares', &
        &               eliminate = 'none'
   ! the evaluations of the paths of entry, over the rounds
   integer           :: path_solves = 0
@@ -1665,7 +1670,7 @@ contains
     if (width < 0) error stop 'van_der_pol_neural: width=0 or more'
     if (trim(unit) /= 'normalized' .and. trim(unit) /= 'cosh' .and. trim(unit) /= 'product' &
          & .and. trim(unit) /= 'reference' .and. trim(unit) /= 'squares') then
-       error stop 'van_der_pol_neural: unit=normalized, cosh, product, reference or squares'
+       error stop 'van_der_pol_neural: unit=squares, reference, normalized, cosh or product'
     end if
     if (trim(eliminate) /= 'none' .and. trim(eliminate) /= 'linear' .and. trim(eliminate) /= 'nonlinear') then
        error stop 'van_der_pol_neural: elimination=none, elimination=linear or elimination=nonlinear'

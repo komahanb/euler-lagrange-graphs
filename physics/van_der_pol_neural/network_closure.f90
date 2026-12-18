@@ -52,8 +52,8 @@
 ! teacher's p^2 only as b_k -> 0 with c_k b_k^2 fixed, c_k -> infinity,
 ! so that the class of the units is not closed along the route the
 ! training takes, and its best member lies at infinite weights. The
-! program's unit is therefore a scale times a normalized basis
-! function of the rate,
+! normalized unit, unit=normalized, is therefore a scale times a
+! normalized basis function of the rate,
 !
 !      c_k cosh(a_k q + d_k) phi(b_k, p),
 !      phi(b, p) = (cosh(b p) - 1) / b^2 = p^2 S(b p) / 2,
@@ -117,12 +117,15 @@
 ! psi is even in a, so that J is even in a_k and in b_k about the
 ! teacher, where its second derivatives along them are zero: Newton's
 ! step there takes a third of the distance, and the convergence is
-! linear. unit=squares states the same class by the squares of the
-! scales, psi(sqrt(s_k), q - d_k) psi(sqrt(t_k), p), S read as the series
+! linear. unit=squares, the default of the perceptron and of the
+! program, states the same class by the squares of the scales,
+! psi(sqrt(s_k), q - d_k) psi(sqrt(t_k), p), S read as the series
 ! sum over i of 2 (s x^2)^i / (2i + 2)!, so that the derivatives along
 ! s_k and t_k at zero are not zero. Its law -t_k <= 0 states the rate's
 ! scale as a square, under which the unit is convex in p, and s_k is
-! free, the cosine of a negative s_k included.
+! free, the cosine of a negative s_k included. The scales themselves
+! are the weights only where unit=reference, squares=.false. of the
+! constructor, asks for them.
 !
 ! Against the teacher from (2, 0), at width 1 with no bound, unit=reference
 ! meets the conditions of Karush, Kuhn and Tucker at iterate 46 at J =
@@ -216,13 +219,13 @@ module network_closure
   !-------------------------------------------------------------------!
   ! Type that models the dissipation function of the perceptron of
   ! units normalized at a reference, each c_k psi(a_k, q - d_k)
-  ! psi(b_k, p), its shapes one at unit distance, or with squares the
-  ! same units by the squares of their scales: four weights a unit, its
-  ! network unread
+  ! psi(b_k, p), its shapes one at unit distance, stated by the squares
+  ! of their scales, the default, or without squares by the scales: four
+  ! weights a unit, its network unread
   !-------------------------------------------------------------------!
 
   type, extends(perceptron_dissipation) :: reference_perceptron_dissipation
-     logical :: squares = .false.
+     logical :: squares = .true.
    contains
      procedure :: formula       => reference_perceptron_formula
      procedure :: admissibility => reference_perceptron_admissibility
@@ -326,8 +329,9 @@ contains
   !===================================================================!
   ! Creates the perceptron of units normalized at a reference, of the
   ! width given, its weights unknown and named and ordered as the
-  ! normalized units', at perceptron_start, or with squares at the
-  ! squares of its scales. Invalid input: a width below one.
+  ! normalized units', at the squares of the scales of
+  ! perceptron_start, or with squares=.false. at the scales. Invalid
+  ! input: a width below one.
   !===================================================================!
 
   function create_reference_perceptron_dissipation(width, squares) result(this)
