@@ -68,6 +68,19 @@
 ! program prints J and its hessian at the teacher's member first. It is
 ! trained against the same teacher.
 !
+! THE AMPLITUDES ELIMINATED. The law of the learner is linear in the
+! amplitudes c_k, and elimination=linear or nonlinear declares them to
+! the design's Newton (operation_newton, unknown_elimination): the complement of
+! their rows gives the step, and with nonlinear they are solved at every
+! iterate for the shapes there, so that Newton steps the shapes alone.
+! The misfit of the motions is not quadratic in them, since u depends on
+! them through the law's solution, so that each solve for them repeats
+! Newton's on their own rows until they are zero, four times at the
+! start and once or twice after it, where a misfit of the law along a
+! given motion would need one. At width 1 with no bound, Newton's steps
+! fall from 45 to 16 with unit=reference and from 11 to 6 with
+! unit=squares, and the marches go from 55 to 44 and from 15 to 20.
+!
 ! THE ENRICHMENT (adjoint_enrichment). Each round adds every candidate
 ! the cone admits at zero coefficient and pins every coordinate. One
 ! solve of order one then gives dJ/dw of every coordinate, from one
@@ -159,7 +172,8 @@
 ! default, each unit c_k cosh(a_k q + d_k) (cosh(b_k p) - 1) / b_k^2,
 ! cosh, the network of cosh - 1 units, product, each unit
 ! c_k phi(a_k, q) phi(b_k, p), reference or squares, the units
-! normalized at a reference), check, anchor, adapt;
+! normalized at a reference), elimination (none, the default, linear or
+! nonlinear, of the perceptron's amplitudes), check, anchor, adapt;
 ! catch (the coefficient of the catch, 0, none, the default), catch_at,
 ! catch_width, catch_speed (q*, w and v: -1, 0.3 and 1), support (none,
 ! centroid, entropy or residual), support_width (a residual patch's
@@ -183,7 +197,8 @@ program van_der_pol_neural
        &                             operator(+), operator(*), minimize_together
   use operation_family      , only : dirk, bdf, adams, chain
   use view_residual         , only : formula
-  use operation_newton      , only : newton
+  use operation_newton      , only : newton, unknown_elimination, linear_elimination, &
+       &                             nonlinear_elimination
   use operation_elimination , only : elimination
   use operation_dense_direct, only : dense_direct
   use operation_minimization, only : discrete_minimizer, CONVEXITY_BY_SHIFT, CONVEXITY_ALONG_LAWS, TRUST_BY_DOUBLING, &
@@ -230,7 +245,8 @@ program van_der_pol_neural
 
   ! the arguments and their defaults
   character(len=32) :: families = 'polynomial', convexity = 'shift', trust = 'curvature', closure = 'cone', &
-       &               support = 'none', entry = 'bulk', support_size = 'fixed', unit = 'normalized'
+       &               support = 'none', entry = 'bulk', support_size = 'fixed', unit = 'normalized', &
+       &               eliminate = 'none'
   ! the evaluations of the paths of entry, over the rounds
   integer           :: path_solves = 0
   integer           :: instants = 161, order = 1, most = 100, scenarios = 1, rounds = 8, degree = 2, levels = 6, &
@@ -517,7 +533,7 @@ program van_der_pol_neural
        print '(a)', '(g) the units of the perceptron: ' // trim(unit)
        weights    = perceptron % design()
        s_p        = [(weights(k) % value, k = 1, size(weights))]
-       ! the amplitudes, by their numbers
+       ! the amplitudes, declared to an elimination by their numbers
        select type (R => perceptron % dissipation)
        class is (perceptron_dissipation)
           amplitudes = pack([(k, k = 1, size(weights))], [(any(R % amplitudes() == weights(k) % name), k = 1, size(weights))])
@@ -537,7 +553,15 @@ program van_der_pol_neural
        end if
        call stated(physics, perceptron, s_p, horizon, starts(:, 1), instants, order, .false., radius > 0.0_dp, st, &
             &      admissible=.true.)
-       M_h = trainer(st % L_h)
+       select case (trim(eliminate))
+       case ('linear')
+          M_h = trainer(st % L_h, linear_elimination(amplitudes))
+       case ('nonlinear')
+          M_h = trainer(st % L_h, nonlinear_elimination(amplitudes))
+       case default
+          M_h = trainer(st % L_h)
+       end select
+       if (trim(eliminate) /= 'none') print '(a)', '(g) the elimination of the amplitudes: ' // trim(eliminate)
        call set_verbosity(1)
        call system_clock(clock_start)
        call st % L_h % minimize(st % estimate, solution, by=M_h, converged=converged)
@@ -1404,15 +1428,17 @@ contains
   ! the state, the design iteration of the order of the expansion
   !===================================================================!
 
-  function trainer(L_h) result(M)
+  function trainer(L_h, eliminating) result(M)
 
-    type(discrete_lagrangian), intent(in) :: L_h
-    type(discrete_minimizer)              :: M
+    type(discrete_lagrangian) , intent(in)           :: L_h
+    class(unknown_elimination), intent(in), optional :: eliminating
+    type(discrete_minimizer)                         :: M
 
     M = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
          &                 design_iterations=most, design_tolerance=tolerance, &
          &                 design_convexity=merge(CONVEXITY_ALONG_LAWS, CONVEXITY_BY_SHIFT, trim(convexity) == 'laws'), &
-         &                 design_trust=merge(TRUST_BY_CURVATURE, TRUST_BY_DOUBLING, trim(trust) == 'curvature'))
+         &                 design_trust=merge(TRUST_BY_CURVATURE, TRUST_BY_DOUBLING, trim(trust) == 'curvature'), &
+         &                 design_elimination=eliminating)
 
   end function trainer
 
@@ -1620,6 +1646,8 @@ contains
        case ('entry')      ; entry = value
        case ('unit')
           unit = value
+       case ('elimination')
+          eliminate = value
        case ('support_width'); read(value, *) support_width
        case ('support_size') ; support_size = value
        case default
@@ -1638,6 +1666,9 @@ contains
     if (trim(unit) /= 'normalized' .and. trim(unit) /= 'cosh' .and. trim(unit) /= 'product' &
          & .and. trim(unit) /= 'reference' .and. trim(unit) /= 'squares') then
        error stop 'van_der_pol_neural: unit=normalized, cosh, product, reference or squares'
+    end if
+    if (trim(eliminate) /= 'none' .and. trim(eliminate) /= 'linear' .and. trim(eliminate) /= 'nonlinear') then
+       error stop 'van_der_pol_neural: elimination=none, elimination=linear or elimination=nonlinear'
     end if
     if (catch < 0.0_dp) error stop 'van_der_pol_neural: catch=0 or more, the coefficient of a dissipation'
     if (catch_width <= 0.0_dp .or. catch_speed <= 0.0_dp) then
