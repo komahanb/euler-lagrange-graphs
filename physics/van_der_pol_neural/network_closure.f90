@@ -72,6 +72,26 @@
 ! sided exponential of a_k q, is not closed by it. unit=cosh states the
 ! network of cosh - 1 units instead.
 !
+! THE PRODUCT UNIT. The position factor cosh(a_k q + d_k) of either
+! unit is at least one, and every nonnegative sum of such factors is
+! log-convex in q, f(1)^2 <= f(0) f(2), whereas the teacher's q^2 is
+! not. As b_k -> 0 the damping of either perceptron is f(q) p, and no
+! weights, finite or infinite, bring f within mu/6 of mu q^2 at q = 0,
+! 1 and 2 together. unit=product normalizes the position as the rate,
+!
+!      c_k phi(a_k, q) phi(b_k, p),
+!
+! so that phi(0, q) phi(0, p) = q^2 p^2 / 4, and the teacher's
+! (mu/2) q^2 p^2 is the member a_k = b_k = 0 with the c_k summing to
+! 2 mu. The unit is convex in p where c_k >= 0, even in q and in p,
+! zero and least at rest, and it has no bias, which an even teacher
+! does not need. Its weights, a1 b1 c1 | ... | aH bH cH, 3 H of them,
+! are named w1_k_1, w1_k_2 and w2_1_k, and it starts from the
+! normalized perceptron's start with the biases dropped. Against the
+! teacher from (2, 0), at width 4 with no bound, it meets the
+! conditions of Karush, Kuhn and Tucker at iterate 353 at J = 1.0e-7,
+! where the normalized unit meets them at iterate 100 at J = 1.6e-3.
+!
 ! The cubic damping w_1 p + w_2 q^2 p of the earlier program is gone:
 ! the pumping and the dissipation it mixed are two slots of the
 ! oscillator, the pumping declared and the dissipation learned.
@@ -100,7 +120,7 @@ module network_closure
   implicit none
 
   private
-  public :: perceptron_dissipation, normalized_perceptron_dissipation
+  public :: perceptron_dissipation, normalized_perceptron_dissipation, product_perceptron_dissipation
 
   !-------------------------------------------------------------------!
   ! Type that models the dissipation function of a perceptron: the
@@ -135,6 +155,21 @@ module network_closure
   interface normalized_perceptron_dissipation
      module procedure create_normalized_perceptron_dissipation
   end interface normalized_perceptron_dissipation
+
+  !-------------------------------------------------------------------!
+  ! Type that models the dissipation function of the perceptron of
+  ! product units, each c_k phi(a_k, q) phi(b_k, p): the perceptron's
+  ! width and admissibility, three weights a unit, its network unread
+  !-------------------------------------------------------------------!
+
+  type, extends(perceptron_dissipation) :: product_perceptron_dissipation
+   contains
+     procedure :: formula => product_perceptron_formula
+  end type product_perceptron_dissipation
+
+  interface product_perceptron_dissipation
+     module procedure create_product_perceptron_dissipation
+  end interface product_perceptron_dissipation
 
 contains
 
@@ -194,6 +229,40 @@ contains
   end function create_normalized_perceptron_dissipation
 
   !===================================================================!
+  ! Creates the perceptron of product units of the width given, each
+  ! c_k phi(a_k, q) phi(b_k, p), its weights unknown and named w1_k_1,
+  ! w1_k_2 and w2_1_k, at the normalized perceptron's start with its
+  ! biases dropped. Invalid input: a width below one.
+  !===================================================================!
+
+  function create_product_perceptron_dissipation(width) result(this)
+
+    integer, intent(in)                  :: width
+    type(product_perceptron_dissipation) :: this
+
+    character(len=32) :: name(3)
+    real(dp)          :: start(4*width), weight(3)
+    integer           :: k, j, i
+
+    if (width < 1) error stop 'network_closure: a perceptron has one unit at least'
+    this % width = width
+    start        = perceptron_start(width)
+    allocate(this % parameters(3*width))
+    do k = 1, width
+       j      = 4*(k - 1)
+       weight = [start(j + 1), start(j + 2), start(j + 4) * start(j + 2)**2]
+       write(name(1), '(a, i0, a)') 'w1_', k, '_1'
+       write(name(2), '(a, i0, a)') 'w1_', k, '_2'
+       write(name(3), '(a, i0)') 'w2_1_', k
+       do i = 1, 3
+          this % parameters(3*(k - 1) + i) = parameter(trim(name(i)), weight(i))
+       end do
+    end do
+    allocate(this % unknown(size(this % parameters)), source=.true.)
+
+  end function create_product_perceptron_dissipation
+
+  !===================================================================!
   ! Returns R(q, p) = (N(q, p) + N(q, -p)) / 2 - N(q, 0)
   !===================================================================!
 
@@ -251,6 +320,36 @@ contains
     end associate
 
   end function normalized_perceptron_formula
+
+  !===================================================================!
+  ! Returns R(q, p) = sum over k of c_k phi(a_k, q) phi(b_k, p),
+  ! phi(a, x) = (cosh(a x) - 1) / a^2 = x^2 S(a x) / 2, S the normalized
+  ! cosh, so that a_k = b_k = 0 reads c_k q^2 p^2 / 4
+  !===================================================================!
+
+  function product_perceptron_formula(this, q, p) result(f)
+
+    class(product_perceptron_dissipation), intent(in) :: this
+    type(continuous_field)               , intent(in) :: q, p
+    type(continuous_field)                            :: f
+
+    type(continuous_field) :: unit
+    integer                :: k, j
+
+    if (.not. allocated(this % coefficient)) error stop 'network_closure: a perceptron is read once connected'
+    associate (w => this % coefficient)
+      do k = 1, this % width
+         j    = 3*(k - 1)
+         unit = w(j + 3) * ((q * q) * normalized_cosh(w(j + 1) * q) / 2.0_dp) * ((p * p) * normalized_cosh(w(j + 2) * p) / 2.0_dp)
+         if (k == 1) then
+            f = unit
+         else
+            f = f + unit
+         end if
+      end do
+    end associate
+
+  end function product_perceptron_formula
 
   !===================================================================!
   ! Returns the laws -c_k <= 0 of the output weights

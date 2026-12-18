@@ -55,7 +55,11 @@
 ! unit=cosh it is the library's dense network of one layer of cosh - 1
 ! units instead, the even part of its output in the rate less its value
 ! at rest, which reaches p^2 alone only as b_k -> 0 with c_k b_k^2
-! fixed. It is trained against the same teacher.
+! fixed. With unit=product each unit is c_k phi(a_k, q) phi(b_k, p),
+! phi(a, x) = (cosh(a x) - 1) / a^2, the position normalized as the
+! rate, so that the teacher's (mu/2) q^2 p^2 is the member a_k = b_k =
+! 0 with the c_k summing to 2 mu. It is trained against the same
+! teacher.
 !
 ! THE ENRICHMENT (adjoint_enrichment). Each round adds every candidate
 ! the cone admits at zero coefficient and pins every coordinate. One
@@ -146,7 +150,8 @@
 ! delta, width
 ! (the perceptron's units, 4; 0 leaves it out), unit (normalized, the
 ! default, each unit c_k cosh(a_k q + d_k) (cosh(b_k p) - 1) / b_k^2,
-! or cosh, the network of cosh - 1 units), check, anchor, adapt;
+! cosh, the network of cosh - 1 units, or product, each unit
+! c_k phi(a_k, q) phi(b_k, p)), check, anchor, adapt;
 ! catch (the coefficient of the catch, 0, none, the default), catch_at,
 ! catch_width, catch_speed (q*, w and v: -1, 0.3 and 1), support (none,
 ! centroid, entropy or residual), support_width (a residual patch's
@@ -178,7 +183,7 @@ program van_der_pol_neural
   use state_families        , only : pooled_family, polynomial_family, harmonic_family, patch_family
   use oscillator_models     , only : basis_model, dissipation_cone, van_der_pol_dissipation, van_der_pol_pumping, &
        &                             oscillator, summand, model_sum
-  use network_closure       , only : perceptron_dissipation, normalized_perceptron_dissipation
+  use network_closure       , only : perceptron_dissipation, normalized_perceptron_dissipation, product_perceptron_dissipation
   use adjoint_enrichment    , only : basis_enrichment, local_support, entry_path
 
   implicit none
@@ -488,11 +493,14 @@ program van_der_pol_neural
        type(oscillator)             :: perceptron
        type(parameter), allocatable :: weights(:)
        real(dp)       , allocatable :: s_p(:)
-       if (trim(unit) == 'cosh') then
+       select case (trim(unit))
+       case ('cosh')
           perceptron = oscillator(T_P, V_P, perceptron_dissipation(width), F_P)
-       else
+       case ('product')
+          perceptron = oscillator(T_P, V_P, product_perceptron_dissipation(width), F_P)
+       case default
           perceptron = oscillator(T_P, V_P, normalized_perceptron_dissipation(width), F_P)
-       end if
+       end select
        print '(a)', '(g) the units of the perceptron: ' // trim(unit)
        weights    = perceptron % design()
        s_p        = [(weights(k) % value, k = 1, size(weights))]
@@ -1593,8 +1601,8 @@ contains
        error stop 'van_der_pol_neural: the members of the cone start at degree two'
     end if
     if (width < 0) error stop 'van_der_pol_neural: width=0 or more'
-    if (trim(unit) /= 'normalized' .and. trim(unit) /= 'cosh') then
-       error stop 'van_der_pol_neural: unit=normalized or unit=cosh'
+    if (trim(unit) /= 'normalized' .and. trim(unit) /= 'cosh' .and. trim(unit) /= 'product') then
+       error stop 'van_der_pol_neural: unit=normalized, unit=cosh or unit=product'
     end if
     if (catch < 0.0_dp) error stop 'van_der_pol_neural: catch=0 or more, the coefficient of a dissipation'
     if (catch_width <= 0.0_dp .or. catch_speed <= 0.0_dp) then
