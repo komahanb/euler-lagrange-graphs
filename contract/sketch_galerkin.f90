@@ -37,7 +37,7 @@ module sketch_galerkin
   implicit none
 
   private
-  public :: polynomial_basis, basis_lagrangian, coefficient_fields, galerkin_minimizer
+  public :: polynomial_basis, basis_lagrangian, coefficient_fields, coefficient_residual, galerkin_minimizer
 
   !-------------------------------------------------------------------!
   ! The Legendre polynomials of degree 0..p on [t0, t1]
