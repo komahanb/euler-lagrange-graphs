@@ -210,6 +210,7 @@ module operation_action
      procedure :: defined_at_zero   => operation_defined_at_zero
      procedure :: partial_action    => operation_partial_action
      procedure :: value_by_partial_action
+     procedure :: adjoint_action    => operation_adjoint_action
      procedure :: explicit_jacobian => operation_explicit_jacobian
 
      ! The arguments, the version and the bindings
@@ -835,6 +836,61 @@ contains
     error stop 'operation: partial_action() is not implemented by this operation type'
 
   end subroutine operation_partial_action
+
+  !===================================================================!
+  ! Applies the transpose of the first partial action in the argument
+  ! wrt to a covector on the operation's domain, the result on the
+  ! argument's:
+  !
+  !      partial_action     y  =  D_a S(x) v         v on the argument's domain
+  !      adjoint_action     z  =  D_a S(x)^T w       w on the operation's domain
+  !
+  !      w . (D_a S(x) v)  =  (D_a S(x)^T w) . v
+  !
+  ! The default reads the entries the operation states and sums each
+  ! into its column. An operation that states none, and does not apply
+  ! its transpose itself, stops the program.
+  !===================================================================!
+
+  subroutine operation_adjoint_action(this, input_graph, inputs, wrt, covector, output)
+
+    class(operation)         , intent(in)    :: this
+    class(directed_graph)    , intent(in)    :: input_graph
+    type(binding)            , intent(in)    :: inputs(:)
+    type(argument)           , intent(in)    :: wrt
+    class(stored_field)      , intent(in)    :: covector
+    class(field), allocatable, intent(inout) :: output
+
+    class(field), allocatable :: at
+    type(typed_field_domain)  :: image
+    type(stored_field)        :: out
+    integer , allocatable     :: rows(:), columns(:)
+    real(dp), allocatable     :: weights(:), w(:), z(:)
+    logical                   :: jacobian_defined
+    integer                   :: which, k, e
+
+    which = 0
+    do k = 1, this % num_arguments()
+       if (wrt % matches(this % argument(k))) which = k
+    end do
+    if (which == 0) error stop 'operation: adjoint_action is taken in an argument the operation owns'
+    call this % explicit_jacobian(input_graph, inputs, which, rows, columns, weights, jacobian_defined)
+    if (.not. jacobian_defined) then
+       error stop 'operation: adjoint_action is read from the entries of the partial, and this operation states none'
+    end if
+
+    call covector % real_vector(w)
+    call bound_value(inputs, wrt, at)
+    allocate(z(at % num_entries() * at % num_components()), source=0.0_dp)
+    do e = 1, size(rows)
+       z(columns(e)) = z(columns(e)) + weights(e) * w(rows(e))
+    end do
+
+    image = typed_field_domain(at % domain(), at % num_entries(), at % num_components())
+    out   = image % real_field('transpose of ' // this % name(), z)
+    call emit(out, output)
+
+  end subroutine operation_adjoint_action
 
   !===================================================================!
   ! Applies the value as the partial action of order zero, for an

@@ -33,8 +33,23 @@
 ! Newton iteration over it takes the same steps whether or not the
 ! rows are eliminated; only the linear solve changes shape.
 !
-! The tangent must be explicit: the complement is read from triples,
-! and a matrix-free linearisation has none. An eliminated row without a
+! The complement as an action. A statement that states no entries, a
+! product J v or the transpose's J^T w, is eliminated by its products
+! alone (complement_action):
+!
+!      S v  =  J_KK v - J_KE J_EE^-1 J_EK v
+!           =  ( J z )_K ,    z_K = v ,   z_E  such that  ( J z )_E = 0
+!
+! z_E by the substitution above, one product of J a level of the order,
+! the diagonals read from products by the colours of the coupling; or,
+! where the eliminated rows read one another in any way (coupled), by
+! the inverse of their own block, its columns products of J. The
+! complement of J^T is the transpose of the complement of J, so that a
+! transposed statement is eliminated as it is. The coupling gives the
+! order and the complement's own coupling, by the elimination of a
+! pattern of one weight, and no entry of J.
+!
+! An eliminated row without a
 ! diagonal, or whose reads of eliminated unknowns close a cycle, is not
 ! of the form above, and the solve stops there naming it.
 !
@@ -54,17 +69,19 @@ module operation_elimination
 
   use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
   use iso_fortran_env     , only : int64
-  use util_precision      , only : dp
+  use util_precision      , only : dp, half_digits
+  use util_factorisation  , only : dense_factorisation
   use graph_fractal       , only : graph
   use view_directed       , only : directed_graph
   use view_directed_stored, only : stored_directed_graph
-  use operation_action    , only : operation
+  use operation_action    , only : operation, binding, bound_value, emit, contract
   use operation_minimizer , only : minimizer, state, restrict, saturated_sum
   use operation_minimizer , only : solve_result, SOLVE_INNER_FAILED, SOLVE_EXHAUSTED, SOLVE_CONTINUE
   use operation_minimizer , only : SOLVE_STORAGE_EXCEEDED, coarse_space
   use util_tally          , only : tally
   use operation_stencil   , only : stencil
-  use field_stored        , only : stored_field
+  use field_stored        , only : stored_field, typed_field_domain
+  use field_calculus      , only : field, FIELD_REAL
   use relation_correspondence, only : many_to_one, many_to_many
 
   implicit none
@@ -127,6 +144,36 @@ module operation_elimination
   end type elimination_storage
 
   !-------------------------------------------------------------------!
+  ! Type that models the complement as an action on the unknowns
+  ! retained: the statement, the two sets, and what solves the
+  ! eliminated rows for their own unknowns, their diagonal and the count
+  ! of levels of the substitution, or the factors of their own block
+  !
+  !      apply         v on K  -->  (J z)_K, (J z)_E = 0
+  !      solved_rows   z_E such that (J z)_E = b_E, z_K as given
+  !-------------------------------------------------------------------!
+
+  type, extends(operation) :: complement_action
+
+     class(operation)     , allocatable :: of
+     class(directed_graph), allocatable :: on
+     type(graph)                        :: unknown_domain, retained_domain
+     integer              , allocatable :: retained_at(:), eliminated_at(:)
+     real(dp)             , allocatable :: affine(:), diagonal(:)
+     type(dense_factorisation), allocatable :: own_block
+     integer                            :: levels = 0
+
+   contains
+
+     procedure :: name   => complement_name
+     procedure :: domain => complement_domain
+     procedure :: apply  => complement_apply
+     procedure :: product
+     procedure :: solved_rows
+
+  end type complement_action
+
+  !-------------------------------------------------------------------!
   ! Type that models the elimination: the flags, the inner minimizer of
   ! the complement, the storage accounts, and the partition of the
   ! stated system into its blocks
@@ -137,6 +184,18 @@ module operation_elimination
      ! One flag per unknown of the stated system: true for a row
      ! eliminated before the inner solve
      logical, allocatable :: eliminated(:)
+
+     ! Whether the eliminated rows may read one another in any way, so
+     ! that by its products the statement's own block among them is
+     ! inverted whole; the substitution otherwise
+     logical :: coupled = .false.
+
+     ! Whether the last statement was solved whole, its own block among
+     ! the eliminated rows singular to half the digits
+     logical :: whole = .false.
+
+     ! The complement of a statement stated by its products alone
+     type(complement_action), allocatable, private :: by_products
 
      class(minimizer), allocatable :: inner
 
@@ -183,6 +242,8 @@ module operation_elimination
      procedure :: storage_entries => elimination_storage_entries
      procedure :: solve           => elimination_solve
 
+     procedure, private, non_overridable :: partitioned
+     procedure, private, non_overridable :: stated_by_products
      procedure, private, non_overridable :: substitution_rows
      procedure, private, non_overridable :: complement_rows
      procedure, private, non_overridable :: admitted
@@ -288,22 +349,16 @@ contains
     class(directed_graph), intent(in), optional :: coupling
     type(stored_field)   , intent(in), optional :: stored_inputs(:)
 
-    integer , allocatable       :: rows(:), columns(:), position(:), kk_row(:), kk_column(:)
-    integer , allocatable       :: first_ek(:), by_row(:), n_row(:), first_m(:), count_m(:), m_column(:)
-    integer , allocatable       :: s_row(:), s_column(:), first_s(:), diagonal_entries(:), block(:)
-    real(dp), allocatable       :: weights(:), kk_weight(:), m_weight(:), s_weight(:)
     type(stencil)               :: complement
     type(stored_directed_graph) :: retained
-    type(many_to_one)           :: onto
-    integer(int64)              :: stored_substitution
-    integer                     :: n, nk, ne, e, i, nkk, nke, nek, nn, m, total, capacity
-    logical                     :: within
+    integer                     :: n, nk
     character(len=250)          :: message
 
     call state(this, action, context, unknown_domain, num_unknowns, &
          & num_components, coupling, stored_inputs)
     call this % clear_partition()
     this % storage_exceeded = .false.
+    this % whole            = .false.
     if (this % max_entries < 1) then
        write(message,'(a,i0)') 'elimination: the storage limit must be one entry at least; &
             &max_entries = ', this % max_entries
@@ -333,21 +388,55 @@ contains
        error stop trim(message)
     end if
 
-    select type (action)
-    type is (stencil)
-       m = action % pattern % num_edges()
-    class default
-       error stop 'elimination: the complement is read from the explicit jacobian, but the &
-            &statement passed is a matrix-vector product without one'
-    end select
-
     nk = count(.not. this % eliminated)
-    ne = n - nk
     if (nk < 1) then
        write(message,'(a,i0,a,i0)') 'elimination: an unknown must be retained at least; n = ', &
-            & n, ', eliminated count = ', ne
+            & n, ', eliminated count = ', n - nk
        error stop trim(message)
     end if
+
+    select type (action)
+    type is (stencil)
+       call this % partitioned(action, complement)
+       if (this % storage_exceeded) return
+       call complement % versioned(action % version(), action % transpose_version())
+    class default
+       call this % stated_by_products(action, context)
+       return
+    end select
+    retained = stored_directed_graph(nk, tails=[integer ::], heads=[integer ::])
+    if (allocated(this % space)) call this % inner % spanned(this % space % retained(this % retained_at))
+    call this % inner % state(complement, complement % pattern, retained % vertex_set(), nk, &
+         & num_components = 1, coupling = complement % pattern)
+
+  end subroutine elimination_state
+
+  !===================================================================!
+  ! Splits a statement of entries by the two sets and returns its
+  ! complement, the partition stored; or, beyond the limit of the
+  ! storage, refuses it
+  !===================================================================!
+
+  subroutine partitioned(this, action, complement)
+
+    class(elimination), intent(inout) :: this
+    type(stencil)     , intent(in)    :: action
+    type(stencil)     , intent(out)   :: complement
+
+    integer , allocatable       :: rows(:), columns(:), position(:), kk_row(:), kk_column(:)
+    integer , allocatable       :: first_ek(:), by_row(:), n_row(:), first_m(:), count_m(:), m_column(:)
+    integer , allocatable       :: s_row(:), s_column(:), first_s(:), diagonal_entries(:), block(:)
+    real(dp), allocatable       :: weights(:), kk_weight(:), m_weight(:), s_weight(:)
+    type(many_to_one)           :: onto
+    integer(int64)              :: stored_substitution
+    integer                     :: n, nk, ne, e, i, nkk, nke, nek, nn, m, total, capacity
+    logical                     :: within
+    character(len=250)          :: message
+
+    n  = size(this % eliminated)
+    nk = count(.not. this % eliminated)
+    ne = n - nk
+    m  = action % pattern % num_edges()
 
     ! The input triples, the work-space and the inner's requirement are
     ! known before any of them is allocated
@@ -356,10 +445,7 @@ contains
     this % storage % factorisation = this % inner % storage_entries(nk)
     if (.not. this % admitted()) return
 
-    select type (action)
-    type is (stencil)
-       call action % entries(rows, columns, weights)
-    end select
+    call action % entries(rows, columns, weights)
 
     ! The position of every unknown within its set
     allocate(position(n))
@@ -463,13 +549,282 @@ contains
     call ordered_columns(nk, first_s, s_row, s_column, s_weight)
 
     complement = stencil(s_row, s_column, s_weight, spread(0.0_dp, 1, nk), 'eliminated tangent')
-    call complement % versioned(action % version(), action % transpose_version())
-    retained = stored_directed_graph(nk, tails=[integer ::], heads=[integer ::])
-    if (allocated(this % space)) call this % inner % spanned(this % space % retained(this % retained_at))
-    call this % inner % state(complement, complement % pattern, retained % vertex_set(), nk, &
-         & num_components = 1, coupling = complement % pattern)
 
-  end subroutine elimination_state
+  end subroutine partitioned
+
+  !===================================================================!
+  ! States the complement of a statement by its products alone. The
+  ! coupling of the unknowns, where one is stated, is eliminated first
+  ! as a pattern of one weight, an eliminated row's diagonal one and
+  ! every other entry minus one: every path adds with one sign, so that
+  ! no entry of the complement's pattern cancels. It gives the levels of
+  ! the substitution and the coupling of the unknowns retained, by which
+  ! the inner minimizer's preconditioner sweeps. Coupled rows, or a
+  ! statement without a coupling, read their own block from as many
+  ! products as they are, and factorise it; where it is singular to half
+  ! the digits no row is eliminated, and the inner minimizer solves the
+  ! whole.
+  !===================================================================!
+
+  subroutine stated_by_products(this, action, context)
+
+    class(elimination)   , intent(inout) :: this
+    class(operation)     , intent(in)    :: action
+    class(directed_graph), intent(in)    :: context
+
+    type(stencil)               :: pattern
+    type(stored_directed_graph) :: retained
+    type(typed_field_domain)    :: unknowns
+    real(dp), allocatable       :: own(:,:), unit(:), y(:), d(:,:,:)
+    integer , allocatable       :: level(:)
+    integer                     :: i, j, k, e, n, nk
+    logical                     :: substituted
+
+    if (.not. this % distribution % identity) then
+       error stop 'elimination: a statement given by its products is eliminated whole on one image'
+    end if
+    n = size(this % eliminated)
+    if (allocated(this % by_products)) deallocate(this % by_products)
+    allocate(this % by_products)
+    associate (c => this % by_products)
+      allocate(c % of, source=action)
+      allocate(c % on, source=context)
+      c % unknown_domain = this % unknown_domain
+      c % affine         = this % affine
+      unknowns           = typed_field_domain(this % unknown_domain, n)
+      substituted = .not. this % coupled .and. allocated(this % coupling) .and. any(this % eliminated)
+
+      ! the own block of rows that read one another, by its columns
+      if (.not. substituted .and. any(this % eliminated)) then
+         c % eliminated_at = pack([(i, i = 1, n)], this % eliminated)
+         allocate(own(size(c % eliminated_at), size(c % eliminated_at)), unit(n))
+         do j = 1, size(c % eliminated_at)
+            unit = 0.0_dp
+            unit(c % eliminated_at(j)) = 1.0_dp
+            call c % product(unit, y)
+            own(:, j) = y(c % eliminated_at)
+         end do
+         allocate(c % own_block)
+         call c % own_block % factorise(own, half_digits, equilibrated=.true.)
+         if (c % own_block % singular()) then
+            deallocate(c % own_block)
+            this % whole      = .true.
+            this % eliminated = .false.
+         end if
+      end if
+      c % retained_at   = pack([(i, i = 1, n)], .not. this % eliminated)
+      c % eliminated_at = pack([(i, i = 1, n)],       this % eliminated)
+      nk                = size(c % retained_at)
+
+      ! the pattern eliminated: the levels, and the coupling retained
+      if (allocated(this % coupling)) then
+         call this % partitioned(unit_pattern(this % coupling, this % eliminated, this % coupled), pattern)
+         if (this % storage_exceeded) return
+      end if
+      if (substituted) then
+         allocate(level(size(this % order)), source=1)
+         do i = 1, size(this % order)
+            e = this % order(i)
+            do k = this % reads % preimage_first(e), this % reads % preimage_first(e + 1) - 1
+               level(e) = max(level(e), level(this % reads % source_at(k)) + 1)
+            end do
+         end do
+         c % levels = maxval(level)
+         call this % block_diagonal(d)
+         c % diagonal = [(d(mod(c % eliminated_at(i) - 1, this % block_width) + 1, &
+              & mod(c % eliminated_at(i) - 1, this % block_width) + 1, &
+              & (c % eliminated_at(i) - 1) / this % block_width + 1), i = 1, size(c % eliminated_at))]
+         if (any(c % diagonal == 0.0_dp)) error stop 'elimination: an eliminated row has no diagonal in the products &
+              &of the statement - it is not the tying row of its unknown'
+      end if
+
+      retained            = stored_directed_graph(nk, tails=[integer ::], heads=[integer ::])
+      c % retained_domain = retained % vertex_set()
+      call c % declare_arguments(1, [contract(FIELD_REAL, 1)], label='complement of ' // action % name(), max_degree=0)
+      call c % versioned(action % version(), action % transpose_version())
+      if (allocated(this % space)) call this % inner % spanned(this % space % retained(c % retained_at))
+      if (allocated(this % coupling)) then
+         call this % inner % state(c, retained, c % retained_domain, nk, num_components = 1, &
+              & coupling = pattern % pattern)
+      else
+         call this % inner % state(c, retained, c % retained_domain, nk, num_components = 1)
+      end if
+    end associate
+
+  end subroutine stated_by_products
+
+  !===================================================================!
+  ! Returns the coupling as a statement of one weight, whose
+  ! elimination has the pattern of the statement's: one on the diagonal
+  ! of an eliminated row, minus one elsewhere. Of rows inverted whole
+  ! (coupled), each eliminated row reads every unknown retained that any
+  ! of them reads, as it does after the inverse of their own block.
+  !===================================================================!
+
+  function unit_pattern(coupling, eliminated, coupled) result(pattern)
+
+    class(directed_graph), intent(in) :: coupling
+    logical              , intent(in) :: eliminated(:), coupled
+    type(stencil)                     :: pattern
+
+    integer, allocatable :: rows(:), columns(:), own(:)
+    logical, allocatable :: read(:)
+    integer              :: n, e, i, j
+
+    n = size(eliminated)
+    if (coupling % num_vertices() /= n) then
+       error stop 'elimination: the coupling of a statement given by its products is over its unknowns'
+    end if
+    rows    = [(coupling % edge_head(e), e = 1, coupling % num_edges())]
+    columns = [(coupling % edge_tail(e), e = 1, coupling % num_edges())]
+    if (coupled) then
+       own  = pack([(i, i = 1, n)], eliminated)
+       allocate(read(n), source=.false.)
+       read(pack(columns, eliminated(rows))) = .true.
+       read    = read .and. .not. eliminated
+       columns = pack(columns, .not. eliminated(rows))
+       rows    = pack(rows   , .not. eliminated(rows))
+       do j = 1, n
+          if (.not. read(j)) cycle
+          rows    = [rows, own]
+          columns = [columns, spread(j, 1, size(own))]
+       end do
+    else
+       read    = .not. (eliminated(rows) .and. rows == columns)
+       columns = pack(columns, read)
+       rows    = pack(rows   , read)
+    end if
+    own     = pack([(i, i = 1, n)], eliminated)
+    pattern = stencil([rows, own], [columns, own], [spread(-1.0_dp, 1, size(rows)), spread(1.0_dp, 1, size(own))], &
+         & spread(0.0_dp, 1, n), 'pattern of the coupling')
+
+  end function unit_pattern
+
+  !===================================================================!
+  ! Returns the name of the complement
+  !===================================================================!
+
+  pure function complement_name(this) result(name)
+
+    class(complement_action), intent(in) :: this
+    character(len=:), allocatable        :: name
+
+    name = 'complement'
+    if (allocated(this % of)) name = 'complement of ' // this % of % name()
+
+  end function complement_name
+
+  !===================================================================!
+  ! Returns the domain of the complement, the unknowns retained
+  !===================================================================!
+
+  subroutine complement_domain(this, input_graph, domain, num_entries)
+
+    class(complement_action), intent(in)  :: this
+    class(directed_graph)   , intent(in)  :: input_graph
+    type(graph)             , intent(out) :: domain
+    integer                 , intent(out) :: num_entries
+
+    associate (u1 => input_graph); end associate
+    domain      = this % retained_domain
+    num_entries = size(this % retained_at)
+
+  end subroutine complement_domain
+
+  !===================================================================!
+  ! Applies the complement to v: z_K = v, z_E by the eliminated rows at
+  ! zero, and the rows retained of J z. Without an input v is zero, and
+  ! so is the product.
+  !===================================================================!
+
+  subroutine complement_apply(this, input_graph, inputs, output)
+
+    class(complement_action) , intent(in)           :: this
+    class(directed_graph)    , intent(in)           :: input_graph
+    type(binding)            , intent(in), optional :: inputs(:)
+    class(field), allocatable, intent(inout)        :: output
+
+    class(field), allocatable :: given
+    type(typed_field_domain)  :: image
+    type(stored_field)        :: out
+    real(dp), allocatable     :: v(:), z(:), y(:)
+
+    associate (u1 => input_graph); end associate
+    allocate(z(size(this % retained_at) + size(this % eliminated_at)), source=0.0_dp)
+    allocate(y(size(z)), source=0.0_dp)
+    if (present(inputs)) then
+       call bound_value(inputs, this % argument(1), given)
+       call given % real_vector(v)
+       z(this % retained_at) = v
+       if (any(v /= 0.0_dp)) call this % solved_rows(spread(0.0_dp, 1, size(this % eliminated_at)), z, y)
+    end if
+    image = typed_field_domain(this % retained_domain, size(this % retained_at))
+    out   = image % real_field('S v', y(this % retained_at))
+    call emit(out, output)
+
+  end subroutine complement_apply
+
+  !===================================================================!
+  ! Returns the statement's product J z, its value less its value at
+  ! the zero state
+  !===================================================================!
+
+  subroutine product(this, z, y)
+
+    class(complement_action), intent(in)  :: this
+    real(dp)                , intent(in)  :: z(:)
+    real(dp), allocatable   , intent(out) :: y(:)
+
+    type(typed_field_domain)  :: unknowns
+    type(stored_field)        :: given(1)
+    class(field), allocatable :: image
+
+    unknowns = typed_field_domain(this % unknown_domain, size(z))
+    given(1) = unknowns % state(z)
+    call this % of % apply(this % on, this % of % bind(given), image)
+    call image % real_vector(y)
+    y = y - this % affine
+
+  end subroutine product
+
+  !===================================================================!
+  ! Solves the eliminated rows for their own unknowns, z_K as given,
+  !
+  !      z_E  <-  z_E + D^-1 ( b_E - (J z)_E )         a product a level
+  !      z_E  <-  z_E + J_EE^-1 ( b_E - (J z)_E )      by the own block
+  !
+  ! begun from z_E = 0, and returns y = J z there. The first is exact
+  ! after as many products as the substitution has levels, an eliminated
+  ! row reading only rows of the levels below it; the second after one,
+  ! and is taken once more to the rounding of the product.
+  !===================================================================!
+
+  subroutine solved_rows(this, b, z, y)
+
+    class(complement_action), intent(in)    :: this
+    real(dp)                , intent(in)    :: b(:)
+    real(dp)                , intent(inout) :: z(:)
+    real(dp), allocatable   , intent(out)   :: y(:)
+
+    real(dp), allocatable :: correction(:)
+    integer               :: pass
+
+    z(this % eliminated_at) = 0.0_dp
+    call this % product(z, y)
+    if (size(this % eliminated_at) == 0) return
+    do pass = 1, merge(2, this % levels, allocated(this % own_block))
+       correction = b - y(this % eliminated_at)
+       if (all(correction == 0.0_dp)) exit
+       if (allocated(this % own_block)) then
+          call this % own_block % substitute(b - y(this % eliminated_at), correction, .false.)
+       else
+          correction = correction / this % diagonal
+       end if
+       z(this % eliminated_at) = z(this % eliminated_at) + correction
+       call this % product(z, y)
+    end do
+
+  end subroutine solved_rows
 
   !===================================================================!
   ! Returns M = (I + N)^-1 J_EK row by row in the substitution order:
@@ -879,6 +1234,7 @@ contains
     if (allocated(this % n_weight))      deallocate(this % n_weight)
     if (allocated(this % order))         deallocate(this % order)
     if (allocated(this % diagonal))      deallocate(this % diagonal)
+    if (allocated(this % by_products))   deallocate(this % by_products)
 
   end subroutine clear_partition
 
@@ -989,6 +1345,10 @@ contains
       real(dp), intent(in)    :: b(:)
       real(dp), intent(inout) :: y(:)
       logical , intent(out)   :: failed
+      if (allocated(this % by_products)) then
+         call by_complement_action(b, y, failed)
+         return
+      end if
       x_eliminated = b(this % eliminated_at) / this % diagonal
       call this % substituted(x_eliminated)
       rhs_retained = b(this % retained_at)
@@ -1007,6 +1367,33 @@ contains
       y(this % retained_at)   = x_retained
       y(this % eliminated_at) = x_eliminated
     end subroutine by_complement
+
+    ! the same by the products of the statement: z_E of the eliminated
+    ! rows at y_K = 0, whose product gives J_KE z_E; the complement for
+    ! y_K; and y_E of the eliminated rows at that y_K
+    subroutine by_complement_action(b, y, failed)
+      real(dp), intent(in)    :: b(:)
+      real(dp), intent(inout) :: y(:)
+      logical , intent(out)   :: failed
+      real(dp), allocatable   :: z(:), jz(:)
+      associate (c => this % by_products)
+        allocate(z(size(y)), source=0.0_dp)
+        rhs_retained = b(c % retained_at)
+        if (size(c % eliminated_at) > 0) then
+           call c % solved_rows(b(c % eliminated_at), z, jz)
+           rhs_retained = rhs_retained - jz(c % retained_at)
+        end if
+        x_retained = y(c % retained_at)
+        call this % inner % solve(rhs_retained, x_retained, inner_achieved)
+        outcome = this % inner % result()
+        failed  = .not. ieee_is_finite(inner_achieved) .or. outcome % failed() .or. &
+             & inner_achieved > huge(1.0_dp) / 2.0_dp
+        if (failed) return
+        z(c % retained_at) = x_retained
+        if (size(c % eliminated_at) > 0) call c % solved_rows(b(c % eliminated_at), z, jz)
+        y = z
+      end associate
+    end subroutine by_complement_action
 
   end subroutine elimination_solve
 

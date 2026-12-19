@@ -77,7 +77,7 @@ module operation_residual_operator
   use operation_execution_llvm, only : llvm_backend
   use operation_execution_accumulation, only : accumulation_partition
   use util_precision                   , only : dp
-  use operation_action                  , only : operation, contract, variation
+  use operation_action                  , only : operation, argument, contract, variation
   use operation_action                  , only : binding, bound_real_vector, bound_on
   use view_directed                     , only : directed_graph
   use graph_fractal                     , only : graph
@@ -86,10 +86,11 @@ module operation_residual_operator
   use field_calculus                    , only : field, FIELD_REAL
   use relation_correspondence           , only : many_to_one, one_to_one, identity
   use field_stored                      , only : stored_field, typed_field_domain
-  use operation_stencil                 , only : stencil, combine_triples
+  use operation_stencil                 , only : stencil, combine_triples, triple_list, transposed_product
   use operation_expression              , only : expression, euler_lagrange, multiplier
   use operation_expression              , only : operator(+), operator(-), operator(*), unknown
   use operation_domain                  , only : continuous_domain, discrete_domain
+  use operation_linearization           , only : linearization, jacobian_of
   use util_derivative_terms             , only : max_subset_width, coefficient
   use util_derivative_terms             , only : value
   use util_derivative_terms             , only : operator(*)
@@ -306,6 +307,11 @@ module operation_residual_operator
      ! its owned columns and summed_by adds the others'
      integer                    , allocatable , private :: summed_rows(:)
      type(exchange)             , allocatable , private :: summed_by
+     ! Of rows linearized by their products (linearize), the tangent
+     ! they apply, or its transpose, and the coupling of the rows it is
+     ! the tangent of
+     type(linearization)        , allocatable , private :: tangent
+     type(stored_directed_graph), allocatable , private :: tangent_coupling
      ! The law projected on the cells, in place of placed at the
      ! points; its sites as the vertices the rules are evaluated over,
      ! and the position of each
@@ -354,6 +360,7 @@ module operation_residual_operator
      procedure :: max_degree        => residual_max_degree
      procedure :: defined_at_zero   => residual_defined_at_zero
      procedure :: partial_action    => residual_partial_action
+     procedure :: adjoint_action    => residual_adjoint_action
      procedure :: explicit_jacobian => residual_explicit_jacobian
      procedure, private :: positions => residual_positions
 
@@ -373,6 +380,7 @@ module operation_residual_operator
      procedure :: halo_coupling
      procedure :: part_of
      procedure, private :: terms
+     procedure, private :: tangent_part
      procedure :: num_degrees
      procedure :: primary_degree
      procedure :: primary_row
@@ -429,6 +437,7 @@ module operation_residual_operator
      procedure, private :: rule_reads
      procedure, private :: projected_columns
      procedure, private :: projected_triples
+     procedure, private :: entries_read
      procedure, private :: instance_owned
      procedure, private :: projected_edges
      procedure, private :: projected_part
@@ -474,6 +483,7 @@ module operation_residual_operator
      procedure :: max_degree        => joined_max_degree
      procedure :: defined_at_zero   => joined_defined_at_zero
      procedure :: partial_action    => joined_partial_action
+     procedure :: adjoint_action    => joined_adjoint_action
      procedure :: explicit_jacobian => joined_explicit_jacobian
      procedure :: stride            => joined_stride
      procedure :: moment_width
@@ -495,6 +505,7 @@ module operation_residual_operator
      procedure, private :: joined_value
      procedure, private :: joined_triples
      procedure, private :: joined_partial
+     procedure, private :: joined_transpose
   end type residual_operator
 
   interface residual_operator
@@ -1327,16 +1338,37 @@ contains
   !      a summed row                       -->   no edge into it
   !===================================================================!
 
-  function coupling(this) result(graph_of)
+  function coupling(this, by_rules) result(graph_of)
 
     class(point_residual)   , intent(in) :: this
+    ! Whether the couplings within a point are listed as well, from each
+    ! component a rule reads to the row it governs; they are left out
+    ! where the unknowns are coupled point by point
+    logical, intent(in), optional        :: by_rules
     type(stored_directed_graph)          :: graph_of
 
     integer , allocatable :: heads(:), tails(:)
     real(dp), allocatable :: w(:)
     logical , allocatable :: is_summed(:)
+    integer , allocatable :: start(:), reads(:)
+    integer               :: j, i
 
+    if (allocated(this % tangent_coupling)) then
+       graph_of = this % tangent_coupling
+       return
+    end if
     call this % terms(heads, tails, w)
+    if (present(by_rules)) then
+       if (by_rules .and. this % laws > 0 .and. .not. allocated(this % projected)) then
+          call this % rule_reads(start, reads)
+          do j = 1, this % laws
+             do i = start(j), start(j + 1) - 1
+                heads = [heads, this % at + this % primary(j) + 1]
+                tails = [tails, this % at + reads(i) + 1]
+             end do
+          end do
+       end if
+    end if
     ! a projected law couples the nodes of each instance
     if (allocated(this % projected)) call this % projected_edges(heads, tails)
     ! a summed row couples no point to another: its sum is formed over
@@ -1476,6 +1508,10 @@ contains
     logical      , allocatable :: owned_fixed(:), owned_point(:), tying(:)
     integer                    :: w, npts, i, coordinates
 
+    if (allocated(this % tangent)) then
+       sub = this % tangent_part(part)
+       return
+    end if
     w = this % stride()
     if (any(this % at /= [((i - 1) * w, i = 1, size(this % at))])) then
        error stop 'operation_lagrangian: a residual is cut into parts when its points'' tuples follow &
@@ -1546,6 +1582,39 @@ contains
     sub % summed_by = part
 
   end function part_of
+
+  !===================================================================!
+  ! Returns the part of rows linearized by their products: the part of
+  ! the rows they are the tangent of, linearized at the part's inputs,
+  ! the right side restricted
+  !===================================================================!
+
+  function tangent_part(this, part) result(sub)
+
+    class(point_residual)   , intent(in)    :: this
+    type(exchange)          , intent(inout) :: part
+    type(residual_operator)                 :: sub
+
+    type(residual_operator)  :: of_part
+    type(stored_field)       :: inputs(2)
+    type(typed_field_domain) :: states
+    real(dp), allocatable    :: x(:), rhs(:)
+
+    select type (whole => this % tangent % of)
+    class is (point_residual)
+       of_part = whole % part_of(part)
+    class default
+       error stop 'operation_lagrangian: rows linearized by their products are the tangent of a residual'
+    end select
+    call this % tangent % at(1) % real_vector(x)
+    call this % primary_law % constants % real_vector(rhs)
+    states    = of_part % state_fields()
+    inputs(1) = states % state(part % restriction(x))
+    inputs(2) = of_part % part_design(part, this % tangent % at(2))
+    sub = of_part % linearize(of_part % unknown_graph(), of_part % bind(inputs), -part % restriction(rhs), &
+         & transposed=this % transpose_version(), version_number=this % version(), by_products=.true.)
+
+  end function tangent_part
 
   !===================================================================!
   ! Returns a stencil's rows the part owns, in the part's numbering,
@@ -2586,6 +2655,10 @@ contains
        call stencil_term(this % connected_law, coupled)
        r = r + coupled
     end if
+    if (allocated(this % tangent)) then
+       call tangent_term(coupled)
+       r = r + coupled
+    end if
     if (.not. allocated(this % physics)) then
        allocate(governing(size(this % at), 0))
        return
@@ -2647,11 +2720,124 @@ contains
 
     end subroutine stencil_term
 
+    !-----------------------------------------------------------------!
+    ! Returns the tangent these rows apply, linear: its product with
+    ! the state, or with v
+    !-----------------------------------------------------------------!
+
+    subroutine tangent_term(y)
+
+      real(dp), allocatable, intent(out) :: y(:)
+
+      type(stored_field)       :: along(1)
+      type(typed_field_domain) :: domain
+
+      domain = this % state_fields()
+      if (present(v)) then
+         along(1) = domain % direction(v)
+      else
+         along(1) = domain % direction(x)
+      end if
+      call this % tangent % apply(this % unknown_vertices, this % tangent % bind(along), half)
+      call half % real_vector(y)
+
+    end subroutine tangent_term
+
   end subroutine discretized
 
   !===================================================================!
   ! Returns the explicit tangent in the state (which = 1) as triples;
-  ! in the design none is stated. Duplicate pairs are combined.
+  ! in the design none is stated. The entries are read (entries_read)
+  ! into a list, and duplicate pairs are combined.
+  !===================================================================!
+
+  subroutine residual_explicit_jacobian(this, input_graph, inputs, which, &
+       & rows, columns, weights, jacobian_defined)
+
+    class(point_residual)   , intent(in)  :: this
+    class(directed_graph)   , intent(in)  :: input_graph
+    type(binding)           , intent(in)  :: inputs(:)
+    integer                 , intent(in)  :: which
+    integer , allocatable   , intent(out) :: rows(:), columns(:)
+    real(dp), allocatable   , intent(out) :: weights(:)
+    logical                 , intent(out) :: jacobian_defined
+
+    type(triple_list) :: list
+    integer           :: count
+
+    jacobian_defined = which == 1 .and. .not. allocated(this % tangent)
+    if (.not. jacobian_defined) return
+    call this % require_host(input_graph)
+    count = this % primary_law % pattern % num_edges() + size(this % at) * this % stride() * this % laws &
+         & + size(this % fixed_rows)
+    if (allocated(this % projected)) count = this % primary_law % pattern % num_edges() + size(this % fixed_rows) &
+         & + this % projected_count()
+    if (allocated(this % connected_law)) count = count + this % connected_law % pattern % num_edges()
+    if (allocated(this % prescribed))    count = count + this % prescribed % pattern % num_edges()
+    call list % reserve(count)
+    call this % entries_read(inputs, list)
+    call combine_triples(this % unknowns, this % unknowns, list % rows(1:list % filled), &
+         & list % columns(1:list % filled), list % weights(1:list % filled), rows, columns, weights)
+
+  end subroutine residual_explicit_jacobian
+
+  !===================================================================!
+  ! Applies the transpose of the first partial in the state to a
+  ! covector w on the rows: the entries the explicit tangent lists, read
+  ! at the same inputs by the same pass over the points, are summed into
+  ! their columns instead, none of them stored.
+  !
+  !      partial_action      y(r)  =  sum over c of J(r, c) v(c)
+  !      adjoint_action      z(c)  =  sum over r of J(r, c) w(r)
+  !
+  ! The rows of a part read the halo, gathered before they are formed;
+  ! the transpose sums into the halo, and returns those sums to their
+  ! owners after. A summed row's terms are added to y by the images that
+  ! own their columns, and z receives them there.
+  !===================================================================!
+
+  subroutine residual_adjoint_action(this, input_graph, inputs, wrt, covector, output)
+
+    class(point_residual)    , intent(in)    :: this
+    class(directed_graph)    , intent(in)    :: input_graph
+    type(binding)            , intent(in)    :: inputs(:)
+    type(argument)           , intent(in)    :: wrt
+    class(stored_field)      , intent(in)    :: covector
+    class(field), allocatable, intent(inout) :: output
+
+    type(transposed_product)  :: transpose_of
+    type(typed_field_domain)  :: rows
+    class(field), allocatable :: product
+    real(dp)    , allocatable :: z(:)
+
+    call this % require_host(input_graph)
+    if (.not. wrt % matches(this % argument(1))) then
+       error stop 'operation_lagrangian: the transpose of the rows'' partial is applied in the state'
+    end if
+    call covector % real_vector(transpose_of % covector)
+    if (size(transpose_of % covector) /= this % unknowns) then
+       error stop 'operation_lagrangian: the transpose of the rows'' partial reads one value a row'
+    end if
+    allocate(transpose_of % product(this % unknowns), source=0.0_dp)
+    call this % entries_read(inputs, transpose_of)
+    if (allocated(this % tangent)) then
+       rows = this % residual_fields()
+       call this % tangent % adjoint_action(this % unknown_vertices, inputs, this % tangent % argument(1), &
+            & rows % costate(transpose_of % covector), product)
+       call product % real_vector(z)
+       transpose_of % product = transpose_of % product + z
+    end if
+    if (allocated(this % summed_by)) then
+       call this % summed_by % add_summed_columns(transpose_of % covector, transpose_of % product)
+       call this % summed_by % rows_summed(transpose_of % product)
+    end if
+    call this % placed_output(transpose_of % product, output)
+
+  end subroutine residual_adjoint_action
+
+  !===================================================================!
+  ! Reads the entries of the tangent in the state into a list, or into
+  ! the product of the transpose, one after another:
   !
   !      row                      entries
   !      a row of the stencils    S_1 + S_2, unless fixed or prescribed
@@ -2666,31 +2852,22 @@ contains
   ! projection, one pass per site, through the basis.
   !===================================================================!
 
-  subroutine residual_explicit_jacobian(this, input_graph, inputs, which, &
-       & rows, columns, weights, jacobian_defined)
+  subroutine entries_read(this, inputs, into)
 
-    class(point_residual)   , intent(in)  :: this
-    class(directed_graph)   , intent(in)  :: input_graph
-    type(binding)           , intent(in)  :: inputs(:)
-    integer                 , intent(in)  :: which
-    integer , allocatable   , intent(out) :: rows(:), columns(:)
-    type(execution_workspace) :: workspace
+    class(point_residual)   , intent(in)    :: this
+    type(binding)           , intent(in)    :: inputs(:)
+    class(triple_list)      , intent(inout) :: into
+
+    type(execution_workspace)     :: workspace
     type(linearization_workspace) :: linear_work
-    real(dp), allocatable   , intent(out) :: weights(:)
-    logical                 , intent(out) :: jacobian_defined
-
     type(stored_field)    :: state
-    real(dp), allocatable :: x(:), w(:), column(:), xs(:), nu(:), g(:), values(:)
-    integer , allocatable :: r(:), c(:), reads(:), reads_start(:)
+    real(dp), allocatable :: x(:), column(:), xs(:), nu(:), g(:), values(:)
+    integer , allocatable :: reads(:), reads_start(:)
     logical , allocatable :: is_fixed(:), active(:)
-    integer               :: e, d, p, npts, n, num_triples, count, j, k, deg, nd
+    integer               :: e, p, npts, j, k, deg, nd
     real(dp)              :: value
     type(cpu_backend)     :: cpu
 
-    jacobian_defined = which == 1
-    if (.not. jacobian_defined) return
-    call this % require_host(input_graph)
-    n    = this % unknowns
     npts = size(this % at)
     ! a rule reads a point's tuple, every component the point stores
     deg  = this % stride()
@@ -2706,16 +2883,8 @@ contains
        xs = this % gathered(x)
        allocate(g(0:deg - 1))
     end if
-    count = this % primary_law % pattern % num_edges() + npts * deg * this % laws &
-         & + size(this % fixed_rows)
-    if (allocated(this % projected)) count = this % primary_law % pattern % num_edges() + size(this % fixed_rows) &
-         & + this % projected_count()
-    if (allocated(this % connected_law)) count = count + this % connected_law % pattern % num_edges()
-    if (allocated(this % prescribed))    count = count + this % prescribed % pattern % num_edges()
-    allocate(r(count), c(count), w(count))
-    num_triples = 0
-    call stencil_triples(this % primary_law, is_fixed, r, c, w, num_triples)
-    if (allocated(this % connected_law)) call stencil_triples(this % connected_law, is_fixed, r, c, w, num_triples)
+    call stencil_triples(this % primary_law, is_fixed, into)
+    if (allocated(this % connected_law)) call stencil_triples(this % connected_law, is_fixed, into)
     ! each rule's local partials in the tuple q of its point, placed in
     ! the assembled Jacobian of the residual in the unknowns: one forward
     ! pass of the rules' plan per point and one reverse pass per rule
@@ -2723,7 +2892,7 @@ contains
     ! has a zero column; projected, by one pass per site, through the
     ! basis
     if (allocated(this % projected)) then
-       call this % projected_triples(x, nu, is_fixed, r, c, w, num_triples)
+       call this % projected_triples(x, nu, is_fixed, into)
     else if (this % laws > 0) then
        ! the inputs at the points; projected, they are formed at the
        ! sites from the designs of the points
@@ -2770,21 +2939,14 @@ contains
        end do
     end if
     do e = 1, size(this % fixed_rows)
-       num_triples    = num_triples + 1
-       r(num_triples) = this % fixed_rows(e)
-       c(num_triples) = this % fixed_rows(e)
-       w(num_triples) = 1.0_dp
+       call into % assign(this % fixed_rows(e), this % fixed_rows(e), 1.0_dp)
     end do
     if (allocated(this % prescribed)) then
        call this % prescribed % weights % real_vector(column)
        do e = 1, this % prescribed % pattern % num_edges()
-          num_triples    = num_triples + 1
-          r(num_triples) = this % prescribed % pattern % edge_head(e)
-          c(num_triples) = this % prescribed % pattern % edge_tail(e)
-          w(num_triples) = column(e)
+          call into % assign(this % prescribed % pattern % edge_head(e), this % prescribed % pattern % edge_tail(e), column(e))
        end do
     end if
-    call combine_triples(n, n, r(1:num_triples), c(1:num_triples), w(1:num_triples), rows, columns, weights)
 
   contains
 
@@ -2798,28 +2960,22 @@ contains
       integer, intent(in) :: components(:)
 
       do k = 1, size(components)
-         d = components(k)
-         num_triples    = num_triples + 1
-         r(num_triples) = this % at(p) + this % primary(j) + 1
-         c(num_triples) = this % at(p) + d + 1
-         w(num_triples) = g(d)
+         call into % assign(this % at(p) + this % primary(j) + 1, this % at(p) + components(k) + 1, g(components(k)))
       end do
 
     end subroutine place
 
-  end subroutine residual_explicit_jacobian
+  end subroutine entries_read
 
   !===================================================================!
   ! Appends a stencil's entries as triples, off the fixed rows
   !===================================================================!
 
-  subroutine stencil_triples(op, is_fixed, r, c, w, num_triples)
+  subroutine stencil_triples(op, is_fixed, into)
 
-    type(stencil), intent(in)    :: op
-    logical      , intent(in)    :: is_fixed(:)
-    integer      , intent(inout) :: r(:), c(:)
-    real(dp)     , intent(inout) :: w(:)
-    integer      , intent(inout) :: num_triples
+    type(stencil)     , intent(in)    :: op
+    logical           , intent(in)    :: is_fixed(:)
+    class(triple_list), intent(inout) :: into
 
     real(dp), allocatable :: weights(:)
     integer               :: e, row
@@ -2828,10 +2984,7 @@ contains
     do e = 1, op % pattern % num_edges()
        row = op % pattern % edge_head(e)
        if (is_fixed(row)) cycle
-       num_triples    = num_triples + 1
-       r(num_triples) = row
-       c(num_triples) = op % pattern % edge_tail(e)
-       w(num_triples) = weights(e)
+       call into % assign(row, op % pattern % edge_tail(e), weights(e))
     end do
 
   end subroutine stencil_triples
@@ -3039,6 +3192,32 @@ contains
   end subroutine joined_partial_action
 
   !===================================================================!
+  ! Applies the transpose of the first partial in the state: a join's
+  ! (joined_transpose), or the rows of one set of points'
+  !===================================================================!
+
+  subroutine joined_adjoint_action(this, input_graph, inputs, wrt, covector, output)
+
+    class(residual_operator) , intent(in)    :: this
+    class(directed_graph)    , intent(in)    :: input_graph
+    type(binding)            , intent(in)    :: inputs(:)
+    type(argument)           , intent(in)    :: wrt
+    class(stored_field)      , intent(in)    :: covector
+    class(field), allocatable, intent(inout) :: output
+
+    if (.not. allocated(this % parts)) then
+       call this % point_residual % adjoint_action(input_graph, inputs, wrt, covector, output)
+       return
+    end if
+    call this % require_host(input_graph)
+    if (.not. wrt % matches(this % argument(1))) then
+       error stop 'operation_lagrangian: the transpose of the rows'' partial is applied in the state'
+    end if
+    call this % joined_transpose(inputs, covector, output)
+
+  end subroutine joined_adjoint_action
+
+  !===================================================================!
   ! Returns the highest exact degree: of a join, the least of its
   ! parts'
   !===================================================================!
@@ -3125,9 +3304,10 @@ contains
   ! unknowns
   !===================================================================!
 
-  function joined_coupling(this) result(graph_of)
+  function joined_coupling(this, by_rules) result(graph_of)
 
     class(residual_operator), intent(in) :: this
+    logical, intent(in), optional        :: by_rules
     type(stored_directed_graph)          :: graph_of
 
     type(stored_directed_graph) :: own
@@ -3135,12 +3315,12 @@ contains
     integer                     :: p, e
 
     if (.not. allocated(this % parts)) then
-       graph_of = this % point_residual % coupling()
+       graph_of = this % point_residual % coupling(by_rules)
        return
     end if
     allocate(heads(0), tails(0))
     do p = 1, size(this % parts)
-       own = this % parts(p) % coupling()
+       own = this % parts(p) % coupling(by_rules)
        eh  = [(own % edge_head(e), e = 1, own % num_edges())]
        et  = [(own % edge_tail(e), e = 1, own % num_edges())]
        associate (m => this % maps(p))
@@ -3609,6 +3789,57 @@ contains
   end subroutine joined_partial
 
   !===================================================================!
+  ! Applies the transpose of a join's partial in the state to a
+  ! covector w on the joined rows: each part reads w at the rows it
+  ! adds, by their weights, and its transpose's product is summed into
+  ! the joined unknowns it reads,
+  !
+  !      joined_partial        y(joined(i))  <-  y + weight(i) (J_p v_p)(i)
+  !      joined_transpose      z(joined(j))  <-  z + (J_p^T w_p)(j)
+  !
+  !      v_p(j) = v(joined(j))       w_p(i) = weight(i) w(joined(i))
+  !
+  ! where the parts lie on several images, w is gathered before, and the
+  ! sums into the halo are returned to their owners after.
+  !===================================================================!
+
+  subroutine joined_transpose(this, inputs, covector, output)
+
+    class(residual_operator) , intent(in)    :: this
+    type(binding)            , intent(in)    :: inputs(:)
+    class(stored_field)      , intent(in)    :: covector
+    class(field), allocatable, intent(inout) :: output
+
+    type(binding), allocatable :: given(:)
+    type(stored_field)         :: state
+    type(typed_field_domain)   :: domain
+    class(field) , allocatable :: part_output
+    real(dp)     , allocatable :: x(:), nu(:), w(:), z(:), zp(:)
+    integer                    :: p, j
+
+    call this % state_of(inputs, x, state)
+    call this % design_of(inputs, nu)
+    call covector % real_vector(w)
+    if (allocated(this % contributed_by)) call this % contributed_by % gather(w)
+    allocate(z(this % unknowns), source=0.0_dp)
+    do p = 1, size(this % parts)
+       call this % part_inputs(p, x, nu, given)
+       associate (m => this % maps(p), part => this % parts(p))
+         domain = part % residual_fields()
+         call part % adjoint_action(part % unknown_vertices, given, part % argument(1), &
+              & domain % costate(merge(m % weight * w(m % joined), 0.0_dp, m % added)), part_output)
+         call part_output % real_vector(zp)
+         do j = 1, size(zp)
+            z(m % joined(j)) = z(m % joined(j)) + zp(j)
+         end do
+       end associate
+    end do
+    if (allocated(this % contributed_by)) call this % contributed_by % rows_summed(z)
+    call this % placed_output(z, output)
+
+  end subroutine joined_transpose
+
+  !===================================================================!
   ! Returns every rule's partial at the points along the variations,
   ! each restated on the rules' own arguments; without physics, no
   ! column
@@ -3739,6 +3970,10 @@ contains
        error stop 'operation_lagrangian: a residual projected on the cells is not restricted; its instances &
             &read the nodes outside the selection'
     end if
+    if (allocated(this % tangent)) then
+       error stop 'operation_lagrangian: rows linearized by their products are not restricted; the tangent''s &
+            &entries in the selection are not formed'
+    end if
     if (allocated(this % prescribed)) then
        error stop 'operation_lagrangian: a residual with prescribed rows is not restricted; the &
             &prescribed relation would lose its unknowns outside the selection'
@@ -3835,9 +4070,13 @@ contains
   ! returned residual is versioned by version_number.
   !
   !      R  --explicit_jacobian-->  J = D_Q R  -->  w |-> J w - rhs
+  !
+  ! With by_products no entry is formed: the returned residual applies
+  ! the tangent of this one at its inputs, or the tangent's transpose,
+  ! and states no explicit jacobian of its own.
   !===================================================================!
 
-  function linearize(this, input_graph, inputs, rhs, transposed, version_number) result(lin)
+  function linearize(this, input_graph, inputs, rhs, transposed, version_number, by_products) result(lin)
 
     class(point_residual)   , intent(in) :: this
     class(directed_graph)   , intent(in) :: input_graph
@@ -3845,8 +4084,13 @@ contains
     real(dp)                , intent(in) :: rhs(:)
     logical                 , intent(in) :: transposed
     integer                 , intent(in) :: version_number
+    logical, optional       , intent(in) :: by_products
     type(residual_operator)              :: lin
 
+    type(linearization)   :: tangent
+    type(stored_field)    :: at(2)
+    real(dp), allocatable :: x(:), nu(:)
+    logical               :: entries
     type(stencil)         :: a
     integer , allocatable :: r(:), c(:)
     real(dp), allocatable :: w(:)
@@ -3859,10 +4103,17 @@ contains
        error stop trim(message)
     end if
 
-    call this % explicit_jacobian(input_graph, inputs, 1, r, c, w, jacobian_defined)
-    if (.not. jacobian_defined) then
-       error stop 'operation_lagrangian: linearize requires the jacobian in the state to be &
-            &explicit, but explicit_jacobian() reported none'
+    entries = .true.
+    if (present(by_products)) entries = .not. by_products
+    if (entries) then
+       call this % explicit_jacobian(input_graph, inputs, 1, r, c, w, jacobian_defined)
+       if (.not. jacobian_defined) then
+          error stop 'operation_lagrangian: linearize requires the jacobian in the state to be &
+               &explicit, but explicit_jacobian() reported none'
+       end if
+    else
+       ! the stencil of the returned residual has the right side alone
+       allocate(r(0), c(0), w(0))
     end if
 
     a = stencil(r, c, w, spread(0.0_dp, 1, this % unknowns), 'explicit jacobian')
@@ -3880,6 +4131,16 @@ contains
     lin % point_positions  = this % point_positions
     lin % connected_degrees = this % connected_degrees
     if (allocated(this % tying)) lin % tying = this % tying
+    if (.not. entries) then
+       call bound_real_vector(inputs, this % argument(1), x)
+       call bound_real_vector(inputs, this % argument(2), nu)
+       at      = this % frozen_tuple(x, nu)
+       tangent = jacobian_of(this)
+       call tangent % freeze(at)
+       if (transposed) call tangent % reverse()
+       allocate(lin % tangent, source=tangent)
+       allocate(lin % tangent_coupling, source=this % coupling(by_rules=.true.))
+    end if
     call lin % versioned(version_number, transposed=transposed)
 
   end function linearize
@@ -4338,16 +4599,14 @@ contains
 
   end subroutine rule_reads
 
-  subroutine projected_triples(this, x, nu, is_fixed, r, c, w, num_triples)
+  subroutine projected_triples(this, x, nu, is_fixed, into)
 
     class(point_residual)   , intent(in)    :: this
     type(execution_workspace) :: workspace
     type(linearization_workspace) :: linear_work
     real(dp)                , intent(in)    :: x(:), nu(:)
     logical                 , intent(in)    :: is_fixed(:)
-    integer                 , intent(inout) :: r(:), c(:)
-    real(dp)                , intent(inout) :: w(:)
-    integer                 , intent(inout) :: num_triples
+    class(triple_list)      , intent(inout) :: into
 
     real(dp), allocatable :: xs(:), ns(:), g(:), local(:), matrices(:,:), sums(:), values(:)
     integer , allocatable :: reads(:), reads_start(:), offsets(:), place(:), slot(:,:), columns_of(:), first(:)
@@ -4411,10 +4670,9 @@ contains
                do i2 = 1, nodes
                   do o = 1, columns_of(f)
                      if (local(at_row + (i2 - 1) * columns_of(f) + o) == 0.0_dp) cycle
-                     num_triples    = num_triples + 1
-                     r(num_triples) = row
-                     c(num_triples) = this % at(abs(pr % element_point(i2, n))) + offsets(column(first(f) + o - 1)) + 1
-                     w(num_triples) = local(at_row + (i2 - 1) * columns_of(f) + o)
+                     call into % assign(row, &
+                          & this % at(abs(pr % element_point(i2, n))) + offsets(column(first(f) + o - 1)) + 1, &
+                          & local(at_row + (i2 - 1) * columns_of(f) + o))
                   end do
                end do
             end do

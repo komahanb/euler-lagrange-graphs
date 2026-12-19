@@ -14,6 +14,13 @@
 !                 S(x)                                       S(x + eps v / |v|)
 !                 J v  ~  |v| (S(x + eps v / |v|) - S(x)) / eps
 !
+! The transpose of the tangent is the same tangent read the other way
+! (reverse): applied to a covector w on S's domain it is S's
+! adjoint_action, with no matrix formed, and the transpose of the
+! transpose is the tangent.
+!
+!      J    v |-> D_a S(x) v           reverse       J^T  w |-> D_a S(x)^T w
+!
 ! The argument a is any argument S owns; it defaults to S's first. The
 ! frozen point is the whole input tuple [x_1, ..., x_m], moved by
 ! freeze. A base residual passed to freeze is used by the difference
@@ -57,17 +64,25 @@ module operation_linearization
      real(dp)          , allocatable :: base(:)
      real(dp)                        :: step = half_digits
 
+     ! Whether the transpose is applied in place of the tangent
+     logical, private :: reversed = .false.
+
    contains
 
      procedure :: name   => linearization_name
      procedure :: domain => linearization_domain
      procedure :: apply  => linearization_apply
      procedure :: exact  => linearization_exact
+     procedure :: reverse
+     procedure :: partial_action => linearization_partial_action
+     procedure :: adjoint_action => linearization_adjoint_action
 
      procedure, private :: freeze_inputs
      generic            :: freeze => freeze_inputs
 
      procedure, private, non_overridable :: frozen_tuple
+     procedure, private, non_overridable :: tangent_product
+     procedure, private, non_overridable :: transpose_product
   end type linearization
 
 contains
@@ -120,6 +135,20 @@ contains
   end function linearization_exact
 
   !===================================================================!
+  ! Takes the transpose in place, at constant cost: the product is the
+  ! transpose's after, and the tangent's after a second reversal
+  !===================================================================!
+
+  subroutine reverse(this)
+
+    class(linearization), intent(inout) :: this
+
+    this % reversed = .not. this % reversed
+    call this % versioned(this % version(), .not. this % transpose_version())
+
+  end subroutine reverse
+
+  !===================================================================!
   ! Moves the frozen point to the whole input tuple. An empty tuple
   ! stops the program. The base residual is stored when passed, and
   ! cleared otherwise so that the difference mode recomputes it.
@@ -160,11 +189,13 @@ contains
     else
        name = 'derivative of ' // this % of % name()
     end if
+    if (this % reversed) name = 'transpose of the ' // name
 
   end function linearization_name
 
   !===================================================================!
-  ! Returns the domain of the tangent, which is the statement's
+  ! Returns the domain of the tangent, which is the statement's; of the
+  ! transpose, that of the argument differentiated
   !===================================================================!
 
   subroutine linearization_domain(this, input_graph, domain, num_entries)
@@ -174,6 +205,15 @@ contains
     type(graph)          , intent(out) :: domain
     integer              , intent(out) :: num_entries
 
+    type(stored_field), allocatable :: tuple(:)
+    integer                         :: p
+
+    if (this % reversed) then
+       call this % frozen_tuple(tuple, p)
+       domain      = tuple(p) % domain()
+       num_entries = tuple(p) % num_entries()
+       return
+    end if
     call this % of % domain(input_graph, domain, num_entries)
 
   end subroutine linearization_domain
@@ -212,6 +252,127 @@ contains
   end subroutine frozen_tuple
 
   !===================================================================!
+  ! Applies the tangent, or its transpose where reversed, to the
+  ! direction bound
+  !===================================================================!
+
+  subroutine linearization_apply(this, input_graph, inputs, output)
+
+    class(linearization)     , intent(in)           :: this
+    class(directed_graph)    , intent(in)           :: input_graph
+    type(binding)            , intent(in), optional :: inputs(:)
+    class(field), allocatable, intent(inout)        :: output
+
+    class(field), allocatable :: given
+
+    if (present(inputs)) call bound_value(inputs, this % argument(1), given)
+    if (this % reversed) then
+       call this % transpose_product(input_graph, given, output)
+    else
+       call this % tangent_product(input_graph, given, output)
+    end if
+
+  end subroutine linearization_apply
+
+  !===================================================================!
+  ! Applies the partial action: the tangent is linear in its one
+  ! argument and is its own partial
+  !===================================================================!
+
+  subroutine linearization_partial_action(this, input_graph, inputs, variations, output)
+
+    class(linearization)     , intent(in)    :: this
+    class(directed_graph)    , intent(in)    :: input_graph
+    type(binding)            , intent(in)    :: inputs(:)
+    type(variation)          , intent(in)    :: variations(:)
+    class(field), allocatable, intent(inout) :: output
+
+    class(field), allocatable :: given
+
+    associate (u1 => inputs); end associate
+    call this % require_owned(variations)
+    if (size(variations) /= 1) error stop 'linearization: a tangent is linear, and has one partial action, of order one'
+    allocate(given, source=variations(1) % field())
+    if (this % reversed) then
+       call this % transpose_product(input_graph, given, output)
+    else
+       call this % tangent_product(input_graph, given, output)
+    end if
+
+  end subroutine linearization_partial_action
+
+  !===================================================================!
+  ! Applies the transpose of the partial action: the tangent's
+  ! transpose, or the tangent where the transpose is applied
+  !===================================================================!
+
+  subroutine linearization_adjoint_action(this, input_graph, inputs, wrt, covector, output)
+
+    class(linearization)     , intent(in)    :: this
+    class(directed_graph)    , intent(in)    :: input_graph
+    type(binding)            , intent(in)    :: inputs(:)
+    type(argument)           , intent(in)    :: wrt
+    class(stored_field)      , intent(in)    :: covector
+    class(field), allocatable, intent(inout) :: output
+
+    class(field), allocatable :: given
+
+    associate (u1 => inputs); end associate
+    if (.not. wrt % matches(this % argument(1))) then
+       error stop 'linearization: adjoint_action is taken in the direction, the tangent''s one argument'
+    end if
+    allocate(given, source=covector)
+    if (this % reversed) then
+       call this % tangent_product(input_graph, given, output)
+    else
+       call this % transpose_product(input_graph, given, output)
+    end if
+
+  end subroutine linearization_adjoint_action
+
+  !===================================================================!
+  ! Returns D_a S(x)^T w at the frozen tuple x, on the domain of the
+  ! argument differentiated, by the statement's adjoint_action. Checks,
+  ! each stopping the program: the covector must be defined on the
+  ! statement's domain. Without a covector the product is zero.
+  !===================================================================!
+
+  subroutine transpose_product(this, input_graph, given, output)
+
+    class(linearization)     , intent(in)    :: this
+    class(directed_graph)    , intent(in)    :: input_graph
+    class(field), allocatable, intent(in)    :: given
+    class(field), allocatable, intent(inout) :: output
+
+    type(stored_field), allocatable :: tuple(:)
+    type(stored_field)              :: covector, out
+    type(typed_field_domain)        :: rows, image
+    class(field)      , allocatable :: product
+    type(graph)                     :: on
+    real(dp)          , allocatable :: w(:), z(:)
+    integer                         :: p, n_on
+
+    call this % of % domain(input_graph, on, n_on)
+    call this % frozen_tuple(tuple, p)
+    if (allocated(given)) then
+       if (.not. given % defined_on(on)) then
+          error stop 'linearization: the bound covector is not defined on the statement''s domain'
+       end if
+       call given % real_vector(w)
+       rows     = typed_field_domain(on, n_on, given % num_components())
+       covector = rows % costate(w)
+       call this % of % adjoint_action(input_graph, this % of % bind(tuple), this % wrt, covector, product)
+       call product % real_vector(z)
+    else
+       allocate(z(tuple(p) % num_entries() * tuple(p) % num_components()), source=0.0_dp)
+    end if
+    image = typed_field_domain(tuple(p) % domain(), tuple(p) % num_entries(), tuple(p) % num_components())
+    out   = image % real_field('J^T w', z)
+    call emit(out, output)
+
+  end subroutine transpose_product
+
+  !===================================================================!
   ! Returns D_a S(x)[v] at the frozen tuple x, on the statement's own
   ! domain. Checks, each stopping the program: the domain must be
   ! nonempty; a point must have been frozen; the direction must be
@@ -222,17 +383,17 @@ contains
   ! zero.
   !===================================================================!
 
-  subroutine linearization_apply(this, input_graph, inputs, output)
+  subroutine tangent_product(this, input_graph, bound_direction, output)
 
-    class(linearization)     , intent(in)           :: this
-    class(directed_graph)    , intent(in)           :: input_graph
-    type(binding)            , intent(in), optional :: inputs(:)
-    class(field), allocatable, intent(inout)        :: output
+    class(linearization)     , intent(in)    :: this
+    class(directed_graph)    , intent(in)    :: input_graph
+    class(field), allocatable, intent(in)    :: bound_direction
+    class(field), allocatable, intent(inout) :: output
 
     type(stored_field), allocatable :: tuple(:)
     type(stored_field)              :: direction, out
     type(typed_field_domain)        :: tangent_domain, image_domain
-    class(field), allocatable       :: tangent_value, bound_direction
+    class(field), allocatable       :: tangent_value
     type(graph)                     :: on, along
     real(dp), allocatable           :: v(:), y(:), base(:), x(:)
     real(dp)                        :: magnitude
@@ -253,8 +414,7 @@ contains
     width = size(x)
 
     ! The direction, bound or zero
-    if (present(inputs)) then
-       call bound_value(inputs, this % argument(1), bound_direction)
+    if (allocated(bound_direction)) then
        if (.not. bound_direction % defined_on(along)) then
           error stop 'linearization: the bound direction is not defined on the differentiated &
                &argument''s domain'
@@ -317,7 +477,7 @@ contains
     out          = image_domain % real_field('J v', y)
     call emit(out, output)
 
-  end subroutine linearization_apply
+  end subroutine tangent_product
 
   !===================================================================!
   ! Requires a result to come from the statement's domain, with one

@@ -13,16 +13,19 @@ endif
 F90FLAGS += -I$(LIB)/
 LDFLAGS += -L$(LIB)/ $(LIB)/libelgraph.a
 
-all: run refusal
+all: run refusal transpose
 
 run: test.o
 	$(F90) test.o -o $@ $(LDFLAGS)
+
+transpose: transpose.o
+	$(F90) transpose.o -o $@ $(LDFLAGS)
 
 refusal: refusal.o
 	$(F90) refusal.o -o $@ $(LDFLAGS)
 
 clean:
-	@rm -f *.o *.mod *.so run refusal
+	@rm -f *.o *.mod *.so run refusal transpose
 
 .SUFFIXES: .f90 .o
 .PHONY: all clean

@@ -1507,7 +1507,15 @@ contains
        return
     end select
 
-    call evaluate(this, x, y)
+    ! Any other statement is applied to the state with its halo updated,
+    ! as the rows of a part read it
+    if (this % distribution % identity) then
+       call evaluate(this, x, y)
+    else
+       xh = x
+       call this % distribution % gather(xh)
+       call evaluate(this, xh, y)
+    end if
 
     ! A x is the statement less its value at the zero state, which a
     ! statement whose domain excludes that state does not have

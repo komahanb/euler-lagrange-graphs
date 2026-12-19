@@ -63,7 +63,7 @@ module operation_discrete_minimand
   use transform_partitioner             , only : linear_partitioner
   use operation_minimizer               , only : minimizer, coarse_space, iterate_observer
   use operation_minimization            , only : minimand, march_state, block_facts, discrete_minimizer, minimizer_of
-  use operation_minimization            , only : system_solution, rows_evaluated
+  use operation_minimization            , only : system_solution, rows_evaluated, products_alone
   use operation_expansion_source        , only : time_source, point_time_rates, time_products
   use operation_expansion_source        , only : design_source, adjoint_source, design_products
   use operation_expansion_source        , only : stated_derivative, stated_partial_jet
@@ -4964,7 +4964,7 @@ contains
     column   = this % points % expansion % column(d, m)
     call this % expansion_source(blk, lb, d, m, tuple, stages, rhs)
     lin = blk % rows % linearize(blk % rows % unknown_graph(), blk % rows % bind(blk % inputs), rhs, &
-         & transposed=.false., version_number=blk % rows % version())
+         & transposed=.false., version_number=blk % rows % version(), by_products=products_alone(blk % rows, this % facts(), by))
     allocate(x(unknowns), source=0.0_dp)
     call this % solved(lin, blk, x, by=by)
     call blk % to_points(OWN_MOMENTS, lb, x, tuple(:, :, :, column), stages(:, :, :, :, column))
@@ -5497,7 +5497,7 @@ contains
     if (verbosity >= 1 .and. o > 0) print '(a,i0,a,i0)', 'adjoint expansion ', d, ' along the design, order ', o
     call this % adjoint_right_side_of(lb, blk, o, d, jets, mu, gradient, stage_node, incoming, rhs)
     lin = blk % rows % linearize(blk % rows % unknown_graph(), blk % rows % bind(blk % inputs), rhs, &
-         & transposed=.true., version_number=blk % rows % version())
+         & transposed=.true., version_number=blk % rows % version(), by_products=products_alone(blk % rows, this % facts(), by))
     allocate(x(unknowns), source=0.0_dp)
     call this % solved(lin, blk, x, by=by)
     do k = 1, blk % depth

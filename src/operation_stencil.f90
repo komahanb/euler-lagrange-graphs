@@ -46,7 +46,7 @@ module operation_stencil
   use util_precision      , only : dp
   use view_directed       , only : directed_graph, SIDE_VERTEX, SIDE_EDGE
   use field_calculus      , only : field, FIELD_REAL
-  use operation_action    , only : operation, variation, contract
+  use operation_action    , only : operation, argument, variation, contract
   use operation_action    , only : binding, bound_real_vector
   use operation_action    , only : emit, dense_of_triples
   use field_stored        , only : stored_field, typed_field_domain
@@ -61,7 +61,7 @@ module operation_stencil
 
   public :: stencil
   public :: combine_triples
-  public :: triple_list
+  public :: triple_list, transposed_product
   public :: compile_matrix_from_action
   public :: compile_entries_from_action
   public :: incidence_rows
@@ -91,6 +91,7 @@ module operation_stencil
      procedure :: reverse        => stencil_reverse
      procedure :: restricted     => stencil_restricted
      procedure :: partial_action => stencil_partial_action
+     procedure :: adjoint_action => stencil_adjoint_action
 
      ! Partial products and blocks, for relaxations and parts
      procedure :: column_product
@@ -117,10 +118,30 @@ module operation_stencil
 
    contains
 
+     procedure :: reserve
      procedure :: assign
      procedure :: entries
 
   end type triple_list
+
+  !-------------------------------------------------------------------!
+  ! Type that models the product of a transpose with a covector formed
+  ! from the triples as they are gathered, none of them stored: an
+  ! assembly that appends to a triple list forms instead, appending to
+  ! this,
+  !
+  !      triple (r, c, a)      z(c)  <-  z(c) + a w(r)
+  !-------------------------------------------------------------------!
+
+  type, extends(triple_list) :: transposed_product
+
+     real(dp), allocatable :: covector(:), product(:)
+
+   contains
+
+     procedure :: assign => product_assign
+
+  end type transposed_product
 
   interface stencil
      module procedure create
@@ -718,6 +739,51 @@ contains
   end subroutine stencil_partial_action
 
   !===================================================================!
+  ! Applies the transpose to a covector: each edge's weight times the
+  ! head's value summed into the tail, the edges partial_action sums
+  ! into their heads read the other way. No edge is copied.
+  !
+  !      partial_action      y(head)  <-  y(head) + w(e) v(tail)
+  !      adjoint_action      z(tail)  <-  z(tail) + w(e) u(head)
+  !===================================================================!
+
+  subroutine stencil_adjoint_action(this, input_graph, inputs, wrt, covector, output)
+
+    class(stencil)           , intent(in)    :: this
+    class(directed_graph)    , intent(in)    :: input_graph
+    type(binding)            , intent(in)    :: inputs(:)
+    type(argument)           , intent(in)    :: wrt
+    class(stored_field)      , intent(in)    :: covector
+    class(field), allocatable, intent(inout) :: output
+
+    type(stored_field)       :: out
+    type(typed_field_domain) :: image
+    real(dp), allocatable    :: u(:), z(:)
+    real(dp), pointer        :: w(:)
+    integer                  :: e
+
+    associate (u1 => inputs); end associate
+
+    if (.not. wrt % matches(this % argument(1))) then
+       error stop 'stencil: adjoint_action is taken in the stencil''s one argument'
+    end if
+
+    call covector % real_vector(u)
+    allocate(z(this % pattern % num_vertices()), source=0.0_dp)
+    w => this % weights % real_values()
+    if (associated(w)) then
+       do e = 1, this % pattern % num_edges()
+          z(this % pattern % edge_tail(e)) = z(this % pattern % edge_tail(e)) + w(e) * u(this % pattern % edge_head(e))
+       end do
+    end if
+
+    image = typed_field_domain(input_graph % vertex_set(), input_graph % num_vertices())
+    out   = image % real_field('transpose of ' // this % name(), z)
+    call emit(out, output)
+
+  end subroutine stencil_adjoint_action
+
+  !===================================================================!
   ! Returns the transpose: the same pattern read in the reverse
   ! direction, so the weight that multiplied the tail's value into the
   ! head now multiplies the head's into the tail. No edge is rebuilt and
@@ -869,6 +935,36 @@ contains
     this % weights(this % filled) = weight
 
   end subroutine assign
+
+  !===================================================================!
+  ! Reserves the capacity of a list whose count is known before it is
+  ! gathered, so that no triple placed moves the ones before it
+  !===================================================================!
+
+  pure subroutine reserve(this, capacity)
+
+    class(triple_list), intent(inout) :: this
+    integer           , intent(in)    :: capacity
+
+    this % filled = 0
+    if (allocated(this % rows)) deallocate(this % rows, this % columns, this % weights)
+    allocate(this % rows(max(1, capacity)), this % columns(max(1, capacity)), this % weights(max(1, capacity)))
+
+  end subroutine reserve
+
+  !===================================================================!
+  ! Sums one triple into the product of the transpose, and stores none
+  !===================================================================!
+
+  pure subroutine product_assign(this, row, column, weight)
+
+    class(transposed_product), intent(inout) :: this
+    integer                  , intent(in)    :: row, column
+    real(dp)                 , intent(in)    :: weight
+
+    this % product(column) = this % product(column) + weight * this % covector(row)
+
+  end subroutine product_assign
 
   !===================================================================!
   ! Returns the triples placed so far, exactly, in the order placed

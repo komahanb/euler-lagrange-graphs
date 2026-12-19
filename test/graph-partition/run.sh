@@ -11,7 +11,7 @@ fi
 make -C "$suite_dir" clean >/dev/null 2>&1 || true
 make -C "$suite_dir" >/dev/null
 
-cd "$suite_dir" && ./run
+cd "$suite_dir" && ./run && ./transpose
 
 declare -A expected=(
   [smaller-whole]="many_to_one: a source has no image among 1..to"

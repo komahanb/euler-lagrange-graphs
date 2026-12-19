@@ -36,6 +36,9 @@
 !      add_summed_rows(x, y)
 !                      a summed row's owner adds to y the other parts'
 !                      terms of the row at x
+!      add_summed_columns(w, z)
+!                      the other parts add to z the terms of a summed
+!                      row at its owner's w, the transpose's
 !      rows_summed(r), rows_completed(rows, columns, weights)
 !                      a vector or an operator of a part completed on
 !                      the rows it owns, the other parts' terms of each
@@ -251,6 +254,7 @@ module operation_exchange
      procedure :: restricted_triples
      procedure :: columns_completed
      procedure :: add_summed_rows
+     procedure :: add_summed_columns
      procedure :: rows_summed
      procedure :: rows_completed
 
@@ -1279,6 +1283,39 @@ contains
     end do
 
   end subroutine add_summed_rows
+
+  !===================================================================!
+  ! Adds the transpose of the summed rows at w to z at the columns this
+  ! part owns: one sum over the images of the owners' values of w, and
+  ! this part's terms times it. Every image calls it, the owner of no
+  ! summed row too.
+  !
+  !      add_summed_rows       y(row)     <-  y + term x(column)
+  !      add_summed_columns    z(column)  <-  z + term w(row)
+  !===================================================================!
+
+  subroutine add_summed_columns(this, w, z)
+
+    class(exchange), intent(in)    :: this
+    real(dp)       , intent(in)    :: w(:)
+    real(dp)       , intent(inout) :: z(:)
+
+    real(dp), allocatable :: partial(:)
+    integer               :: e
+
+    if (.not. allocated(this % summed_row)) return
+    if (size(this % summed_row) == 0) return
+
+    allocate(partial(size(this % summed_row)), source=0.0_dp)
+    do e = 1, size(this % summed_row)
+       if (this % summed_row(e) > 0) partial(e) = w(this % summed_row(e))
+    end do
+    call this % over_images % co_sum([partial], into=partial, proportions=[1.0_dp])
+    do e = 1, size(this % term_row)
+       z(this % term_column(e)) = z(this % term_column(e)) + this % term_weight(e) * partial(this % term_row(e))
+    end do
+
+  end subroutine add_summed_columns
 
   !===================================================================!
   ! Passes terms to their owners: each term (row, column, weight) to the

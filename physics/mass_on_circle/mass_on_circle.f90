@@ -31,6 +31,9 @@
 !                     no one integral states: J, dJ/ds and the hessian
 !                     the sums of those of each alone, and dJ/ds
 !                     against central differences
+!      the forms      the linear systems, and those of the adjoint, by
+!                     entries and by products of the tangent alone: J,
+!                     dJ/ds and the hessian
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -46,9 +49,10 @@ program mass_on_circle
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, operator(+), &
        &                             operator(*)
   use operation_family      , only : dirk, chain
-  use operation_newton      , only : newton
+  use operation_newton      , only : newton, matrix_free_form
   use operation_elimination , only : elimination
   use operation_dense_direct, only : dense_direct
+  use operation_gmres       , only : gmres
   use operation_minimization, only : discrete_minimizer
 
   implicit none
@@ -120,6 +124,10 @@ program mass_on_circle
   end do
   other % reaction = sum_of(1) % reaction + sum_of(2) % reaction + sum_of(3) % reaction
   call compared('three pieces over the whole, a window and a face against the sum of each alone', stated, other, 1.0e-11_dp)
+
+  ! the systems by products of the tangent and of its transpose alone
+  other = solved(s, WINDOWS, matrix_free=.true.)
+  call compared('the systems by products against by entries', stated, other, 1.0e-9_dp)
 
   ! dJ/ds against central differences of the fourth order
   do k = 1, 2
@@ -223,14 +231,14 @@ contains
   !===================================================================!
   ! Returns the motion at the design given, by the fourth-order DIRK
   ! family on equal steps, expanded along each design coordinate to the
-  ! order one
+  ! order one; the linear systems by entries, or by products alone
   !===================================================================!
 
-  function solved(at, objectives, closure_first, declared_first) result(found)
+  function solved(at, objectives, closure_first, declared_first, matrix_free) result(found)
 
     real(dp), intent(in)           :: at(2)
     integer , intent(in)           :: objectives
-    logical , intent(in), optional :: closure_first, declared_first
+    logical , intent(in), optional :: closure_first, declared_first, matrix_free
     type(motion)                   :: found
 
     type(continuous_manifold)   :: omega
@@ -241,13 +249,15 @@ contains
     type(continuous_field)      :: rest, along(2)
     type(discrete_field)        :: estimate, solution, value, slope
     real(dp)                    :: begun(3), columns(3)
-    logical                     :: closure, declared, converged
+    logical                     :: closure, declared, by_products, converged
     integer                     :: i, k
 
     closure = .false.
     if (present(closure_first)) closure = closure_first
     declared = .false.
     if (present(declared_first)) declared = declared_first
+    by_products = .false.
+    if (present(matrix_free)) by_products = matrix_free
     call mechanism(at, objectives, omega, L, closure, declared)
     omega_h = omega % discretize(time=points(instants), design=expansion(1, along=reshape([1.0_dp, 0.0_dp, 0.0_dp, 1.0_dp], &
          &                       [2, 2])))
@@ -256,7 +266,12 @@ contains
     if (declared) begun = cshift(begun, -1)
     rest     = continuous_field(omega, begun)
     estimate = rest % discretize(omega_h)
-    M_h      = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
+    if (by_products) then
+       M_h = discrete_minimizer(L_h, newton(elimination(gmres(tolerance=1.0e-14_dp)), tolerance=1.0e-13_dp, &
+            &                       form=matrix_free_form()))
+    else
+       M_h = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
+    end if
     call L_h % minimize(estimate, solution, by=M_h, converged=converged)
     if (.not. converged) error stop 'mass_on_circle: the motion did not converge'
 

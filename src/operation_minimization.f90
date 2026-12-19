@@ -80,6 +80,7 @@ module operation_minimization
   use operation_gauss_seidel     , only : gauss_seidel
   use operation_spanning_tree    , only : spanning_tree
   use operation_stencil          , only : stencil
+  use operation_linearization    , only : linearization, jacobian_of
   use operation_exchange         , only : exchange, replicated
   use operation_residual_operator, only : residual_operator, chain_block
   use operation_field            , only : discrete_field, restriction, prolongation, monitor
@@ -92,7 +93,7 @@ module operation_minimization
   private
 
   public :: minimand, march_state, block_facts, discrete_minimizer
-  public :: default_minimizer, minimizer_of, system_solution, rows_evaluated
+  public :: default_minimizer, minimizer_of, system_solution, rows_evaluated, products_alone
   public :: quadratic_step, positive_definite, bfgs_update, shifted, linear_solution, merit_penalty, refusal
   public :: reversal_schedule
 
@@ -1378,6 +1379,24 @@ contains
   end subroutine minimizer_of
 
   !===================================================================!
+  ! Returns whether the minimizer of rows passes its linear systems as
+  ! products alone, so that the rows linearized for it form no entry
+  !===================================================================!
+
+  logical function products_alone(rows, facts, by)
+
+    type(residual_operator) , intent(in)           :: rows
+    type(block_facts)       , intent(in)           :: facts
+    type(discrete_minimizer), intent(in), optional :: by
+
+    class(minimizer), allocatable :: M_b
+
+    call minimizer_of(rows, facts, M_b, by)
+    products_alone = by_products_alone(M_b)
+
+  end function products_alone
+
+  !===================================================================!
   ! Pairs a minimizer with rows: each minimizer in it reads from the
   ! rows what it needs.
   !
@@ -1674,19 +1693,20 @@ contains
   !===================================================================!
   ! States a minimizer on rows: their unknowns, their design the stored
   ! input, their coupling the sweeps' colouring; after an elimination a
-  ! direct solve has no sweep
+  ! direct solve has no sweep, and an elimination by products reads its
+  ! order from the coupling
   !===================================================================!
 
   subroutine stated(solver, rows, design)
     class(minimizer)       , intent(inout) :: solver
     type(residual_operator), intent(in)    :: rows
     type(stored_field)     , intent(in)    :: design
-    if (allocated(rows % tying)) then
+    if (allocated(rows % tying) .and. .not. by_products_alone(solver)) then
        call solver % state(rows, rows % unknown_graph(), rows % unknown_domain(), rows % num_unknowns(), &
             & stored_inputs=[design])
     else
        call solver % state(rows, rows % unknown_graph(), rows % unknown_domain(), rows % num_unknowns(), &
-            & stored_inputs=[design], coupling=rows % coupling())
+            & stored_inputs=[design], coupling=rows % coupling(by_rules=allocated(rows % tying)))
     end if
   end subroutine stated
 
@@ -1721,10 +1741,21 @@ contains
   ! after. tolerance is the one of the block's newton; the solves are
   ! refined to it. The rows that read every point (summed rows) read
   ! beyond the halo once transposed: cut over the images, their
-  ! transpose is not formed, and system is returned unallocated.
+  ! transpose is not formed by its entries, and system is returned
+  ! unallocated.
+  !
+  ! The form is the step's (operation_newton): where the block's newton
+  ! passes its inner minimizer the product J v, no entry of J is formed
+  ! here either. The system stated is the rows' tangent at the solution,
+  ! or its transpose, each a product over the part, the summed rows'
+  ! terms returned to the owners of their columns.
+  !
+  !                         by the entries              by products
+  !      J                  the stencil                 the tangent
+  !      J^T                the stencil completed       the tangent
+  !                         and reversed                reversed
   !
   !      q (whole)  --restriction-->  local  --rows-->  J, owned rows
-  !      J^T        J completed on the owned columns, reversed
   !===================================================================!
 
   subroutine factorised(this, data, blk, part, transposed, system, tolerance)
@@ -1740,19 +1771,32 @@ contains
     class(minimizer)  , allocatable :: M_b, P_b
     type(residual_operator)         :: sub
     type(stencil)                   :: jacobian
+    type(linearization)             :: tangent
     type(stored_field), allocatable :: inputs(:)
     integer           , allocatable :: rows(:), columns(:)
     real(dp)          , allocatable :: weights(:), local(:), y(:)
-    logical                         :: defined
+    logical                         :: defined, by_products
 
     call minimizer_of(blk % rows, data % facts(), M_b, this)
-    tolerance = M_b % tolerance
+    tolerance   = M_b % tolerance
+    by_products = by_products_alone(M_b)
     sub = blk % rows % part_of(part)
-    if (transposed .and. allocated(part % summed_row)) then
+    if (transposed .and. allocated(part % summed_row) .and. .not. by_products) then
        if (size(part % summed_row) > 0) return
     end if
     local = part % restriction(blk % q)
     call rows_evaluated(sub, sub % part_design(part, blk % design), local, y, inputs)
+    systems_stated = systems_stated + 1
+    if (by_products) then
+       tangent = jacobian_of(sub)
+       call tangent % freeze(inputs, base=y)
+       call tangent % versioned(systems_stated)
+       if (transposed) call tangent % reverse()
+       call inner_paired()
+       call system % state(tangent, sub % unknown_graph(), sub % unknown_domain(), size(local), &
+            & coupling=sub % coupling(by_rules=allocated(sub % tying)))
+       return
+    end if
     call sub % explicit_jacobian(sub % unknown_graph(), sub % bind(inputs), 1, rows, columns, weights, defined)
     if (.not. defined) then
        error stop 'operation_minimization: the rows of a block state no explicit jacobian to factorise'
@@ -1760,18 +1804,8 @@ contains
     if (transposed) call part % columns_completed(rows, columns, weights)
     jacobian = stencil(rows, columns, weights, spread(0.0_dp, 1, size(local)), 'explicit jacobian')
     if (transposed) call jacobian % reverse()
-    systems_stated = systems_stated + 1
     call jacobian % versioned(systems_stated)
-    allocate(P_b, source=parted(M_b, part))
-    call move_alloc(P_b, M_b)
-    call paired_with(M_b, sub, data % facts())
-    select type (M_b)
-    type is (newton)
-       call move_alloc(M_b % inner, system)
-    class default
-       call move_alloc(M_b, system)
-    end select
-    system % distribution = part
+    call inner_paired()
     ! The coupling newton gives its inner minimizer: the rows' own, the
     ! jacobian's pattern after an elimination
     if (allocated(sub % tying)) then
@@ -1782,7 +1816,41 @@ contains
             & coupling=sub % coupling())
     end if
 
+  contains
+
+    ! the inner minimizer of the block's newton, its form over the part,
+    ! paired with the part's rows
+    subroutine inner_paired()
+      allocate(P_b, source=parted(M_b, part))
+      call move_alloc(P_b, M_b)
+      call paired_with(M_b, sub, data % facts())
+      select type (M_b)
+      type is (newton)
+         call move_alloc(M_b % inner, system)
+      class default
+         call move_alloc(M_b, system)
+      end select
+      system % distribution = part
+    end subroutine inner_paired
+
   end subroutine factorised
+
+  !===================================================================!
+  ! Returns whether a minimizer passes its linear systems as products
+  ! alone: a newton of the matrix-free form
+  !===================================================================!
+
+  logical function by_products_alone(M_b)
+
+    class(minimizer), intent(in) :: M_b
+
+    by_products_alone = .false.
+    select type (M_b)
+    type is (newton)
+       by_products_alone = M_b % matrix_free()
+    end select
+
+  end function by_products_alone
 
   !===================================================================!
   ! Returns the solution x of the system stated, J x = rhs, refined,
@@ -1944,7 +2012,8 @@ contains
     integer                                  :: level
     call this % inputs_ensured(data, blk)
     lin = blk % rows % linearize(blk % rows % unknown_graph(), blk % rows % bind(blk % inputs), rhs, &
-         & transposed=transposed, version_number=blk % rows % version())
+         & transposed=transposed, version_number=blk % rows % version(), &
+         & by_products=products_alone(blk % rows, data % facts(), this))
     call minimizer_of(lin, data % facts(), M_b, this)
     allocate(x(size(rhs)), source=0.0_dp)
     designs = lin % design_fields()

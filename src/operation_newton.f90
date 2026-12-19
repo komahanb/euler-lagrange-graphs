@@ -213,7 +213,7 @@ module operation_newton
   use operation_elimination  , only : elimination
   use util_factorisation     , only : dense_factorisation
   use operation_substructured, only : substructured, direct_over
-  use field_stored           , only : stored_field
+  use field_stored           , only : stored_field, typed_field_domain
   use field_calculus         , only : field
   use operation_linearization, only : linearization, jacobian_of
   use operation_chain_rule   , only : total_derivative, derivative_of, argument_path
@@ -718,6 +718,9 @@ module operation_newton
      ! The steps of the last solve solved for every unknown, the block of
      ! those declared singular there
      integer                           :: whole_steps = 0
+
+     ! Whether the form of the solve gives no entries
+     logical, private                  :: products_alone = .false.
      type(dense_factorisation), private :: own_block
 
      ! M, the metric of the step's length that the shift weighs, by its
@@ -743,6 +746,7 @@ module operation_newton
      procedure, private, non_overridable :: reported
      procedure, private, non_overridable :: scale_of_terms
      procedure, private, non_overridable :: halley_correction
+     procedure :: matrix_free
      procedure, private, non_overridable :: members_formed
      procedure, private, non_overridable :: controlled_solve
      procedure, private, non_overridable :: restated_at
@@ -752,6 +756,7 @@ module operation_newton
      procedure, private, non_overridable :: product_of
      procedure, private, non_overridable :: unknowns_eliminated
      procedure, private, non_overridable :: own_rows_united
+     procedure, private, non_overridable :: own_block_read
      procedure, private, non_overridable :: own_right_side
      procedure, private, non_overridable :: projected
      procedure, private, non_overridable :: begun
@@ -888,6 +893,7 @@ contains
     ! The members: those stated, and each other formed from the
     ! components; a trust region or a pseudo-time controls its own steps
     call this % members_formed(model, form, control)
+    this % products_alone = .not. form % entries()
     halvings   = 8
     sufficient = 1.0e-4_dp
     select type (control)
@@ -985,7 +991,7 @@ contains
           this % inner % criterion = relative
        end if
        dq = 0.0_dp
-       if (united .and. regular) then
+       if (united .and. regular .and. jacobian_defined) then
           right = -residual
           call this % own_right_side(eliminated, right)
           call this % inner % solve(right, dq, linear_achieved)
@@ -1218,8 +1224,7 @@ contains
       if (jacobian_defined) then
          call inner_stated(rows, columns, weights, frozen .or. secant)
       else
-         call this % inner % state(linearized, this % graph, this % unknown_domain, &
-              & this % num_unknowns, num_components = this % num_components)
+         call products_stated()
       end if
       if (jacobian_defined .and. allocated(this % measure)) &
            & call this % measure % linearized(rows, columns, weights, size(residual))
@@ -1230,6 +1235,44 @@ contains
       end if
 
     end subroutine jacobian_formed
+
+    !-----------------------------------------------------------------!
+    ! States the inner minimizer with A as its product, over the
+    ! coupling this solver was stated with. An elimination of unknowns
+    ! declared inverts their own block by its products, and solves the
+    ! whole system at an iterate where the block is singular, as
+    ! own_rows_united does by the entries.
+    !-----------------------------------------------------------------!
+
+    subroutine products_stated()
+
+      integer :: i
+
+      if (control % shift /= 0.0_dp .or. control % regularization /= 0.0_dp .or. control % convex) &
+           & error stop 'operation_newton: a shift of A is added to its entries, which the matrix-free form does not give'
+      this % inner % distribution = this % distribution
+      if (united) then
+         select type (inner => this % inner)
+         type is (elimination)
+            inner % coupled    = .true.
+            inner % eliminated = [(any(eliminated == i), i = 1, this % num_unknowns)]
+         end select
+      end if
+      if (allocated(this % coupling)) then
+         call this % inner % state(linearized, this % graph, this % unknown_domain, &
+              & this % num_unknowns, num_components = this % num_components, coupling = this % coupling)
+      else
+         call this % inner % state(linearized, this % graph, this % unknown_domain, &
+              & this % num_unknowns, num_components = this % num_components)
+      end if
+      if (united) then
+         select type (inner => this % inner)
+         type is (elimination)
+            if (inner % whole) this % whole_steps = this % whole_steps + 1
+         end select
+      end if
+
+    end subroutine products_stated
 
     !-----------------------------------------------------------------!
     ! States the inner minimizer with A by its entries, shifted where
@@ -1649,6 +1692,26 @@ contains
     end if
 
   end subroutine members_formed
+
+  !===================================================================!
+  ! Returns whether each step's system is passed as its product alone,
+  ! by the form stated or the one formed from the components: the form
+  ! the adjoint's transposed system takes as well
+  ! (operation_minimization, factorised)
+  !===================================================================!
+
+  logical function matrix_free(this)
+
+    class(newton), intent(in) :: this
+
+    class(approximation), allocatable :: model
+    class(operator_form), allocatable :: form
+    class(step_control) , allocatable :: control
+
+    call this % members_formed(model, form, control)
+    matrix_free = .not. form % entries()
+
+  end function matrix_free
 
   !===================================================================!
   ! Drives action(q) toward rhs from the given q by steps whose shift
@@ -2450,7 +2513,6 @@ contains
     real(dp)          , allocatable :: weights(:), s_weights(:), y(:), r(:), terms(:), d(:), trial(:), block(:,:), own(:,:)
     real(dp)                        :: previous, achieved, first, alpha, mu
     integer                         :: n, ne, i, k, count, halving
-    logical                         :: defined
 
     n  = size(x)
     ne = size(eliminated)
@@ -2479,25 +2541,16 @@ contains
        achieved = norm2(r)
        first    = achieved
        do
-          ! the rows' own block at x, and the terms they sum
-          call this % action % explicit_jacobian(this % graph, this % action % bind(inputs), 1, rows, columns, weights, &
-               & defined)
-          if (.not. defined) error stop 'operation_newton: a nonlinear elimination solves its unknowns by the &
-               &entries of their rows, which the statement does not give'
-          terms = abs(rhs(eliminated))
-          do k = 1, size(rows)
-             if (place(rows(k)) > 0) terms(place(rows(k))) = terms(place(rows(k))) + abs(weights(k) * x(columns(k)))
-          end do
+          ! the rows' own block at x, and the terms they sum: by the
+          ! entries, or by products where they are not formed
+          call this % own_block_read(eliminated, place, inputs, x, rows, columns, weights, terms)
+          terms = terms + abs(rhs(eliminated))
           solved = achieved <= 100.0_dp * epsilon(1.0_dp) * norm2(terms)
           if (this % criterion == absolute) solved = solved .or. achieved <= 0.1_dp * this % tolerance
           if (solved .or. count == 50) exit
 
           ! the step of the unknowns eliminated
-          at      = pack([(k, k = 1, size(rows))], place(rows) > 0 .and. place(columns) > 0)
-          rows    = place(rows(at))
-          columns = place(columns(at))
-          weights = weights(at)
-          mu      = 0.0_dp
+          mu = 0.0_dp
           if (count == 0) then
              own = spread(spread(0.0_dp, 1, ne), 2, ne)
              do k = 1, size(rows)
@@ -2547,6 +2600,90 @@ contains
          & achieved, merge('       ', ', short', solved)
 
   end subroutine projected
+
+  !===================================================================!
+  ! Returns the own block A_EE of the unknowns eliminated at the inputs,
+  ! as triples in their own numbering, and the sum of the magnitudes of
+  ! the terms of each of their rows,
+  !
+  !      by the entries     sum over c of |A(r, c) x(c)|
+  !      by products        sum over c in E of |A(r, c) x(c)|
+  !                         + |A_E x - A_EE x_E|
+  !
+  ! The columns of the block are products of A, as many as the unknowns
+  ! eliminated, where the statement gives no entries or the form is
+  ! matrix-free.
+  !===================================================================!
+
+  subroutine own_block_read(this, eliminated, place, inputs, x, rows, columns, weights, terms)
+
+    class(newton)        , intent(in)  :: this
+    integer              , intent(in)  :: eliminated(:), place(:)
+    type(stored_field)   , intent(in)  :: inputs(:)
+    real(dp)             , intent(in)  :: x(:)
+    integer , allocatable, intent(out) :: rows(:), columns(:)
+    real(dp), allocatable, intent(out) :: weights(:), terms(:)
+
+    type(linearization)   :: linearized
+    real(dp), allocatable :: unit(:), y(:)
+    integer , allocatable :: at(:)
+    integer               :: i, j, k, ne
+    logical               :: defined
+
+    ne = size(eliminated)
+    allocate(terms(ne), source=0.0_dp)
+    defined = .false.
+    if (.not. this % products_alone) call this % action % explicit_jacobian(this % graph, this % action % bind(inputs), &
+         & 1, rows, columns, weights, defined)
+    if (defined) then
+       do k = 1, size(rows)
+          if (place(rows(k)) > 0) terms(place(rows(k))) = terms(place(rows(k))) + abs(weights(k) * x(columns(k)))
+       end do
+       at      = pack([(k, k = 1, size(rows))], place(rows) > 0 .and. place(columns) > 0)
+       rows    = place(rows(at))
+       columns = place(columns(at))
+       weights = weights(at)
+       return
+    end if
+
+    linearized = jacobian_of(this % action, this % action % argument(1))
+    call linearized % freeze(inputs)
+    rows    = [((i, i = 1, ne), j = 1, ne)]
+    columns = [((j, i = 1, ne), j = 1, ne)]
+    if (allocated(weights)) deallocate(weights)
+    allocate(weights(ne * ne), unit(size(x)))
+    do j = 1, ne
+       unit = 0.0_dp
+       unit(eliminated(j)) = 1.0_dp
+       call product_along(unit, y)
+       weights((j - 1) * ne + 1:j * ne) = y(eliminated)
+    end do
+    call product_along(x, y)
+    terms = y(eliminated)
+    do k = 1, size(weights)
+       terms(rows(k)) = terms(rows(k)) - weights(k) * x(eliminated(columns(k)))
+    end do
+    terms = abs(terms)
+    do k = 1, size(weights)
+       terms(rows(k)) = terms(rows(k)) + abs(weights(k) * x(eliminated(columns(k))))
+    end do
+
+  contains
+
+    ! A v at the inputs
+    subroutine product_along(v, av)
+      real(dp), intent(in)               :: v(:)
+      real(dp), allocatable, intent(out) :: av(:)
+      type(typed_field_domain)           :: unknowns
+      type(stored_field)                 :: given(1)
+      class(field), allocatable          :: image
+      unknowns = typed_field_domain(this % unknown_domain, this % num_unknowns, this % num_components)
+      given(1) = unknowns % direction(v)
+      call linearized % apply(this % graph, linearized % bind(given), image)
+      call image % real_vector(av)
+    end subroutine product_along
+
+  end subroutine own_block_read
 
   !===================================================================!
   ! Begins a nonlinear elimination from the estimate x: the unknowns
