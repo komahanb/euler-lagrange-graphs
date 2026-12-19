@@ -37,9 +37,9 @@
 !      call net % connect(from=[u, u_t], on=omega)
 !      r_u   = continuous_residual(omega, [u_tt - net % output(1) + u])
 !
-! The i-th law of a Lagrangian is the row of its i-th unknown
-! (united_terms), so that a network is added in the place its
-! activations are declared in, here after r_u.
+! The multiplier of each layer declares the activations its law
+! determines (operation_pairing, row_of), so that the network is added
+! to the Lagrangian of the physics in any place, before r_u or after.
 !
 ! Kinds of network. network is the base: its constructor composes any
 ! layers, stated as residuals on any manifold, so that a kind with no
@@ -61,6 +61,7 @@ module operation_network
   use util_precision      , only : dp
   use operation_field     , only : continuous_field, tanh, operator(+), operator(-), operator(*), operator(**)
   use operation_manifold  , only : continuous_manifold, parameter
+  use operation_functional, only : functional_sum
   use operation_lagrangian, only : continuous_lagrangian, continuous_residual, operator(+), operator(*)
 
   implicit none
@@ -210,7 +211,7 @@ contains
     this % activation = through
     this % output     = to
     call this % compose(of, on)
-    if (present(loss)) this % objective = loss
+    if (present(loss)) this % objective = functional_sum([loss])
 
   end function network_of_layers
 
@@ -318,7 +319,8 @@ contains
   !===================================================================!
   ! Composes the network's Lagrangian of its layers on the manifold:
   ! the weights from their names, each layer paired with its
-  ! multiplier in the order given, and the pin of the weights at the
+  ! multiplier, which declares the activations the layer determines, the
+  ! layers' equations in the order of the activations, and the pin of the weights at the
   ! design of the manifold with its reaction
   !===================================================================!
 
@@ -331,7 +333,7 @@ contains
     type(continuous_lagrangian)         :: paired
     type(continuous_field), allocatable :: pinned(:)
     character(len=8)                    :: digits
-    integer                             :: k, j
+    integer                             :: k, j, n
 
     if (size(this % start) == 0) error stop 'operation_network: a network has one weight at least'
     if (allocated(this % weight)) deallocate(this % weight)
@@ -348,10 +350,18 @@ contains
     if (allocated(this % multiplier)) deallocate(this % multiplier)
     this % layer = of
     allocate(this % pair(0), this % multiplier(size(of)))
+    if (sum([(size(of(k) % term(1) % equation), k = 1, size(of))]) /= size(this % activation)) then
+       error stop 'operation_network: the layers state one equation for each activation'
+    end if
+    n = 0
     do k = 1, size(of)
        digits = ''
        if (size(of) > 1) write(digits, '(i0)') k
-       this % multiplier(k) = of(k) % multiplier('lambda_' // trim(this % label) // 'h' // trim(digits))
+       associate (m => size(of(k) % term(1) % equation))
+         this % multiplier(k) = of(k) % multiplier('lambda_' // trim(this % label) // 'h' // trim(digits), &
+              & row_of=this % activation(n + 1:n + m))
+         n = n + m
+       end associate
        paired      = this % multiplier(k)*of(k)
        this % pair = [this % pair, paired % pair]
     end do

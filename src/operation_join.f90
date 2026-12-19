@@ -193,8 +193,8 @@ contains
 
   !===================================================================!
   ! Returns the objective of a join at the solutions of its parts: the
-  ! sum of its parts' objectives, the pieces of one union (united)
-  ! their union's value (union_at), counted once
+  ! sum of the pieces of its parts' objectives, the pieces of one union
+  ! (united) their union's value (union_at), counted once
   !===================================================================!
 
   real(dp) function joined_objective(this, solutions) result(total)
@@ -208,19 +208,21 @@ contains
     integer                             :: p, n, i, k
 
     total = 0.0_dp
-    ! the parts' objectives that are no piece of a union, summed, and
-    ! the count of the pieces
+    ! the pieces that are of no union, summed, and the count of the
+    ! others
     n = 0
     do p = 1, size(this % parts)
        select type (one => this % parts(p))
        class is (joined_discretization)
           if (.not. allocated(one % objective)) cycle
-          if (one % objective % declaration % declared()) then
-             n = n + 1
-             cycle
-          end if
-          functional = one % objective % at(solutions(p))
-          total      = total + functional % value(1, 1)
+          do k = 1, one % objective % num_pieces()
+             if (one % objective % piece(k) % declaration % declared()) then
+                n = n + 1
+                cycle
+             end if
+             functional = one % objective % piece(k) % at(solutions(p))
+             total      = total + functional % value(1, 1)
+          end do
        end select
     end do
     if (n == 0) return
@@ -231,9 +233,11 @@ contains
        select type (one => this % parts(p))
        class is (joined_discretization)
           if (.not. allocated(one % objective)) cycle
-          if (.not. one % objective % declaration % declared()) cycle
-          n = n + 1
-          pieces(n) = one % objective
+          do k = 1, one % objective % num_pieces()
+             if (.not. one % objective % piece(k) % declaration % declared()) cycle
+             n = n + 1
+             pieces(n) = one % objective % piece(k)
+          end do
        end select
     end do
     counted = .false.
@@ -742,16 +746,16 @@ contains
     type(joined_state)          , intent(inout) :: state
 
     type(continuous_field), allocatable :: pieces(:)
-    integer               , allocatable :: owner(:), place(:), counted(:), union_of(:), members(:)
+    integer               , allocatable :: owner(:), place(:), counted(:), pieces_of(:), union_of(:), members(:)
     real(dp)              , allocatable :: value(:,:), union(:), share(:,:)
     type(discrete_field)                :: piece
     type(many_to_one)                   :: by_union
     integer                             :: n, i, k, u, ncol
 
-    ! the pieces, each with its part and its place there: zero for the
-    ! objective, m for the m-th inequality; counted, each part's
-    ! inequalities
-    allocate(counted(size(this % parts)), source=0)
+    ! the pieces, each with its part and its place there: -k for the k-th
+    ! piece of the objective, m for the m-th inequality; counted, each
+    ! part's inequalities
+    allocate(counted(size(this % parts)), pieces_of(size(this % parts)), source=0)
     call pieces_listed(n)
     if (n == 0) return
     allocate(pieces(n), owner(n), place(n), union_of(n))
@@ -784,8 +788,14 @@ contains
        do k = 1, size(members)
           i = members(k)
           associate (own => state % part(owner(i)))
-            if (place(i) == 0) then
-               own % objective_share = share(k, :)
+            if (place(i) < 0) then
+               if (.not. allocated(own % objective_share)) then
+                  ! a piece of no union: its share one, and zero along
+                  ! the expansion
+                  allocate(own % objective_share(ncol, pieces_of(owner(i))), source=0.0_dp)
+                  own % objective_share(1, :) = 1.0_dp
+               end if
+               own % objective_share(:, -place(i)) = share(k, :)
             else
                if (.not. allocated(own % functional_share)) then
                   ! a functional of no union: its share one, and zero
@@ -812,16 +822,17 @@ contains
       do p = 1, size(this % parts)
          select type (one => this % parts(p))
          class is (joined_discretization)
-            if (allocated(one % objective)) then
-               if (one % objective % declaration % declared()) then
-                  n = n + 1
-                  if (present(pieces)) then
-                     pieces(n) = one % objective
-                     owner(n)  = p
-                     place(n)  = 0
-                  end if
+            pieces_of(p) = 0
+            if (allocated(one % objective)) pieces_of(p) = one % objective % num_pieces()
+            do i = 1, pieces_of(p)
+               if (.not. one % objective % piece(i) % declaration % declared()) cycle
+               n = n + 1
+               if (present(pieces)) then
+                  pieces(n) = one % objective % piece(i)
+                  owner(n)  = p
+                  place(n)  = -i
                end if
-            end if
+            end do
             m = 0
             do j = 1, size(one % condition)
                if (.not. one % condition(j) % constrains_design()) cycle
@@ -1170,7 +1181,7 @@ contains
     type(discrete_field), intent(inout) :: whole
 
     logical, allocatable :: stored(:), valued(:)
-    integer              :: p, n, first, group
+    integer              :: p, k, n, first, group
 
     if (any([(allocated(solutions(p) % node_instant), p = 1, size(solutions))])) then
        error stop 'operation_lagrangian: a partition is solved at instants no pin moves'
@@ -1182,9 +1193,14 @@ contains
             &objectives, alike'
     end if
     if (all(valued)) then
-       whole % objective_value   = sum(reshape([(solutions(p) % objective_value, p = 1, size(solutions))], &
-            & [size(solutions(1) % objective_value), size(solutions)]), dim=2)
-       whole % objective_formula = solutions(1) % objective_formula
+       whole % objective_value = solutions(1) % objective_value
+       do p = 2, size(solutions)
+          do k = 1, size(whole % objective_value)
+             associate (total => whole % objective_value(k) % column)
+               total = total + solutions(p) % objective_value(k) % column
+             end associate
+          end do
+       end do
     end if
     if (.not. all(stored)) return
     do p = 2, size(solutions)

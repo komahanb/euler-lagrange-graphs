@@ -351,7 +351,8 @@ contains
   end function lagrangian_view
 
   !===================================================================!
-  ! Returns the summands of a Lagrangian: the objective, then each
+  ! Returns the summands of a Lagrangian: each piece of the objective,
+  ! then each
   ! equation of each condition times the component of its multiplier
   !===================================================================!
 
@@ -369,8 +370,10 @@ contains
     multipliers = [(L % pair(k) % integrand % multiplier, k = 1, size(L % pair))]
     allocate(s(0))
     if (allocated(L % objective)) then
-       call names_of(laws, most_unknowns(laws, L % objective % on), unknowns, designs)
-       s = [s, field_view(L % objective, unknowns, designs)]
+       do k = 1, L % objective % num_pieces()
+          call names_of(laws, most_unknowns(laws, L % objective % piece(k) % on), unknowns, designs)
+          s = [s, field_view(L % objective % piece(k), unknowns, designs)]
+       end do
     end if
     s = [s, summands(laws, multipliers)]
 

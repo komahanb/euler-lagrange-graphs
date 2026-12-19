@@ -57,6 +57,7 @@ module operation_discretization
   use operation_field                   , only : continuous_field, discrete_field, WHOLE, TIME_FACE, TIME_FACTOR, SPACE_FACTOR
   use operation_field                   , only : operator(+)
   use operation_manifold                , only : continuous_manifold, discrete_manifold, points
+  use operation_functional              , only : functional_sum
   use operation_pairing                 , only : stated_term, united_terms
   use operation_pairing                 , only : read_unknowns
   use operation_expansion               , only : expansion
@@ -186,7 +187,7 @@ module operation_discretization
      ! maxima each is a piece of, which the march of a join sets from the
      ! solutions of its parts (united); unallocated, the functionals of
      ! the part's own
-     real(dp)         , allocatable :: objective_share(:), functional_share(:,:)
+     real(dp)         , allocatable :: objective_share(:,:), functional_share(:,:)
      ! the multipliers, and those the later blocks pass back
      real(dp)         , allocatable :: adjoint(:,:,:,:), incoming(:,:,:,:), reaction(:,:,:), gauge(:,:,:)
      real(dp)         , allocatable :: design_multiplier(:,:)
@@ -241,7 +242,7 @@ module operation_discretization
      ! the representation laws paired with a multiplier, whose
      ! multipliers the reverse sweep returns under their names
      type(stated_term)              , allocatable :: representation(:)
-     type(continuous_field)         , allocatable :: objective
+     type(functional_sum)           , allocatable :: objective
      logical                                      :: with_adjoint = .false.
      ! the name of the multiplier each equation of the physics is paired
      ! with, in the order of the equations; blank where unpaired
@@ -443,20 +444,19 @@ contains
   ! Sets the discretization of the terms of a residual or of a
   ! Lagrangian. The terms on the whole manifold that are not
   ! representation laws state the physics. United into one term
-  ! (united_terms), they give the rule, one equation per unknown in
-  ! order. Every other term is a condition on a part of that manifold,
+  ! (united_terms), they give the rule, one equation per unknown, each
+  ! in the row of the unknown its multiplier declares. Every other term is a condition on a part of that manifold,
   ! paired in a Lagrangian, bare in a residual.
   !
   !      term on           of the form          becomes
   !      the whole         the physics          the rule, one equation
-  !                                             per unknown, the terms
-  !                                             in the order stated
+  !                                             per unknown, in its row
   !      the whole         D^b u - u_(b)        a representation law
   !      a part            any other            a condition, paired or
   !                                             bare
   !
-  ! The objective covers the points: the integral over the whole
-  ! manifold, over the one factor of a manifold of time or of space
+  ! Each piece of the objective covers the points: the integral over the
+  ! whole manifold, over the one factor of a manifold of time or of space
   ! alone, or over the face at an instant. A coordinate present without
   ! its approximation, or an approximation given for a coordinate
   ! absent, is invalid input.
@@ -473,7 +473,7 @@ contains
     type(stated_term)              , intent(in)           :: stated(:)
     type(discrete_manifold)        , intent(in)           :: points
     class(derivative_approximation), intent(in), optional :: space
-    type(continuous_field)         , intent(in), optional :: objective
+    type(functional_sum)           , intent(in), optional :: objective
 
     type(stated_term)     , allocatable :: term(:)
     character(len=32)     , allocatable :: paired_with(:)
@@ -487,7 +487,7 @@ contains
     real(dp)              , allocatable :: slope(:)
     character(len=250)                  :: message
     type(chain)           , allocatable :: time
-    integer               , allocatable :: of_term(:)
+    integer               , allocatable :: of_term(:), rows(:)
     character(len=:)      , allocatable :: caution
 
     ! the identity onto a member every image names alike, made by every
@@ -495,7 +495,7 @@ contains
     image % over_images = identity(1, everywhere=.true.)
     ! the terms of the physics united into one, at whole_term, each
     ! equation paired with the multiplier of its own term
-    call united_terms(stated, term, whole_term, paired_with, of_term)
+    call united_terms(stated, term, whole_term, paired_with, of_term, rows)
     ! the chain of each law of the physics, one chain where they agree
     if (any([(allocated(stated(of_term(i)) % time), i = 1, size(of_term))])) then
        if (.not. all([(allocated(stated(of_term(i)) % time), i = 1, size(of_term))])) then
@@ -572,6 +572,13 @@ contains
               &residual; equations = ', size(t % equation), ', unknowns = ', nf
          error stop trim(message)
       end if
+      ! each equation in the row of one unknown the laws read
+      do i = 1, nf
+         if (rows(i) /= i) then
+            error stop 'operation_lagrangian: the law paired with ' // trim(paired_with(i)) // ' is in the row of an &
+                 &unknown that no law reads'
+         end if
+      end do
       ! the normal is of a face, read by a condition there
       do j = 1, nf
          form = t % equation(j) % graph(1)
@@ -762,37 +769,41 @@ contains
        end if
     end do
 
-    ! the objective covers the points: the integral over the whole
-    ! manifold, over the one factor of a manifold of time or of space
-    ! alone, or over the face at an instant
+    ! each piece of the objective covers the points: the integral over
+    ! the whole manifold, over the one factor of a manifold of time or
+    ! of space alone, or over the face at an instant
     if (present(objective)) then
-       covering = .false.
-       select case (objective % integrated_part)
-       case (WHOLE)
-          covering = objective % integrated_over % matches(image % manifold % identity)
-       case (TIME_FACE)
-          covering = objective % integrated_parent % matches(image % manifold % identity)
-       case (TIME_FACTOR)
-          covering = objective % integrated_parent % matches(image % manifold % identity) &
-               & .and. .not. image % manifold % with_space
-       case (SPACE_FACTOR)
-          covering = objective % integrated_parent % matches(image % manifold % identity) &
-               & .and. .not. image % manifold % with_time
-       end select
-       if (.not. covering) then
-          error stop 'operation_lagrangian: the objective is integrated over the whole manifold, over the &
-               &one factor of a manifold of time or of space alone, or over the face at an instant; a &
-               &factor of a product does not cover the points'
-       end if
+       do k = 1, objective % num_pieces()
+          covering = .false.
+          associate (piece => objective % piece(k))
+            select case (piece % integrated_part)
+            case (WHOLE)
+               covering = piece % integrated_over % matches(image % manifold % identity)
+            case (TIME_FACE)
+               covering = piece % integrated_parent % matches(image % manifold % identity)
+            case (TIME_FACTOR)
+               covering = piece % integrated_parent % matches(image % manifold % identity) &
+                    & .and. .not. image % manifold % with_space
+            case (SPACE_FACTOR)
+               covering = piece % integrated_parent % matches(image % manifold % identity) &
+                    & .and. .not. image % manifold % with_time
+            end select
+            if (allocated(image % elements) .and. piece % integrated_part /= WHOLE) then
+               error stop 'operation_lagrangian: under a projection on the cells the objective is integrated over the &
+                    &whole manifold, at the quadrature points of the cells'
+            end if
+          end associate
+          if (.not. covering) then
+             error stop 'operation_lagrangian: the objective is integrated over the whole manifold, over the &
+                  &one factor of a manifold of time or of space alone, or over the face at an instant; a &
+                  &factor of a product does not cover the points'
+          end if
+       end do
        if (.not. image % with_adjoint) then
           error stop 'operation_lagrangian: an objective requires the equations paired with a multiplier, &
                &the adjoint, whose equation is the stationarity of the Lagrangian in the state'
        end if
        image % objective = objective % jet_form()
-       if (allocated(image % elements) .and. objective % integrated_part /= WHOLE) then
-          error stop 'operation_lagrangian: under a projection on the cells the objective is integrated over the &
-               &whole manifold, at the quadrature points of the cells'
-       end if
     end if
 
     image % points = points

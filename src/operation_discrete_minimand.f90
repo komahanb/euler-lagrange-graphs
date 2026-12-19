@@ -48,7 +48,7 @@ module operation_discrete_minimand
   use operation_field                   , only : restriction, prolongation, monitor
   use operation_field                   , only : tuple_evaluation
   use operation_field                   , only : operator(+)
-  use view_expression                   , only : expression_view
+  use operation_functional              , only : shared_differential
   use operation_manifold                , only : discrete_manifold, points
   use operation_expansion               , only : expansion
   use operation_family                  , only : family, chain, enrichment
@@ -1209,11 +1209,10 @@ contains
     real(dp), allocatable     , intent(out), optional :: kappa(:,:)
 
     real(dp), allocatable          :: value(:,:), jet(:,:,:), adjoint(:,:,:,:), reaction(:,:,:), gauge(:,:,:)
-    real(dp), allocatable          :: design_multiplier(:,:), objective_value(:), field_value(:,:,:,:)
+    real(dp), allocatable          :: design_multiplier(:,:), objective_value(:,:), field_value(:,:,:,:)
     integer , allocatable          :: slot(:)
     character(len=32), allocatable :: names(:)
     type(stencil), allocatable     :: rows_along(:,:)
-    type(expression_view)          :: view
     integer                        :: nf, ncells, ninst, c, k, nc, nm
 
     nf     = this % manifold % num_unknowns
@@ -1240,12 +1239,11 @@ contains
     solution % jet  = jet
     solution % slot = slot
     solution % rule = this % rule
-    solution % objective_value   = objective_value
-    solution % objective_formula = ''
-    if (allocated(this % objective)) then
-       view = expression_view(this % objective % component(1))
-       solution % objective_formula = view % formula()
-    end if
+    allocate(solution % objective_value(size(objective_value, 2)))
+    do k = 1, size(objective_value, 2)
+       solution % objective_value(k) % formula = this % objective % piece(k) % integral_formula()
+       solution % objective_value(k) % column  = objective_value(:, k)
+    end do
     if (present(kappa) .and. allocated(design_multiplier)) then
        nc = size(design_multiplier, 1)
        if (allocated(this % instant_multiplier)) nc = nc - ninst
@@ -3232,7 +3230,7 @@ contains
     type(discrete_field)      , intent(in)           :: estimate
     type(stencil)             , intent(in)           :: rows_along(:,:)
     integer                   , intent(in)           :: segment, shots
-    real(dp), allocatable     , intent(out)          :: field_value(:,:,:,:), objective_value(:)
+    real(dp), allocatable     , intent(out)          :: field_value(:,:,:,:), objective_value(:,:)
     real(dp), allocatable     , intent(out)          :: adjoint(:,:,:,:), reaction(:,:,:), gauge(:,:,:)
     real(dp), allocatable     , intent(out)          :: design_multiplier(:,:)
 
@@ -3245,7 +3243,7 @@ contains
     type(discrete_field)  :: part
     type(lower_bounds)    :: lb
     integer               :: stride, nf, ncells, ninst, order, ncol, ni, nb, top, reach, b, first, last, depth, nslots, again
-    integer               :: ia, k, c, f, b1, b2, wlo, whi, lo, width, half, reversals
+    integer               :: ia, k, c, f, b1, b2, wlo, whi, lo, width, half, reversals, p, pieces
     integer(8)            :: optimum, tick, tock, rate
     logical               :: solves, reverses
     real(dp), allocatable :: sums(:)
@@ -3291,7 +3289,9 @@ contains
     ! the forward sweep
     call system_clock(tick, rate)
     allocate(field_value(nf, ncells, ninst, 0:ncol - 1), source=0.0_dp)
-    allocate(objective_value(ncol), partial(ni, 0:ncol - 1), source=0.0_dp)
+    pieces = 0
+    if (allocated(this % objective)) pieces = this % objective % num_pieces()
+    allocate(objective_value(ncol, pieces), partial(ni, 0:ncol - 1), source=0.0_dp)
     allocate(state(stride, ncells, 1:0, 0:ncol - 1))
     do b = 1, nb
        if (taken(b) > 0) call stored(b, taken(b))
@@ -3307,9 +3307,11 @@ contains
        end do
        if (allocated(this % objective)) then
           call this % quadrature_nodes(lb, state, stages, part, stage_node, [b, b])
-          call this % objective % functional(part, part_value, gradient, part_partial)
-          objective_value = objective_value + part_value
-          partial         = partial + part_partial
+          do p = 1, pieces
+             call this % objective % piece(p) % functional(part, part_value, gradient, part_partial)
+             objective_value(:, p) = objective_value(:, p) + part_value
+             partial               = partial + part_partial
+          end do
        end if
        deallocate(stages)
     end do
@@ -3531,7 +3533,7 @@ contains
       own = this % schemes % from(b1)
       call this % quadrature_nodes(lb, state, stages, part, stage_node, [b1, b2])
       if (allocated(this % objective)) then
-         call this % objective % functional(part, part_value, gradient, part_partial)
+         call this % objective % differential(part, gradient, part_partial)
       else
          if (allocated(gradient)) deallocate(gradient)
          allocate(gradient(stride, size(part % node_weight), 0:ncol - 1), source=0.0_dp)
@@ -3570,10 +3572,12 @@ contains
   !                                             zero on the design
   !                                             alone
   !
-  ! Where a functional is a piece of a union over the parts of a join
-  ! (united), of integrals or of smooth maxima, its differential is the piece's times its
-  ! share, objective_share, or functional_share(:, m) of the m-th
-  ! inequality, in every column (shared).
+  ! The objective is the sum of its pieces (functional_sum). Where a
+  ! functional is a piece of a union over the parts of a join (united),
+  ! of integrals or of smooth maxima, its differential is the piece's
+  ! times its share, objective_share(:, k) of the k-th piece of the
+  ! objective, or functional_share(:, m) of the m-th inequality, in
+  ! every column (shared_differential).
   !===================================================================!
 
   subroutine lagrangian_differential(this, solution, gradient, partial, objective_share, functional_share)
@@ -3581,7 +3585,7 @@ contains
     class(discrete_minimand)  , intent(in)           :: this
     type(discrete_field)      , intent(in)           :: solution
     real(dp), allocatable     , intent(out)          :: gradient(:,:,:), partial(:,:)
-    real(dp)                  , intent(in), optional :: objective_share(0:), functional_share(0:,:)
+    real(dp)                  , intent(in), optional :: objective_share(0:,:), functional_share(0:,:)
 
     real(dp), allocatable :: g(:,:,:), p(:,:)
     integer               :: ncol, ni, j, i, m
@@ -3591,8 +3595,7 @@ contains
     ! the instants' pins: one row more for each instant
     if (allocated(this % instant_multiplier)) ni = ni + this % points % num_instants()
     if (allocated(this % objective)) then
-       call this % objective % differential(solution, gradient, partial)
-       if (present(objective_share)) call shared(objective_share, gradient, partial)
+       call this % objective % differential(solution, gradient, partial, objective_share)
     else
        allocate(gradient(size(solution % node_jet, 1), size(solution % node_weight), 0:ncol - 1), &
             & partial(ni, 0:ncol - 1), source=0.0_dp)
@@ -3605,27 +3608,11 @@ contains
           m = m + 1
           if (this % functional_weight(m) == 0.0_dp) cycle
           call this % condition(j) % equation(i) % differential(solution, g, p)
-          if (present(functional_share)) call shared(functional_share(:, m), g, p)
+          if (present(functional_share)) call shared_differential(functional_share(:, m), g, p)
           gradient = gradient + this % functional_weight(m) * g
           partial  = partial  + this % functional_weight(m) * p
        end do
     end do
-
-  contains
-
-    ! the differential of a piece times its share, along each
-    ! expansion to the first order: (pi dJ)' = pi (dJ)' + pi' dJ
-    pure subroutine shared(share, gradient, partial)
-      real(dp), intent(in)    :: share(0:)
-      real(dp), intent(inout) :: gradient(:,:,0:), partial(:,0:)
-      integer :: c
-      do c = 1, ubound(gradient, 3)
-         gradient(:, :, c) = share(0) * gradient(:, :, c) + share(c) * gradient(:, :, 0)
-         partial(:, c)     = share(0) * partial(:, c) + share(c) * partial(:, 0)
-      end do
-      gradient(:, :, 0) = share(0) * gradient(:, :, 0)
-      partial(:, 0)     = share(0) * partial(:, 0)
-    end subroutine shared
 
   end subroutine lagrangian_differential
 
@@ -6876,26 +6863,29 @@ contains
     real(dp), allocatable                             :: contribution(:)
 
     type(discrete_minimand)   :: base, plus
-    type(discrete_field) :: state, replay, value_field, value_plus
+    type(discrete_field) :: state, replay
     type(chain_block) :: blk
     type(stencil), allocatable :: rows_along(:,:)
     real(dp), allocatable :: coarse(:,:,:,:), tuple(:,:,:,:), stages(:,:,:,:,:), zeros(:,:,:,:,:)
-    real(dp), allocatable :: value(:,:), total(:), gradient(:,:,:), partial(:,:), density(:), term(:), term_plus(:)
+    real(dp), allocatable :: value(:,:), gradient(:,:,:), partial(:,:)
     real(dp), allocatable :: adjoint(:,:,:,:), incoming(:,:,:,:), reaction(:,:,:), gauge(:,:,:), in_design(:,:)
-    real(dp), allocatable :: jets(:,:), mu(:,:), x(:), y(:), density_jet(:,:), term_column(:), x1(:), y1(:), b1(:)
+    real(dp), allocatable :: jets(:,:), mu(:,:), x(:), y(:), x1(:), y1(:), b1(:)
     real(dp), allocatable :: jacobian_weight(:)
     integer , allocatable :: stage_node(:,:,:), base_node(:,:,:), jacobian_row(:), jacobian_column(:), row_point(:)
     type(many_to_one) :: points_of_rows, rows_of_entries
     character(len=32), allocatable :: names(:)
     integer :: stride, nf, ncells, ninst, npts, ncol, nd, nb, b, first, last, depth, k, c, f, top, r, m, width
     integer :: d, column
-    logical :: face, expanding, jacobian_defined
-    real(dp) :: growth
+    logical :: expanding, jacobian_defined
     character(len=250) :: message
 
     if (.not. (this % with_chain .and. allocated(this % objective))) then
        error stop 'operation_lagrangian: the disagreement along time compares a chain with its enrichment through &
             &the objective; the residual has no chain or no objective'
+    end if
+    if (this % objective % unites_maxima()) then
+       error stop 'operation_lagrangian: the disagreement along time is formed for an objective without a union of &
+            &smooth maxima'
     end if
     ! its derivative along each expansion, of order one: the
     ! enrichment's stages solved with their derivatives, the objective's
@@ -6909,7 +6899,7 @@ contains
           error stop 'operation_lagrangian: the derivative of the disagreement is read along an expansion of order &
                &one at least'
        end if
-       if (this % objective % weight > 0.0_dp) then
+       if (any([(this % objective % piece(k) % weight > 0.0_dp, k = 1, this % objective % num_pieces())])) then
           error stop 'operation_lagrangian: the derivative of the disagreement is formed for an integral objective'
        end if
     end if
@@ -7015,65 +7005,15 @@ contains
     replay = state
     call plus % quadrature_nodes(origin, coarse, stages, state, stage_node)
 
-    ! the objective over each step: its integral by the enrichment's
-    ! rule at P Q less that by the step's own rule at Q, the rules'
-    ! weights at their nodes, the solution's nodes numbered again by its
-    ! own chain; a functional on a face of time has no rule along time
-    ! and the same value at P Q as at Q
+    ! the objective over each step, piece after piece: its integral by the
+    ! enrichment's rule at P Q less that by the step's own rule at Q,
+    ! and the differential of their sum at P Q
     allocate(contribution(npts), source=0.0_dp)
     if (expanding) allocate(derivative(npts, ncol - 1), source=0.0_dp)
-    face = this % objective % integrated_part == TIME_FACE
-    if (expanding) then
-       call this % objective % differential(solution, gradient, partial, density, density_jet)
-    else
-       call this % objective % differential(solution, gradient, partial, density)
-    end if
-    if (.not. face) then
-       top = 1
-       do b = 1, base % schemes % num_blocks()
-          top = max(top, base % schemes % scheme(b) % num_stages())
-       end do
-       allocate(zeros(stride, ncells, top, ninst, 0:ncol - 1), source=0.0_dp)
-       call base % quadrature_nodes(origin, coarse, zeros, replay, base_node, density=density, step_term=term)
-       ! each column's step terms, the rule's weights the same
-       if (expanding) then
-          do column = 1, ncol - 1
-             call base % quadrature_nodes(origin, coarse, zeros, replay, base_node, density=density_jet(:, column), &
-                  & step_term=term_column)
-             derivative(:, column) = derivative(:, column) - term_column
-          end do
-       end if
-    end if
-    if (expanding) then
-       call plus % objective % differential(state, gradient, partial, density, density_jet)
-    else
-       call plus % objective % differential(state, gradient, partial, density)
-    end if
-    if (.not. face) then
-       if (expanding) then
-          do column = 1, ncol - 1
-             call plus % quadrature_nodes(origin, coarse, stages, replay, base_node, density=density_jet(:, column), &
-                  & step_term=term_column)
-             derivative(:, column) = derivative(:, column) + term_column
-          end do
-       end if
-       call plus % quadrature_nodes(origin, coarse, stages, replay, base_node, density=density, step_term=term_plus)
-       if (this % objective % weight > 0.0_dp) then
-          ! a smooth maximum, m + log(I) / rho: each step's part of I by
-          ! its rule, over rho I of its own image, the enrichment's scaled
-          ! by exp(rho (S+ - S)) to the solution's I, and the difference
-          ! scaled to S+ - S, the difference of the two values
-          value_field = this % objective % at(solution)
-          value_plus  = plus % objective % at(state)
-          growth = exp(this % objective % weight * (value_plus % value(1, 1) - value_field % value(1, 1)))
-          if (growth /= 1.0_dp) then
-             contribution = contribution + (value_plus % value(1, 1) - value_field % value(1, 1)) &
-                  & * (growth * term_plus - term) * this % objective % weight / (growth - 1.0_dp)
-          end if
-       else
-          contribution = contribution + term_plus - term
-       end if
-    end if
+    do k = 1, this % objective % num_pieces()
+       call piece_disagreement(this % objective % piece(k), plus % objective % piece(k))
+    end do
+    call plus % objective % differential(state, gradient, partial)
 
     ! the reverse sweep of the enrichment at P Q, block after block from
     ! the last, each row's multiplier times the row's residual there
@@ -7124,6 +7064,71 @@ contains
        end if
        deallocate(jets, mu, x, row_point)
     end do
+
+  contains
+
+    !-----------------------------------------------------------------!
+    ! Adds a piece of the objective over each step, at(S+) - at(S): its
+    ! integral by the enrichment's rule at P Q less that by the step's
+    ! own rule at Q, the rules' weights at their nodes, the solution's
+    ! nodes numbered again by its own chain; a functional on a face of
+    ! time has no rule along time and the same value at P Q as at Q
+    !-----------------------------------------------------------------!
+
+    subroutine piece_disagreement(piece, piece_plus)
+
+      type(continuous_field), intent(in) :: piece, piece_plus
+
+      real(dp), allocatable :: g(:,:,:), s(:,:), density(:), density_jet(:,:), term(:), term_plus(:), term_column(:)
+      type(discrete_field)  :: value_field, value_plus
+      real(dp)              :: growth
+      integer               :: b, column, top
+
+      if (piece % integrated_part == TIME_FACE) return
+      if (expanding) then
+         call piece % differential(solution, g, s, density, density_jet)
+      else
+         call piece % differential(solution, g, s, density)
+      end if
+      top = 1
+      do b = 1, base % schemes % num_blocks()
+         top = max(top, base % schemes % scheme(b) % num_stages())
+      end do
+      if (.not. allocated(zeros)) allocate(zeros(stride, ncells, top, ninst, 0:ncol - 1), source=0.0_dp)
+      call base % quadrature_nodes(origin, coarse, zeros, replay, base_node, density=density, step_term=term)
+      ! each column's step terms, the rule's weights the same
+      if (expanding) then
+         do column = 1, ncol - 1
+            call base % quadrature_nodes(origin, coarse, zeros, replay, base_node, density=density_jet(:, column), &
+                 & step_term=term_column)
+            derivative(:, column) = derivative(:, column) - term_column
+         end do
+         call piece_plus % differential(state, g, s, density, density_jet)
+         do column = 1, ncol - 1
+            call plus % quadrature_nodes(origin, coarse, stages, replay, base_node, density=density_jet(:, column), &
+                 & step_term=term_column)
+            derivative(:, column) = derivative(:, column) + term_column
+         end do
+      else
+         call piece_plus % differential(state, g, s, density)
+      end if
+      call plus % quadrature_nodes(origin, coarse, stages, replay, base_node, density=density, step_term=term_plus)
+      if (.not. piece % weight > 0.0_dp) then
+         contribution = contribution + term_plus - term
+         return
+      end if
+      ! a smooth maximum, m + log(I) / rho: each step's part of I by its
+      ! rule, over rho I of its own image, the enrichment's scaled by
+      ! exp(rho (S+ - S)) to the solution's I, and the difference scaled
+      ! to S+ - S, the difference of the two values
+      value_field = piece % at(solution)
+      value_plus  = piece_plus % at(state)
+      growth = exp(piece % weight * (value_plus % value(1, 1) - value_field % value(1, 1)))
+      if (growth == 1.0_dp) return
+      contribution = contribution + (value_plus % value(1, 1) - value_field % value(1, 1)) &
+           & * (growth * term_plus - term) * piece % weight / (growth - 1.0_dp)
+
+    end subroutine piece_disagreement
 
   end function time_disagreement
 end module operation_discrete_minimand

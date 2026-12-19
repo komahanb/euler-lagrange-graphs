@@ -51,7 +51,7 @@ module operation_field
   public :: continuous_support, discrete_support
   public :: continuous_field, discrete_field, restriction, prolongation, monitor, tuple_evaluation
   public :: unknown_field, coordinate_field, integral, maximum, representation
-  public :: united, union_at, union_shares, points_matched
+  public :: united, union_at, union_shares, points_matched, functional_value
   public :: WHOLE, TIME_FACE, TIME_FACTOR, SPACE_FACTOR, DESIGN_FACTOR, SPACE_FACE
 
   ! The parts a support can be of another
@@ -214,6 +214,12 @@ module operation_field
      ! undeclared for every other field, a field formed from an unknown
      ! among them
      type(token)                   :: declaration
+     ! Of a multiplier: the unknowns in whose rows the equations of its
+     ! law are, the i-th equation in the row of the component
+     ! row_component(i) of the unknown declared as row_of(i);
+     ! unallocated where the multiplier declares none
+     type(token)     , allocatable :: row_of(:)
+     integer         , allocatable :: row_component(:)
      ! The coordinate a coordinate function is, and whether it is of
      ! the design. A parameter of the region's chart names faces of the
      ! region alone: no derivative is along it. A component of the
@@ -284,6 +290,7 @@ module operation_field
 
      ! The queries
      procedure :: num_components => field_num_components
+     procedure :: integral_formula
      procedure :: graph          => field_graph
      procedure :: is_unknown
      procedure :: is_coordinate
@@ -395,6 +402,18 @@ module operation_field
   interface monitor
      module procedure monitor_of
   end interface monitor
+
+  !-------------------------------------------------------------------!
+  ! Type that models the value of a functional as a march that retains
+  ! its stages over checkpoints alone stores it: the functional's
+  ! formula (integral_formula), by which it is recognised, and its
+  ! value and derivatives, one per column of the expansion
+  !-------------------------------------------------------------------!
+
+  type :: functional_value
+     character(len=:), allocatable :: formula
+     real(dp)        , allocatable :: column(:)
+  end type functional_value
 
   !-------------------------------------------------------------------!
   ! Type that models the discrete field: its support, and one value
@@ -511,9 +530,9 @@ module operation_field
      ! a solution whose stages were retained over checkpoints alone
      ! integrates the objective of its residual and no other
      ! functional: the value and its derivatives along the design,
-     ! summed segment by segment, and the objective's formula
-     real(dp)               , allocatable :: objective_value(:)
-     character(len=:)       , allocatable :: objective_formula
+     ! summed segment by segment, and the formula it is recognised by,
+     ! of each piece of the objective
+     type(functional_value) , allocatable :: objective_value(:)
 
    contains
 
@@ -1356,7 +1375,6 @@ contains
     integer                             :: p, k, o, i, d, order, ns, nnodes, stride, first, nv, npin, l, first_space
     logical                             :: over_nodes, moving, points_move, reads_time
     real(dp)                            :: rate
-    type(expression_view)               :: view
     type(expression)                    :: integrand
     type(expression), allocatable       :: steps(:)
     real(dp), allocatable               :: sums(:), window(:)
@@ -1386,8 +1404,10 @@ contains
             &march, not over a window of time'
     end if
     if (allocated(solution % objective_value)) then
-       view = expression_view(integrand)
-       if (view % formula() /= solution % objective_formula) then
+       do p = 1, size(solution % objective_value)
+          if (solution % objective_value(p) % formula == this % integral_formula()) exit
+       end do
+       if (p > size(solution % objective_value)) then
           error stop 'operation_field: the solution retained its stages over checkpoints alone, so the &
                &only functional it integrates is the objective of the residual that formed it'
        end if
@@ -1395,7 +1415,7 @@ contains
           error stop 'operation_field: a solution retained its stages over checkpoints stores the value of its &
                &objective, not the field at its nodes'
        end if
-       total = solution % objective_value
+       total = solution % objective_value(p) % column
        allocate(gradient(0, 0, 0), partial(0, 0))
        return
     end if
@@ -2198,8 +2218,7 @@ contains
        to % over_images      = from % over_images
     end if
     if (allocated(from % objective_value)) then
-       to % objective_value   = from % objective_value
-       to % objective_formula = from % objective_formula
+       to % objective_value = from % objective_value
     end if
 
   end subroutine nodes_copied
@@ -2772,6 +2791,29 @@ contains
     field_num_components = size(this % component)
 
   end function field_num_components
+
+  !===================================================================!
+  ! Returns the formula of an integral: its integrand's in the jet
+  ! form, and the instant of the face where it is over one, so that two
+  ! pieces of one objective that integrate one field over two factors
+  ! are told apart
+  !===================================================================!
+
+  function integral_formula(this) result(formula)
+
+    class(continuous_field), intent(in) :: this
+    character(len=:), allocatable       :: formula
+
+    type(expression_view) :: view
+    character(len=32)     :: instant
+
+    view    = expression_view(jet_form(this % component(1)))
+    formula = view % formula()
+    if (this % integrated_part /= TIME_FACE) return
+    write(instant, '(es24.16)') this % integrated_time
+    formula = formula // ' at t = ' // trim(adjustl(instant))
+
+  end function integral_formula
 
   !===================================================================!
   ! Returns the expression of the k-th component

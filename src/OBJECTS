@@ -48,6 +48,7 @@ operation_execution_lagrangian.o \
 view_expression.o \
 operation_expansion.o \
 operation_field.o \
+operation_functional.o \
 operation_domain.o \
 operation_edge_function.o \
 operation_family.o \

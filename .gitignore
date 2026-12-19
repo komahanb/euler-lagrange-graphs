@@ -106,6 +106,7 @@ physics/*/variant.stamp
 physics/van_der_pol/van_der_pol
 physics/van_der_pol_neural/van_der_pol_neural
 physics/forced_oscillator/forced_oscillator
+physics/mass_on_circle/mass_on_circle
 physics/beam/euler_bernoulli_beam
 physics/beam/euler_bernoulli_beam_optimization
 physics/taylor_green/taylor_green_vortex

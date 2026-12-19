@@ -45,6 +45,21 @@
 ! the physics, those on the whole manifold, unite into one, two terms
 ! on one multiplier the pairing of the sum of their laws (united_terms).
 !
+! The row of a law. Each law of the physics determines one unknown, and
+! its equation is the row of that unknown: its initial data, its chain
+! along time and its multiplier's column are the unknown's. The
+! multiplier declares it, row_of, so that a Lagrangian is the sum of its
+! pairings in any order,
+!
+!      lambda = r % multiplier('lambda', row_of=[u])
+!
+!      L_a + L_b  =  L_b + L_a       each law in the row of its unknown
+!
+! The laws whose multipliers declare no unknown take the rows left, in
+! the order their multipliers were declared, whatever the order they
+! are summed in. The laws of a residual, which have no multiplier, take
+! them in the order stated.
+!
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
 
@@ -56,6 +71,7 @@ module operation_pairing
   use operation_manifold  , only : continuous_manifold
   use operation_field     , only : continuous_field, operator(+), operator(-), operator(*), WHOLE
   use operation_field     , only : TIME_FACE, TIME_FACTOR, SPACE_FACTOR, DESIGN_FACTOR, SPACE_FACE
+  use operation_functional, only : functional_sum
   use operation_family    , only : chain
 
   implicit none
@@ -173,24 +189,50 @@ contains
   ! two multipliers of one name declared by two laws remain two
   ! unknowns.
   !
+  ! With row_of, the unknowns the law determines, one component for each
+  ! of its equations in their order: its equations are the rows of those
+  ! unknowns, wherever the law is stated among the others (united_terms).
+  !
   !      lambda = r % multiplier('adjoint')    r: unknowns u
   !      lambda * r                            L: unknowns u, adjoint
   !      r + g                                 R: unknowns u
   !
-  ! Invalid input: the name of one of the law's unknowns.
+  ! Invalid input: the name of one of the law's unknowns; in row_of, a
+  ! field that is no unknown, or as many components as the law has not
+  ! equations.
   !===================================================================!
 
-  function law_multiplier(this, name, arguments) result(lambda)
+  function law_multiplier(this, name, arguments, row_of) result(lambda)
 
     class(residual_term)  , intent(in)           :: this
     character(len=*)      , intent(in)           :: name
-    type(continuous_field), intent(in), optional :: arguments(:)
+    type(continuous_field), intent(in), optional :: arguments(:), row_of(:)
     type(continuous_field)                       :: lambda
 
     type(continuous_manifold) :: manifold
+    integer                   :: u, k
 
     manifold = this % manifold
     lambda   = manifold % unknown(name, arguments, components=size(this % equation))
+    if (.not. present(row_of)) return
+
+    ! the unknowns in whose rows the equations are, component after
+    ! component
+    if (sum([(row_of(u) % num_components(), u = 1, size(row_of))]) /= size(this % equation)) then
+       error stop 'operation_pairing: a multiplier declares the unknowns its law determines, one component for each &
+            &equation'
+    end if
+    allocate(lambda % row_of(0), lambda % row_component(0))
+    do u = 1, size(row_of)
+       if (.not. (row_of(u) % is_unknown() .and. row_of(u) % declaration % declared())) then
+          error stop 'operation_pairing: a multiplier declares the unknowns its law determines, each an unknown of &
+               &the manifold'
+       end if
+       do k = 1, row_of(u) % num_components()
+          lambda % row_of        = [lambda % row_of, row_of(u) % declaration]
+          lambda % row_component = [lambda % row_component, k]
+       end do
+    end do
 
   end function law_multiplier
 
@@ -572,10 +614,14 @@ contains
   ! The terms of the physics are those on the whole manifold that are
   ! not representation laws. The united term takes the place of the
   ! first of them, at index physics, or physics is 0 where none is
-  ! stated. Its equations are those of each term in the order stated,
-  ! and the i-th equation is the row of the i-th unknown. names(i) is
-  ! the multiplier the i-th equation is paired with, blank where
-  ! unpaired, and of_term(i) the term it is stated in. Its manifold is
+  ! stated. Its i-th equation is the row of the i-th unknown: the
+  ! equation whose multiplier declares that unknown (row_of), and in the
+  ! rows no multiplier declares, the equations of the other terms, in
+  ! the order their multipliers were declared, those of unpaired terms
+  ! in the order stated. names(i) is the multiplier the i-th equation is
+  ! paired with, blank where unpaired, of_term(i) the term it is stated
+  ! in, and rows(i) the unknown in whose row it is, i itself where the
+  ! terms state a law for each unknown before it. Its manifold is
   ! the latest copy among the terms', the one that declares the most
   ! unknowns. Every other term keeps its order.
   !
@@ -590,24 +636,25 @@ contains
   !
   ! Invalid input: terms of the physics on two manifolds; two terms on
   ! one multiplier of different counts of equations, or discretized
-  ! along time by different chains.
+  ! along time by different chains; two laws in the row of one unknown,
+  ! or a law in the row of an unknown of another manifold.
   !
   !      L = lambda_1 r_1 + lambda_2 r_2 + lambda_c r_c + mu r_ic
   !      united    r_1  r_2  r_c     names  lambda_1  lambda_2  lambda_c
   !      then      r_ic, a condition
   !===================================================================!
 
-  subroutine united_terms(stated, term, physics, names, of_term)
+  subroutine united_terms(stated, term, physics, names, of_term, rows)
 
     type(stated_term), intent(in)                         :: stated(:)
     type(stated_term), intent(out), allocatable           :: term(:)
     integer          , intent(out)                        :: physics
     character(len=32), intent(out), allocatable           :: names(:)
-    integer          , intent(out), allocatable, optional :: of_term(:)
+    integer          , intent(out), allocatable, optional :: of_term(:), rows(:)
 
     type(continuous_field), allocatable :: equation(:)
     logical               , allocatable :: of_physics(:)
-    integer               , allocatable :: first(:), offset(:)
+    integer               , allocatable :: first(:), offset(:), row(:), from_term(:), order(:)
     type(stated_term)                   :: united
     integer                             :: k, i, j, m, n, latest
 
@@ -618,6 +665,7 @@ contains
     physics = 0
     allocate(names(0))
     if (present(of_term)) allocate(of_term(0))
+    if (present(rows))    allocate(rows(0))
     if (.not. any(of_physics)) then
        term = stated
        return
@@ -660,7 +708,7 @@ contains
        n = n + size(stated(k) % equation)
     end do
     deallocate(names)
-    allocate(equation(n), names(n))
+    allocate(equation(n), names(n), from_term(n))
     do k = 1, size(stated)
        if (.not. of_physics(k)) cycle
        do i = 1, size(stated(k) % equation)
@@ -672,9 +720,15 @@ contains
           equation(j) = stated(k) % equation(i)
           names(j)    = ''
           if (stated(k) % paired) names(j) = stated(k) % multiplier % name
-          if (present(of_term)) of_term = [of_term, k]
+          from_term(j) = k
        end do
     end do
+    ! each equation in the row of the unknown it determines
+    call rows_of_laws(stated, stated(latest) % manifold, from_term, offset, row, order)
+    equation = equation(order)
+    names    = names(order)
+    if (present(of_term)) of_term = from_term(order)
+    if (present(rows))    rows    = row(order)
     united            = stated(physics)
     united % manifold = stated(latest) % manifold
     united % equation = equation
@@ -694,6 +748,105 @@ contains
   end subroutine united_terms
 
   !===================================================================!
+  ! Returns the unknown in whose row each equation of the physics is,
+  ! and the equations in the order of their rows: the j-th equation is
+  ! an equation of the term from_term(j), whose first is at
+  ! offset(from_term(j)) + 1,
+  !
+  !      row(order(1)) < row(order(2)) < ...
+  !
+  ! An equation whose multiplier declares the unknown it determines is
+  ! in that unknown's row. The others take the rows left, the lowest
+  ! first, in the order their multipliers were declared, or in the
+  ! order stated where they are paired with none.
+  !===================================================================!
+
+  subroutine rows_of_laws(stated, manifold, from_term, offset, row, order)
+
+    type(stated_term)        , intent(in)               :: stated(:)
+    type(continuous_manifold), intent(in)               :: manifold
+    integer                  , intent(in)               :: from_term(:), offset(:)
+    integer                  , intent(out), allocatable :: row(:), order(:)
+
+    integer, allocatable :: place(:)
+    logical, allocatable :: taken(:)
+    integer              :: n, j, k, f, i, first, next
+
+    n = size(from_term)
+    allocate(row(n), source=0)
+    allocate(taken(n + manifold % num_unknowns), source=.false.)
+
+    ! the rows the multipliers declare
+    do j = 1, n
+       k = from_term(j)
+       if (.not. stated(k) % paired) cycle
+       if (.not. allocated(stated(k) % multiplier % row_of)) cycle
+       i = j - offset(k)
+       first = 0
+       do f = 1, manifold % num_unknowns
+          if (.not. manifold % unknown_token(f) % matches(stated(k) % multiplier % row_of(i))) cycle
+          first = f
+          exit
+       end do
+       if (first == 0) then
+          error stop 'operation_pairing: the multiplier ' // trim(stated(k) % multiplier % name) // ' declares the row of &
+               &an unknown that the manifold of the physics does not have'
+       end if
+       row(j) = first + stated(k) % multiplier % row_component(i) - 1
+       if (taken(row(j))) then
+          error stop 'operation_pairing: two laws are in the row of the unknown ' // &
+               & trim(manifold % unknown_name(row(j)))
+       end if
+       taken(row(j)) = .true.
+    end do
+
+    ! the rows left, to the other equations in the order of their
+    ! multipliers' declarations
+    allocate(place(n))
+    do j = 1, n
+       place(j) = j
+       if (stated(from_term(j)) % paired) place(j) = stated(from_term(j)) % multiplier % declaration % serial_number()
+    end do
+    order = ascending(place)
+    next  = 1
+    do i = 1, n
+       j = order(i)
+       if (row(j) > 0) cycle
+       do while (taken(next))
+          next = next + 1
+       end do
+       row(j)      = next
+       taken(next) = .true.
+    end do
+    order = ascending(row)
+
+  end subroutine rows_of_laws
+
+  !===================================================================!
+  ! Returns the positions of the values in ascending order, equal ones
+  ! in the order given, by insertion
+  !===================================================================!
+
+  pure function ascending(value) result(order)
+
+    integer, intent(in) :: value(:)
+    integer             :: order(size(value))
+
+    integer :: i, j
+
+    do i = 1, size(value)
+       j = i - 1
+       do while (j >= 1)
+          if (value(order(j)) <= value(i)) exit
+          order(j + 1) = order(j)
+          j = j - 1
+       end do
+       order(j + 1) = i
+    end do
+
+  end function ascending
+
+  !===================================================================!
   ! Marks the unknowns the laws read, and the objective where present,
   ! among those the manifold of the physics, term physics, declares:
   ! reads(f) where the f-th is read, nf the highest read, within reads
@@ -709,7 +862,7 @@ contains
     integer               , intent(in)              :: physics
     logical, allocatable  , intent(out)             :: reads(:)
     integer               , intent(out)             :: nf
-    type(continuous_field), intent(in)   , optional :: objective
+    type(functional_sum)  , intent(in)   , optional :: objective
 
     integer :: k, i, f
 
@@ -750,7 +903,7 @@ contains
 
     type(stated_term)     , intent(in)           :: stated(:)
     logical               , intent(in)           :: read
-    type(continuous_field), intent(in), optional :: objective
+    type(functional_sum)  , intent(in), optional :: objective
     character(len=32)     , allocatable          :: names(:)
 
     type(stated_term)     , allocatable :: term(:)

@@ -67,6 +67,7 @@ program test_network
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, &
        &                             operator(+), operator(*)
   use operation_network     , only : network, dense_network
+  use operation_functional  , only : functional_sum
   use operation_family      , only : dirk, bdf, chain
   use operation_newton      , only : newton
   use operation_elimination , only : elimination
@@ -131,6 +132,12 @@ program test_network
   end do
   call compare('the reaction of the pin against central differences of J', &
        &       maxval(abs(g - differences))/maxval(abs(g)), 1.0e-8_dp)
+
+  ! the network added before the law that reads it
+  call solve(deep, w, 1, J_other, g_other, net_first=.true.)
+  call compare('J with the network added before r_u against after', abs(J_other/J - 1.0_dp), 1.0e-12_dp)
+  call compare('the gradient with the network added before r_u against after', maxval(abs(g - g_other))/maxval(abs(g)), &
+       &       1.0e-12_dp)
 
   ! the two forms
   call solve(deep_eliminated, w, 1, J_other, g_other)
@@ -252,7 +259,7 @@ contains
   ! composed here of its layers, written out
   !===================================================================!
 
-  subroutine state(net, w, motions, L, J, omega, design_of, epsilon)
+  subroutine state(net, w, motions, L, J, omega, design_of, epsilon, net_first)
 
     class(network)             , intent(inout)        :: net
     real(dp)                   , intent(in)           :: w(:)
@@ -262,7 +269,9 @@ contains
     type(continuous_manifold)  , intent(out)          :: omega
     class(dense_network)       , intent(in), optional :: design_of
     real(dp)                   , intent(in), optional :: epsilon
+    logical                    , intent(in), optional :: net_first
 
+    logical                             :: first
     type(continuous_field)              :: t, density
     type(continuous_field), allocatable :: u(:), N(:)
     type(continuous_residual)           :: r, g
@@ -298,8 +307,14 @@ contains
     J = integral(density, over=omega % time())
     r = continuous_residual(omega, [(u(i) % derivative([t]) + u(i) - N(i), i = 1, motions)])
     g = continuous_residual(omega % boundary(t, 0.0_dp), [(u(i) - 1.0_dp, i = 1, motions)])
+    first = .false.
+    if (present(net_first)) first = net_first
     L = J + r % multiplier('lambda_u')*r
-    L = L + net
+    if (first) then
+       L = net + L
+    else
+       L = L + net
+    end if
     L = L + g % multiplier('lambda_0')*g
 
   end subroutine state
@@ -384,7 +399,7 @@ contains
   ! reaction with its sign changed
   !===================================================================!
 
-  subroutine solve(net, w, motions, J, gradient, design_of)
+  subroutine solve(net, w, motions, J, gradient, design_of, net_first)
 
     class(network)       , intent(inout)        :: net
     real(dp)             , intent(in)           :: w(:)
@@ -392,6 +407,7 @@ contains
     real(dp)             , intent(out)          :: J
     real(dp), allocatable, intent(out)          :: gradient(:)
     class(dense_network) , intent(in), optional :: design_of
+    logical              , intent(in), optional :: net_first
 
     type(continuous_lagrangian) :: L
     type(continuous_manifold)   :: omega
@@ -399,7 +415,7 @@ contains
     type(discrete_field)        :: solution, value
     logical                     :: converged
 
-    call state(net, w, motions, L, loss, omega, design_of)
+    call state(net, w, motions, L, loss, omega, design_of, net_first=net_first)
     L = L + net % reaction*net % pin
     call minimized(L, omega, motions, motions + size(net % activation), solution, converged)
     if (.not. converged) error stop 'test_network: the motion did not converge'
@@ -445,7 +461,7 @@ contains
        epsilon = omega % coordinate('epsilon')
        met = continuous_residual(omega % design(), [integral(loss_density/epsilon - 1.0_dp, over=omega)], inequality=.true.)
        pin = continuous_residual(omega % design(), [epsilon - misfit])
-       L % objective = integral(net % squared_length(on=omega)/2.0_dp, over=omega % time())
+       L % objective = functional_sum([integral(net % squared_length(on=omega)/2.0_dp, over=omega % time())])
        L = L + met % multiplier('mu_J')*met
        L = L + pin % multiplier('kappa_epsilon')*pin
     else

@@ -78,6 +78,7 @@ module operation_lagrangian
   use operation_field                   , only : restriction, prolongation
   use operation_field                   , only : operator(+)
   use operation_manifold                , only : continuous_manifold, discrete_manifold, points
+  use operation_functional              , only : functional_sum
   use operation_pairing                 , only : residual_term, integrated_pairing
   use operation_pairing                 , only : stated_term, stated_laws, stated_pairs, united_terms
   use operation_pairing                 , only : read_unknowns, declared_unknowns
@@ -168,7 +169,7 @@ module operation_lagrangian
 
   !-------------------------------------------------------------------!
   ! Type that models the continuous Lagrangian: a scalar, the objective
-  ! J and the integrated pairings, each a residual of one condition
+  ! J, the sum of one or more functionals, and the integrated pairings, each a residual of one condition
   ! paired with its multiplier by the integral over the condition's
   ! manifold: the total virtual work. Its stationarity in a multiplier
   ! is that condition, in the state the adjoint equation, and the
@@ -176,6 +177,16 @@ module operation_lagrangian
   !
   !      L  =  J          +  lambda_r * r  +  lambda * g  +  ...
   !            objective     pairing          pairing
+  !
+  ! The objective is a list of pieces, each integrated over its own
+  ! factor and window (functional_sum), and the sum of two Lagrangians
+  ! has the pieces of both, so that a subsystem adds its own
+  ! objective to the sum as it adds its laws:
+  !
+  !      L_a + L_b  =  (J_a + J_b) + lambda_a * r_a + lambda_b * r_b
+  !
+  ! The sum is of one order as of the other: each law is the row of the
+  ! unknown its multiplier declares (operation_pairing, row_of).
   !
   ! Every condition of a Lagrangian is paired, and a residual and a
   ! Lagrangian are not added. Two pairings on one multiplier are the
@@ -190,7 +201,7 @@ module operation_lagrangian
   type :: continuous_lagrangian
 
      type(integrated_pairing), allocatable :: pair(:)
-     type(continuous_field)  , allocatable :: objective
+     type(functional_sum)    , allocatable :: objective
 
    contains
 
@@ -565,8 +576,9 @@ contains
   ! Creates the laws of a Lagrangian, its stationarity in its
   ! multipliers: the law of each pairing unpaired, in the order of the
   ! pairings, the laws paired with one multiplier summed in the place
-  ! of the first (united_terms), so that the i-th equation of the
-  ! physics is the row of the i-th unknown, as in the Lagrangian.
+  ! of the first, each in the row of the unknown its multiplier
+  ! declares (united_terms), so that the i-th equation of the physics is
+  ! the row of the i-th unknown, as in the Lagrangian.
   ! Minimizing them returns the state that minimizing the Lagrangian
   ! returns, without the multipliers and without the adjoint's sweep.
   ! The objective, a function of the state, enters no law.
@@ -608,9 +620,8 @@ contains
   end function residual_sum
 
   !===================================================================!
-  ! Returns the sum of two Lagrangians: the pairings of both in the
-  ! order summed, and the objective of either; two objectives stop the
-  ! program
+  ! Returns the sum of two Lagrangians: the pairings of both and the
+  ! pieces of the objectives of both, in the order summed
   !===================================================================!
 
   function lagrangian_sum(a, b) result(this)
@@ -619,18 +630,34 @@ contains
     type(continuous_lagrangian)              :: this
 
     this % pair = [a % pair, b % pair]
-    if (allocated(a % objective) .and. allocated(b % objective)) then
-       error stop 'operation_lagrangian: one objective enters the Lagrangian'
-    end if
-    if (allocated(a % objective)) this % objective = a % objective
-    if (allocated(b % objective)) this % objective = b % objective
+    call pieces_added(this % objective, a % objective)
+    call pieces_added(this % objective, b % objective)
 
   end function lagrangian_sum
 
   !===================================================================!
+  ! Adds the pieces of an objective to another's, after its own; where
+  ! neither is given, none is
+  !===================================================================!
+
+  subroutine pieces_added(objective, other)
+
+    type(functional_sum), intent(inout), allocatable :: objective
+    type(functional_sum), intent(in)   , optional    :: other
+
+    if (.not. present(other)) return
+    if (allocated(objective)) then
+       objective % piece = [objective % piece, other % piece]
+    else
+       objective = other
+    end if
+
+  end subroutine pieces_added
+
+  !===================================================================!
   ! Returns the sum of Lagrangians: the pairings of all in the order
-  ! summed, each copied once, and the objective of one of them; two
-  ! objectives stop the program. A sum taken a term at a time copies
+  ! summed, each copied once, and the pieces of their objectives. A sum
+  ! taken a term at a time copies
   ! the pairings before each term again, so that n terms copy the
   ! first n times.
   !
@@ -655,9 +682,7 @@ contains
           this % pair(n + 1:n + size(terms(k) % pair)) = terms(k) % pair
           n = n + size(terms(k) % pair)
        end if
-       if (.not. allocated(terms(k) % objective)) cycle
-       if (allocated(this % objective)) error stop 'operation_lagrangian: one objective enters the Lagrangian'
-       this % objective = terms(k) % objective
+       call pieces_added(this % objective, terms(k) % objective)
     end do
 
   end function lagrangian_sum_of
@@ -665,8 +690,9 @@ contains
   !===================================================================!
   ! Returns the objective added to a Lagrangian, J + lambda * r: a
   ! scalar field, the integral of a function of the state over the
-  ! manifold, or the smooth maximum of several. Invalid input: a field
-  ! that is neither, or a Lagrangian with an objective already.
+  ! manifold, or the smooth maximum of several, the first piece of the
+  ! sum where the Lagrangian has an objective already. Invalid input: a
+  ! field that is neither.
   !===================================================================!
 
   function objective_sum(objective, lagrangian) result(this)
@@ -682,11 +708,10 @@ contains
     if (objective % num_components() /= 1 .and. .not. objective % weight > 0.0_dp) then
        error stop 'operation_lagrangian: the objective is the integral of a scalar field'
     end if
-    if (allocated(lagrangian % objective)) then
-       error stop 'operation_lagrangian: one objective enters the Lagrangian'
-    end if
     this = lagrangian
-    this % objective = objective
+    if (allocated(this % objective)) deallocate(this % objective)
+    this % objective = functional_sum([objective])
+    call pieces_added(this % objective, lagrangian % objective)
 
   end function objective_sum
 
@@ -694,22 +719,23 @@ contains
   ! Returns the multiplier of a residual of one condition, declared by
   ! its law (operation_pairing): a field on the law's manifold with one
   ! component per equation, an unknown of the Lagrangian it is paired
-  ! in, not of the residual, which is unchanged. Invalid input: a
-  ! residual of several terms, or the name of one of the law's
-  ! unknowns.
+  ! in, not of the residual, which is unchanged. With row_of, the
+  ! unknowns its law determines, in whose rows its equations are.
+  ! Invalid input: a residual of several terms, or the name of one of
+  ! the law's unknowns.
   !===================================================================!
 
-  function residual_multiplier(this, name, arguments) result(lambda)
+  function residual_multiplier(this, name, arguments, row_of) result(lambda)
 
     class(continuous_residual), intent(in)           :: this
     character(len=*)          , intent(in)           :: name
-    type(continuous_field)    , intent(in), optional :: arguments(:)
+    type(continuous_field)    , intent(in), optional :: arguments(:), row_of(:)
     type(continuous_field)                           :: lambda
 
     if (size(this % term) /= 1) then
        error stop 'operation_lagrangian: a multiplier is declared by one term; declare it before summing'
     end if
-    lambda = this % term(1) % multiplier(name, arguments)
+    lambda = this % term(1) % multiplier(name, arguments, row_of)
 
   end function residual_multiplier
 
@@ -972,7 +998,11 @@ contains
        end do
        pieces(p) % pair = taken
        deallocate(taken)
-       if (allocated(this % objective)) pieces(p) % objective = objective_restricted(this % objective, parts(p))
+       if (.not. allocated(this % objective)) cycle
+       pieces(p) % objective = this % objective
+       do k = 1, this % objective % num_pieces()
+          pieces(p) % objective % piece(k) = objective_restricted(this % objective % piece(k), parts(p))
+       end do
     end do
 
   end function lagrangian_partition
@@ -1063,11 +1093,11 @@ contains
   ! image of the terms of both in the order summed, each law with its
   ! own chain, the i-th law of the physics the row of the i-th unknown
   ! (united_terms). The points, the approximation along space and the
-  ! placement are those of the first; the second shares them, and at
-  ! most one states the objective. On the points of two manifolds, or
+  ! placement are those of the first; the second shares them, and the
+  ! objective has the pieces of both. On the points of two manifolds, or
   ! where either is a join, the sum is their join (joined_lagrangian).
   !
-  !      L1_h + L2_h + Lc_h       the laws of u1, u2 and f in that order
+  !      L1_h + L2_h + Lc_h       the laws of u1, u2 and f
   !      L_T,h + L_B,h            the join of the parts on T_h and B_h
   !===================================================================!
 
@@ -1092,12 +1122,9 @@ contains
        error stop 'operation_lagrangian: discrete Lagrangians are summed at the instants and with the approximation &
             &along space and the placement of the first'
     end if
-    if (allocated(a % objective) .and. allocated(b % objective)) then
-       error stop 'operation_lagrangian: one objective enters the Lagrangian'
-    end if
     this % stated = [a % stated, b % stated]
-    if (allocated(a % objective)) this % objective = a % objective
-    if (allocated(b % objective)) this % objective = b % objective
+    call pieces_added(this % objective, a % objective)
+    call pieces_added(this % objective, b % objective)
     if (allocated(a % placement)) then
        call this % image_of(a % points, a % differences, a % placement)
     else
@@ -1302,7 +1329,7 @@ contains
     class(instant_placement)       , intent(in), optional :: placement
 
     type(stated_term)     , allocatable :: stated(:), term(:)
-    type(continuous_field), allocatable :: objective
+    type(functional_sum)  , allocatable :: objective
     character(len=32)     , allocatable :: names(:)
     logical               , allocatable :: reads(:)
     integer                             :: physics, nf
@@ -1746,7 +1773,7 @@ contains
     type(discrete_minimizer), intent(in), optional :: by
 
     type(discrete_field)  :: objective_field
-    real(dp), allocatable :: total(:), total_plus(:), gradient(:,:,:), partial(:,:), density(:)
+    real(dp), allocatable :: total(:), total_plus(:)
 
     part            = abs(eta)
     objective_field = image % objective % at(solution)
@@ -1754,14 +1781,48 @@ contains
     objective_field = image % objective % at(enriched)
     total_plus      = objective_field % value(1, :)
     uncertainty     = abs(sum(eta) - (total_plus(1) - total(1)))
-    if (image % objective % integrated_part == TIME_FACE .or. image % objective % weight > 0.0_dp) then
-       scale = abs(total(1))
-    else
-       call image % objective % differential(solution, gradient, partial, density)
-       scale = stepwise_scale(solution % node_weight, density, solution % node_position, image % points % instant)
-    end if
+    scale           = objective_scale(image % objective, solution, image % points % instant)
 
   end subroutine goal_contributions
+
+  !===================================================================!
+  ! Returns the scale a tolerance on the error of an objective is
+  ! relative to: the sum over the steps of |w f| over the quadrature's
+  ! nodes, f the sum of the integrands of its integrals along time, and
+  ! the magnitude of each piece on a face of time or weighted
+  !===================================================================!
+
+  function objective_scale(objective, solution, instant) result(scale)
+
+    type(functional_sum), intent(in) :: objective
+    type(discrete_field), intent(in) :: solution
+    real(dp)            , intent(in) :: instant(:)
+    real(dp)                         :: scale
+
+    real(dp), allocatable :: gradient(:,:,:), partial(:,:), density(:), one(:)
+    type(discrete_field)  :: value
+    integer               :: k
+
+    scale = 0.0_dp
+    do k = 1, objective % num_pieces()
+       associate (piece => objective % piece(k))
+         if (piece % integrated_part == TIME_FACE .or. piece % weight > 0.0_dp) then
+            value = piece % at(solution)
+            scale = scale + abs(value % value(1, 1))
+            cycle
+         end if
+         call piece % differential(solution, gradient, partial, one)
+       end associate
+       if (allocated(density)) then
+          density = density + one
+       else
+          density = one
+       end if
+    end do
+    if (allocated(density)) scale = scale + &
+         & stepwise_scale(solution % node_weight, density, solution % node_position, instant)
+
+  end function objective_scale
 
   !===================================================================!
   ! Returns the parts of the error of the design. The design free, the
@@ -2747,7 +2808,7 @@ contains
     type(family)                     :: base
     type(chain)                      :: proposed_schemes
 
-    real(dp), allocatable          :: e_base(:), eta(:), gradient(:,:,:), partial(:,:), density(:)
+    real(dp), allocatable          :: e_base(:), eta(:)
     type(discrete_field)           :: sigma_field
     real(dp), allocatable          :: proposed(:), accepted_t(:), accepted_e(:,:)
     integer , allocatable          :: proposed_family(:)
@@ -2825,13 +2886,7 @@ contains
           ! over the base family's nodes of the step, unless absolute
           scale = 1.0_dp
           if (.not. this % absolute) then
-             if (iterate % objective % integrated_part == TIME_FACE) then
-                scale = abs(j_base)
-             else
-                call base_residual % objective % differential(base_solution, gradient, partial, density)
-                scale = stepwise_scale(base_solution % node_weight, density, base_solution % node_position, &
-                     & measured % instant)
-             end if
+             scale = objective_scale(base_residual % objective, base_solution, measured % instant)
           end if
           tol = this % tolerance * scale
           designs = [designs, design_record(measured % instant, iterate % schemes, iterate % schemes % work(), &
