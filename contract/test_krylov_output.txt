@@ -1,0 +1,21 @@
+Van der Pol: Newton on the continuous L in the basis of degree p, its linear system solved by GMRES
+on the second partials, preconditioned on the right by the discrete solve on n points
+(restriction by the transpose of the prolongation, discrete GMRES with the leading part, prolongation)
+
+    p     n   outer GMRES (with, none)   Newton   variation of L   |nu - nu_ref|   max|u - u_ref|
+   12    50          25    27                 6         1.61E-02        2.63E-10        1.70E-06
+   12   100          19      "                6         1.61E-02        2.63E-10        1.70E-06
+   12   200          15      "                6         1.61E-02        2.63E-10        1.70E-06
+   12   400          12      "                6         1.61E-02        2.63E-10        1.70E-06
+   16    50          34    35                 6         2.09E-04        3.24E-13        1.97E-08
+   16   100          24      "                6         2.09E-04        3.25E-13        1.97E-08
+   16   200          18      "                6         2.09E-04        3.24E-13        1.97E-08
+   16   400          14      "                6         2.09E-04        3.26E-13        1.97E-08
+   20    50          43    43                 6         2.89E-06        0.00E+00        2.96E-10
+   20   100          29      "                6         2.89E-06        1.78E-15        2.96E-10
+   20   200          21      "                6         2.89E-06        1.55E-15        2.96E-10
+   20   400          16      "                6         2.89E-06        2.00E-15        2.96E-10
+   24    50          57    51                 6         1.59E-08        4.44E-16        4.44E-16
+   24   100          36      "                6         1.59E-08        1.33E-15        8.88E-16
+   24   200          25      "                6         1.59E-08        1.11E-15        5.55E-16
+   24   400          18      "                6         1.59E-08        1.33E-15        8.88E-16

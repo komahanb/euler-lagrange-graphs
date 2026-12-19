@@ -31,7 +31,7 @@ module sketch_discrete
   implicit none
 
   private
-  public :: scheme_lagrangian, scheme_lagrangian_of, vector_fields, vector_residual, block_minimizer
+  public :: scheme_lagrangian, scheme_lagrangian_of, vector_fields, vector_residual, block_minimizer, gmres
 
   type, extends(lagrangian_fields) :: vector_fields
      real(dp), allocatable :: x(:)
