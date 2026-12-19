@@ -1,0 +1,41 @@
+The contract on a problem with a closed form
+
+Assembly: objective + laws, unknowns by name
+          q  block 2  field 1  rate 0  support 1
+          d  block 3  field 1  rate 0  support 4
+     lambda  block 1  field 2  rate 0  support 1
+        q_t  block 2  field 1  rate 1  support 1
+       psi0  block 1  field 3  rate 0  support 4
+   analytic d, psi0   2.8267819417050069E+00  3.6726250134383720E-01
+
+Continuous Lagrangian, minimize in function space (fields against the analytic fields)
+   stationarity norm by iteration   3.00E+00  3.12E-16
+   d       2.8267819417050055E+00   error  1.33E-15
+   psi0    3.6726250134383731E-01   error  1.11E-16
+   max |q - q exact|            8.88E-16
+   max |lambda - lambda exact|  3.61E-16
+   assembled against stated directly, |d - d|  0.00E+00
+
+Discrete Lagrangian, first-order backward scheme, rates explicit
+       n  unknowns  |against exact discrete|   |q - q(t)|  order  |lambda - lambda(t)|  order  |d - d exact|  order
+      20        83      1.78E-15        1.61E-02   0.00        1.63E-02   0.00        1.76E-02   0.00
+      40       163      8.44E-15        8.22E-03   0.97        8.52E-03   0.94        9.23E-03   0.93
+      80       323      1.51E-14        4.15E-03   0.99        4.35E-03   0.97        4.72E-03   0.97
+     160       643      1.55E-14        2.08E-03   0.99        2.20E-03   0.98        2.39E-03   0.98
+     320      1283      2.02E-14        1.04E-03   1.00        1.11E-03   0.99        1.20E-03   0.99
+   forms of the nine blocks at the finest points (rows: multipliers, states, design)
+     multipliers  zero       (0)  sparse     (1601)  sparse     (320)
+     states       sparse     (1601)  sparse     (320)  zero       (0)
+     design       sparse     (320)  zero       (0)  dense      (1)
+
+Discrete Lagrangian, first-order backward scheme, rates substituted
+       n  unknowns  |against exact discrete|   |q - q(t)|  order  |lambda - lambda(t)|  order  |d - d exact|  order
+      20        43      1.78E-15        1.61E-02   0.00        1.63E-02   0.00        1.76E-02   0.00
+      40        83      1.78E-15        8.22E-03   0.97        8.52E-03   0.94        9.23E-03   0.93
+      80       163      1.33E-15        4.15E-03   0.99        4.35E-03   0.97        4.72E-03   0.97
+     160       323      7.99E-15        2.08E-03   0.99        2.20E-03   0.98        2.39E-03   0.98
+     320       643      8.88E-15        1.04E-03   1.00        1.11E-03   0.99        1.20E-03   0.99
+   forms of the nine blocks at the finest points (rows: multipliers, states, design)
+     multipliers  zero       (0)  sparse     (641)  dense      (320)
+     states       sparse     (641)  sparse     (320)  zero       (0)
+     design       dense      (320)  zero       (0)  dense      (1)

@@ -1,0 +1,603 @@
+!=====================================================================!
+! The contract of the Lagrangian and of its minimizer. Locked: an
+! implementation extends these types and never changes them.
+!
+! One Lagrangian, three blocks of unknowns: the multipliers, the states
+! and the design. A rate (q_t) and a coordinate that moves with the
+! design (an instant, a place) are unknowns of the states like any
+! other. The Lagrangian is stated once, as integrands (expressions)
+! measured over the manifold, at its start or end, or once, and two
+! siblings realize the statement:
+!
+!                       lagrangian (the statement)
+!                      /                           \
+!     continuous_lagrangian                    discrete_lagrangian
+!     continuous fields on the manifold        discrete fields on its points
+!     function space: integrals, operators     vector space: sums, matrices
+!
+! Every partial, in any unknown of any block, is the one routine
+! partial; a second partial is a partial of a partial. No routine
+! names an adjoint or a tangent: the solution of the stationarity in
+! the states and the stationarity in the multipliers along the design
+! are rows of one system.
+!
+! An assembly is the Lagrangian of parts: assemble adds the terms of a
+! part onto the unknowns of the same name, every other unknown its own.
+!
+! The hand-off to the minimizer is three readings of a Lagrangian at a
+! point of its space: the stationarity, its right side; the second
+! partials, the blocks of its matrix, each in its own form; and the
+! leading part of each block, its preconditioner.
+!
+!      form of a block   zero          every second partial vanishes
+!                                      symbolically
+!                        dense         stored dense costs no more than
+!                                      stored sparse
+!                        sparse        its nonzeros fit the memory
+!                        matrix-free   the product with a vector alone
+!
+! The minimizer is one Newton iteration on the stationarity, the same
+! loop for both siblings; its step acts in the sibling's space. The
+! axes of the step are its approximation, its construction, the form
+! of each block, the elimination, the linear solve and the step
+! control; the strategy treats the three blocks together (full), the
+! design alone with the states and multipliers solved (reduced), or
+! block by block (partitioned).
+!
+! Author: Komahan Boopathy (komahan@gatech.edu)
+!=====================================================================!
+module lagrangian_contract
+
+  use iso_fortran_env     , only : int64
+  use util_precision      , only : dp
+  use operation_expression, only : expression, expression_vertex, partial_derivative, partial_in_design, on_domain
+  use operation_expression, only : VERTEX_LEAF, VERTEX_CONSTANT, operator(+)
+  use operation_manifold  , only : continuous_manifold, discrete_manifold
+
+  implicit none
+
+  private
+  public :: dp
+
+  ! The blocks of unknowns
+  integer, parameter, public :: BLOCK_MULTIPLIERS = 1, BLOCK_STATES = 2, BLOCK_DESIGN = 3
+
+  ! Where an unknown lives and where a term is measured: over the
+  ! manifold, at its start or its end, or once (a number)
+  integer, parameter, public :: OVER_MANIFOLD = 1, AT_START = 2, AT_END = 3, ONCE = 4
+
+  ! The form of a block of second partials
+  integer, parameter, public :: FORM_ZERO = 0, FORM_DENSE = 1, FORM_SPARSE = 2, FORM_MATRIX_FREE = 3
+
+  ! The grouping of the rates in the discrete sibling: unknowns tied by
+  ! the scheme law and its multiplier, or substituted by the law
+  integer, parameter, public :: RATES_EXPLICIT = 1, RATES_SUBSTITUTED = 2
+
+  ! The strategy of the minimizer
+  integer, parameter, public :: STRATEGY_FULL = 1, STRATEGY_REDUCED = 2, STRATEGY_PARTITIONED = 3
+
+  !-------------------------------------------------------------------!
+  ! One unknown of the Lagrangian: its block, its support, its field
+  ! in the expressions (of the design, its design index) and, of a
+  ! rate, its order along time
+  !-------------------------------------------------------------------!
+  type, public :: unknown_declaration
+     character(len=:), allocatable :: name
+     integer :: block   = BLOCK_STATES
+     integer :: support = OVER_MANIFOLD
+     integer :: field   = 0
+     integer :: rate    = 0
+  end type unknown_declaration
+
+  !-------------------------------------------------------------------!
+  ! One term: an integrand and where it is measured
+  !-------------------------------------------------------------------!
+  type, public :: lagrangian_term
+     type(expression) :: integrand
+     integer          :: measured = OVER_MANIFOLD
+  end type lagrangian_term
+
+  !-------------------------------------------------------------------!
+  ! The form of one block of the second partials
+  !-------------------------------------------------------------------!
+  type, public :: block_form
+     integer        :: form = FORM_ZERO
+     integer(int64) :: rows = 0, columns = 0, nonzeros = 0
+  end type block_form
+
+  !-------------------------------------------------------------------!
+  ! The unknowns at a point of the Lagrangian's space: continuous
+  ! fields or discrete fields, with the arithmetic of that space
+  !-------------------------------------------------------------------!
+  type, abstract, public :: lagrangian_fields
+   contains
+     procedure(fields_combined), deferred :: combined
+  end type lagrangian_fields
+
+  !-------------------------------------------------------------------!
+  ! The stationarity at a point, the residual: continuous or discrete,
+  ! its norm with the measure of its space
+  !-------------------------------------------------------------------!
+  type, abstract, public :: lagrangian_residual
+   contains
+     procedure(residual_norm), deferred :: norm
+  end type lagrangian_residual
+
+  !-------------------------------------------------------------------!
+  ! The Lagrangian: the statement, shared by both siblings, and the
+  ! readings each sibling gives in its own space
+  !-------------------------------------------------------------------!
+  type, abstract, public :: lagrangian
+     type(unknown_declaration), allocatable :: declared(:)
+     type(lagrangian_term)    , allocatable :: term(:)
+     type(expression)         , allocatable :: domain
+   contains
+     ! the statement
+     procedure, non_overridable :: declare
+     procedure, non_overridable :: add
+     procedure, non_overridable :: assemble
+     ! the partials, one routine for every unknown of every block
+     procedure, non_overridable :: partial
+     procedure, non_overridable :: second_partial
+     procedure, non_overridable :: vanishes
+     procedure, non_overridable :: constant_in_unknowns
+     procedure, non_overridable :: of_block
+     procedure, non_overridable :: leading
+     procedure, non_overridable :: slot
+     ! minimize: the fields of the sibling's space
+     procedure, non_overridable :: minimize
+     ! the sibling's space
+     procedure(fields_made)     , deferred :: zero_fields
+     procedure(lagrangian_value), deferred :: value
+     procedure(stationarity_at) , deferred :: stationarity
+  end type lagrangian
+
+  !-------------------------------------------------------------------!
+  ! The continuous sibling: fields on the manifold, function space
+  !-------------------------------------------------------------------!
+  type, abstract, extends(lagrangian), public :: continuous_lagrangian
+     type(continuous_manifold) :: manifold
+   contains
+     ! the second partials as operators on fields: the coefficients of
+     ! each field and of its rate in the stationarity of each field
+     procedure(operator_coefficients), deferred :: linear_operator
+     ! the discrete sibling on n points of the manifold, its rates
+     ! grouped and related by the scheme alpha
+     procedure(discretized_by)       , deferred :: discretize
+  end type continuous_lagrangian
+
+  !-------------------------------------------------------------------!
+  ! The discrete sibling: discrete fields on the points, vector space
+  !-------------------------------------------------------------------!
+  type, abstract, extends(lagrangian), public :: discrete_lagrangian
+     type(discrete_manifold) :: points
+     integer                 :: grouping = RATES_EXPLICIT
+     ! the scheme law of a rate: sum_i alpha(i) q_(k-i) / h - q_t(k);
+     ! a multi-stage scheme lists its stages as history the same way
+     real(dp), allocatable   :: alpha(:)
+   contains
+     ! the second partials of block (a, b) and their symbolic pattern
+     procedure(block_entries_of), deferred :: block_entries
+     procedure(extent_of)       , deferred :: extent
+     procedure(pattern_count)   , deferred :: nonzeros
+     procedure, non_overridable :: forms
+  end type discrete_lagrangian
+
+  !-------------------------------------------------------------------!
+  ! The minimizer: one Newton loop for both siblings, the step in the
+  ! sibling's space
+  !-------------------------------------------------------------------!
+  type, abstract, public :: minimizer
+     integer  :: strategy   = STRATEGY_FULL
+     integer  :: iterations = 20
+     real(dp) :: tolerance  = 1.0e-12_dp
+     real(dp), allocatable :: history(:)
+   contains
+     procedure, non_overridable :: minimized
+     procedure(newton_step), deferred :: step
+  end type minimizer
+
+  type, abstract, extends(minimizer), public :: continuous_minimizer
+  end type continuous_minimizer
+
+  type, abstract, extends(minimizer), public :: discrete_minimizer
+     ! the axes of the step: the linear model, each derivative exact,
+     ! the elimination of none, a direct solve and the full step; the
+     ! form of each block from the Lagrangian
+     integer :: approximation = 1, construction = 1, elimination = 0, solve = 1, control = 1
+     type(block_form) :: form(3,3)
+  end type discrete_minimizer
+
+  abstract interface
+
+     function fields_combined(this, c, other) result(sum)
+       import :: lagrangian_fields, dp
+       class(lagrangian_fields), intent(in)  :: this, other
+       real(dp)                , intent(in)  :: c
+       class(lagrangian_fields), allocatable :: sum
+     end function fields_combined
+
+     real(dp) function residual_norm(this)
+       import :: lagrangian_residual, dp
+       class(lagrangian_residual), intent(in) :: this
+     end function residual_norm
+
+     function fields_made(this) result(z)
+       import :: lagrangian, lagrangian_fields
+       class(lagrangian), intent(in)          :: this
+       class(lagrangian_fields), allocatable  :: z
+     end function fields_made
+
+     real(dp) function lagrangian_value(this, z)
+       import :: lagrangian, lagrangian_fields, dp
+       class(lagrangian)       , intent(in) :: this
+       class(lagrangian_fields), intent(in) :: z
+     end function lagrangian_value
+
+     function stationarity_at(this, z) result(g)
+       import :: lagrangian, lagrangian_fields, lagrangian_residual
+       class(lagrangian)         , intent(in) :: this
+       class(lagrangian_fields)  , intent(in) :: z
+       class(lagrangian_residual), allocatable :: g
+     end function stationarity_at
+
+     subroutine operator_coefficients(this, fields, scalars, rate, value, design)
+       import :: continuous_lagrangian, dp
+       class(continuous_lagrangian), intent(in)  :: this
+       integer, allocatable        , intent(out) :: fields(:), scalars(:)
+       real(dp), allocatable       , intent(out) :: rate(:,:), value(:,:), design(:,:)
+     end subroutine operator_coefficients
+
+     function discretized_by(this, n, grouping, alpha) result(image)
+       import :: continuous_lagrangian, discrete_lagrangian, dp
+       class(continuous_lagrangian), intent(in)  :: this
+       integer                     , intent(in)  :: n, grouping
+       real(dp)                    , intent(in)  :: alpha(:)
+       class(discrete_lagrangian)  , allocatable :: image
+     end function discretized_by
+
+     function block_entries_of(this, z, a, b) result(entries)
+       import :: discrete_lagrangian, lagrangian_fields, dp
+       class(discrete_lagrangian), intent(in) :: this
+       class(lagrangian_fields)  , intent(in) :: z
+       integer                   , intent(in) :: a, b
+       real(dp), allocatable                  :: entries(:,:)
+     end function block_entries_of
+
+     integer(int64) function extent_of(this, a)
+       import :: discrete_lagrangian, int64
+       class(discrete_lagrangian), intent(in) :: this
+       integer                   , intent(in) :: a
+     end function extent_of
+
+     integer(int64) function pattern_count(this, a, b)
+       import :: discrete_lagrangian, int64
+       class(discrete_lagrangian), intent(in) :: this
+       integer                   , intent(in) :: a, b
+     end function pattern_count
+
+     function newton_step(this, L, z, g) result(dz)
+       import :: minimizer, lagrangian, lagrangian_fields, lagrangian_residual
+       class(minimizer)          , intent(inout) :: this
+       class(lagrangian)         , intent(in)    :: L
+       class(lagrangian_fields)  , intent(in)    :: z
+       class(lagrangian_residual), intent(in)    :: g
+       class(lagrangian_fields)  , allocatable   :: dz
+     end function newton_step
+
+  end interface
+
+contains
+
+  !===================================================================!
+  ! Declares an unknown; returns its index among the declared
+  !===================================================================!
+
+  integer function declare(this, name, block, field, rate, support) result(u)
+
+    class(lagrangian), intent(inout)        :: this
+    character(len=*) , intent(in)           :: name
+    integer          , intent(in)           :: block, field
+    integer          , intent(in), optional :: rate, support
+
+    type(unknown_declaration) :: d
+
+    d % name  = name
+    d % block = block
+    d % field = field
+    if (present(rate)) d % rate = rate
+    if (present(support)) d % support = support
+    if (block == BLOCK_DESIGN) d % support = ONCE
+    if (.not. allocated(this % declared)) allocate(this % declared(0))
+    this % declared = [this % declared, d]
+    u = size(this % declared)
+
+  end function declare
+
+  !===================================================================!
+  ! Adds a term; the domain, the tuple of a point, reads every unknown
+  ! that any term reads
+  !===================================================================!
+
+  subroutine add(this, integrand, measured)
+
+    class(lagrangian), intent(inout) :: this
+    type(expression) , intent(in)    :: integrand
+    integer          , intent(in)    :: measured
+
+    if (.not. allocated(this % term)) allocate(this % term(0))
+    this % term = [this % term, lagrangian_term(integrand, measured)]
+    if (allocated(this % domain)) then
+       this % domain = this % domain + integrand
+    else
+       allocate(this % domain, source=integrand)
+    end if
+
+  end subroutine add
+
+  !===================================================================!
+  ! Adds a part: its unknowns of the names this declares are this
+  ! one's, every other is declared anew, and its terms are read on the
+  ! fields so numbered. A design keeps its index.
+  !===================================================================!
+
+  subroutine assemble(this, part)
+
+    class(lagrangian), intent(inout) :: this
+    class(lagrangian), intent(in)    :: part
+
+    integer, allocatable :: field_of(:)
+    integer :: i, j, u, top
+
+    allocate(field_of(maxval([0, part % declared % field])), source=0)
+    top = 0
+    if (allocated(this % declared)) then
+       top = maxval([0, pack(this % declared % field, this % declared % block /= BLOCK_DESIGN)])
+    end if
+    do i = 1, size(part % declared)
+       if (part % declared(i) % block == BLOCK_DESIGN) cycle
+       j = 0
+       if (allocated(this % declared)) j = findloc([(this % declared(u) % name == part % declared(i) % name, &
+            & u = 1, size(this % declared))], .true., dim=1)
+       if (j > 0) then
+          field_of(part % declared(i) % field) = this % declared(j) % field
+       else if (field_of(part % declared(i) % field) == 0) then
+          top = top + 1
+          field_of(part % declared(i) % field) = top
+       end if
+    end do
+    do i = 1, size(part % declared)
+       j = 0
+       if (allocated(this % declared)) j = findloc([(this % declared(u) % name == part % declared(i) % name, &
+            & u = 1, size(this % declared))], .true., dim=1)
+       if (j > 0) cycle
+       if (part % declared(i) % block == BLOCK_DESIGN) then
+          u = this % declare(part % declared(i) % name, BLOCK_DESIGN, part % declared(i) % field)
+       else
+          u = this % declare(part % declared(i) % name, part % declared(i) % block, &
+               & field_of(part % declared(i) % field), part % declared(i) % rate, part % declared(i) % support)
+       end if
+    end do
+    do i = 1, size(part % term)
+       call this % add(part % term(i) % integrand % renumbered(field_of), part % term(i) % measured)
+    end do
+
+  end subroutine assemble
+
+  !===================================================================!
+  ! Returns the partial of x in the declared unknown u, on the domain:
+  ! the one routine for every block
+  !===================================================================!
+
+  function partial(this, x, u) result(p)
+
+    class(lagrangian), intent(in) :: this
+    type(expression) , intent(in) :: x
+    integer          , intent(in) :: u
+    type(expression)              :: p
+
+    associate(d => this % declared(u))
+      if (d % block == BLOCK_DESIGN) then
+         p = on_domain(partial_in_design(x, d % field), this % domain)
+      else
+         p = on_domain(partial_derivative(x, d % field, d % rate), this % domain)
+      end if
+    end associate
+
+  end function partial
+
+  !===================================================================!
+  ! Returns the second partial of x in the unknowns u and v
+  !===================================================================!
+
+  function second_partial(this, x, u, v) result(p)
+
+    class(lagrangian), intent(in) :: this
+    type(expression) , intent(in) :: x
+    integer          , intent(in) :: u, v
+    type(expression)              :: p
+
+    p = this % partial(this % partial(x, u), v)
+
+  end function second_partial
+
+  !===================================================================!
+  ! Returns whether x vanishes symbolically: the constant zero alone
+  !===================================================================!
+
+  logical function vanishes(this, x)
+
+    class(lagrangian), intent(in) :: this
+    type(expression) , intent(in) :: x
+
+    type(expression_vertex), allocatable :: v(:)
+
+    v = x % vertices()
+    vanishes = size(v) == 1
+    if (vanishes) vanishes = v(1) % kind == VERTEX_CONSTANT .and. v(1) % coefficient == 0.0_dp
+
+  end function vanishes
+
+  !===================================================================!
+  ! Returns whether x reads no unknown: no leaf of state or design
+  !===================================================================!
+
+  logical function constant_in_unknowns(this, x)
+
+    class(lagrangian), intent(in) :: this
+    type(expression) , intent(in) :: x
+
+    type(expression_vertex), allocatable :: v(:)
+
+    v = x % vertices()
+    constant_in_unknowns = .not. any(v % kind == VERTEX_LEAF)
+
+  end function constant_in_unknowns
+
+  !===================================================================!
+  ! Returns the declared unknowns of block a
+  !===================================================================!
+
+  function of_block(this, a) result(u)
+
+    class(lagrangian), intent(in) :: this
+    integer          , intent(in) :: a
+    integer, allocatable          :: u(:)
+
+    integer :: i
+
+    u = pack([(i, i = 1, size(this % declared))], this % declared % block == a)
+
+  end function of_block
+
+  !===================================================================!
+  ! Returns whether the pair (u, v) is in the leading part of its
+  ! block: the highest rate of the block's unknowns that a nonvanishing
+  ! second partial reads, the part that preconditions the block
+  !===================================================================!
+
+  logical function leading(this, u, v)
+
+    class(lagrangian), intent(in) :: this
+    integer          , intent(in) :: u, v
+
+    integer :: i, j, k, top
+
+    top = -1
+    do i = 1, size(this % declared)
+       if (this % declared(i) % block /= this % declared(u) % block) cycle
+       do j = 1, size(this % declared)
+          if (this % declared(j) % block /= this % declared(v) % block) cycle
+          do k = 1, size(this % term)
+             if (.not. this % vanishes(this % second_partial(this % term(k) % integrand, i, j))) then
+                top = max(top, this % declared(i) % rate + this % declared(j) % rate)
+             end if
+          end do
+       end do
+    end do
+    leading = .false.
+    do k = 1, size(this % term)
+       if (.not. this % vanishes(this % second_partial(this % term(k) % integrand, u, v))) leading = .true.
+    end do
+    leading = leading .and. this % declared(u) % rate + this % declared(v) % rate == top
+
+  end function leading
+
+  !===================================================================!
+  ! Returns the slot of the declared unknown u in the tuple of a point
+  ! (counted from one), or zero for the design, which is not in it
+  !===================================================================!
+
+  integer function slot(this, u)
+
+    class(lagrangian), intent(in) :: this
+    integer          , intent(in) :: u
+
+    slot = 0
+    if (this % declared(u) % block == BLOCK_DESIGN) return
+    slot = this % domain % offset_of_field(this % declared(u) % field) + this % declared(u) % rate + 1
+
+  end function slot
+
+  !===================================================================!
+  ! Minimizes: from the start, the fields of the sibling's space at
+  ! which the stationarity vanishes
+  !===================================================================!
+
+  subroutine minimize(this, start, solution, by)
+
+    class(lagrangian)                    , intent(in)    :: this
+    class(lagrangian_fields)             , intent(in)    :: start
+    class(lagrangian_fields), allocatable, intent(out)   :: solution
+    class(minimizer)                     , intent(inout) :: by
+
+    call by % minimized(this, start, solution)
+
+  end subroutine minimize
+
+  !===================================================================!
+  ! The Newton loop: the stationarity, its norm, the step in the
+  ! sibling's space, until the norm is the tolerance or stops falling
+  !===================================================================!
+
+  subroutine minimized(this, L, start, z)
+
+    class(minimizer)                     , intent(inout) :: this
+    class(lagrangian)                    , intent(in)    :: L
+    class(lagrangian_fields)             , intent(in)    :: start
+    class(lagrangian_fields), allocatable, intent(out)   :: z
+
+    class(lagrangian_residual), allocatable :: g
+    class(lagrangian_fields)  , allocatable :: dz, next
+    integer :: k
+
+    allocate(z, source=start)
+    if (allocated(this % history)) deallocate(this % history)
+    allocate(this % history(0))
+    do k = 1, this % iterations
+       g = L % stationarity(z)
+       this % history = [this % history, g % norm()]
+       if (this % history(k) <= this % tolerance) exit
+       if (k > 1) then
+          if (this % history(k) >= this % history(k - 1)) exit
+       end if
+       dz   = this % step(L, z, g)
+       next = z % combined(1.0_dp, dz)
+       call move_alloc(next, z)
+    end do
+
+  end subroutine minimized
+
+  !===================================================================!
+  ! Returns the form of each block of the second partials from its
+  ! extent, its symbolic pattern and the memory available
+  !===================================================================!
+
+  function forms(this, memory) result(f)
+
+    class(discrete_lagrangian), intent(in) :: this
+    integer(int64)            , intent(in) :: memory
+    type(block_form)                       :: f(3,3)
+
+    integer :: a, b
+
+    do a = 1, 3
+       do b = 1, 3
+          f(a, b) % rows     = this % extent(a)
+          f(a, b) % columns  = this % extent(b)
+          f(a, b) % nonzeros = this % nonzeros(a, b)
+          if (f(a, b) % nonzeros == 0) then
+             f(a, b) % form = FORM_ZERO
+          else if (8 * f(a, b) % rows * f(a, b) % columns <= 16 * f(a, b) % nonzeros) then
+             f(a, b) % form = FORM_DENSE
+          else if (16 * f(a, b) % nonzeros <= memory) then
+             f(a, b) % form = FORM_SPARSE
+          else
+             f(a, b) % form = FORM_MATRIX_FREE
+          end if
+       end do
+    end do
+
+  end function forms
+
+end module lagrangian_contract
