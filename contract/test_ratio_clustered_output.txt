@@ -1,0 +1,22 @@
+Van der Pol: Newton on the continuous L in the basis of degree p, its linear system solved by GMRES
+on the second partials, preconditioned on the right by the discrete solve on n points
+(restriction by the transpose of the prolongation, discrete GMRES with the leading part, prolongation)
+
+    p     n  n/p   outer GMRES (with, none)   Newton   variation of L   |nu - nu_ref|   max|u - u_ref|
+   12    48    4          23    27                 6         6.64E-02        2.63E-10        1.70E-06
+   12    96    8          16      "                6         6.64E-02        2.63E-10        1.70E-06
+   12   192   16          13      "                6         6.64E-02        2.63E-10        1.70E-06
+   16    64    4          23    35                 6         1.01E-03        3.22E-13        1.97E-08
+   16   128    8          17      "                6         1.01E-03        3.24E-13        1.97E-08
+   16   256   16          14      "                6         1.01E-03        3.24E-13        1.97E-08
+   20    80    4          24    43                 6         1.81E-05        8.88E-16        2.99E-10
+   20   160    8          18      "                6         1.81E-05        2.44E-15        2.99E-10
+   20   320   16          14      "                6         1.81E-05        2.00E-15        2.99E-10
+   24    96    4          25    51                 6         1.57E-07        2.00E-15        2.51E-12
+   24   192    8          18      "                6         1.57E-07        8.88E-16        2.51E-12
+   24   384   16          14      "                6         1.57E-07        2.44E-15        2.51E-12
+   32   128    4          27    67                 6         8.03E-10        2.22E-16        8.88E-16
+   32   256    8          19      "                6         8.01E-10        2.22E-16        1.55E-15
+   32   512   16          15      "                6         8.11E-10        1.78E-15        1.89E-15
+   40   160    4          28    83                 6         1.06E-09        1.11E-15        2.55E-15
+   40   320    8          19      "                6         1.05E-09        2.22E-15        2.55E-15

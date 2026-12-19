@@ -443,9 +443,8 @@ contains
     nb = this % basis % count()
     m  = L_h % n
     allocate(A(m, nb), b(m), w(m), work(64 * (m + nb)))
-    w = L_h % h
-    w(1) = 0.5_dp * L_h % h
-    w(m) = 0.5_dp * L_h % h
+    ! the trapezoid weights of the points, uniform or not
+    w = 0.5_dp * ([L_h % t(1:m - 1), L_h % t(m - 1)] - [L_h % t(0), L_h % t(0:m - 2)])
     do u = 1, size(this % declared)
        if (this % declared(u) % rate > 0) cycle
        if (this % declared(u) % support == ONCE) then

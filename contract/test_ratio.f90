@@ -15,7 +15,7 @@ program test_ratio
   use lagrangian_contract
   use sketch_galerkin     , only : polynomial_basis, basis_lagrangian, coefficient_fields, coefficient_residual, galerkin_minimizer
   use sketch_continuous   , only : closed_form_lagrangian, closed_form_fields, closed_form_minimizer
-  use sketch_discrete     , only : scheme_lagrangian, vector_fields, vector_residual, block_minimizer, gmres
+  use sketch_discrete     , only : scheme_lagrangian, vector_fields, vector_residual, block_minimizer
   use operation_expression, only : expression, unknown, design, constant, component, &
        &                           operator(+), operator(-), operator(*), operator(**)
   use operation_manifold  , only : continuous_manifold, discrete_manifold, interval, points
@@ -48,10 +48,13 @@ program test_ratio
   real(dp), allocatable :: A(:,:), Gm(:,:), W(:), cc(:), Pt(:,:), H(:,:), gv(:), dz(:), Kd(:,:), Pl(:,:)
   integer , allocatable :: at(:), lpivot(:), pivot(:), slot_of(:)
   class(lagrangian_fields), allocatable :: ref_field, x_at
-  logical :: with_m
+  logical :: with_m, clustered
+  character(len=16) :: argument
   character(len=12) :: shown_none
   type(scheme_lagrangian) :: S_h
 
+  call get_command_argument(1, argument)
+  clustered = argument == 'clustered'
   test = polynomial_basis(p=50, nodes=104, t0=0.0_dp, t1=T_end)
   by_vectors % memory = memory_available()
   by_basis % iterations = 40
@@ -82,8 +85,11 @@ program test_ratio
         nn = ratios_k(iq) * p
         if (nn > 600) cycle
         L_h = L % discretize(nn + 1, RATES_EXPLICIT, [1.0_dp, -1.0_dp])
+        ! the instants clustered at the ends as the basis resolves them:
+        ! the Chebyshev-Gauss-Lobatto points of the interval
         select type (L_h)
         type is (scheme_lagrangian)
+           if (clustered) L_h % t = [(0.5_dp * T_end * (1.0_dp - cos(acos(-1.0_dp) * k / nn)), k = 0, nn)]
            S_h = L_h
         end select
         by_vectors % form = S_h % forms(by_vectors % memory)
@@ -93,9 +99,7 @@ program test_ratio
         m = S_h % n
         if (allocated(A)) deallocate(A, W)
         allocate(A(m, nb), W(m))
-        W = S_h % h
-        W(1) = 0.5_dp * S_h % h
-        W(m) = 0.5_dp * S_h % h
+        W = 0.5_dp * ([S_h % t(1:m - 1), S_h % t(m - 1)] - [S_h % t(0), S_h % t(0:m - 2)])
         do k = 0, m - 1
            A(k + 1, :) = L % basis % values(S_h % t(k), 0)
         end do
@@ -566,5 +570,62 @@ contains
     end do
     close(unit)
   end function memory_available
+
+  ! the LAPACK GMRES of the uniform study, kept so that the two
+  ! placements of the instants are compared by one solver
+  subroutine gmres(A, b, P, pivot, tol, limit, iterations)
+    real(dp), intent(in)    :: A(:,:), P(:,:), tol
+    real(dp), intent(inout) :: b(:)
+    integer , intent(in)    :: pivot(:), limit
+    integer , intent(out)   :: iterations
+    real(dp), allocatable :: V(:,:), Z(:,:), H(:,:), cs(:), sn(:), e(:), y(:), w(:)
+    real(dp) :: beta, temp
+    integer :: n, j, i, info, top
+    n   = size(b)
+    top = min(n, limit)
+    allocate(V(n, top + 1), Z(n, top), H(top + 1, top), cs(top), sn(top), e(top + 1), source=0.0_dp)
+    beta = norm2(b)
+    iterations = 0
+    if (beta == 0.0_dp) return
+    V(:, 1) = b / beta
+    e(1) = beta
+    do j = 1, top
+       Z(:, j) = V(:, j)
+       if (size(P) > 0) call dgetrs('N', n, 1, P, n, pivot, Z(:, j), n, info)
+       w = matmul(A, Z(:, j))
+       do i = 1, j
+          H(i, j) = dot_product(w, V(:, i))
+          w = w - H(i, j) * V(:, i)
+       end do
+       H(j + 1, j) = norm2(w)
+       if (H(j + 1, j) > 0.0_dp) V(:, j + 1) = w / H(j + 1, j)
+       do i = 1, j - 1
+          temp        =  cs(i) * H(i, j) + sn(i) * H(i + 1, j)
+          H(i + 1, j) = -sn(i) * H(i, j) + cs(i) * H(i + 1, j)
+          H(i, j)     = temp
+       end do
+       temp  = sqrt(H(j, j)**2 + H(j + 1, j)**2)
+       cs(j) = H(j, j) / temp
+       sn(j) = H(j + 1, j) / temp
+       H(j, j) = temp
+       H(j + 1, j) = 0.0_dp
+       e(j + 1) = -sn(j) * e(j)
+       e(j)     =  cs(j) * e(j)
+       iterations = j
+       if (abs(e(j + 1)) <= tol * beta) exit
+       if (j == top) iterations = -top
+    end do
+    if (iterations < 0) then
+       ! not converged within the limit: the step so far, marked
+       iterations = -top
+    end if
+    ! y from the triangle, x = Z y
+    j = abs(iterations)
+    allocate(y(j))
+    do i = j, 1, -1
+       y(i) = (e(i) - dot_product(H(i, i + 1:j), y(i + 1:j))) / H(i, i)
+    end do
+    b = matmul(Z(:, 1:j), y)
+  end subroutine gmres
 
 end program test_ratio

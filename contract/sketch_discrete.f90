@@ -27,11 +27,17 @@ module sketch_discrete
   use lagrangian_contract
   use operation_expression, only : expression
   use operation_field     , only : discrete_field
+  use operation_minimizer , only : solve_result
+  use operation_gmres     , only : krylov => gmres
+  use operation_dense_direct, only : dense_direct
+  use operation_stencil   , only : stencil
+  use graph_fractal       , only : graph
+  use view_directed_stored, only : stored_directed_graph
 
   implicit none
 
   private
-  public :: scheme_lagrangian, scheme_lagrangian_of, vector_fields, vector_residual, block_minimizer, gmres
+  public :: scheme_lagrangian, scheme_lagrangian_of, vector_fields, vector_residual, block_minimizer, solved
 
   type, extends(lagrangian_fields) :: vector_fields
      real(dp), allocatable :: x(:)
@@ -74,10 +80,17 @@ module sketch_discrete
      real(dp)       :: inner_tolerance = 1.0e-10_dp
      integer        :: inner_limit = 1200
      real(dp), allocatable :: frozen(:,:)
-     integer , allocatable :: frozen_pivot(:)
    contains
      procedure :: step => step_blocks
   end type block_minimizer
+
+  ! The direct solve of the library, counting its applications: as the
+  ! preconditioner of the library's GMRES, one per Krylov direction
+  type, extends(dense_direct) :: counted_direct
+     integer :: applied = 0
+   contains
+     procedure :: solve => counted_solve
+  end type counted_direct
 
 contains
 
@@ -210,7 +223,7 @@ contains
          do i = 1, size(this % alpha)
             if (k - i + 1 < 0) cycle
             at = [at, this % entry(b, k - i + 1)]
-            by = [by, this % alpha(i) / this % h]
+            by = [by, this % alpha(i) / (this % t(max(k, 1)) - this % t(max(k, 1) - 1))]
          end do
       end if
     end associate
@@ -247,7 +260,7 @@ contains
     select case (measured)
     case (OVER_MANIFOLD)
        k = [(j, j = 1, this % n - 1)]
-       w = spread(this % h, 1, this % n - 1)
+       w = this % t(1:this % n - 1) - this % t(0:this % n - 2)
     case (AT_START, ONCE)
        k = [0]
        w = [1.0_dp]
@@ -325,7 +338,7 @@ contains
        do k = 1, this % n - 1
           e  = this % scheme(u, k)
           au = [this % entry(u, k)]
-          bu = [-this % h]
+          bu = [-(this % t(k) - this % t(k - 1))]
           do i = 1, size(this % alpha)
              if (k - i + 1 < 0) cycle
              au = [au, this % entry(b, k - i + 1)]
@@ -473,8 +486,8 @@ contains
     class(lagrangian_residual), intent(in)    :: g
     class(lagrangian_fields)  , allocatable   :: dz
     real(dp), allocatable :: K(:,:), P(:,:), rhs(:), dx(:)
-    integer , allocatable :: at(:), pivot(:)
-    integer :: n, i, info, iterations
+    integer , allocatable :: at(:)
+    integer :: n, i, iterations
     if (this % strategy /= STRATEGY_FULL) error stop 'sketch_discrete: the reduced and partitioned strategies &
          &are the agent''s work'
     select type (L)
@@ -490,31 +503,19 @@ contains
           if (allocated(this % inner)) deallocate(this % inner)
           allocate(this % inner(0))
        end if
-       allocate(pivot(n))
-       if (this % solve == SOLVE_DIRECT) then
-          call dgesv(n, 1, K, n, pivot, rhs, n, info)
-          if (info /= 0) error stop 'sketch_discrete: the stationarity system is singular'
-          iterations = 0
-       else
-          select case (this % preconditioner)
-          case (PRECONDITION_NONE)
-             allocate(P(0, 0))
-          case (PRECONDITION_FROZEN)
-             if (size(this % history) == 1 .or. .not. allocated(this % frozen)) then
-                this % frozen = K
-                if (allocated(this % frozen_pivot)) deallocate(this % frozen_pivot)
-                allocate(this % frozen_pivot(n))
-                call dgetrf(n, n, this % frozen, n, this % frozen_pivot, info)
-             end if
-             P = this % frozen
-             pivot = this % frozen_pivot
-          case (PRECONDITION_LEADING)
-             P = assembled(L, z, at, leading=.true.)
-             call dgetrf(n, n, P, n, pivot, info)
-             if (info /= 0) error stop 'sketch_discrete: the leading part is singular'
-          end select
-          call gmres(K, rhs, P, pivot, this % inner_tolerance, this % inner_limit, iterations)
-       end if
+       select case (merge(-1, this % preconditioner, this % solve == SOLVE_DIRECT))
+       case (-1)
+          P = K
+       case (PRECONDITION_NONE)
+          allocate(P(0, 0))
+       case (PRECONDITION_FROZEN)
+          if (size(this % history) == 1 .or. .not. allocated(this % frozen)) this % frozen = K
+          P = this % frozen
+       case (PRECONDITION_LEADING)
+          P = assembled(L, z, at, leading=.true.)
+       end select
+       call solved(K, P, rhs, merge(0.0_dp, this % inner_tolerance, this % solve == SOLVE_DIRECT), &
+            & this % inner_limit, iterations)
        this % inner = [this % inner, iterations]
        allocate(dx(L % nx), source=0.0_dp)
        dx(at) = rhs
@@ -557,63 +558,81 @@ contains
   end function step_blocks
 
   !===================================================================!
-  ! GMRES, preconditioned on the right by the factors of P (none when
-  ! P is empty), to the relative residual tol; x returns in b
+  ! K x = b by the library's minimizers: its direct solve when the
+  ! tolerance is zero, otherwise its GMRES to the relative residual
+  ! tol, preconditioned on the right by its direct solve of P (none
+  ! when P is empty). x returns in b; iterations counts the Krylov
+  ! directions, -limit when the limit was reached.
   !===================================================================!
 
-  subroutine gmres(A, b, P, pivot, tol, limit, iterations)
-    real(dp), intent(in)    :: A(:,:), P(:,:), tol
+  subroutine solved(K, P, b, tol, limit, iterations)
+    real(dp), intent(in)    :: K(:,:), P(:,:), tol
     real(dp), intent(inout) :: b(:)
-    integer , intent(in)    :: pivot(:), limit
+    integer , intent(in)    :: limit
     integer , intent(out)   :: iterations
-    real(dp), allocatable :: V(:,:), Z(:,:), H(:,:), cs(:), sn(:), e(:), y(:), w(:)
-    real(dp) :: beta, temp
-    integer :: n, j, i, info, top
-    n   = size(b)
-    top = min(n, limit)
-    allocate(V(n, top + 1), Z(n, top), H(top + 1, top), cs(top), sn(top), e(top + 1), source=0.0_dp)
-    beta = norm2(b)
-    iterations = 0
-    if (beta == 0.0_dp) return
-    V(:, 1) = b / beta
-    e(1) = beta
-    do j = 1, top
-       Z(:, j) = V(:, j)
-       if (size(P) > 0) call dgetrs('N', n, 1, P, n, pivot, Z(:, j), n, info)
-       w = matmul(A, Z(:, j))
-       do i = 1, j
-          H(i, j) = dot_product(w, V(:, i))
-          w = w - H(i, j) * V(:, i)
-       end do
-       H(j + 1, j) = norm2(w)
-       if (H(j + 1, j) > 0.0_dp) V(:, j + 1) = w / H(j + 1, j)
-       do i = 1, j - 1
-          temp        =  cs(i) * H(i, j) + sn(i) * H(i + 1, j)
-          H(i + 1, j) = -sn(i) * H(i, j) + cs(i) * H(i + 1, j)
-          H(i, j)     = temp
-       end do
-       temp  = sqrt(H(j, j)**2 + H(j + 1, j)**2)
-       cs(j) = H(j, j) / temp
-       sn(j) = H(j + 1, j) / temp
-       H(j, j) = temp
-       H(j + 1, j) = 0.0_dp
-       e(j + 1) = -sn(j) * e(j)
-       e(j)     =  cs(j) * e(j)
-       iterations = j
-       if (abs(e(j + 1)) <= tol * beta) exit
-       if (j == top) iterations = -top
-    end do
-    if (iterations < 0) then
-       ! not converged within the limit: the step so far, marked
-       iterations = -top
+    type(graph)                 :: u
+    type(stored_directed_graph) :: host
+    type(counted_direct), save  :: inverse
+    real(dp), allocatable, save :: stated(:,:)
+    type(krylov)                :: solver
+    type(stencil)               :: M
+    real(dp), allocatable       :: x(:), identity(:,:)
+    real(dp)                    :: achieved
+    integer, save               :: version = 0
+    type(solve_result)          :: outcome
+    integer :: n, i
+    n = size(b)
+    call u % declare()
+    host = stored_directed_graph(n, tails=[integer ::], heads=[integer ::])
+    allocate(x(n), source=0.0_dp)
+    ! the preconditioner, the identity when none is stated
+    if (size(P) == 0) then
+       allocate(identity(n, n), source=0.0_dp)
+       identity(:, :) = reshape([(merge(1.0_dp, 0.0_dp, mod(i, n + 1) == 1), i = 1, n * n)], [n, n])
+    else
+       identity = P
     end if
-    ! y from the triangle, x = Z y
-    j = abs(iterations)
-    allocate(y(j))
-    do i = j, 1, -1
-       y(i) = (e(i) - dot_product(H(i, i + 1:j), y(i + 1:j))) / H(i, i)
-    end do
-    b = matmul(Z(:, 1:j), y)
-  end subroutine gmres
+    ! a preconditioner stated before is factorised once
+    if (.not. allocated(stated) .or. .not. same(stated, identity)) then
+       stated = identity
+       M = stencil(identity)
+       version = version + 1
+       call M % versioned(version)
+       call inverse % state(M, host, u, n)
+    end if
+    inverse % applied = 0
+    if (tol == 0.0_dp) then
+       call inverse % solve(b, x, achieved)
+       b = x
+       iterations = 0
+       return
+    end if
+    solver = krylov(preconditioner=inverse, restart=limit, tolerance=tol)
+    solver % max_iterations = 1
+    call solver % state(stencil(K), host, u, n)
+    call solver % solve(b, x, achieved)
+    b = x
+    select type (pc => solver % preconditioner)
+    type is (counted_direct)
+       iterations = pc % applied
+    end select
+    outcome = solver % result()
+    if (.not. outcome % converged()) iterations = -iterations
+  contains
+    logical function same(a, b)
+      real(dp), intent(in) :: a(:,:), b(:,:)
+      same = all(shape(a) == shape(b))
+      if (same) same = all(a == b)
+    end function same
+  end subroutine solved
+
+  subroutine counted_solve(this, rhs, x, achieved)
+    class(counted_direct), intent(inout) :: this
+    real(dp)             , intent(in)    :: rhs(:)
+    real(dp)             , intent(inout) :: x(:)
+    real(dp)             , intent(out)   :: achieved
+    this % applied = this % applied + 1
+    call this % dense_direct % solve(rhs, x, achieved)
+  end subroutine counted_solve
 
 end module sketch_discrete
