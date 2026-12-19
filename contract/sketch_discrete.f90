@@ -8,7 +8,9 @@
 ! The rates are grouped one of two ways, one Lagrangian either way:
 !
 !      explicit      q_t(k) an unknown, the scheme law
-!                    psi_k (sum_i alpha_i q_(k-i) - h q_t(k)) added
+!                    psi_k (sum_i alpha_i q_(k-i) - h q_t(k)) added;
+!                    a rate of order r the same law on the rate of
+!                    order r - 1
 !      substituted   q_t(k) = sum_i alpha_i q_(k-i) / h in every term
 !
 ! An entry that no second partial reads (the multiplier at point 0, a
@@ -70,6 +72,7 @@ module sketch_discrete
   type, extends(discrete_minimizer) :: block_minimizer
      integer(int64) :: memory = 0
      real(dp)       :: inner_tolerance = 1.0e-10_dp
+     integer        :: inner_limit = 1200
      real(dp), allocatable :: frozen(:,:)
      integer , allocatable :: frozen_pivot(:)
    contains
@@ -144,7 +147,7 @@ contains
     end do
     if (grouping == RATES_EXPLICIT) then
        do u = 1, nd
-          if (this % declared(u) % rate /= 1) cycle
+          if (this % declared(u) % rate < 1) cycle
           do k = 1, this % n - 1
              this % nx = this % nx + 1
              this % scheme(u, k) = this % nx
@@ -197,6 +200,7 @@ contains
          at = [this % entry(u, k)]
          by = [1.0_dp]
       else
+         if (d % rate > 1) error stop 'sketch_discrete: a substituted rate above the first is the agent''s work'
          do b = 1, size(this % declared)
             if (this % declared(b) % field == d % field .and. this % declared(b) % rate == 0 &
                  & .and. this % declared(b) % block /= BLOCK_DESIGN) exit
@@ -311,9 +315,11 @@ contains
     end do
     ! the scheme laws: psi_k (sum_i alpha_i q_(k-i) - h q_t(k))
     do u = 1, size(this % declared)
-       if (this % declared(u) % rate /= 1 .or. this % grouping /= RATES_EXPLICIT) cycle
+       if (this % declared(u) % rate < 1 .or. this % grouping /= RATES_EXPLICIT) cycle
+       ! the law of a rate reads the rate one order lower
        do b = 1, size(this % declared)
-          if (this % declared(b) % field == this % declared(u) % field .and. this % declared(b) % rate == 0 &
+          if (this % declared(b) % field == this % declared(u) % field &
+               & .and. this % declared(b) % rate == this % declared(u) % rate - 1 &
                & .and. this % declared(b) % block /= BLOCK_DESIGN) exit
        end do
        do k = 1, this % n - 1
@@ -507,7 +513,7 @@ contains
              call dgetrf(n, n, P, n, pivot, info)
              if (info /= 0) error stop 'sketch_discrete: the leading part is singular'
           end select
-          call gmres(K, rhs, P, pivot, this % inner_tolerance, iterations)
+          call gmres(K, rhs, P, pivot, this % inner_tolerance, this % inner_limit, iterations)
        end if
        this % inner = [this % inner, iterations]
        allocate(dx(L % nx), source=0.0_dp)
@@ -555,16 +561,16 @@ contains
   ! P is empty), to the relative residual tol; x returns in b
   !===================================================================!
 
-  subroutine gmres(A, b, P, pivot, tol, iterations)
+  subroutine gmres(A, b, P, pivot, tol, limit, iterations)
     real(dp), intent(in)    :: A(:,:), P(:,:), tol
     real(dp), intent(inout) :: b(:)
-    integer , intent(in)    :: pivot(:)
+    integer , intent(in)    :: pivot(:), limit
     integer , intent(out)   :: iterations
     real(dp), allocatable :: V(:,:), Z(:,:), H(:,:), cs(:), sn(:), e(:), y(:), w(:)
     real(dp) :: beta, temp
     integer :: n, j, i, info, top
     n   = size(b)
-    top = n
+    top = min(n, limit)
     allocate(V(n, top + 1), Z(n, top), H(top + 1, top), cs(top), sn(top), e(top + 1), source=0.0_dp)
     beta = norm2(b)
     iterations = 0
@@ -595,13 +601,19 @@ contains
        e(j)     =  cs(j) * e(j)
        iterations = j
        if (abs(e(j + 1)) <= tol * beta) exit
+       if (j == top) iterations = -top
     end do
+    if (iterations < 0) then
+       ! not converged within the limit: the step so far, marked
+       iterations = -top
+    end if
     ! y from the triangle, x = Z y
-    allocate(y(iterations))
-    do i = iterations, 1, -1
-       y(i) = (e(i) - dot_product(H(i, i + 1:iterations), y(i + 1:iterations))) / H(i, i)
+    j = abs(iterations)
+    allocate(y(j))
+    do i = j, 1, -1
+       y(i) = (e(i) - dot_product(H(i, i + 1:j), y(i + 1:j))) / H(i, i)
     end do
-    b = matmul(Z(:, 1:iterations), y)
+    b = matmul(Z(:, 1:j), y)
   end subroutine gmres
 
 end module sketch_discrete

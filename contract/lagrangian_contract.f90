@@ -490,11 +490,13 @@ contains
 
   !===================================================================!
   ! Returns whether the pair (u, v) of term m is in the leading part of
-  ! its block: of the terms measured where m is, the highest sum of
-  ! the rates of a block pair that a nonvanishing second partial reads.
-  ! The leading part of the operator inside the manifold and of each
-  ! operator at its ends: the part that preconditions the block, read
-  ! from the continuous expression and discretized as the block is.
+  ! its block: of the terms measured where m is, the pairs of the
+  ! highest sum of rates. Each law is its own operator: where one of
+  ! the pair is a multiplier, the highest is over that multiplier's
+  ! partners alone, so that every law keeps its principal part; any
+  ! other block takes the highest over the block. Inside the manifold
+  ! and at each end, the leading part is read from the continuous
+  ! expression and discretized as the block is.
   !===================================================================!
 
   logical function leading(this, m, u, v)
@@ -502,22 +504,37 @@ contains
     class(lagrangian), intent(in) :: this
     integer          , intent(in) :: m, u, v
 
-    integer :: i, j, k, top
+    integer :: i, j, k, top, law, other
 
     leading = .false.
     if (this % vanishes(this % second_partial(this % term(m) % integrand, u, v))) return
+    law = 0
+    if (this % declared(u) % block /= this % declared(v) % block) then
+       if (this % declared(u) % block == BLOCK_MULTIPLIERS) law = u
+       if (this % declared(v) % block == BLOCK_MULTIPLIERS) law = v
+    end if
     top = -1
     do k = 1, size(this % term)
        if (this % term(k) % measured /= this % term(m) % measured) cycle
-       do i = 1, size(this % declared)
-          if (this % declared(i) % block /= this % declared(u) % block) cycle
+       if (law > 0) then
+          other = merge(v, u, law == u)
           do j = 1, size(this % declared)
-             if (this % declared(j) % block /= this % declared(v) % block) cycle
-             if (.not. this % vanishes(this % second_partial(this % term(k) % integrand, i, j))) then
-                top = max(top, this % declared(i) % rate + this % declared(j) % rate)
+             if (this % declared(j) % block /= this % declared(other) % block) cycle
+             if (.not. this % vanishes(this % second_partial(this % term(k) % integrand, law, j))) then
+                top = max(top, this % declared(law) % rate + this % declared(j) % rate)
              end if
           end do
-       end do
+       else
+          do i = 1, size(this % declared)
+             if (this % declared(i) % block /= this % declared(u) % block) cycle
+             do j = 1, size(this % declared)
+                if (this % declared(j) % block /= this % declared(v) % block) cycle
+                if (.not. this % vanishes(this % second_partial(this % term(k) % integrand, i, j))) then
+                   top = max(top, this % declared(i) % rate + this % declared(j) % rate)
+                end if
+             end do
+          end do
+       end if
     end do
     leading = this % declared(u) % rate + this % declared(v) % rate == top
 

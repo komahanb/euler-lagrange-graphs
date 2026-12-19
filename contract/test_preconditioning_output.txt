@@ -33,7 +33,7 @@ The two siblings in one solve
      100       203    203       1       14    1    1    2
      200       403    403       1       14    1    1    2
      400       803    803       1       14    2    1    2
-     800      1603   1603       1       14    2    1    2
+     800      1603  -1200       1       14    8    1    2
 
    stiff      a = 100
        n  unknowns   none  frozen  leading   Newton steps
@@ -49,4 +49,4 @@ The two siblings in one solve
      100       203    203      21       26    6    6    6
      200       403    403      22       26    6    6    6
      400       803    803      34       37    6    6    6
-     800      1603   1603      34       38    6    6    6
+     800      1603   1165      34       38    7    6    6
