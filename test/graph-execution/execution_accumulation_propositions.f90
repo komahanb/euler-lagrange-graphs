@@ -310,7 +310,7 @@ contains
           nodes(k) = execution_vertex(EXEC_VERTEX_SUM, k - 1, 1 + mod(k/2, 2), 0, 0, 0, 0, 0.0_dp)
        end if
     end do
-    plan = execution_plan(nodes, [length/4, length/2, 3*length/4, length], [0, 0, 0, 0], 1, 2)
+    plan = execution_plan(nodes, [length/4, length/2, 3*length/4, length], 1, 2)
     lin = execution_linearization(plan)
     partition = accumulation_partition(lin % extended_plan(), [(lin % supported(o), o = 1, 4)])
     report = partition % costs()

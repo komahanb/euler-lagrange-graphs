@@ -1,18 +1,17 @@
 !=====================================================================!
 ! The local derivatives of a prepared plan as an ordinary prepared
-! plan. A linearization lowers each varied output to explicit tangent
-! vertices, d(vertex)/d(lambda_k) at lambda = 0, by the forward rules
-! of the CPU kernel, then lists for every lowered vertex its operand
-! edges, first operand then second, each with a partial vertex formed
-! from the existing instructions (or none for a unit partial) and a
-! sign. Every vertex is interned by the criterion of execution_plan, so
-! the extended plan numbers them as formed:
+! plan. A linearization lists for every vertex of the plan (the lowered
+! vertices) its operand edges, first operand then second, each with a
+! partial vertex formed from the existing instructions (or none for a
+! unit partial) and a sign. A stationarity in a multiplier is an output
+! of its own vertices (operation_expression), so every output is
+! linearized alike. Every vertex is interned by the criterion of
+! execution_plan, so the extended plan numbers them as formed:
 !
-!      extended = original vertices | tangent vertices | partial vertices
-!      output o = the lowered root of original output o, selector zero,
-!                 or, where lowering is not supported, the original root
-!                 and selector, evaluated and differentiated by the CPU
-!                 backend on the original plan
+!      extended = original vertices | partial vertices
+!      output o = the root of original output o, or, where an
+!                 instruction has no rule, evaluated and differentiated
+!                 by the CPU backend on the original plan
 !
 ! cpu_backend evaluates the extended plan and every derivative plan
 ! emitted from it; its Taylor terms differentiate them further. The
@@ -21,7 +20,7 @@
 !
 ! Nomenclature, as operation_execution: q the state tuple of a point,
 ! z the designs, position the coordinates (x space, t time, y
-! stochastic), lambda_k a varied constraint multiplier, R_j output j.
+! stochastic), R_j output j.
 !
 !      lin = execution_linearization(plan)
 !      call lin % evaluate(work, q, z, values, position, selected)
@@ -32,10 +31,9 @@
 !
 ! Structural rules only: a zero or a one formed by these rules is
 ! absorbed symbolically; no vertex is omitted for a numerical value.
-! A unit step has a zero partial, as in the reverse kernel. A tangent
-! through a step whose argument structurally reads lambda_k, or through
-! an instruction without a rule, is not lowered: that output falls back
-! to the CPU backend, which checks the step numerically.
+! A unit step has a zero partial, as in the reverse kernel. An output
+! through an instruction without a rule is not linearized: it falls
+! back to the CPU backend.
 !
 ! A partial whose domain excludes a value (a denominator, the base of a
 ! negative power, sqrt and log at zero) has a guard vertex. An evaluation
@@ -144,14 +142,14 @@ contains
     type(execution_linearization)    :: this
 
     type(execution_vertex), allocatable :: node(:)
-    integer, allocatable :: table(:), visit(:), stack(:), list(:), tangent(:)
-    integer, allocatable :: origin(:), selector(:), lowered_root(:), outputs(:), selectors(:)
+    integer, allocatable :: table(:), visit(:), stack(:), list(:)
+    integer, allocatable :: origin(:), outputs(:)
     integer, allocatable :: seed_start(:), seed(:), schedule_start(:), schedule(:)
     integer, allocatable :: edge_start(:), edge_tail(:), edge_partial(:), edge_sign(:), edge_guard(:)
     integer, allocatable :: guard_start(:), guard(:), read_start(:), read(:), guard_mark(:), read_mark(:)
-    logical, allocatable :: expanded(:), failed(:), done(:), in_seed(:), lowerable(:)
-    integer :: n0, m, used, slots, version, length, one, zero, edges, lowered
-    integer :: o, p, k, i, t, e, seeds, scheduled, f, s, partial, sense, pending_guard, guards, reads, components
+    logical, allocatable :: expanded(:), in_seed(:), lowerable(:)
+    integer :: n0, m, used, slots, version, length, one, edges, lowered
+    integer :: o, p, i, t, e, seeds, scheduled, f, s, partial, sense, pending_guard, guards, reads, components
     logical :: bad
 
     m = plan % num_outputs()
@@ -161,41 +159,15 @@ contains
     allocate(table(0), visit(n0 + 64), stack(0), list(16), seed(16), schedule(16), source=0)
     allocate(expanded(0), edge_tail(16), edge_partial(16), edge_sign(16), edge_guard(16), guard(16), read(16))
     call rehash(4*n0 + 64)
-    ! the constants zero and one are formed when first required
-    version = 0; zero = 0; one = -1
+    ! the constant one is formed when first required
+    version = 0; one = -1
 
-    ! lowering: the tangents in each varied multiplier over the ancestry
-    ! of the outputs it varies, operands first
-    allocate(origin(m), selector(m), lowerable(m), done(m))
+    ! every output's root, linearized unless an instruction has no rule
+    allocate(origin(m), lowerable(m))
     do o = 1, m
        origin(o) = plan % output(o)
-       selector(o) = plan % varied_multiplier(o)
     end do
-    lowered_root = origin
     lowerable = .true.
-    done = selector == 0
-    allocate(tangent(n0), failed(n0))
-    do o = 1, m
-       if (done(o)) cycle
-       k = selector(o)
-       tangent = -1; failed = .false.
-       do p = o, m
-          if (selector(p) /= k) cycle
-          call next_version(); length = 0
-          call traverse(origin(p))
-          do t = 1, length
-             i = list(t)
-             if (tangent(i) < 0) call tangent_of(i, k)
-          end do
-          done(p) = .true.
-          if (failed(origin(p))) then
-             lowerable(p) = .false.
-          else
-             lowered_root(p) = tangent(origin(p))
-             if (lowered_root(p) == 0) lowered_root(p) = zero_node()
-          end if
-       end do
-    end do
     lowered = used
 
     ! the lowered ancestry of each supported output
@@ -204,7 +176,7 @@ contains
        seed_start(o) = seeds + 1
        if (.not. lowerable(o)) cycle
        call next_version(); length = 0
-       call traverse(lowered_root(o))
+       call traverse(origin(o))
        bad = .false.
        do t = 1, length
           if (.not. linearizable(node(list(t)))) bad = .true.
@@ -325,15 +297,8 @@ contains
     read_start(m + 1) = reads + 1
 
     ! the extended plan; interning must leave the numbering unchanged
-    allocate(outputs(m), selectors(m))
-    do o = 1, m
-       if (lowerable(o)) then
-          outputs(o) = lowered_root(o); selectors(o) = 0
-       else
-          outputs(o) = origin(o); selectors(o) = selector(o)
-       end if
-    end do
-    this % extended = execution_plan(node(:used), outputs, selectors, plan % num_designs(), plan % num_components())
+    outputs = origin
+    this % extended = execution_plan(node(:used), outputs, plan % num_designs(), plan % num_components())
     if (this % extended % num_vertices() /= used) &
          error stop 'operation_execution_derivative: interning renumbered the extended vertices'
     do o = 1, m
@@ -361,68 +326,6 @@ contains
     this % identity = next_token()
 
   contains
-
-    ! The tangent of original vertex i in lambda_k, by the forward rules
-    ! of the CPU kernel; zero for none. Operands are formed first.
-    subroutine tangent_of(i, k)
-      integer, intent(in) :: i, k
-      type(execution_vertex) :: v
-      integer :: f, s, tf, ts, a, r, partial, sense
-      v = node(i); f = v % first; s = v % second
-      tf = 0; ts = 0; r = 0
-      failed(i) = .false.
-      if (f > 0) then
-         tf = tangent(f); failed(i) = failed(f)
-      end if
-      if (s > 0) then
-         ts = tangent(s); failed(i) = failed(i) .or. failed(s)
-      end if
-      select case (v % kind)
-      case (EXEC_VERTEX_LEAF)
-         if (v % argument == EXEC_ARGUMENT_MULTIPLIER .and. v % field == k) r = one_node()
-      case (EXEC_VERTEX_CONSTANT)
-         r = 0
-      case (EXEC_VERTEX_SUM)
-         r = add(tf, ts)
-      case (EXEC_VERTEX_DIFFERENCE)
-         r = subtract(tf, ts)
-      case (EXEC_VERTEX_PRODUCT)
-         ! tf second + first ts
-         a = multiply(tf, s)
-         r = multiply(f, ts)
-         r = add(a, r)
-      case (EXEC_VERTEX_QUOTIENT)
-         ! (tf - value ts) / second
-         a = multiply(i, ts)
-         a = subtract(tf, a)
-         r = divide(a, s)
-      case (EXEC_VERTEX_INTEGER_POWER, EXEC_VERTEX_REAL_POWER)
-         if (tf /= 0) then
-            partial = power_partial(i)
-            if (partial == 0) then
-               r = tf
-            else if (partial > 0) then
-               r = multiply(partial, tf)
-            end if
-         end if
-      case (EXEC_VERTEX_FUNCTION)
-         if (v % order == EXEC_UNIT_STEP) then
-            ! the kernel refuses a nonzero partial at run time; the
-            ! structure cannot decide it, so the output falls back
-            if (tf /= 0) failed(i) = .true.
-         else if (.not. linearizable(v)) then
-            failed(i) = .true.
-         else if (tf /= 0) then
-            call function_partial(i, partial, sense)
-            a = multiply(partial, tf)
-            r = signed(a, sense)
-         end if
-      case default
-         failed(i) = .true.
-      end select
-      if (failed(i)) r = 0
-      tangent(i) = r
-    end subroutine
 
     ! The partial of a power in its operand: -1 for none (exponent zero),
     ! 0 for one (exponent one), else n first**(n-1) or p first**(p-1)
@@ -487,30 +390,6 @@ contains
       if (a == one) unit_or = 0
     end function
 
-    integer function add(a, b) result(r)
-      integer, value :: a, b
-      if (a == 0) then
-         r = b
-      else if (b == 0) then
-         r = a
-      else
-         r = binary(EXEC_VERTEX_SUM, a, b)
-      end if
-    end function
-
-    integer function subtract(a, b) result(r)
-      integer, value :: a, b
-      integer :: z
-      if (b == 0) then
-         r = a
-      else if (a == 0) then
-         z = zero_node()
-         r = binary(EXEC_VERTEX_DIFFERENCE, z, b)
-      else
-         r = binary(EXEC_VERTEX_DIFFERENCE, a, b)
-      end if
-    end function
-
     integer function multiply(a, b) result(r)
       integer, value :: a, b
       if (a == 0 .or. b == 0) then
@@ -522,26 +401,6 @@ contains
       else
          r = binary(EXEC_VERTEX_PRODUCT, a, b)
       end if
-    end function
-
-    integer function divide(a, b) result(r)
-      integer, value :: a, b
-      r = 0
-      if (a /= 0) r = binary(EXEC_VERTEX_QUOTIENT, a, b)
-    end function
-
-    integer function signed(a, sense) result(r)
-      integer, value :: a, sense
-      integer :: z
-      r = a
-      if (a == 0 .or. sense > 0) return
-      z = zero_node()
-      r = binary(EXEC_VERTEX_DIFFERENCE, z, a)
-    end function
-
-    integer function zero_node()
-      if (zero == 0) zero = constant_node(0.0_dp)
-      zero_node = zero
     end function
 
     integer function one_node()
@@ -1168,7 +1027,7 @@ contains
     integer, allocatable          , intent(out) :: entry_output(:), entry_argument(:), entry_index(:)
     logical, intent(in), optional :: selected(:), state, design, position
     type(execution_vertex), allocatable :: node(:)
-    integer, allocatable :: adjoint(:), state_slot(:), design_slot(:), position_slot(:), entry_node(:), selectors(:)
+    integer, allocatable :: adjoint(:), state_slot(:), design_slot(:), position_slot(:), entry_node(:)
     logical :: demanded(3)
     logical, allocatable :: chosen(:)
     integer :: used, one, zero, o, t, i, e, a, c, tail, entries, components, designs, coordinates, at
@@ -1251,8 +1110,7 @@ contains
        entry_output = entry_output(:0); entry_argument = entry_argument(:0); entry_index = entry_index(:0)
        return
     end if
-    allocate(selectors(entries), source=0)
-    jacobian = execution_plan(node(:used), entry_node(:entries), selectors, this % original % num_designs(), components)
+    jacobian = execution_plan(node(:used), entry_node(:entries), this % original % num_designs(), components)
     entry_output = entry_output(:entries); entry_argument = entry_argument(:entries); entry_index = entry_index(:entries)
 
   contains

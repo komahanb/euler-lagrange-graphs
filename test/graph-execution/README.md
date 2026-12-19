@@ -28,9 +28,10 @@ Three kinds of weight are kept apart:
   belong to one evaluation of one plan;
 - the multipliers of a Lagrangian rule pair with its stated constraints.
   Their interpretation depends on that rule; they are not automatically
-  physical reaction forces or system adjoints. An output may be the
-  partial of the rule in one such multiplier (its varied multiplier),
-  with these formal multiplier leaves evaluated at zero;
+  physical reaction forces or system adjoints. A multiplier leaf reads
+  zero. The stationarity of a rule in a multiplier is a law of its own
+  vertices (`stationarity(l, multiplier(j))`), an output like any other,
+  so no block of unknowns has a pass of its own;
 - the adjoints of a discretized system are formed by solvers, not here.
 
 The older expression interfaces (`value_on`, `value_into`,
@@ -45,7 +46,7 @@ uses the forward, reverse and derivative-term kernels extracted from
 `operation_expression`. Scalar evaluation and evaluation of several
 outputs go through the same three sweeps. Other backends can extend
 `execution_backend` and inspect a plan through `vertices()`,
-`num_outputs()`, `output(i)`, `varied_multiplier(i)` and its input
+`num_outputs()`, `output(i)` and its input
 dimensions. Device runtimes may be impure; the CPU implementation is
 pure.
 
@@ -61,21 +62,18 @@ position)`. Identical ordered vertices are interned once. Constants are
 compared by their bit patterns, so signed zero is kept, and nothing is
 reassociated or commuted. Outputs stay in the order given. They may be
 duplicates, constants, inputs, or vertices inside another output's
-ancestry. Each output keeps its varied multiplier. The caller decides
+ancestry. The caller decides
 what the tuple means. Composition refuses plans with different component
 counts and takes the largest design count. A plan with one output is the
-scalar case. `output()` and `varied_multiplier()` default to output 1.
+scalar case. `output()` defaults to output 1.
 The scalar `evaluate`, `gradient` and `terms` methods give output 1.
 
 Preparation computes each distinct output vertex's ancestry once, in an
 evaluation order. Execution then works only on those ancestries:
 
 - `evaluate_outputs(plan, q, z, workspace, output_values, position,
-  selected)` computes the selected outputs. Outputs without a varied
-  multiplier share one forward pass. Outputs that vary multiplier `k`
-  share one pass that also carries the partials in `lambda_k`. When
-  every output is selected and none is varied, a precomputed union is
-  used. An output that is not selected keeps its entry, and no vertex
+  selected)` computes the selected outputs in one forward pass. When
+  every output is selected, a precomputed union is used. An output that is not selected keeps its entry, and no vertex
   outside the selected ancestries is evaluated. So a law that is masked
   out (for example `log` outside its support) is never evaluated on the
   new inputs.
@@ -94,7 +92,7 @@ evaluation order. Execution then works only on those ancestries:
   and position partials are written whole.
 - `terms_of_outputs(plan, q, z, workspace, results, position,
   selected)` returns `util_derivative_terms` results for each selected
-  output. Outputs are grouped by varied multiplier in the same way.
+  output, in one pass.
 
 All three methods are deferred on `execution_backend` and implemented by
 `cpu_backend`.
@@ -189,9 +187,7 @@ output storage, whose memory must be supplied in `reserved`. This is logical
 live memory; unused backend workspace and allocator capacity are not inferred
 from the plan, and the reported peak is not process RSS.
 
-The same vertex evaluated under different varied-multiplier contexts denotes
-different numerical values. Those values cannot be reused across contexts.
-Each model describes one invocation with fixed input values; it does not
+Each vertex is one item, shared by every output that reads it. Each model describes one invocation with fixed input values; it does not
 permit carrying a numerical value into a changed input epoch. Selected
 outputs retain their own domain restrictions.
 
@@ -214,8 +210,8 @@ solver and exhausted time do not establish infeasibility.
 
 `gamma%execute(plan, schedule, q, z, values, position, report)` executes
 exactly the audited computes and discards using `cpu_values`. It preserves
-separate varied-multiplier contexts and output-write tokens. This reference
-executor allocates full workspaces per context: the logical memory law does
+output-write tokens. This reference executor allocates a full workspace:
+the logical memory law does
 not bound allocated storage or RSS. `execution_costs%per_vertex` accepts
 backend estimates in an explicitly declared unit; preparation remains a
 separate term in that same unit.

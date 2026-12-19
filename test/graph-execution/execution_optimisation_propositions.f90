@@ -20,7 +20,7 @@
 !
 ! Execution: schedules are executed numerically by gamma % execute and
 ! compared with the CPU backend's evaluate_outputs and with the closed
-! forms exp(sin q) q, sin q (the partial in a varied multiplier) and
+! forms exp(sin q) q, sin q (the stationarity in the multiplier) and
 ! z sin q. Per-vertex costs price sin and exp apart, a distinction their
 ! common kind cannot make.
 module execution_optimisation_propositions
@@ -60,7 +60,7 @@ contains
     call check_sparse_program()
     call check_refusals()
     call check_chain_execution()
-    call check_varied_execution()
+    call check_stationarity_execution()
     call check_vertex_costs()
     call check_trivial_programs()
     if (available) then
@@ -78,7 +78,7 @@ contains
   subroutine check_certificates()
     type(execution_lagrangian) :: loose, tight, short
     type(execution_optimum) :: found
-    loose = execution_lagrangian(chain_graph(), [4], [0], chain_costs(5.0_dp), events=6)
+    loose = execution_lagrangian(chain_graph(), [4], chain_costs(5.0_dp), events=6)
     found = loose % optimum(retention=EXEC_RETAIN_RESIDUAL)
     call check(found % status == EXEC_STATUS_OPTIMAL .and. found % certificate == EXEC_CERTIFICATE_CLOSED_FORM, &
          'ample storage and w >= 0: the compute-once schedule is certified optimal in closed form')
@@ -95,12 +95,12 @@ contains
     call close(found % report % final_memory, 4.0_dp, 'the retained schedule ends with every forward value resident')
     call close(found % objective, 47.5_dp, 'retention costs nothing in G')
 
-    short = execution_lagrangian(chain_graph(), [4], [0], chain_costs(5.0_dp), events=3)
+    short = execution_lagrangian(chain_graph(), [4], chain_costs(5.0_dp), events=3)
     found = short % optimum()
     call check(found % status == EXEC_STATUS_INFEASIBLE .and. found % certificate == EXEC_CERTIFICATE_COUNTING, &
          'fewer events than items: each item is computed once at least, so no schedule exists for this K')
 
-    tight = execution_lagrangian(chain_graph(), [4], [0], chain_costs(4.0_dp), events=6)
+    tight = execution_lagrangian(chain_graph(), [4], chain_costs(4.0_dp), events=6)
     found = tight % optimum(retention=EXEC_RETAIN_RESIDUAL)
     call check(found % certificate /= EXEC_CERTIFICATE_CLOSED_FORM, &
          'under four words the compute-once schedule is refused by the audit and certifies nothing')
@@ -125,7 +125,7 @@ contains
     do i = 2, size(nodes)
        nodes(i) = execution_vertex(EXEC_VERTEX_FUNCTION, i - 1, 0, 0, 0, EXEC_SINE, 0, 0.0_dp)
     end do
-    gamma = execution_lagrangian(nodes, [size(nodes)], [0], costs)
+    gamma = execution_lagrangian(nodes, [size(nodes)], costs)
     found = gamma % optimum()
     call check(gamma % num_primal() > huge(1) .and. found % status == EXEC_STATUS_OPTIMAL .and. &
          found % certificate == EXEC_CERTIFICATE_CLOSED_FORM .and. .not. allocated(found % primal), &
@@ -134,7 +134,7 @@ contains
     call check(found % report % computes == 50000 .and. found % gap <= tolerance, &
          'the large certificate has a zero gap')
     costs % capacity = 2.0_dp
-    gamma = execution_lagrangian(nodes, [size(nodes)], [0], costs)
+    gamma = execution_lagrangian(nodes, [size(nodes)], costs)
     found = gamma % optimum(retention=EXEC_RETAIN_RESIDUAL)
     call check(found % status == EXEC_STATUS_OPTIMAL .and. found % certificate == EXEC_CERTIFICATE_CLOSED_FORM, &
          'two words suffice for the residual compute-once schedule of the chain')
@@ -156,7 +156,7 @@ contains
     real(dp) :: value
     integer :: j
     costs = chain_costs(5.0_dp); costs % output_write = 2.0_dp; costs % reserved = 0.5_dp; costs % preparation = 0.25_dp
-    gamma = execution_lagrangian(chain_graph(), [4], [0], costs, emitted=[.true.], events=3)
+    gamma = execution_lagrangian(chain_graph(), [4], costs, emitted=[.true.], events=3)
     residual = gamma % sparse_program(EXEC_RETAIN_RESIDUAL)
     retained = gamma % sparse_program(EXEC_RETAIN_ALL)
     call check(int(residual % rows, int64) == gamma % num_dual() .and. &
@@ -189,12 +189,12 @@ contains
     type(execution_optimum) :: found
     type(linear_program) :: program_data
     type(linear_program_solution) :: solution
-    tight = execution_lagrangian(chain_graph(), [4], [0], chain_costs(4.0_dp), events=6)
+    tight = execution_lagrangian(chain_graph(), [4], chain_costs(4.0_dp), events=6)
     found = tight % optimum(size_limit=10_int64)
     call check(found % status == EXEC_STATUS_TOO_LARGE, 'a time expansion above the caller''s size limit is too large')
     costs = chain_costs(4.0_dp)
     costs % instruction(EXEC_VERTEX_FUNCTION) = ieee_value(1.0_dp, ieee_positive_inf)
-    unbounded = execution_lagrangian(chain_graph(), [4], [0], costs, events=6)
+    unbounded = execution_lagrangian(chain_graph(), [4], costs, events=6)
     found = unbounded % optimum()
     call check(found % status == EXEC_STATUS_INVALID, 'an infinite instruction cost is invalid')
     program_data = linear_program(1, 1, [1], [1], [ieee_value(1.0_dp, ieee_quiet_nan)], [-huge(1.0_dp)], [1.0_dp], &
@@ -250,12 +250,12 @@ contains
     type(execution_lagrangian) :: loose, tight, narrow
     type(execution_optimum) :: found
     integer :: a, e
-    loose = execution_lagrangian(chain_graph(), [4], [0], chain_costs(5.0_dp), events=6)
+    loose = execution_lagrangian(chain_graph(), [4], chain_costs(5.0_dp), events=6)
     found = loose % optimum(retention=EXEC_RETAIN_RESIDUAL, closed_form=.false.)
     call solved(loose, found, 47.5_dp, 'five words')
     call check(found % report % recomputes == 0, 'under five words the solver computes each value once')
 
-    tight = execution_lagrangian(chain_graph(), [4], [0], chain_costs(4.0_dp), events=6)
+    tight = execution_lagrangian(chain_graph(), [4], chain_costs(4.0_dp), events=6)
     a = tight % instruction(1); e = tight % instruction(4)
     found = tight % optimum(retention=EXEC_RETAIN_RESIDUAL)
     call solved(tight, found, 49.0_dp, 'four words')
@@ -273,7 +273,7 @@ contains
     call close(found % objective, 49.0_dp, 'retaining every value under four words recomputes q_0 after exp(sin(q_0))')
     call close(found % report % final_memory, 4.0_dp, 'every forward value is resident after the last event')
 
-    narrow = execution_lagrangian(chain_graph(), [4], [0], chain_costs(3.0_dp), events=6)
+    narrow = execution_lagrangian(chain_graph(), [4], chain_costs(3.0_dp), events=6)
     found = narrow % optimum(retention=EXEC_RETAIN_RESIDUAL)
     call check(found % status == EXEC_STATUS_INFEASIBLE .and. found % certificate == EXEC_CERTIFICATE_SOLVER, &
          'below the transient peak of sin(q_0) the solver proves infeasibility')
@@ -289,7 +289,7 @@ contains
     type(execution_lagrangian) :: gamma
     type(execution_optimum) :: found
     costs = chain_costs(5.0_dp); costs % instruction(EXEC_VERTEX_LEAF) = -1.0_dp
-    gamma = execution_lagrangian(chain_graph(), [4], [0], costs, events=6)
+    gamma = execution_lagrangian(chain_graph(), [4], costs, events=6)
     found = gamma % optimum(retention=EXEC_RETAIN_RESIDUAL)
     call check(found % certificate /= EXEC_CERTIFICATE_CLOSED_FORM, 'a negative cost voids the closed form')
     call solved(gamma, found, 44.5_dp, 'a negative cost')
@@ -313,7 +313,7 @@ contains
     type(execution_workspace) :: workspace
     real(dp) :: values(1), expected(1), earlier(1)
     integer :: a, b, c, e
-    plan = execution_plan(chain_graph(), [4], [0], 1, 1)
+    plan = execution_plan(chain_graph(), [4], 1, 1)
     gamma = execution_lagrangian(plan, chain_costs(4.0_dp), events=6)
     a = gamma % instruction(1); b = gamma % instruction(2); c = gamma % instruction(3); e = gamma % instruction(4)
     schedule = execution_schedule(5, [1, 2, 3, 4, 5], [a, b, c, a, e], [2, 3, 5, 5], [a, b, c, a])
@@ -351,12 +351,12 @@ contains
   !-------------------------------------------------------------------!
   ! Outputs (exp(sin q) q, L, dL/dlambda, z sin q) of L = exp(sin q) q
   ! + lambda sin q, the second not selected, the third and fourth
-  ! emitted. The varied pass keeps its own copies of q and sin q. Under
-  ! the residual retention the root of dL/dlambda is discarded once its
-  ! token has read it, so that output can come from the token alone.
+  ! emitted. dL/dlambda = sin q is a law of its own vertex, shared with
+  ! the value pass. Under the residual retention its item is discarded
+  ! once the last reader, its token, has read it.
   ! Both retentions, at two inputs, against the CPU backend.
   !-------------------------------------------------------------------!
-  subroutine check_varied_execution()
+  subroutine check_stationarity_execution()
     type(execution_plan) :: plan
     type(execution_lagrangian) :: gamma
     type(execution_costs) :: costs
@@ -367,13 +367,12 @@ contains
     logical, parameter :: chosen(4) = [.true., .false., .true., .true.], written(4) = [.false., .false., .true., .true.]
     real(dp) :: values(4), expected(4), q(1), z(1)
     integer :: trial, retention, o
-    plan = execution_plan(lagrangian_graph(), [4, 7, 7, 9], [0, 0, 1, 0], 1, 1)
+    plan = execution_plan(lagrangian_graph(), [4, 7, 2, 9], 1, 1)
     gamma = execution_lagrangian(plan, costs, selected=chosen, emitted=written)
-    call check(gamma % instruction(2, 0) > 0 .and. gamma % instruction(2, 1) > 0 .and. &
-         gamma % instruction(2, 0) /= gamma % instruction(2, 1) .and. gamma % instruction(7, 0) == 0, &
-         'sin q has an item per context, and the unselected law has no value item')
+    call check(gamma % instruction(2) > 0 .and. gamma % instruction(7) == 0, &
+         'sin q has one item, and the unselected law has no item')
     call check(gamma % token(3) > 0 .and. gamma % demanded(gamma % token(3)) .and. &
-         .not. gamma % demanded(gamma % instruction(7, 1)), 'the emitted partial is demanded through its token alone')
+         .not. gamma % demanded(gamma % instruction(2)), 'the emitted stationarity is demanded through its token alone')
     do trial = 1, 2
        q = merge(0.7_dp, -0.4_dp, trial == 1); z = merge(2.5_dp, -1.25_dp, trial == 1)
        expected = -7.0_dp
@@ -388,10 +387,10 @@ contains
           end do
           call check(values(2) == -7.0_dp, 'the output not selected keeps its entry')
           call close(values(1), exp(sin(q(1)))*q(1), 'the retained root gives exp(sin q) q')
-          call close(values(3), sin(q(1)), 'the token of the varied pass writes dL/dlambda = sin q')
+          call close(values(3), sin(q(1)), 'the token of the stationarity writes dL/dlambda = sin q')
           call close(values(4), z(1)*sin(q(1)), 'the token of the value pass writes z sin q')
-          if (retention == EXEC_RETAIN_RESIDUAL) call check(discards_of(schedule, gamma % instruction(7, 1)) == 1, &
-               'the residual schedule discards the varied root after its token read it')
+          if (retention == EXEC_RETAIN_RESIDUAL) call check(discards_of(schedule, gamma % instruction(2)) == 1, &
+               'the residual schedule discards sin q after its last reader, the token, read it')
        end do
     end do
   end subroutine
@@ -400,7 +399,7 @@ contains
   ! Per-vertex costs in cost_unit replace the kind price of each vertex:
   ! equal to the kind prices they reproduce G; sin and exp (one kind)
   ! priced apart give their own G, C_prep and operand reads added
-  ! separately; a varied pass multiplies them by varied_factor; a
+  ! separately; a stationarity's items are those of its own vertices; a
   ! negative one voids the closed form; a NaN one is invalid
   !-------------------------------------------------------------------!
   subroutine check_vertex_costs()
@@ -411,15 +410,15 @@ contains
     type(execution_plan) :: plan
     integer :: v
     costs = chain_costs(5.0_dp)
-    by_kind = execution_lagrangian(chain_graph(), [4], [0], costs, events=6)
+    by_kind = execution_lagrangian(chain_graph(), [4], costs, events=6)
     costs % per_vertex = [1.0_dp, 20.0_dp, 20.0_dp, 4.0_dp]; costs % per_vertex_unit = 'cycle'
-    by_vertex = execution_lagrangian(chain_graph(), [4], [0], costs, events=6)
+    by_vertex = execution_lagrangian(chain_graph(), [4], costs, events=6)
     kind_report = by_kind % audit(cpu_schedule(by_kind))
     vertex_report = by_vertex % audit(cpu_schedule(by_vertex))
     call close(vertex_report % objective, kind_report % objective, 'per-vertex costs equal to the kind prices reproduce G')
 
     costs % per_vertex = [1.0_dp, 7.0_dp, 30.0_dp, 4.0_dp]; costs % preparation = 0.25_dp
-    by_vertex = execution_lagrangian(chain_graph(), [4], [0], costs, events=6)
+    by_vertex = execution_lagrangian(chain_graph(), [4], costs, events=6)
     found = by_vertex % optimum()
     call check(found % status == EXEC_STATUS_OPTIMAL .and. found % certificate == EXEC_CERTIFICATE_CLOSED_FORM, &
          'nonnegative per-vertex costs keep the closed-form certificate')
@@ -427,17 +426,16 @@ contains
          'sin and exp, of one kind, are priced apart; operand reads and C_prep are added separately')
     call close(found % lower_bound, found % objective, 'the per-vertex closed form has a zero gap')
 
-    plan = execution_plan(lagrangian_graph(), [4, 7, 7, 9], [0, 0, 1, 0], 1, 1)
+    plan = execution_plan(lagrangian_graph(), [4, 7, 2, 9], 1, 1)
     plain % per_vertex = [(1.0_dp, v = 1, plan % num_vertices())]; plain % per_vertex_unit = 'instruction'
-    plain % varied_factor = 3.0_dp
     by_vertex = execution_lagrangian(plan, plain)
     found = by_vertex % optimum()
-    call close(found % objective, 9.0_dp + 3.0_dp*7.0_dp, &
-         'per-vertex costs are multiplied by varied_factor in the varied pass (9 value items, 7 varied)')
+    call close(found % objective, 9.0_dp, &
+         'a stationarity shares the items of its Lagrangian: 9 items, each priced once')
 
     costs = chain_costs(5.0_dp)
     costs % per_vertex = [-1.0_dp, 20.0_dp, 20.0_dp, 4.0_dp]; costs % per_vertex_unit = 'cycle'
-    by_vertex = execution_lagrangian(chain_graph(), [4], [0], costs, events=6)
+    by_vertex = execution_lagrangian(chain_graph(), [4], costs, events=6)
     found = by_vertex % optimum(retention=EXEC_RETAIN_RESIDUAL)
     call check(found % certificate /= EXEC_CERTIFICATE_CLOSED_FORM, &
          'a negative per-vertex cost is accepted and voids the closed form')
@@ -446,7 +444,7 @@ contains
        call close(found % objective, 44.5_dp, 'a negative per-vertex cost gives the per-kind negative optimum')
     end if
     costs % per_vertex(3) = ieee_value(1.0_dp, ieee_quiet_nan)
-    by_vertex = execution_lagrangian(chain_graph(), [4], [0], costs, events=6)
+    by_vertex = execution_lagrangian(chain_graph(), [4], costs, events=6)
     found = by_vertex % optimum()
     call check(found % status == EXEC_STATUS_INVALID, 'a NaN per-vertex cost is invalid')
   end subroutine

@@ -5,7 +5,7 @@
 ! through its Taylor terms, the higher derivatives of the original plan.
 !
 ! Symbols: q the state tuple (q_0, q_1), z the design, x the coordinate,
-! lambda_k a varied multiplier, R_j output j. The laws, s = q_0 q_1 +
+! lambda_k a batch multiplier, R_j output j. The laws, s = q_0 q_1 +
 ! sin q_0:
 !
 !      R_1 = s^2 + z q_1             R_4 = q_0/q_1 + q_1^3 + sqrt(q_1) + cos q_0
@@ -45,8 +45,7 @@ contains
     call check_value_partials()
     call check_actions()
     call check_selection_and_inputs()
-    call check_varied_multipliers()
-    call check_fallback()
+    call check_multiplier_stationarities()
     call check_emitted_jacobian()
     call check_backend_and_schedule()
     call check_singular_partials()
@@ -75,13 +74,13 @@ contains
     call residual_laws(residuals, shared)
     lin = execution_linearization(shared)
     call check(lin % num_outputs() == outputs .and. all([(lin % supported(o), o = 1, outputs)]), &
-         'every output of a plan without a varied multiplier is linearized')
-    call check(lin % num_lowered() == shared % num_vertices(), 'value outputs need no tangent vertex')
+         'every output of the plan is linearized')
+    call check(lin % num_lowered() == shared % num_vertices(), 'the vertices with edges are the plan''s own')
     extended = lin % extended_plan()
     call check(extended % num_outputs() == outputs .and. extended % num_vertices() > shared % num_vertices() .and. &
          lin % num_edges() > 0, 'the partials extend the plan by ordinary vertices')
-    call check(all([(extended % output(o) == shared % output(o) .and. extended % varied_multiplier(o) == 0, &
-         o = 1, outputs)]), 'each output of the extended plan is the vertex of the original output')
+    call check(all([(extended % output(o) == shared % output(o), o = 1, outputs)]), &
+         'each output of the extended plan is the vertex of the original output')
     call exact(point, design_value(1), position(1), exact_values, jq, jz, jx)
     call cpu % evaluate_outputs(extended, point, design_value, reference, extended_values, position)
     call cpu % evaluate_outputs(shared, point, design_value, reference, cpu_values, position)
@@ -222,12 +221,12 @@ contains
   !
   !      L = lambda_1 R_1 + lambda_1^2 R_2 + lambda_2 R_2 + lambda_2 lambda_1 R_3
   !
-  ! dL/dlambda_1 = R_1 and dL/dlambda_2 = R_2 at lambda = 0. Lowered,
-  ! each is an output without a varied multiplier.
+  ! dL/dlambda_1 = R_1 and dL/dlambda_2 = R_2 at lambda = 0, each a law
+  ! of its own vertices, linearized as any other output.
   !-------------------------------------------------------------------!
-  subroutine check_varied_multipliers()
+  subroutine check_multiplier_stationarities()
     type(expression) :: residuals(outputs), lagrangian, stationary(4)
-    type(execution_plan) :: shared, varied, extended, plans(4)
+    type(execution_plan) :: shared, batch, extended, plans(4)
     type(execution_linearization) :: lin
     type(linearization_workspace) :: work
     type(execution_workspace) :: reference
@@ -249,33 +248,29 @@ contains
     do o = 1, 4
        plans(o) = stationary(o) % execution()
     end do
-    varied = execution_plan(plans)
-    call check(all([(varied % varied_multiplier(o) == 0, o = 1, 4)]), &
-         'the stationarities are rules of their own beside a value output, no multiplier selector')
-    lin = execution_linearization(varied)
-    call check(all([(lin % supported(o), o = 1, 4)]), 'stationarities in varied multipliers are lowered')
+    batch = execution_plan(plans)
+    lin = execution_linearization(batch)
+    call check(all([(lin % supported(o), o = 1, 4)]), 'stationarities in multipliers are linearized as any output')
     extended = lin % extended_plan()
-    call check(all([(extended % varied_multiplier(o) == 0, o = 1, 4)]), &
-         'the extended plan carries no multiplier selector')
     call exact(point, design_value(1), position(1), exact_values, jq, jz, jx)
     call cpu % evaluate_outputs(extended, point, design_value, reference, extended_values, position)
-    call cpu % evaluate_outputs(varied, point, design_value, reference, cpu_values, position)
+    call cpu % evaluate_outputs(batch, point, design_value, reference, cpu_values, position)
     call lin % evaluate(work, point, design_value, values, position)
     do o = 1, 4
-       call close(values(o), exact_values(rows(o)), 'a lowered stationarity is the law its multiplier multiplies')
-       call close(values(o), cpu_values(o), 'a lowered stationarity equals the varied evaluation of the CPU kernel')
-       call close(extended_values(o), cpu_values(o), 'the CPU backend evaluates the lowered stationarities')
+       call close(values(o), exact_values(rows(o)), 'a linearized stationarity is the law its multiplier multiplies')
+       call close(values(o), cpu_values(o), 'a linearized stationarity equals the CPU kernel''s value')
+       call close(extended_values(o), cpu_values(o), 'the CPU backend evaluates the extended stationarities')
     end do
     do o = 1, 4
        g = 0.0_dp; rg = 0.0_dp
        call lin % gradient(work, o, value, g, dg, xg)
-       call cpu % gradient_of_output(varied, o, reference, reference_value, rg, rdg, rxg)
+       call cpu % gradient_of_output(batch, o, reference, reference_value, rg, rdg, rxg)
        do c = 0, 1
           call close(g(c), jq(rows(o),c), 'the partial of a stationarity in the state')
-          call close(g(c), rg(c), 'the partial of a stationarity equals the mixed reverse partial')
+          call close(g(c), rg(c), 'the partial of a stationarity equals the reverse partial')
        end do
-       call close(dg(1), rdg(1), 'the partial of a stationarity in the design equals the mixed reverse partial')
-       call close(xg(1), rxg(1), 'the partial of a stationarity in the coordinate equals the mixed reverse partial')
+       call close(dg(1), rdg(1), 'the partial of a stationarity in the design equals the reverse partial')
+       call close(xg(1), rxg(1), 'the partial of a stationarity in the coordinate equals the reverse partial')
        call close(dg(1), jz(rows(o)), 'the partial of a stationarity in the design')
     end do
     actions = 0.0_dp
@@ -283,71 +278,7 @@ contains
     call lin % transpose_action(work, weights(1:4), state_adjoint, design_adjoint, position_adjoint)
     call close(dot_product(weights(1:4), actions), dot_product(state_adjoint, state_direction) + &
          design_adjoint(1)*design_direction(1) + position_adjoint(1)*position_direction(1), &
-         'the actions of lowered stationarities are dual')
-  end subroutine
-
-  !-------------------------------------------------------------------!
-  ! A tangent through a step whose argument reads lambda_1 is not
-  ! lowered; that output falls back to the CPU backend, which checks
-  ! the step numerically. The step here is of lambda_1 (q_0 - q_0), its
-  ! partial zero at run time. Formed from vertices, since an expression
-  ! refuses a step of the state or a multiplier.
-  !
-  !      L = lambda_1 q_0 + H(lambda_1 (q_0 - q_0)) q_0
-  !      outputs: dL/dlambda_1 (fallback), L (lowered value), d(lambda_1 q_0)/dlambda_1
-  !-------------------------------------------------------------------!
-  subroutine check_fallback()
-    type(execution_vertex) :: nodes(8)
-    type(execution_plan) :: raw, extended
-    type(execution_linearization) :: lin
-    type(linearization_workspace) :: work
-    type(execution_workspace) :: reference
-    type(cpu_backend) :: cpu
-    real(dp) :: q(0:0), z(1), values(3), cpu_values(3), actions(3), g(0:0), rg(0:0), value, reference_value
-    real(dp) :: state_adjoint(0:0)
-    integer :: o
-
-    nodes(1) = execution_vertex(EXEC_VERTEX_LEAF, 0, 0, EXEC_ARGUMENT_STATE, 1, 0, 0, 0.0_dp)
-    nodes(2) = execution_vertex(EXEC_VERTEX_LEAF, 0, 0, EXEC_ARGUMENT_MULTIPLIER, 1, 0, 0, 0.0_dp)
-    nodes(3) = execution_vertex(EXEC_VERTEX_PRODUCT, 2, 1, 0, 0, 0, 0, 0.0_dp)
-    nodes(4) = execution_vertex(EXEC_VERTEX_DIFFERENCE, 1, 1, 0, 0, 0, 0, 0.0_dp)
-    nodes(5) = execution_vertex(EXEC_VERTEX_PRODUCT, 2, 4, 0, 0, 0, 0, 0.0_dp)
-    nodes(6) = execution_vertex(EXEC_VERTEX_FUNCTION, 5, 0, 0, 0, EXEC_UNIT_STEP, 0, 0.0_dp)
-    nodes(7) = execution_vertex(EXEC_VERTEX_PRODUCT, 6, 1, 0, 0, 0, 0, 0.0_dp)
-    nodes(8) = execution_vertex(EXEC_VERTEX_SUM, 3, 7, 0, 0, 0, 0, 0.0_dp)
-    raw = execution_plan(nodes, [8, 8, 3], [1, 0, 1], 1, 1)
-    lin = execution_linearization(raw)
-    call check(.not. lin % supported(1) .and. lin % supported(2) .and. lin % supported(3), &
-         'only the tangent through a step of lambda_1 falls back')
-    extended = lin % extended_plan()
-    call check(extended % output(1) == raw % output(1) .and. extended % varied_multiplier(1) == 1 .and. &
-         extended % varied_multiplier(2) == 0 .and. extended % varied_multiplier(3) == 0, &
-         'a fallback output retains its vertex and selector in the extended plan')
-    q = [0.8_dp]; z = [0.4_dp]
-    call cpu % evaluate_outputs(raw, q, z, reference, cpu_values)
-    call lin % evaluate(work, q, z, values)
-    call check(values(1) == cpu_values(1), 'a fallback value is the CPU kernel''s')
-    do o = 1, 3
-       call close(values(o), 0.8_dp, 'each output is q_0')
-    end do
-    do o = 1, 3
-       g = 0.0_dp; rg = 0.0_dp
-       call lin % gradient(work, o, value, g)
-       call close(g(0), 1.0_dp, 'each partial is one; the partial of a step is zero')
-       if (o == 1) then
-          call cpu % gradient_of_output(raw, o, reference, reference_value, rg)
-          call check(g(0) == rg(0), 'a fallback partial is the CPU kernel''s')
-       end if
-    end do
-    actions = 0.0_dp
-    call lin % forward_action(work, [0.5_dp], actions)
-    do o = 1, 3
-       call close(actions(o), 0.5_dp, 'the forward action with a fallback output')
-    end do
-    call lin % transpose_action(work, [1.0_dp, 2.0_dp, 3.0_dp], state_adjoint)
-    call close(state_adjoint(0), 6.0_dp, 'the transpose action with a fallback output')
-    call close(dot_product([1.0_dp, 2.0_dp, 3.0_dp], actions), state_adjoint(0)*0.5_dp, &
-         'the actions with a fallback output are dual')
+         'the actions of the stationarities are dual')
   end subroutine
 
   !-------------------------------------------------------------------!
@@ -357,8 +288,8 @@ contains
   !-------------------------------------------------------------------!
   subroutine check_emitted_jacobian()
     type(expression) :: residuals(outputs), lagrangian, stationary(2)
-    type(execution_plan) :: shared, jacobian, state_only, one_output, varied, varied_jacobian, plans(2)
-    type(execution_linearization) :: lin, varied_lin
+    type(execution_plan) :: shared, jacobian, state_only, one_output, batch, batch_jacobian, plans(2)
+    type(execution_linearization) :: lin, batch_lin
     type(linearization_workspace) :: work
     type(execution_workspace) :: reference
     type(cpu_backend) :: cpu
@@ -377,8 +308,6 @@ contains
          position=.true.)
     call check(size(entry_output) == 14 .and. jacobian % num_outputs() == 14, &
          'one entry per leaf each output''s ancestry reads')
-    call check(all([(jacobian % varied_multiplier(k) == 0, k = 1, size(entry_output))]), &
-         'the Jacobian plan has no varied multiplier')
     call check(all(entry_output(1:3) == 1) .and. all(entry_argument(1:3) == [EXEC_ARGUMENT_STATE, EXEC_ARGUMENT_STATE, &
          EXEC_ARGUMENT_DESIGN]) .and. all(entry_index(1:3) == [0, 1, 1]), &
          'the entries of an output: the state ascending, then the design')
@@ -438,21 +367,21 @@ contains
     stationary(1) = stationarity(lagrangian, multiplier(1))
     stationary(2) = stationarity(lagrangian, multiplier(2))
     plans(1) = stationary(1) % execution(); plans(2) = stationary(2) % execution()
-    varied = execution_plan(plans)
-    varied_lin = execution_linearization(varied)
-    call varied_lin % emitted_jacobian(varied_jacobian, other_output, other_argument, other_index)
+    batch = execution_plan(plans)
+    batch_lin = execution_linearization(batch)
+    call batch_lin % emitted_jacobian(batch_jacobian, other_output, other_argument, other_index)
     deallocate(entry_values); allocate(entry_values(size(other_output)))
-    call cpu % evaluate_outputs(varied_jacobian, point, design_value, reference, entry_values, position)
-    call varied_lin % evaluate(work, point, design_value, values, position)
+    call cpu % evaluate_outputs(batch_jacobian, point, design_value, reference, entry_values, position)
+    call batch_lin % evaluate(work, point, design_value, values, position)
     do k = 1, size(other_output)
        g = 0.0_dp
-       call varied_lin % gradient(work, other_output(k), value, g)
+       call batch_lin % gradient(work, other_output(k), value, g)
        call close(entry_values(k), g(other_index(k)), 'a Jacobian entry of a stationarity equals its accumulated partial')
        call close(entry_values(k), jq(other_output(k), other_index(k)), 'a Jacobian entry of a stationarity')
     end do
     chosen = [(.true., k = 1, size(other_output))]
-    call compare_taylor(varied, varied_jacobian, other_output, other_argument, other_index, chosen, 1, &
-         'the Taylor term of a stationarity''s Jacobian entry is the mixed derivative of the varied plan')
+    call compare_taylor(batch, batch_jacobian, other_output, other_argument, other_index, chosen, 1, &
+         'the Taylor term of a stationarity''s Jacobian entry is the second derivative of its plan')
   end subroutine
 
   !-------------------------------------------------------------------!
@@ -558,9 +487,9 @@ contains
   end subroutine
 
   !-------------------------------------------------------------------!
-  ! dL/dlambda_1 of L = lambda_1 q_0 + lambda_1^2 q_1 + lambda_2 q_2:
-  ! lowering removes q_2, which the original ancestry reads; as
-  ! gradient_of_output, the partial overwrites it with zero
+  ! dL/dlambda_1 of L = lambda_1 q_0 + lambda_1^2 q_1 + lambda_2 q_2,
+  ! read on the Lagrangian's tuple: the stationarity reads no q_2, and
+  ! the partial leaves it as gradient_of_output does
   !-------------------------------------------------------------------!
   subroutine check_original_reads()
     type(expression) :: q0, q1, q2, lagrangian, stationary
@@ -575,8 +504,7 @@ contains
     lagrangian = multiplier(1)*q0 + multiplier(1)*multiplier(1)*q1 + multiplier(2)*q2
     stationary = stationarity(lagrangian, multiplier(1))
     plan = stationary % execution()
-    call check(plan % num_components() == 3 .and. plan % varied_multiplier(1) == 0, &
-         'the stationarity reads the Lagrangian''s three components, no multiplier selector')
+    call check(plan % num_components() == 3, 'the stationarity reads the Lagrangian''s three components')
     lin = execution_linearization(plan)
     q = [0.5_dp, 0.6_dp, 0.7_dp]
     call cpu % evaluate_outputs(plan, q, design_value, reference, values)

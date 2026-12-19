@@ -7,11 +7,10 @@
 ! Gamma. For the selected outputs of a plan (operation_execution), an
 ! item i is
 !
-!      (v, kappa)   the forward value of plan vertex v in the pass of
-!                   context kappa: kappa = 0 the value pass, kappa > 0
-!                   the pass varying multiplier lambda_kappa, which
-!                   stores v's value and its partial in lambda_kappa.
-!                   Contexts never merge, even where values coincide.
+!      v            the forward value of plan vertex v in the value pass;
+!                   a stationarity in a multiplier is an output of its
+!                   own vertices (operation_expression), so one pass
+!                   forms every output
 !      token o      the completed write of output o into reserved output
 !                   storage, for an output declared emitted; it stores
 !                   nothing in the derived store (fixed output bytes
@@ -63,14 +62,13 @@
 ! time expansion, for a plan of any size.
 !
 ! Scope. cpu_schedule is a reference compute-once forward schedule of
-! evaluate_outputs: the value pass, then one pass per varied multiplier,
-! each over the union of its outputs' ancestries in depth-first order,
-! each output written after its pass. Its order follows the backend's
+! evaluate_outputs: the value pass over the union of the outputs'
+! ancestries in depth-first order, each output written after it. Its order follows the backend's
 ! cached ancestries but is not asserted identical to them; with every
 ! value retained, G and the peak are independent of that order.
 ! EXEC_RETAIN_ALL keeps every forward value, as the reverse sweep of
-! gradient_of_output requires, and every context's copy, a conservative
-! model of a workspace that recycles slots; EXEC_RETAIN_RESIDUAL models
+! gradient_of_output requires, a conservative model of a workspace that
+! recycles slots; EXEC_RETAIN_RESIDUAL models
 ! a residual-only caller that discards a value after its last read. The
 ! reverse and derivative-term sweeps are not modelled; nothing here
 ! claims an optimal derivative schedule. A feasible integral schedule of
@@ -86,16 +84,16 @@
 ! cost in cost_unit (a backend's estimate for that vertex alone).
 !
 ! Execution. execute replays an audited schedule numerically, event by
-! event as given: each compute of a value item (v, kappa) runs v's one
-! instruction by cpu_values in context kappa's own workspace, reading
+! event as given: each compute of a value item v runs v's one
+! instruction by cpu_values in the replay's workspace, reading
 ! operands that the replay itself checks resident (computed and not
 ! since discarded), so a discarded or stale value is never read; a
 ! recompute rewrites the same slot from the same inputs. A token writes
 ! its output when computed; an output not emitted is read from its
-! root, resident after the last event. Contexts never share storage.
-! This reference executor allocates one workspace of every plan vertex
-! per context: its allocated storage is not the modelled peak, which is
-! logical, and nothing here bounds physical storage.
+! root, resident after the last event. This reference executor
+! allocates one workspace of every plan vertex: its allocated storage is
+! not the modelled peak, which is logical, and nothing here bounds
+! physical storage.
 !
 ! The binary program. optimum returns a schedule of least G for the
 ! model's K with a certificate, never by enumerating schedules:
@@ -172,15 +170,13 @@ module operation_execution_lagrangian
   ! measurements.
   type :: execution_costs
      character(len=32) :: cost_unit = 'instruction', memory_unit = 'value'
-     ! per compute, by instruction kind (EXEC_VERTEX_*), times
-     ! varied_factor in a varied-multiplier pass
+     ! per compute, by instruction kind (EXEC_VERTEX_*)
      real(dp) :: instruction(EXEC_VERTEX_DERIVATIVE) = 1.0_dp
      ! Optional, per plan vertex v (one entry per vertex of the graph):
      ! the compute cost of v, replacing instruction(kind(v)) for that
      ! vertex alone, e.g. a backend's cost-model estimate of v's lowered
      ! instructions. Its unit is named by per_vertex_unit, which must
-     ! equal cost_unit. It is still multiplied by varied_factor in a
-     ! varied pass and operand_read is still added per slot (zero it if
+     ! equal cost_unit. operand_read is still added per slot (zero it if
      ! the estimate includes the loads). Negative entries are accepted as
      ! by the generic model (they void the closed form); a non-finite
      ! entry makes optimum INVALID, as a non-finite instruction cost does.
@@ -189,13 +185,12 @@ module operation_execution_lagrangian
      ! optimises together. preparation remains separate.
      real(dp), allocatable :: per_vertex(:)
      character(len=32) :: per_vertex_unit = ''
-     real(dp) :: varied_factor = 1.0_dp
      ! per operand slot read (a leaf reads its input) and per output token
      real(dp) :: operand_read = 0.0_dp, output_write = 0.0_dp
      ! C_prep, in cost_unit, once per model (e.g. compilation), never
      ! included into a vertex's cost
      real(dp) :: preparation = 0.0_dp
-     ! one stored real (a varied pass stores two per item), the transient
+     ! one stored real per item, the transient
      ! scratch of one compute by kind, the bound M, and M_r: the immutable
      ! inputs and the reserved output storage
      real(dp) :: word = 1.0_dp
@@ -247,11 +242,11 @@ module operation_execution_lagrangian
      integer :: items = 0, edges = 0, events = 0, demands = 0, plan_vertices = 0
      ! Instruction semantics bind a cost model to the graph it describes.
      type(execution_vertex), allocatable :: source_vertices(:)
-     ! per item: its plan vertex (zero for a token), its context, its
-     ! operands parent(edge_start(i):edge_start(i+1)-1), its rank among
-     ! the demanded (zero if not), its cost w, memory m and scratch s;
-     ! per edge its child; per rank the demanded item
-     integer, allocatable :: vertex(:), context(:), edge_start(:), parent(:), child(:), rank(:), demand(:)
+     ! per item: its plan vertex (zero for a token), its operands
+     ! parent(edge_start(i):edge_start(i+1)-1), its rank among the
+     ! demanded (zero if not), its cost w, memory m and scratch s; per
+     ! edge its child; per rank the demanded item
+     integer, allocatable :: vertex(:), edge_start(:), parent(:), child(:), rank(:), demand(:)
      real(dp), allocatable :: cost(:), memory(:), scratch(:)
      ! the items of plan vertex v, by_vertex(vertex_start(v):vertex_start(v+1)-1);
      ! per output its root item and its token
@@ -263,7 +258,7 @@ module operation_execution_lagrangian
    contains
      procedure :: num_items, num_edges, num_demanded, num_primal, num_dual
      procedure :: num_events => lagrangian_events
-     procedure :: instruction, token, edge, item_vertex, item_context, demanded
+     procedure :: instruction, token, edge, item_vertex, demanded
      procedure :: primal_index, dual_index, density
      procedure :: objective, evaluate, taylor, kkt, primal_point, audit
      procedure :: optimum, sparse_program, execute
@@ -290,29 +285,26 @@ contains
     type(execution_lagrangian) :: this
     integer :: o
     this = lagrangian_of_graph(plan % vertices(), [(plan % output(o), o = 1, plan % num_outputs())], &
-         [(plan % varied_multiplier(o), o = 1, plan % num_outputs())], costs, selected, emitted, events)
+         costs, selected, emitted, events)
   end function
 
   !===================================================================!
   ! The execution Lagrangian of vertices in evaluation order (a plan's,
-  ! or a small exported subgraph's) with outputs and their varied
-  ! multipliers. Gamma is formed pass by pass in the backend's order: the
-  ! value outputs, then each varied multiplier by its first selected
-  ! output; within a pass the union of the selected ancestries, depth
-  ! first, operands (first, then second) before their reader; the tokens
-  ! last. events is K of the time expansion, by default one per item.
+  ! or a small exported subgraph's) with outputs. Gamma is formed in the
+  ! backend's order: the union of the selected ancestries, depth first,
+  ! operands (first, then second) before their reader; the tokens last. events is K of the time expansion, by default one per item.
   !===================================================================!
-  function lagrangian_of_graph(nodes, outputs, selectors, costs, selected, emitted, events) result(this)
+  function lagrangian_of_graph(nodes, outputs, costs, selected, emitted, events) result(this)
     use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
     type(execution_vertex), intent(in) :: nodes(:)
-    integer, intent(in) :: outputs(:), selectors(:)
+    integer, intent(in) :: outputs(:)
     type(execution_costs), intent(in) :: costs
     logical, intent(in), optional :: selected(:), emitted(:)
     integer, intent(in), optional :: events
     type(execution_lagrangian) :: this
     logical, allocatable :: chosen(:), written(:), expanded(:)
-    integer, allocatable :: contexts(:), mark(:), local(:), stack(:), vertex(:), context(:), start(:), parent(:)
-    integer :: n, m, c, o, v, i, top, found, linked
+    integer, allocatable :: mark(:), local(:), stack(:), vertex(:), start(:), parent(:)
+    integer :: n, m, o, v, i, top, found, linked
 
     if (.not. all(ieee_is_finite([costs % word, costs % reserved, costs % scratch])) .or. &
          costs % word < 0.0_dp .or. costs % reserved < 0.0_dp .or. any(costs % scratch < 0.0_dp)) &
@@ -325,8 +317,8 @@ contains
        if (len_trim(costs % per_vertex_unit) == 0 .or. costs % per_vertex_unit /= costs % cost_unit) &
             error stop 'operation_execution_lagrangian: per-vertex costs name their unit, which is cost_unit'
     end if
-    if (size(selectors) /= m .or. any(outputs < 1) .or. any(outputs > n) .or. any(selectors < 0)) &
-         error stop 'operation_execution_lagrangian: each output names a vertex and a varied multiplier, or zero'
+    if (any(outputs < 1) .or. any(outputs > n)) &
+         error stop 'operation_execution_lagrangian: each output names a vertex'
     do v = 1, n
        if (nodes(v) % kind < EXEC_VERTEX_LEAF .or. nodes(v) % kind > EXEC_VERTEX_DERIVATIVE .or. &
             nodes(v) % first < 0 .or. nodes(v) % first >= v .or. nodes(v) % second < 0 .or. nodes(v) % second >= v) &
@@ -340,43 +332,34 @@ contains
          error stop 'operation_execution_lagrangian: one selection and one emission are given per output'
     written = written .and. chosen
 
-    ! the passes: the values, then each varied multiplier by its first output
-    contexts = [integer ::]
-    if (any(chosen .and. selectors == 0)) contexts = [0]
-    do o = 1, m
-       if (.not. chosen(o) .or. selectors(o) == 0) cycle
-       if (.not. any(contexts == selectors(o))) contexts = [contexts, selectors(o)]
-    end do
-
+    ! the value pass: the union of the selected ancestries
     allocate(mark(n), local(n), source=0)
     allocate(stack(2*n + 1), expanded(2*n + 1))
-    allocate(vertex(max(n, 1)), context(max(n, 1)), start(max(n, 1) + 1), parent(max(2*n, 1)))
+    allocate(vertex(max(n, 1)), start(max(n, 1) + 1), parent(max(2*n, 1)))
     allocate(this % root(m), this % token_of(m), source=0)
     found = 0; linked = 0
-    do c = 1, size(contexts)
-       do o = 1, m
-          if (.not. chosen(o) .or. selectors(o) /= contexts(c)) cycle
-          top = 1; stack(1) = outputs(o); expanded(1) = .false.
-          do while (top > 0)
-             v = stack(top)
-             if (expanded(top)) then
-                top = top - 1
-                call add_item(v, contexts(c))
-             else if (mark(v) == c) then
-                top = top - 1
-             else
-                mark(v) = c; expanded(top) = .true.
-                if (nodes(v) % second > 0) call push(nodes(v) % second)
-                if (nodes(v) % first > 0) call push(nodes(v) % first)
-             end if
-          end do
-          this % root(o) = local(outputs(o))
+    do o = 1, m
+       if (.not. chosen(o)) cycle
+       top = 1; stack(1) = outputs(o); expanded(1) = .false.
+       do while (top > 0)
+          v = stack(top)
+          if (expanded(top)) then
+             top = top - 1
+             call add_item(v)
+          else if (mark(v) == 1) then
+             top = top - 1
+          else
+             mark(v) = 1; expanded(top) = .true.
+             if (nodes(v) % second > 0) call push(nodes(v) % second)
+             if (nodes(v) % first > 0) call push(nodes(v) % first)
+          end if
        end do
+       this % root(o) = local(outputs(o))
     end do
     ! a token reads its root and writes into reserved output storage
     do o = 1, m
        if (.not. written(o)) cycle
-       call add_item(0, selectors(o))
+       call add_item(0)
        call add_edge(this % root(o))
        this % token_of(o) = found
     end do
@@ -384,7 +367,7 @@ contains
     start(found + 1) = linked + 1
 
     this % items = found; this % edges = linked; this % plan_vertices = n
-    this % vertex = vertex(:found); this % context = context(:found)
+    this % vertex = vertex(:found)
     this % edge_start = start(:found + 1); this % parent = parent(:linked)
     allocate(this % child(linked), this % rank(found), source=0)
     do i = 1, found
@@ -414,9 +397,8 @@ contains
           else
              this % cost(i) = costs % instruction(nodes(v) % kind)
           end if
-          this % cost(i) = this % cost(i) * merge(1.0_dp, costs % varied_factor, this % context(i) == 0) &
-               + costs % operand_read * reads(nodes(v))
-          this % memory(i) = costs % word * merge(1.0_dp, 2.0_dp, this % context(i) == 0)
+          this % cost(i) = this % cost(i) + costs % operand_read * reads(nodes(v))
+          this % memory(i) = costs % word
           this % scratch(i) = costs % scratch(nodes(v) % kind)
        end if
     end do
@@ -454,14 +436,14 @@ contains
   contains
     subroutine push(w)
       integer, intent(in) :: w
-      if (mark(w) == c) return
+      if (mark(w) == 1) return
       top = top + 1; stack(top) = w; expanded(top) = .false.
     end subroutine
-    subroutine add_item(w, kappa)
-      integer, intent(in) :: w, kappa
+    subroutine add_item(w)
+      integer, intent(in) :: w
       found = found + 1
-      call ensure(vertex, found); call ensure(context, found); call ensure(start, found + 1)
-      vertex(found) = w; context(found) = kappa; start(found) = linked + 1
+      call ensure(vertex, found); call ensure(start, found + 1)
+      vertex(found) = w; start(found) = linked + 1
       if (w == 0) return
       local(w) = found
       if (nodes(w) % first > 0) call add_edge(local(nodes(w) % first))
@@ -585,19 +567,16 @@ contains
          + this % demands + 1_int64
   end function
 
-  ! The item of a plan vertex in a context (zero: the value pass), or
-  ! zero when the vertex is outside the selected graph
-  pure integer function instruction(this, vertex, context) result(i)
+  ! The item of a plan vertex, or zero when the vertex is outside the
+  ! selected graph
+  pure integer function instruction(this, vertex) result(i)
     class(execution_lagrangian), intent(in) :: this
     integer, intent(in) :: vertex
-    integer, intent(in), optional :: context
-    integer :: kappa, t
-    kappa = 0
-    if (present(context)) kappa = context
+    integer :: t
     i = 0
     if (vertex < 1 .or. vertex > this % plan_vertices) return
     do t = this % vertex_start(vertex), this % vertex_start(vertex + 1) - 1
-       if (this % context(this % by_vertex(t)) == kappa) i = this % by_vertex(t)
+       i = this % by_vertex(t)
     end do
   end function
 
@@ -625,12 +604,6 @@ contains
     class(execution_lagrangian), intent(in) :: this
     integer, intent(in) :: item
     item_vertex = this % vertex(item)
-  end function
-
-  pure integer function item_context(this, item)
-    class(execution_lagrangian), intent(in) :: this
-    integer, intent(in) :: item
-    item_context = this % context(item)
   end function
 
   pure logical function demanded(this, item)
@@ -1137,24 +1110,20 @@ contains
     integer, intent(in), optional :: retention
     type(execution_schedule) :: schedule
     integer, allocatable :: order(:), last(:), discard_item(:)
-    integer :: n, values, i, k, t, e, kappa
+    integer :: n, values, i, k, t, e
     logical :: residual
     residual = .false.
     if (present(retention)) residual = retention == EXEC_RETAIN_RESIDUAL
     n = gamma % items
     values = count(gamma % vertex > 0)
     allocate(order(n), last(n), source=0)
-    k = 0; i = 1
-    do while (i <= values)
-       kappa = gamma % context(i)
-       do while (i <= values)
-          if (gamma % context(i) /= kappa) exit
-          k = k + 1; order(k) = i; i = i + 1
-       end do
-       do t = values + 1, n
-          if (gamma % context(t) /= kappa) cycle
-          k = k + 1; order(k) = t
-       end do
+    ! the values in Gamma's order, then the tokens
+    k = 0
+    do i = 1, values
+       k = k + 1; order(k) = i
+    end do
+    do t = values + 1, n
+       k = k + 1; order(k) = t
     end do
     do k = 1, n
        do e = gamma % edge_start(order(k)), gamma % edge_start(order(k) + 1) - 1
@@ -1400,9 +1369,9 @@ contains
 
   !===================================================================!
   ! The plan must be the graph of this Lagrangian: its vertex and output
-  ! counts, each selected output's root item at that output's vertex and
-  ! varied multiplier, and each value item's operand items at its
-  ! vertex's distinct operands, in its own context. Refused otherwise.
+  ! counts, each selected output's root item at that output's vertex, and
+  ! each value item's operand items at its vertex's distinct operands.
+  ! Refused otherwise.
   !===================================================================!
   subroutine require_plan(this, plan, nodes)
     class(execution_lagrangian), intent(in) :: this
@@ -1423,8 +1392,7 @@ contains
        end do
        do o = 1, size(this % root)
           if (this % root(o) == 0) cycle
-          if (this % vertex(this % root(o)) /= plan % output(o) .or. &
-               this % context(this % root(o)) /= plan % varied_multiplier(o)) matched = .false.
+          if (this % vertex(this % root(o)) /= plan % output(o)) matched = .false.
        end do
        do i = 1, this % items
           if (.not. matched) exit
@@ -1436,8 +1404,7 @@ contains
           if (this % edge_start(i + 1) - this % edge_start(i) /= operands) matched = .false.
           do e = this % edge_start(i), this % edge_start(i + 1) - 1
              p = this % parent(e)
-             if (this % context(p) /= this % context(i) .or. &
-                  (this % vertex(p) /= nodes(v) % first .and. this % vertex(p) /= nodes(v) % second)) matched = .false.
+             if (this % vertex(p) /= nodes(v) % first .and. this % vertex(p) /= nodes(v) % second) matched = .false.
           end do
        end do
     end if
@@ -1449,17 +1416,16 @@ contains
   ! given, never by another order: audited first and refused if
   ! infeasible (values untouched; an error stop when no report is
   ! requested), then replayed event by event. Each compute of a value
-  ! item (v, kappa) runs v's one instruction by cpu_values in context
-  ! kappa's own workspace, after checking each operand item resident
+  ! item v runs v's one instruction by cpu_values in the replay's
+  ! workspace, after checking each operand item resident
   ! (computed, and not discarded since); the discards of an event follow
   ! its compute, as in the audit. An emitted output is written when its
   ! token is computed, from its resident root; another selected output
-  ! from its root, resident after the last event: the value, or in a
-  ! varied pass the partial in the varied multiplier, as evaluate_outputs
-  ! returns it. An output not selected keeps its entry. The numerical
-  ! formulas are those of cpu_values; nothing survives the call. Each
-  ! call allocates one workspace of every plan vertex per context: not
-  ! the modelled (logical) peak, and not bounded by it.
+  ! from its root, resident after the last event: its value, as
+  ! evaluate_outputs returns it. An output not selected keeps its entry.
+  ! The numerical formulas are those of cpu_values; nothing survives the
+  ! call. Each call allocates one workspace of every plan vertex: not the
+  ! modelled (logical) peak, and not bounded by it.
   !===================================================================!
   subroutine execute(this, plan, schedule, q, z, values, position, report)
     use, intrinsic :: ieee_arithmetic, only : ieee_value, ieee_quiet_nan
@@ -1471,14 +1437,14 @@ contains
     real(dp), intent(in), optional :: position(:)
     type(execution_audit), intent(out), optional :: report
     type(execution_vertex), allocatable :: nodes(:)
-    type(execution_workspace), allocatable :: workspaces(:)
+    type(execution_workspace) :: workspace
     type(execution_audit) :: audited
     integer, allocatable :: kinds(:), firsts(:), seconds(:), arguments(:), fields(:), orders(:), components(:)
-    integer, allocatable :: contexts(:), space(:), output_of(:)
+    integer, allocatable :: output_of(:)
     real(dp), allocatable :: coefficients(:), resident_values(:), staged(:)
     logical, allocatable :: resident(:)
     real(dp) :: stale
-    integer :: k, t, i, e, v, o, c, executed
+    integer :: k, t, i, e, v, o, executed
 
     call this % require_plan(plan, nodes)
     if (size(values) /= size(this % root)) error stop 'operation_execution_lagrangian: one value is returned per output'
@@ -1494,23 +1460,12 @@ contains
     kinds = nodes % kind; firsts = nodes % first; seconds = nodes % second; arguments = nodes % argument
     fields = nodes % field; orders = nodes % order; components = nodes % component
     coefficients = nodes % coefficient
-    ! one workspace per context: contexts never share a slot
-    allocate(contexts(0), space(this % items), output_of(this % items), source=0)
-    do i = 1, this % items
-       space(i) = 0
-       do c = 1, size(contexts)
-          if (contexts(c) == this % context(i)) space(i) = c
-       end do
-       if (space(i) > 0) cycle
-       contexts = [contexts, this % context(i)]
-       space(i) = size(contexts)
-    end do
-    allocate(workspaces(size(contexts)))
+    allocate(output_of(this % items), source=0)
     do o = 1, size(this % token_of)
        if (this % token_of(o) > 0) output_of(this % token_of(o)) = o
     end do
-    ! resident_values(i): the output meaning of item i's last compute (its value, or
-    ! its partial in a varied pass), poisoned when discarded
+    ! resident_values(i): the value of item i's last compute, poisoned
+    ! when discarded
     stale = ieee_value(1.0_dp, ieee_quiet_nan)
     allocate(resident_values(this % items), source=stale)
     allocate(resident(this % items), source=.false.)
@@ -1527,7 +1482,7 @@ contains
           v = this % vertex(i)
           if (v > 0) then
              call cpu_values(kinds, firsts, seconds, arguments, fields, orders, coefficients, components, &
-                  this % context(i), v, q, z, workspaces(space(i)), resident_values(i), position, [v])
+                  v, q, z, workspace, resident_values(i), position, [v])
           else
              staged(output_of(i)) = resident_values(this % parent(this % edge_start(i)))
           end if

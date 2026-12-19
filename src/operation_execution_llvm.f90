@@ -109,7 +109,7 @@ contains
     integer, intent(in), optional :: schedule(:)
     type(execution_vertex), allocatable :: nodes(:)
     logical, allocatable :: needed(:)
-    integer, allocatable :: path(:), roots(:), selectors(:), ends(:)
+    integer, allocatable :: path(:), roots(:), ends(:)
     real(c_double), allocatable :: estimates(:)
     character(c_char) :: message(1024)
     integer :: o, i, n
@@ -122,12 +122,8 @@ contains
     this % vertices_only = present(schedule)
     nodes = plan % vertices(); n = size(nodes)
     roots = [(plan % output(o), o=1,plan % num_outputs())]
-    selectors = [(plan % varied_multiplier(o), o=1,plan % num_outputs())]
     if (.not. llvm_available()) then
        this % diagnostic = 'LLVM is unavailable for this build or precision'; return
-    end if
-    if (.not. present(schedule) .and. any(this % chosen .and. selectors /= 0)) then
-       this % diagnostic = 'Varied multiplier outputs use the CPU backend until lowered'; return
     end if
     if (present(schedule)) then
        this % schedule = schedule

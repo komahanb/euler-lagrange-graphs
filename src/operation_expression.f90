@@ -935,10 +935,11 @@ contains
   ! multiplier read once, as a factor of a term whose other factor
   ! reads no multiplier; zero for a multiplier of any other form: the
   ! partial in that multiplier is then the law's vertices as they
-  ! stand (differentiated). One pass finds them all: the multiplier leaves and the readers of each
-  ! vertex counted, the vertices whose subtree reads a multiplier
-  ! marked in evaluation order, and the terms reached from the root
-  ! through sums alone, each once.
+  ! stand (differentiated). One pass finds them all: the multiplier
+  ! leaves and the readers of each vertex counted, the vertices whose
+  ! subtree reads a multiplier marked in evaluation order, and the
+  ! terms reached from the root through sums alone, each vertex on the
+  ! way read once.
   !===================================================================!
 
   function factors_of(lagrangian) result(law)
@@ -970,7 +971,9 @@ contains
             & reads_multiplier(lagrangian % second(i))
     end do
 
-    ! the terms, through the sums from the root, each vertex once
+    ! the terms, through the sums from the root, each vertex once; a
+    ! vertex read more than once is reached along more than one path, so
+    ! a multiplier under it is read more than once and is no factor
     allocate(pending(n))
     top          = 1
     pending(top) = n
@@ -982,7 +985,7 @@ contains
        case (VERTEX_SUM)
           do k = 1, 2
              other = merge(lagrangian % first(i), lagrangian % second(i), k == 1)
-             if (reached(other)) cycle
+             if (reached(other) .or. readers(other) /= 1) cycle
              reached(other) = .true.
              top            = top + 1
              pending(top)   = other
@@ -3528,7 +3531,7 @@ contains
        plan = this % prepared
     else
        plan = execution_plan(this % kind,this % first,this % second,this % position,this % leaf_input,this % order, &
-            this % coefficient,this % leaf_component,0,this % reading % num_inputs(),this % num_components())
+            this % coefficient,this % leaf_component,this % reading % num_inputs(),this % num_components())
     end if
   end function
 
@@ -3557,7 +3560,7 @@ contains
          call cpu % evaluate(this % prepared,q,z,workspace,value,position)
       else
          call cpu_values(this % kind, this % first, this % second, this % position, this % leaf_input, this % order, &
-           & this % coefficient, this % leaf_component, 0, this % root(),q,z,workspace,value,position)
+           & this % coefficient, this % leaf_component, this % root(),q,z,workspace,value,position)
       end if
     end subroutine evaluated
   end subroutine value_into
@@ -3636,7 +3639,7 @@ contains
          call cpu % gradient(this % prepared,q,z,work,value,g,position,g_design,g_position)
       else
          call cpu_gradient(this % kind, this % first, this % second, this % position, this % leaf_input, this % order, &
-         & this % coefficient, this % leaf_component, 0, this % root(),q,z,work,value,g,position,g_design,g_position)
+         & this % coefficient, this % leaf_component, this % root(),q,z,work,value,g,position,g_design,g_position)
       end if
     end subroutine
     ! the inputs at the site z = R s; the partial in the design
@@ -3829,7 +3832,7 @@ contains
 
     type(execution_workspace) :: workspace
     call cpu_terms(this % kind, this % first, this % second, this % position, this % leaf_input, this % order, &
-         & this % coefficient, this % leaf_component, 0, this % root(),q,nu,n,workspace,r,position, &
+         & this % coefficient, this % leaf_component, this % root(),q,nu,n,workspace,r,position, &
          & time_jet=time_jet)
   end function evaluated_over
 

@@ -118,8 +118,6 @@ contains
     allocate(root(m))
     do o = 1, m
        root(o) = plan % output(o)
-       if (this % demanded(o) .and. plan % varied_multiplier(o) /= 0) &
-            error stop 'operation_execution_accumulation: a demanded output varies no multiplier; lower it first'
     end do
 
     ! the live ancestry; operands precede their vertex

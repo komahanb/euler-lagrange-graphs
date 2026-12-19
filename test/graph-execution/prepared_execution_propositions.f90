@@ -109,7 +109,6 @@ contains
   ! derivatives are those of that rule.
   mixed=stationarity(multiplier(1)*raw+multiplier(1)*raw*raw, multiplier(1))
   reference=raw+raw*raw; plan=mixed % execution()
-  call check(plan % varied_multiplier()==0,'a non-factorable stationarity is a rule of its own, no multiplier selector')
   call mixed % prepare_execution()
   call backend % gradient(plan,q,z,workspace,value,state_gradient,position,design_gradient,position_gradient)
   call reference % gradient_at(q,z,ref_value,reference_gradient,position)
@@ -235,13 +234,13 @@ end subroutine check_prepared_execution
   integer, parameter :: gradient_order(5) = [1, 2, 4, 3, 2]
   type(expression) :: state_0, state_1, base, residuals(outputs), lagrangian, stationary(4), guarded(2)
   type(expression) :: summed, rebased_sum, rebased_product
-  type(execution_plan) :: plans(outputs), shared, copied, stationary_plans(4), varied, guarded_parts(2), guarded_plan
+  type(execution_plan) :: plans(outputs), shared, copied, stationary_plans(4), batch, guarded_parts(2), guarded_plan
   type(execution_plan) :: zero_parts(2), signed, layout_parts(2), layout
   type(execution_workspace) :: workspace, scalar_workspace
   class(execution_backend), allocatable :: backend
-  type(derivative_terms) :: qj(0:1), zj(1), results(outputs), varied_results(4), own
+  type(derivative_terms) :: qj(0:1), zj(1), results(outputs), batch_results(4), own
   type(dense_factorisation) :: factor
-  real(dp) :: q(0:1), z(1), position(1), output_values(outputs), first_values(outputs), varied_values(4)
+  real(dp) :: q(0:1), z(1), position(1), output_values(outputs), first_values(outputs), batch_values(4)
   real(dp) :: exact_values(outputs), state_partial(0:1,outputs), design_partial(outputs), position_partial(outputs)
   real(dp) :: state_gradient(0:1), design_gradient(1), position_gradient(1), scalar_gradient(0:1), value
   real(dp) :: direction(2,4), design_direction(4), jacobian(2,2), action(2), weight(2), solved(2), expected
@@ -273,7 +272,6 @@ end subroutine check_prepared_execution
        'a duplicate output keeps its place and names the same vertex')
   call check(shared % output(3) < shared % num_vertices() .and. shared % output(3) /= shared % output(1), &
        'an output inside another output''s ancestry is a distinct, non-last output')
-  call check(all([(shared % varied_multiplier(o)==0, o=1,outputs)]), 'value outputs carry no varied multiplier')
 
   ! values and local partials in q, z and the position
   call exact(q, z(1), position(1))
@@ -381,38 +379,36 @@ end subroutine check_prepared_execution
   do o = 1, 4
      stationary_plans(o) = stationary(o) % execution()
   end do
-  varied = execution_plan(stationary_plans)
-  call check(all([(varied % varied_multiplier(o)==0, o=1,4)]), &
-       'each stationarity is a rule of its own beside the value output, no multiplier selector')
-  call backend % evaluate_outputs(varied, q, z, workspace, varied_values, position)
-  call close(varied_values(1), exact_values(1), 'stationarity in lambda_1 with other selectors in the batch')
-  call close(varied_values(2), exact_values(2), 'stationarity in lambda_2 with other selectors in the batch')
-  call close(varied_values(3), exact_values(3), 'value output beside stationarities')
-  call close(varied_values(4), exact_values(1), 'duplicate stationarity')
+  batch = execution_plan(stationary_plans)
+  call backend % evaluate_outputs(batch, q, z, workspace, batch_values, position)
+  call close(batch_values(1), exact_values(1), 'stationarity in lambda_1 with other selectors in the batch')
+  call close(batch_values(2), exact_values(2), 'stationarity in lambda_2 with other selectors in the batch')
+  call close(batch_values(3), exact_values(3), 'value output beside stationarities')
+  call close(batch_values(4), exact_values(1), 'duplicate stationarity')
   do i = 1, size(gradient_order)
      o = gradient_order(i)
      state_gradient = 0.0_dp
-     call backend % gradient_of_output(varied, o, workspace, value, state_gradient)
+     call backend % gradient_of_output(batch, o, workspace, value, state_gradient)
      call close(state_gradient(0), state_partial(0,merge(1,o,o==4)), 'stationarity partials in any order')
      call close(state_gradient(1), state_partial(1,merge(1,o,o==4)), 'stationarity partials in any order')
   end do
-  varied_values = -99.0_dp
-  call backend % evaluate_outputs(varied, q, z, workspace, varied_values, position, selected=[.true.,.false.,.true.,.false.])
-  call check(varied_values(2) == -99.0_dp .and. varied_values(4) == -99.0_dp, 'an output not selected keeps its entry')
-  call close(varied_values(1), exact_values(1), 'selected stationarity')
-  call close(varied_values(3), exact_values(3), 'selected value output')
+  batch_values = -99.0_dp
+  call backend % evaluate_outputs(batch, q, z, workspace, batch_values, position, selected=[.true.,.false.,.true.,.false.])
+  call check(batch_values(2) == -99.0_dp .and. batch_values(4) == -99.0_dp, 'an output not selected keeps its entry')
+  call close(batch_values(1), exact_values(1), 'selected stationarity')
+  call close(batch_values(3), exact_values(3), 'selected value output')
   state_gradient = 0.0_dp
-  call backend % gradient_of_output(varied, 3, workspace, value, state_gradient)
+  call backend % gradient_of_output(batch, 3, workspace, value, state_gradient)
   call close(state_gradient(0), state_partial(0,3), 'partial of a selected value output beside stationarities')
   call seed(2, .true.)
-  call backend % terms_of_outputs(varied, qj, zj, workspace, varied_results, position)
+  call backend % terms_of_outputs(batch, qj, zj, workspace, batch_results, position)
   expected = 2*first_of(1)*first_of(2) + 2*s_value()*second_of(1,2) &
        + design_direction(1)*direction(2,2) + design_direction(2)*direction(2,1)
-  call close(mixed_partial(varied_results(1)), expected, 'second derivative of a stationarity in a batch')
-  call close(mixed_partial(varied_results(4)), expected, 'second derivative of a duplicate stationarity')
-  call close(mixed_partial(varied_results(2)), exp(s_value())*(first_of(1)*first_of(2) + second_of(1,2)), &
+  call close(mixed_partial(batch_results(1)), expected, 'second derivative of a stationarity in a batch')
+  call close(mixed_partial(batch_results(4)), expected, 'second derivative of a duplicate stationarity')
+  call close(mixed_partial(batch_results(2)), exp(s_value())*(first_of(1)*first_of(2) + second_of(1,2)), &
        'second derivative of another multiplier''s stationarity')
-  call close(mixed_partial(varied_results(3)), second_of(1,2), 'second derivative of a value output beside them')
+  call close(mixed_partial(batch_results(3)), second_of(1,2), 'second derivative of a value output beside them')
 
   ! a law not selected is not evaluated outside its domain: log(q_0)
   ! at q_0 < 0, where only q_0 q_1 is requested

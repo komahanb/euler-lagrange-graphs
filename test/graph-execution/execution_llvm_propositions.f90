@@ -16,7 +16,7 @@ module execution_llvm_propositions
 contains
   subroutine check_execution_llvm(failures)
     integer, intent(inout) :: failures
-    type(expression) :: law(7), a, b, common, varied
+    type(expression) :: law(7), a, b, common, batch
     type(execution_plan) :: plan, small, jacobian
     type(execution_workspace) :: reference, work
     type(execution_linearization) :: lin

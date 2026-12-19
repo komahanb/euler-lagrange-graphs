@@ -1,9 +1,8 @@
 !=====================================================================!
 ! Prepared numerical execution. A plan preserves the ordered arithmetic
 ! and the resolved input components of one or more laws on one input
-! tuple, sharing identical vertices. Each output is a vertex with its
-! varied multiplier; outputs may repeat, alias an input or lie anywhere
-! in the plan. It owns no changing input or temporary value. A workspace
+! tuple, sharing identical vertices. Each output is a vertex; outputs
+! may repeat, alias an input or lie anywhere in the plan. It owns no changing input or temporary value. A workspace
 ! belongs to one execution context; a backend executes the plan. The CPU
 ! implementation below is the numerical evaluator lifted from
 ! operation_expression, including its reverse pass and
@@ -23,16 +22,17 @@
 ! A local residual R_j(q, z, position) of a point is output j; its
 ! gradient is the partial of that one output in the tuple q of that one
 ! point, not the assembled Newton Jacobian dR/dQ of a discretization,
-! which a residual operator assembles from these partials. A Lagrangian
-! output may be differentiated in one of its constraint multipliers
-! lambda_k (the varied multiplier, read as zero). Its interpretation
-! depends on the constraint; it need not be a physical reaction. The reverse weights of the vertices below
+! which a residual operator assembles from these partials. A multiplier
+! leaf reads zero: the stationarity of a Lagrangian in a multiplier is a
+! law of its own vertices (operation_expression), an output like any
+! other, so no block of unknowns has a pass of its own. The reverse
+! weights of the vertices below
 ! are internal to one evaluation, d(output)/d(vertex); they are neither
 ! constraint multipliers nor the adjoints of a discretized system.
 !
 !      plan = execution_plan(plans)       the laws of plans, one tuple
 !      evaluate_outputs                   every selected output, one
-!                                         forward pass per multiplier
+!                                         forward pass
 !      gradient_of_output                 one output's reverse pass at
 !                                         the inputs last evaluated,
 !                                         over that output's ancestry
@@ -41,7 +41,7 @@
 module operation_execution
   use iso_fortran_env, only : int64
   use util_precision, only : dp
-  use util_derivative_terms, only : derivative_terms, partial, extended_terms, product_terms, quotient_terms, max_subset_width
+  use util_derivative_terms, only : derivative_terms, extended_terms, product_terms, quotient_terms, max_subset_width
   use util_derivative_terms, only : integer_power_terms, function_terms, derivative_table
   use token_identity, only : token, next_token
   implicit none
@@ -83,9 +83,9 @@ module operation_execution
      private
      integer, allocatable :: kind(:), first(:), second(:), argument(:), field(:), order(:), component(:)
      real(dp), allocatable :: coefficient(:)
-     ! per output: its vertex, its varied multiplier (zero for a value)
-     ! and its ancestry; the outputs of one vertex share one ancestry
-     integer, allocatable :: roots(:), selectors(:), ancestry_of(:)
+     ! per output: its vertex and its ancestry; the outputs of one
+     ! vertex share one ancestry
+     integer, allocatable :: roots(:), ancestry_of(:)
      ! ancestry k, in an evaluation order with its root last, is
      ! ancestry(start(k):start(k+1)-1); live is their union, in order
      integer, allocatable :: start(:), ancestry(:), live(:)
@@ -109,7 +109,6 @@ module operation_execution
      procedure :: identity_token
      procedure :: num_outputs
      procedure :: output
-     procedure :: varied_multiplier
      procedure :: num_components
      procedure :: num_designs
      procedure, private :: traced
@@ -118,26 +117,22 @@ module operation_execution
 
   type :: execution_workspace
      private
-     ! per vertex: its value, the value's partial in the varied
-     ! multiplier, its reverse weight d(output)/d(vertex) and that
-     ! weight's partial in the varied multiplier; and per vertex its
+     ! per vertex: its value, the value's derivative along the direction
+     ! of a tangent pass, its reverse weight d(output)/d(vertex) and that
+     ! weight's derivative along the direction; and per vertex its
      ! derivative coefficients over the subsets of the directions
-     real(dp), allocatable :: vertex_values(:), multiplier_partials(:)
-     real(dp), allocatable :: reverse_weights(:), mixed_reverse_weights(:)
+     real(dp), allocatable :: vertex_values(:), vertex_tangents(:)
+     real(dp), allocatable :: reverse_weights(:), tangent_weights(:)
      real(dp), allocatable :: vertex_coefficients(:,:)
      ! the vertices and ancestries gathered into schedule, by selection index
      integer, allocatable :: vertex_selection(:), ancestry_selection(:), schedule(:)
      integer :: selection_index = 0
      ! the plan and the inputs of the last evaluate_outputs, at which
-     ! gradient_of_output differentiates, and the outputs evaluated; the
-     ! multiplier whose partials multiplier_partials contains, over the
-     ! ancestry dual_ancestry, or over that multiplier's whole group
-     ! where it is zero
+     ! gradient_of_output differentiates, and the outputs evaluated
      type(token) :: frozen_plan
      real(dp), allocatable :: frozen_q(:), frozen_z(:), frozen_position(:)
      logical, allocatable :: frozen_output(:)
      logical :: frozen_positioned = .false.
-     integer :: dual_selector = 0, dual_ancestry = 0
    contains
      procedure :: reserve
      procedure :: vertex_value
@@ -246,23 +241,23 @@ module operation_execution
 contains
 
   ! One law: its last vertex is the output.
-  function prepare(kind, first, second, argument, field, order, coefficient, component, varied, designs, components) result(this)
+  function prepare(kind, first, second, argument, field, order, coefficient, component, designs, components) result(this)
     integer, intent(in) :: kind(:), first(:), second(:), argument(:), field(:), order(:), component(:)
     real(dp), intent(in) :: coefficient(:)
-    integer, intent(in) :: varied, designs, components
+    integer, intent(in) :: designs, components
     type(execution_plan) :: this
-    this = optimize(kind, first, second, argument, field, order, coefficient, component, [size(kind)], [varied], &
+    this = optimize(kind, first, second, argument, field, order, coefficient, component, [size(kind)], &
          designs, components)
   end function
 
   ! A lowered graph, with several demanded outputs, uses the same
   ! ordered interning as expressions and composed plans.
-  function prepared_vertices(nodes, outputs, selectors, designs, components) result(this)
+  function prepared_vertices(nodes, outputs, designs, components) result(this)
     type(execution_vertex), intent(in) :: nodes(:)
-    integer, intent(in) :: outputs(:), selectors(:), designs, components
+    integer, intent(in) :: outputs(:), designs, components
     type(execution_plan) :: this
     this = optimize(nodes % kind, nodes % first, nodes % second, nodes % argument, nodes % field, nodes % order, &
-         nodes % coefficient, nodes % component, outputs, selectors, designs, components)
+         nodes % coefficient, nodes % component, outputs, designs, components)
   end function
 
   ! The outputs of several plans over one input tuple, in order, their
@@ -273,7 +268,7 @@ contains
     type(execution_plan), intent(in) :: plans(:)
     type(execution_plan) :: this
     integer, allocatable :: kind(:), first(:), second(:), argument(:), field(:), order(:), component(:)
-    integer, allocatable :: outputs(:), selectors(:)
+    integer, allocatable :: outputs(:)
     real(dp), allocatable :: coefficient(:)
     integer :: p, vertex_count, output_count, plan_vertices, plan_outputs, designs
 
@@ -288,7 +283,7 @@ contains
     end do
     allocate(kind(vertex_count), first(vertex_count), second(vertex_count), argument(vertex_count), &
          field(vertex_count), order(vertex_count), component(vertex_count), coefficient(vertex_count))
-    allocate(outputs(output_count), selectors(output_count))
+    allocate(outputs(output_count))
     vertex_count = 0; output_count = 0
     do p = 1, size(plans)
        associate(plan => plans(p), n => vertex_count, m => output_count)
@@ -302,21 +297,20 @@ contains
          first(n+1:n+plan_vertices) = merge(plan % first + n, 0, plan % first > 0)
          second(n+1:n+plan_vertices) = merge(plan % second + n, 0, plan % second > 0)
          outputs(m+1:m+plan_outputs) = plan % roots + n
-         selectors(m+1:m+plan_outputs) = plan % selectors
        end associate
        vertex_count = vertex_count + plan_vertices; output_count = output_count + plan_outputs
     end do
-    this = optimize(kind, first, second, argument, field, order, coefficient, component, outputs, selectors, &
+    this = optimize(kind, first, second, argument, field, order, coefficient, component, outputs, &
          designs, plans(1) % components)
   end function
 
   ! The plan of ordered vertices optimized: identical vertices merged
   ! once, the outputs mapped onto the merged vertices, and the ancestry
   ! of every distinct output vertex.
-  function optimize(kind, first, second, argument, field, order, coefficient, component, outputs, selectors, &
+  function optimize(kind, first, second, argument, field, order, coefficient, component, outputs, &
        designs, components) result(this)
     integer, intent(in) :: kind(:), first(:), second(:), argument(:), field(:), order(:), component(:)
-    integer, intent(in) :: outputs(:), selectors(:)
+    integer, intent(in) :: outputs(:)
     real(dp), intent(in) :: coefficient(:)
     integer, intent(in) :: designs, components
     type(execution_plan) :: this
@@ -328,10 +322,8 @@ contains
     if (n == 0) error stop 'operation_execution: a plan requires an output vertex'
     if (any([size(first),size(second),size(argument),size(field),size(order),size(coefficient),size(component)] /= n)) &
          error stop 'operation_execution: inconsistent vertex arrays'
-    if (size(outputs) == 0 .or. size(outputs) /= size(selectors)) &
-         error stop 'operation_execution: one multiplier selector is required per output'
+    if (size(outputs) == 0) error stop 'operation_execution: a plan requires an output'
     if (any(outputs < 1) .or. any(outputs > n)) error stop 'operation_execution: an output must name a vertex'
-    if (any(selectors < 0)) error stop 'operation_execution: a varied multiplier is positive, or zero for none'
     capacity = 2*n + 1
     allocate(table(capacity), source(n), mapped(0:n), left(n), right(n), source=0)
     used = 0
@@ -379,7 +371,7 @@ contains
     this % kind = kind(source(:used)); this % first = left(:used); this % second = right(:used)
     this % argument = argument(source(:used)); this % field = field(source(:used)); this % order = order(source(:used))
     this % coefficient = coefficient(source(:used)); this % component = component(source(:used))
-    this % roots = mapped(outputs); this % selectors = selectors
+    this % roots = mapped(outputs)
     this % designs = designs; this % components = components
     call this % traced()
     this % identity = next_token()
@@ -562,15 +554,6 @@ contains
     output = this % roots(this % selected_output(i))
   end function
 
-  ! The multiplier output i is the partial in, zero for its value.
-  pure integer function varied_multiplier(this, i)
-    class(execution_plan), intent(in) :: this
-    integer, intent(in), optional :: i
-    varied_multiplier = 0
-    if (.not. allocated(this % roots)) return
-    varied_multiplier = this % selectors(this % selected_output(i))
-  end function
-
   pure integer function selected_output(this, i) result(o)
     class(execution_plan), intent(in) :: this
     integer, intent(in), optional :: i
@@ -612,15 +595,15 @@ contains
        return
     end if
     if (allocated(this % vertex_values)) then
-       if (size(this % vertex_values) < n) deallocate(this % vertex_values,this % multiplier_partials)
+       if (size(this % vertex_values) < n) deallocate(this % vertex_values,this % vertex_tangents)
     end if
-    if (.not. allocated(this % vertex_values)) allocate(this % vertex_values(n),this % multiplier_partials(n))
+    if (.not. allocated(this % vertex_values)) allocate(this % vertex_values(n),this % vertex_tangents(n))
     if (.not. present(reverse)) return
     if (.not. reverse) return
     if (allocated(this % reverse_weights)) then
-       if (size(this % reverse_weights) < n) deallocate(this % reverse_weights,this % mixed_reverse_weights)
+       if (size(this % reverse_weights) < n) deallocate(this % reverse_weights,this % tangent_weights)
     end if
-    if (.not. allocated(this % reverse_weights)) allocate(this % reverse_weights(n),this % mixed_reverse_weights(n))
+    if (.not. allocated(this % reverse_weights)) allocate(this % reverse_weights(n),this % tangent_weights(n))
   end subroutine
 
   pure subroutine evaluate_cpu(this, plan, q, z, workspace, value, position)
@@ -637,10 +620,10 @@ contains
     associate(path => plan % ancestry(plan % start(k):plan % start(k+1)-1))
     if (size(plan % roots) == 1) then
        call cpu_values(plan % kind,plan % first,plan % second,plan % argument,plan % field,plan % order, &
-            plan % coefficient,plan % component,plan % selectors(1),plan % roots(1),q,z,workspace,value,position)
+            plan % coefficient,plan % component,plan % roots(1),q,z,workspace,value,position)
     else
        call cpu_values(plan % kind,plan % first,plan % second,plan % argument,plan % field,plan % order, &
-            plan % coefficient,plan % component,plan % selectors(1),plan % roots(1),q,z,workspace,value,position,path)
+            plan % coefficient,plan % component,plan % roots(1),q,z,workspace,value,position,path)
     end if
     end associate
     end associate
@@ -660,11 +643,11 @@ contains
     associate(path => plan % ancestry(plan % start(k):plan % start(k+1)-1))
     if (size(plan % roots) == 1) then
        call cpu_gradient(plan % kind,plan % first,plan % second,plan % argument,plan % field,plan % order, &
-            plan % coefficient,plan % component,plan % selectors(1),plan % roots(1),q,z,workspace,value, &
+            plan % coefficient,plan % component,plan % roots(1),q,z,workspace,value, &
             state_gradient,position,design_gradient,position_gradient)
     else
        call cpu_gradient(plan % kind,plan % first,plan % second,plan % argument,plan % field,plan % order, &
-            plan % coefficient,plan % component,plan % selectors(1),plan % roots(1),q,z,workspace,value, &
+            plan % coefficient,plan % component,plan % roots(1),q,z,workspace,value, &
             state_gradient,position,design_gradient,position_gradient,path)
     end if
     end associate
@@ -682,21 +665,19 @@ contains
     integer :: directions
     call require_prepared(plan,plan % designs)
     directions = directions_of(plan,q,z)
-    if (plan % selectors(1) > 0) directions = directions + 1
     associate(k => plan % ancestry_of(1))
     associate(path => plan % ancestry(plan % start(k):plan % start(k+1)-1))
     if (size(plan % roots) == 1) then
        call cpu_terms(plan % kind,plan % first,plan % second,plan % argument,plan % field,plan % order, &
-            plan % coefficient,plan % component,plan % selectors(1),plan % roots(1),q,z,directions,workspace,result, &
+            plan % coefficient,plan % component,plan % roots(1),q,z,directions,workspace,result, &
             position,time_jet=time_jet)
     else
        call cpu_terms(plan % kind,plan % first,plan % second,plan % argument,plan % field,plan % order, &
-            plan % coefficient,plan % component,plan % selectors(1),plan % roots(1),q,z,directions,workspace,result, &
+            plan % coefficient,plan % component,plan % roots(1),q,z,directions,workspace,result, &
             position,path,time_jet)
     end if
     end associate
     end associate
-    if (plan % selectors(1) > 0) result = partial(result,directions)
   end subroutine
 
   ! The caller's derivative directions, checking the inputs' layout.
@@ -711,14 +692,13 @@ contains
 
   !===================================================================!
   ! The selected outputs (every output by default) at one tuple (q, z)
-  ! and position: output_values(o) is output o's value, or its partial
-  ! in its varied multiplier; an output not selected keeps its entry,
-  ! and no vertex outside the selected ancestries is evaluated, so a law
-  ! not selected is not evaluated outside its domain. The outputs of no
-  ! varied multiplier share one forward pass; those of multiplier k
-  ! share one forward pass with that multiplier's partials. The plan's
-  ! identity and the inputs are recorded in the workspace, so that
-  ! gradient_of_output differentiates at them and at no later input.
+  ! and position: output_values(o) is output o's value; an output not
+  ! selected keeps its entry, and no vertex outside the selected
+  ! ancestries is evaluated, so a law not selected is not evaluated
+  ! outside its domain. Every selected output shares one forward pass.
+  ! The plan's identity and the inputs are recorded in the workspace,
+  ! so that gradient_of_output differentiates at them and at no later
+  ! input.
   !===================================================================!
 
   pure subroutine evaluate_outputs_cpu(this, plan, q, z, workspace, output_values, position, selected)
@@ -729,8 +709,8 @@ contains
     real(dp), intent(inout) :: output_values(:)
     real(dp), intent(in), optional :: position(:)
     logical, intent(in), optional :: selected(:)
-    logical, allocatable :: chosen(:), pending(:)
-    integer :: output_count, o, k, multiplier, count
+    logical, allocatable :: chosen(:)
+    integer :: output_count, o, count
 
     call require_prepared(plan,size(z))
     output_count = size(plan % roots)
@@ -742,34 +722,17 @@ contains
     workspace % frozen_positioned = present(position)
     if (present(position)) workspace % frozen_position = position
     workspace % frozen_output = chosen
-    workspace % dual_selector = 0
-    workspace % dual_ancestry = 0
-    ! every output selected, none varied: the precomputed union
-    if (all(chosen) .and. all(plan % selectors == 0)) then
+    ! every output selected: the precomputed union
+    if (all(chosen)) then
        call forward_sweep(plan % kind,plan % first,plan % second,plan % argument,plan % field,plan % order, &
-            plan % coefficient,plan % component,0,q,z,workspace,position,plan % live)
-    else if (any(chosen .and. plan % selectors == 0)) then
-       call gathered(plan,workspace,chosen .and. plan % selectors == 0,count)
+            plan % coefficient,plan % component,q,z,workspace,position,plan % live)
+    else if (any(chosen)) then
+       call gathered(plan,workspace,chosen,count)
        call forward_sweep(plan % kind,plan % first,plan % second,plan % argument,plan % field,plan % order, &
-            plan % coefficient,plan % component,0,q,z,workspace,position,workspace % schedule(:count))
+            plan % coefficient,plan % component,q,z,workspace,position,workspace % schedule(:count))
     end if
     do o = 1, output_count
-       if (chosen(o) .and. plan % selectors(o) == 0) output_values(o) = workspace % vertex_values(plan % roots(o))
-    end do
-    if (.not. any(chosen .and. plan % selectors > 0)) return
-    pending = chosen .and. plan % selectors > 0
-    do o = 1, output_count
-       if (.not. pending(o)) cycle
-       multiplier = plan % selectors(o)
-       call gathered(plan,workspace,pending .and. plan % selectors == multiplier,count)
-       call forward_sweep(plan % kind,plan % first,plan % second,plan % argument,plan % field,plan % order, &
-            plan % coefficient,plan % component,multiplier,q,z,workspace,position,workspace % schedule(:count))
-       do k = o, output_count
-          if (.not. pending(k) .or. plan % selectors(k) /= multiplier) cycle
-          output_values(k) = workspace % multiplier_partials(plan % roots(k))
-          pending(k) = .false.
-       end do
-       workspace % dual_selector = multiplier
+       if (chosen(o)) output_values(o) = workspace % vertex_values(plan % roots(o))
     end do
   end subroutine
 
@@ -782,11 +745,9 @@ contains
   ! for every state component c the output's ancestry reads and left
   ! unchanged elsewhere, so a caller that reads the whole array sets it
   ! to zero first. The partials in the design and in the coordinates
-  ! are written whole when requested. An output of a varied multiplier
-  ! repeats the forward pass with that multiplier's partials over its
-  ! ancestry unless the workspace already contains them. Another plan, a
-  ! workspace never evaluated, or one whose forward storage a scalar
-  ! call has since overwritten, is refused.
+  ! are written whole when requested. Another plan, a workspace never
+  ! evaluated, or one whose forward storage a scalar call has since
+  ! overwritten, is refused.
   !===================================================================!
 
   pure subroutine gradient_of_output_cpu(this, plan, output, workspace, value, state_gradient, design_gradient, &
@@ -798,8 +759,7 @@ contains
     real(dp), intent(out) :: value
     real(dp), intent(inout) :: state_gradient(0:)
     real(dp), intent(out), optional :: design_gradient(:), position_gradient(:)
-    integer :: k, multiplier, t, i
-    logical :: current
+    integer :: k, t, i
 
     call require_prepared(plan,plan % designs)
     if (output < 1 .or. output > size(plan % roots)) error stop 'operation_execution: the plan has no such output'
@@ -808,31 +768,11 @@ contains
     if (.not. workspace % frozen_output(output)) error stop 'operation_execution: the output was not evaluated'
     if (size(state_gradient) < plan % components) error stop 'operation_execution: the gradient is shorter than the tuple'
     k = plan % ancestry_of(output)
-    multiplier = plan % selectors(output)
     ! the reverse pass visits the output's active vertices alone, unless
     ! the partials in the design or the coordinates are requested
     associate(path => plan % ancestry(plan % start(k):plan % start(k+1)-1), &
          active_path => plan % active_ancestry(plan % active_start(k):plan % active_start(k+1)-1))
-    if (multiplier > 0) then
-       current = workspace % dual_selector == multiplier .and. &
-            (workspace % dual_ancestry == 0 .or. workspace % dual_ancestry == k)
-       if (.not. current) then
-          if (workspace % frozen_positioned) then
-             call forward_sweep(plan % kind,plan % first,plan % second,plan % argument,plan % field,plan % order, &
-                  plan % coefficient,plan % component,multiplier,workspace % frozen_q,workspace % frozen_z,workspace, &
-                  workspace % frozen_position,path)
-          else
-             call forward_sweep(plan % kind,plan % first,plan % second,plan % argument,plan % field,plan % order, &
-                  plan % coefficient,plan % component,multiplier,workspace % frozen_q,workspace % frozen_z,workspace, &
-                  schedule=path)
-          end if
-          workspace % dual_selector = multiplier
-          workspace % dual_ancestry = k
-       end if
-       value = workspace % multiplier_partials(plan % roots(output))
-    else
-       value = workspace % vertex_values(plan % roots(output))
-    end if
+    value = workspace % vertex_values(plan % roots(output))
     do t = 1, size(active_path)
        i = active_path(t)
        if (plan % kind(i) == EXEC_VERTEX_LEAF .and. plan % argument(i) == EXEC_ARGUMENT_STATE) &
@@ -842,11 +782,11 @@ contains
     if (present(position_gradient)) position_gradient = 0.0_dp
     if (present(design_gradient) .or. present(position_gradient)) then
        call reverse_sweep(plan % kind,plan % first,plan % second,plan % argument,plan % field,plan % order, &
-            plan % coefficient,plan % component,multiplier,plan % roots(output),workspace,state_gradient, &
+            plan % coefficient,plan % component,.false.,plan % roots(output),workspace,state_gradient, &
             design_gradient,position_gradient,path)
     else
        call reverse_sweep(plan % kind,plan % first,plan % second,plan % argument,plan % field,plan % order, &
-            plan % coefficient,plan % component,multiplier,plan % roots(output),workspace,state_gradient, &
+            plan % coefficient,plan % component,.false.,plan % roots(output),workspace,state_gradient, &
             schedule=active_path)
     end if
     end associate
@@ -855,8 +795,7 @@ contains
   !===================================================================!
   ! The derivative terms of the selected outputs (every output by
   ! default) on the caller's directions; an output not selected keeps
-  ! its entry. As evaluate_outputs, one pass per varied multiplier,
-  ! that multiplier's direction appended and its partial returned.
+  ! its entry. As evaluate_outputs, one pass.
   !===================================================================!
 
   pure subroutine terms_of_outputs_cpu(this, plan, q, z, workspace, results, position, selected)
@@ -867,39 +806,24 @@ contains
     type(derivative_terms), intent(inout) :: results(:)
     real(dp), intent(in), optional :: position(:)
     logical, intent(in), optional :: selected(:)
-    logical, allocatable :: chosen(:), pending(:)
-    integer :: directions, output_count, o, k, multiplier, count
+    logical, allocatable :: chosen(:)
+    integer :: directions, output_count, o, count
 
     call require_prepared(plan,plan % designs)
     directions = directions_of(plan,q,z)
     output_count = size(plan % roots)
     if (size(results) /= output_count) error stop 'operation_execution: one result is returned per output'
     call chosen_outputs(plan,selected,chosen)
-    pending = chosen .and. plan % selectors == 0
-    if (all(chosen) .and. all(plan % selectors == 0)) then
+    if (all(chosen)) then
        call terms_sweep(plan % kind,plan % first,plan % second,plan % argument,plan % field,plan % order, &
-            plan % coefficient,plan % component,0,q,z,directions,workspace,position,plan % live)
-    else if (any(pending)) then
-       call gathered(plan,workspace,pending,count)
+            plan % coefficient,plan % component,q,z,directions,workspace,position,plan % live)
+    else if (any(chosen)) then
+       call gathered(plan,workspace,chosen,count)
        call terms_sweep(plan % kind,plan % first,plan % second,plan % argument,plan % field,plan % order, &
-            plan % coefficient,plan % component,0,q,z,directions,workspace,position,workspace % schedule(:count))
+            plan % coefficient,plan % component,q,z,directions,workspace,position,workspace % schedule(:count))
     end if
     do o = 1, output_count
-       if (pending(o)) results(o) = derivative_terms(workspace % vertex_coefficients(:,plan % roots(o)))
-    end do
-    pending = chosen .and. plan % selectors > 0
-    do o = 1, output_count
-       if (.not. pending(o)) cycle
-       multiplier = plan % selectors(o)
-       call gathered(plan,workspace,pending .and. plan % selectors == multiplier,count)
-       call terms_sweep(plan % kind,plan % first,plan % second,plan % argument,plan % field,plan % order, &
-            plan % coefficient,plan % component,multiplier,q,z,directions+1,workspace,position, &
-            workspace % schedule(:count))
-       do k = o, output_count
-          if (.not. pending(k) .or. plan % selectors(k) /= multiplier) cycle
-          results(k) = partial(derivative_terms(workspace % vertex_coefficients(:,plan % roots(k))),directions+1)
-          pending(k) = .false.
-       end do
+       if (chosen(o)) results(o) = derivative_terms(workspace % vertex_coefficients(:,plan % roots(o)))
     end do
   end subroutine
 
@@ -954,8 +878,8 @@ contains
     end associate
   end subroutine
 
-  ! The value at root, and with a varied multiplier its partial in it,
-  ! from one forward sweep over schedule in its order, or every vertex.
+  ! The value at root from one forward sweep over schedule in its order,
+  ! or every vertex.
   subroutine backend_vertices(this, plan, q, z, workspace, schedule, position)
     class(execution_backend), intent(in) :: this
     type(execution_plan), intent(in) :: plan
@@ -1012,7 +936,6 @@ contains
     workspace % frozen_positioned = present(position)
     if (present(position)) workspace % frozen_position = position
     workspace % frozen_output = chosen
-    workspace % dual_selector = 0; workspace % dual_ancestry = 0
   end subroutine
 
   ! Execute an explicitly demanded, dependency-ordered subset. This
@@ -1026,13 +949,13 @@ contains
     call require_prepared(plan, size(z))
     workspace % frozen_plan = token()
     call forward_sweep(plan % kind, plan % first, plan % second, plan % argument, plan % field, plan % order, &
-         plan % coefficient, plan % component, 0, q, z, workspace, position, schedule)
+         plan % coefficient, plan % component, q, z, workspace, position, schedule)
   end subroutine
 
-  pure subroutine cpu_values(kind, first, second, argument, field, order, coefficient, component, varied, root, q, &
+  pure subroutine cpu_values(kind, first, second, argument, field, order, coefficient, component, root, q, &
          & z, workspace, value, position, schedule)
 
-    integer, intent(in) :: kind(:), first(:), second(:), argument(:), field(:), order(:), component(:), varied, root
+    integer, intent(in) :: kind(:), first(:), second(:), argument(:), field(:), order(:), component(:), root
     real(dp), intent(in) :: coefficient(:)
     class(execution_workspace), intent(inout) :: workspace
     real(dp)             , intent(in)           :: q(0:)
@@ -1043,21 +966,20 @@ contains
 
     type(token) :: undeclared
 
-    call forward_sweep(kind, first, second, argument, field, order, coefficient, component, varied, q, z, &
+    call forward_sweep(kind, first, second, argument, field, order, coefficient, component, q, z, &
          & workspace, position, schedule)
     ! the forward storage is no longer that of the outputs last evaluated
     workspace % frozen_plan = undeclared
     value = workspace % vertex_values(root)
-    if (varied > 0) value = workspace % multiplier_partials(root)
   end subroutine cpu_values
 
-  ! The value of every vertex of schedule, or of every vertex, and with
-  ! a varied multiplier its partial in that multiplier: a multiplier
-  ! reads zero, the varied one with partial one.
-  pure subroutine forward_sweep(kind, first, second, argument, field, order, coefficient, component, varied, q, &
+  ! The value of every vertex of schedule, or of every vertex, and given
+  ! a direction (dq, dz) its derivative along it: a multiplier reads
+  ! zero, with derivative zero.
+  pure subroutine forward_sweep(kind, first, second, argument, field, order, coefficient, component, q, &
          & z, workspace, position, schedule, dq, dz)
 
-    integer, intent(in) :: kind(:), first(:), second(:), argument(:), field(:), order(:), component(:), varied
+    integer, intent(in) :: kind(:), first(:), second(:), argument(:), field(:), order(:), component(:)
     real(dp), intent(in) :: coefficient(:)
     class(execution_workspace), intent(inout) :: workspace
     real(dp)             , intent(in)           :: q(0:)
@@ -1070,18 +992,18 @@ contains
     real(dp) :: d, table(0:1)
     logical  :: differentiated
 
-    ! the derivative formed: in the varied multiplier, or along the
-    ! direction (dq, dz) of the state and the design
-    differentiated = varied > 0 .or. present(dq)
+    ! the derivative formed along the direction (dq, dz) of the state
+    ! and the design
+    differentiated = present(dq)
 
     call workspace % reserve(size(kind))
-    associate(vertex_value => workspace % vertex_values, multiplier_partial => workspace % multiplier_partials)
+    associate(vertex_value => workspace % vertex_values, vertex_tangent => workspace % vertex_tangents)
     count = size(kind)
     if (present(schedule)) count = size(schedule)
     if (differentiated .and. present(schedule)) then
-       multiplier_partial(schedule) = 0.0_dp
+       vertex_tangent(schedule) = 0.0_dp
     else if (differentiated) then
-       multiplier_partial(:size(kind)) = 0.0_dp
+       vertex_tangent(:size(kind)) = 0.0_dp
     end if
 
     do t = 1, count
@@ -1093,7 +1015,7 @@ contains
        case (EXEC_VERTEX_LEAF)
           if (argument(i) == EXEC_ARGUMENT_DESIGN) then
              vertex_value(i) = z(field(i))
-             if (present(dz)) multiplier_partial(i) = dz(field(i))
+             if (present(dz)) vertex_tangent(i) = dz(field(i))
           else if (argument(i) == EXEC_ARGUMENT_COORDINATE) then
              if (.not. present(position)) then
                 error stop 'operation_expression: the expression reads a coordinate, but no position was given'
@@ -1104,7 +1026,6 @@ contains
              vertex_value(i) = position(field(i))
           else if (argument(i) == EXEC_ARGUMENT_MULTIPLIER) then
              vertex_value(i) = 0.0_dp
-             if (field(i) == varied) multiplier_partial(i) = 1.0_dp
           else
              at = component(i)
              if (at > ubound(q, 1)) then
@@ -1112,52 +1033,52 @@ contains
                      &beyond the end of the stored tuple'
              end if
              vertex_value(i) = q(at)
-             if (present(dq)) multiplier_partial(i) = dq(at)
+             if (present(dq)) vertex_tangent(i) = dq(at)
           end if
        case (EXEC_VERTEX_CONSTANT)
           vertex_value(i) = coefficient(i)
        case (EXEC_VERTEX_SUM)
           vertex_value(i) = vertex_value(f) + vertex_value(s)
-          if (differentiated) multiplier_partial(i) = multiplier_partial(f) + multiplier_partial(s)
+          if (differentiated) vertex_tangent(i) = vertex_tangent(f) + vertex_tangent(s)
        case (EXEC_VERTEX_DIFFERENCE)
           vertex_value(i) = vertex_value(f) - vertex_value(s)
-          if (differentiated) multiplier_partial(i) = multiplier_partial(f) - multiplier_partial(s)
+          if (differentiated) vertex_tangent(i) = vertex_tangent(f) - vertex_tangent(s)
        case (EXEC_VERTEX_PRODUCT)
           vertex_value(i) = vertex_value(f) * vertex_value(s)
-          if (differentiated) multiplier_partial(i) = multiplier_partial(f) * vertex_value(s) &
-               + vertex_value(f) * multiplier_partial(s)
+          if (differentiated) vertex_tangent(i) = vertex_tangent(f) * vertex_value(s) &
+               + vertex_value(f) * vertex_tangent(s)
        case (EXEC_VERTEX_QUOTIENT)
           vertex_value(i) = vertex_value(f) / vertex_value(s)
-          if (differentiated) multiplier_partial(i) = (multiplier_partial(f) - vertex_value(i) * multiplier_partial(s)) &
+          if (differentiated) vertex_tangent(i) = (vertex_tangent(f) - vertex_value(i) * vertex_tangent(s)) &
                / vertex_value(s)
        case (EXEC_VERTEX_INTEGER_POWER)
           n = nint(coefficient(i))
           vertex_value(i) = vertex_value(f) ** n
           if (differentiated) d = 0.0_dp
           if (differentiated .and. n /= 0) d = n * vertex_value(f) ** (n - 1)
-          if (differentiated) multiplier_partial(i) = d * multiplier_partial(f)
+          if (differentiated) vertex_tangent(i) = d * vertex_tangent(f)
        case (EXEC_VERTEX_REAL_POWER)
           vertex_value(i) = vertex_value(f) ** coefficient(i)
-          if (differentiated) multiplier_partial(i) = coefficient(i) * vertex_value(f) ** (coefficient(i) - 1.0_dp) &
-               * multiplier_partial(f)
+          if (differentiated) vertex_tangent(i) = coefficient(i) * vertex_value(f) ** (coefficient(i) - 1.0_dp) &
+               * vertex_tangent(f)
        case (EXEC_VERTEX_FUNCTION)
           select case (order(i))
           case (EXEC_SINE, EXEC_COSINE, EXEC_EXPONENTIAL, EXEC_LOGARITHM, EXEC_SQUARE_ROOT, EXEC_POSITIVE_PART, &
                EXEC_NORMALIZED_HYPERBOLIC_COSINE)
              if (differentiated) then
                 table = derivative_table(order(i), vertex_value(f), 1, index=nint(coefficient(i)))
-                multiplier_partial(i) = table(1) * multiplier_partial(f)
+                vertex_tangent(i) = table(1) * vertex_tangent(f)
              else
                 table(0:0) = derivative_table(order(i), vertex_value(f), 0, index=nint(coefficient(i)))
              end if
              vertex_value(i) = table(0)
           case (EXEC_UNIT_STEP)
              if (differentiated) then
-                if (multiplier_partial(f) /= 0.0_dp) error stop 'operation_expression: a step is differentiated &
+                if (vertex_tangent(f) /= 0.0_dp) error stop 'operation_expression: a step is differentiated &
                   &along a direction its argument reads, where its derivative is a measure'
              end if
              vertex_value(i) = merge(1.0_dp, 0.0_dp, vertex_value(f) >= 0.0_dp)
-             if (differentiated) multiplier_partial(i) = 0.0_dp
+             if (differentiated) vertex_tangent(i) = 0.0_dp
           case default
              error stop 'operation_expression: this vertex names a function that is not one of &
                   &those defined'
@@ -1178,9 +1099,7 @@ contains
   ! The partials of the value at root in q and z, and their derivatives
   ! along the direction (dq, dz): one forward sweep forming every
   ! value's derivative along the direction, then the reverse sweep for
-  ! the weights and their derivatives (forward over reverse). A rule
-  ! with a varied multiplier forms its derivative in that multiplier instead, and is
-  ! not evaluated here.
+  ! the weights and their derivatives (forward over reverse).
   !
   !      state_gradient(c)   d(root)/dq(c)
   !      state_tangent(c)    d/de d(root)/dq(c)  at (q + e dq, z + e dz)
@@ -1200,16 +1119,16 @@ contains
 
     type(token) :: undeclared
 
-    call forward_sweep(kind, first, second, argument, field, order, coefficient, component, 0, q, z, workspace, &
+    call forward_sweep(kind, first, second, argument, field, order, coefficient, component, q, z, workspace, &
          & position, schedule, dq, dz)
     workspace % frozen_plan = undeclared
     state_gradient  = 0.0_dp
     design_gradient = 0.0_dp
-    call reverse_sweep(kind, first, second, argument, field, order, coefficient, component, 0, root, workspace, &
+    call reverse_sweep(kind, first, second, argument, field, order, coefficient, component, .false., root, workspace, &
          & state_gradient, design_gradient, schedule=schedule)
     state_tangent  = 0.0_dp
     design_tangent = 0.0_dp
-    call reverse_sweep(kind, first, second, argument, field, order, coefficient, component, 1, root, workspace, &
+    call reverse_sweep(kind, first, second, argument, field, order, coefficient, component, .true., root, workspace, &
          & state_tangent, design_tangent, schedule=schedule)
 
   end subroutine cpu_tangent_gradient
@@ -1248,10 +1167,10 @@ contains
 
   ! The value at root and its partials in q, z and the position, from
   ! one forward and one reverse sweep; every entry is written.
-  pure subroutine cpu_gradient(kind, first, second, argument, field, order, coefficient, component, varied, root, q, &
+  pure subroutine cpu_gradient(kind, first, second, argument, field, order, coefficient, component, root, q, &
          & z, workspace, value, state_gradient, position, design_gradient, position_gradient, schedule)
 
-    integer, intent(in) :: kind(:), first(:), second(:), argument(:), field(:), order(:), component(:), varied, root
+    integer, intent(in) :: kind(:), first(:), second(:), argument(:), field(:), order(:), component(:), root
     real(dp), intent(in) :: coefficient(:)
     class(execution_workspace), intent(inout) :: workspace
     real(dp)         , intent(in)            :: q(0:)
@@ -1262,12 +1181,12 @@ contains
     real(dp)         , intent(out), optional :: design_gradient(:), position_gradient(:)
     integer          , intent(in), optional  :: schedule(:)
 
-    call cpu_values(kind, first, second, argument, field, order, coefficient, component, varied, root, q, z, &
+    call cpu_values(kind, first, second, argument, field, order, coefficient, component, root, q, z, &
          & workspace, value, position, schedule)
     state_gradient = 0.0_dp
     if (present(design_gradient)) design_gradient = 0.0_dp
     if (present(position_gradient)) position_gradient = 0.0_dp
-    call reverse_sweep(kind, first, second, argument, field, order, coefficient, component, varied, root, &
+    call reverse_sweep(kind, first, second, argument, field, order, coefficient, component, .false., root, &
          & workspace, state_gradient, design_gradient, position_gradient, schedule)
   end subroutine cpu_gradient
 
@@ -1276,19 +1195,23 @@ contains
   ! every vertex, accumulated into the partials at the leaves:
   !
   !      weight(i)        = d(root)/d(vertex i)
-  !      mixed_weight(i)  = d(weight(i))/d(lambda_k), k the varied one
-  !      state leaf c     state_gradient(c) += mixed_weight for a
-  !                       multiplier partial, weight otherwise
+  !      mixed_weight(i)  = d(weight(i))/de along the direction of the
+  !                       forward tangent pass
+  !      state leaf c     state_gradient(c) += mixed_weight for the
+  !                       tangent, weight otherwise
   !
-  ! The forward values, and with a varied multiplier their partials, are
-  ! those of the workspace. Each vertex is visited after every vertex
+  ! The forward values, and for the tangent their derivatives along the
+  ! direction, are those of the workspace. Each vertex is visited after every vertex
   ! that reads it, so a shared operand receives every contribution.
   !===================================================================!
 
-  pure subroutine reverse_sweep(kind, first, second, argument, field, order, coefficient, component, varied, root, &
+  pure subroutine reverse_sweep(kind, first, second, argument, field, order, coefficient, component, tangent, root, &
          & workspace, state_gradient, design_gradient, position_gradient, schedule)
 
-    integer, intent(in) :: kind(:), first(:), second(:), argument(:), field(:), order(:), component(:), varied, root
+    integer, intent(in) :: kind(:), first(:), second(:), argument(:), field(:), order(:), component(:), root
+    ! the derivative of the weights along the forward tangent pass, read
+    ! at the leaves in place of the weights
+    logical, intent(in) :: tangent
     real(dp), intent(in) :: coefficient(:)
     class(execution_workspace), intent(inout) :: workspace
     real(dp)         , intent(inout)           :: state_gradient(0:)
@@ -1299,8 +1222,8 @@ contains
     real(dp)              :: d, dd, c, dc, contribution, table(0:2)
 
     call workspace % reserve(size(kind),reverse=.true.)
-    associate(vertex_value => workspace % vertex_values, multiplier_partial => workspace % multiplier_partials, &
-         weight => workspace % reverse_weights, mixed_weight => workspace % mixed_reverse_weights)
+    associate(vertex_value => workspace % vertex_values, vertex_tangent => workspace % vertex_tangents, &
+         weight => workspace % reverse_weights, mixed_weight => workspace % tangent_weights)
     count = size(kind)
     if (present(schedule)) then
        count = size(schedule)
@@ -1321,7 +1244,7 @@ contains
        select case (kind(i))
        case (EXEC_VERTEX_LEAF)
           contribution = weight(i)
-          if (varied > 0) contribution = mixed_weight(i)
+          if (tangent) contribution = mixed_weight(i)
           if (argument(i) == EXEC_ARGUMENT_STATE) then
              at = component(i)
              state_gradient(at) = state_gradient(at) + contribution
@@ -1337,70 +1260,70 @@ contains
        case (EXEC_VERTEX_SUM)
           weight(f) = weight(f) + weight(i)
           weight(s) = weight(s) + weight(i)
-          if (varied > 0) mixed_weight(f) = mixed_weight(f) + mixed_weight(i)
-          if (varied > 0) mixed_weight(s) = mixed_weight(s) + mixed_weight(i)
+          if (tangent) mixed_weight(f) = mixed_weight(f) + mixed_weight(i)
+          if (tangent) mixed_weight(s) = mixed_weight(s) + mixed_weight(i)
        case (EXEC_VERTEX_DIFFERENCE)
           weight(f) = weight(f) + weight(i)
           weight(s) = weight(s) - weight(i)
-          if (varied > 0) mixed_weight(f) = mixed_weight(f) + mixed_weight(i)
-          if (varied > 0) mixed_weight(s) = mixed_weight(s) - mixed_weight(i)
+          if (tangent) mixed_weight(f) = mixed_weight(f) + mixed_weight(i)
+          if (tangent) mixed_weight(s) = mixed_weight(s) - mixed_weight(i)
        case (EXEC_VERTEX_PRODUCT)
           weight(f) = weight(f) + weight(i) * vertex_value(s)
-          if (varied > 0) mixed_weight(f) = mixed_weight(f) + mixed_weight(i) * vertex_value(s) &
-               + weight(i) * multiplier_partial(s)
+          if (tangent) mixed_weight(f) = mixed_weight(f) + mixed_weight(i) * vertex_value(s) &
+               + weight(i) * vertex_tangent(s)
           weight(s) = weight(s) + weight(i) * vertex_value(f)
-          if (varied > 0) mixed_weight(s) = mixed_weight(s) + mixed_weight(i) * vertex_value(f) &
-               + weight(i) * multiplier_partial(f)
+          if (tangent) mixed_weight(s) = mixed_weight(s) + mixed_weight(i) * vertex_value(f) &
+               + weight(i) * vertex_tangent(f)
        case (EXEC_VERTEX_QUOTIENT)
           ! d(root)/d(first) = weight / second,
           ! d(root)/d(second) = -weight value / second
           c = 1.0_dp / vertex_value(s)
-          if (varied > 0) dc = -multiplier_partial(s) * c * c
+          if (tangent) dc = -vertex_tangent(s) * c * c
           weight(f) = weight(f) + weight(i) * c
-          if (varied > 0) mixed_weight(f) = mixed_weight(f) + mixed_weight(i) * c + weight(i) * dc
+          if (tangent) mixed_weight(f) = mixed_weight(f) + mixed_weight(i) * c + weight(i) * dc
           weight(s) = weight(s) - weight(i) * vertex_value(i) * c
-          if (varied > 0) mixed_weight(s) = mixed_weight(s) - (mixed_weight(i) * vertex_value(i) * c &
-               + weight(i) * multiplier_partial(i) * c + weight(i) * vertex_value(i) * dc)
+          if (tangent) mixed_weight(s) = mixed_weight(s) - (mixed_weight(i) * vertex_value(i) * c &
+               + weight(i) * vertex_tangent(i) * c + weight(i) * vertex_value(i) * dc)
        case (EXEC_VERTEX_INTEGER_POWER)
           n = nint(coefficient(i))
           d = 0.0_dp
-          if (varied > 0) dd = 0.0_dp
+          if (tangent) dd = 0.0_dp
           if (n /= 0) d = n * vertex_value(f) ** (n - 1)
-          if (varied > 0 .and. n /= 0 .and. n /= 1) dd = n * (n - 1) * vertex_value(f) ** (n - 2) * multiplier_partial(f)
+          if (tangent .and. n /= 0 .and. n /= 1) dd = n * (n - 1) * vertex_value(f) ** (n - 2) * vertex_tangent(f)
           weight(f) = weight(f) + weight(i) * d
-          if (varied > 0) mixed_weight(f) = mixed_weight(f) + mixed_weight(i) * d + weight(i) * dd
+          if (tangent) mixed_weight(f) = mixed_weight(f) + mixed_weight(i) * d + weight(i) * dd
        case (EXEC_VERTEX_REAL_POWER)
           d = coefficient(i) * vertex_value(f) ** (coefficient(i) - 1.0_dp)
-          if (varied > 0) dd = coefficient(i) * (coefficient(i) - 1.0_dp) * vertex_value(f) ** (coefficient(i) - 2.0_dp) &
-               * multiplier_partial(f)
+          if (tangent) dd = coefficient(i) * (coefficient(i) - 1.0_dp) * vertex_value(f) ** (coefficient(i) - 2.0_dp) &
+               * vertex_tangent(f)
           weight(f) = weight(f) + weight(i) * d
-          if (varied > 0) mixed_weight(f) = mixed_weight(f) + mixed_weight(i) * d + weight(i) * dd
+          if (tangent) mixed_weight(f) = mixed_weight(f) + mixed_weight(i) * d + weight(i) * dd
        case (EXEC_VERTEX_FUNCTION)
           ! the first two derivatives of the function, from the table;
           ! the step, of the coordinates alone, has none
           d = 0.0_dp
-          if (varied > 0) dd = 0.0_dp
+          if (tangent) dd = 0.0_dp
           if (order(i) /= EXEC_UNIT_STEP) then
-             if (varied > 0) then
+             if (tangent) then
                 table = derivative_table(order(i), vertex_value(f), 2, index=nint(coefficient(i)))
              else
                 table(0:1) = derivative_table(order(i), vertex_value(f), 1, index=nint(coefficient(i)))
              end if
              d = table(1)
-             if (varied > 0) dd = table(2) * multiplier_partial(f)
+             if (tangent) dd = table(2) * vertex_tangent(f)
           end if
           weight(f) = weight(f) + weight(i) * d
-          if (varied > 0) mixed_weight(f) = mixed_weight(f) + mixed_weight(i) * d + weight(i) * dd
+          if (tangent) mixed_weight(f) = mixed_weight(f) + mixed_weight(i) * d + weight(i) * dd
        end select
     end do
 
     end associate
   end subroutine reverse_sweep
 
-  pure subroutine cpu_terms(kind, first, second, argument, field, order, coefficient, component, varied, root, q, &
+  pure subroutine cpu_terms(kind, first, second, argument, field, order, coefficient, component, root, q, &
          & z, directions, workspace, result, position, schedule, time_jet)
 
-    integer, intent(in) :: kind(:), first(:), second(:), argument(:), field(:), order(:), component(:), varied, root
+    integer, intent(in) :: kind(:), first(:), second(:), argument(:), field(:), order(:), component(:), root
     real(dp), intent(in) :: coefficient(:)
     class(execution_workspace), intent(inout) :: workspace
     type(derivative_terms), intent(in)           :: q(0:)
@@ -1411,7 +1334,7 @@ contains
     integer               , intent(in), optional :: schedule(:)
     type(derivative_terms), intent(in), optional :: time_jet
 
-    call terms_sweep(kind, first, second, argument, field, order, coefficient, component, varied, q, z, directions, &
+    call terms_sweep(kind, first, second, argument, field, order, coefficient, component, q, z, directions, &
          & workspace, position, schedule, time_jet)
     result = derivative_terms(workspace % vertex_coefficients(:, root))
   end subroutine cpu_terms
@@ -1420,16 +1343,16 @@ contains
   ! The derivative coefficients over the directions at the vertices of
   ! schedule in its order, or at every vertex, each rule of
   ! util_derivative_terms applied to its operands' coefficients; a
-  ! varied multiplier is the last direction.
+  ! multiplier reads zero.
   !
   !      coefficients(b, i)   vertex i on the subset b of the
   !                           directions, a set of bits; b = 0 the value
   !===================================================================!
 
-  pure subroutine terms_sweep(kind, first, second, argument, field, order, coefficient, component, varied, q, &
+  pure subroutine terms_sweep(kind, first, second, argument, field, order, coefficient, component, q, &
          & z, directions, workspace, position, schedule, time_jet)
 
-    integer, intent(in) :: kind(:), first(:), second(:), argument(:), field(:), order(:), component(:), varied
+    integer, intent(in) :: kind(:), first(:), second(:), argument(:), field(:), order(:), component(:)
     real(dp), intent(in) :: coefficient(:)
     class(execution_workspace), intent(inout) :: workspace
     type(derivative_terms), intent(in)           :: q(0:)
@@ -1475,7 +1398,6 @@ contains
              end if
           case (EXEC_ARGUMENT_MULTIPLIER)
              coefficients(:, i) = 0.0_dp
-             if (field(i) == varied) coefficients(2**(directions - 1), i) = 1.0_dp
           case default
              ! the tuple lists every field's components together, the
              ! components along time first, then along space

@@ -60,7 +60,7 @@ contains
     type(execution_audit) :: report
     type(execution_schedule) :: valid
     integer :: a, b, c, e
-    gamma = execution_lagrangian(chain_graph(), [4], [0], chain_costs(5.0_dp), events=6)
+    gamma = execution_lagrangian(chain_graph(), [4], chain_costs(5.0_dp), events=6)
     a = gamma % instruction(1); b = gamma % instruction(2); c = gamma % instruction(3); e = gamma % instruction(4)
     call check(gamma % num_items() == 4 .and. gamma % num_edges() == 4 .and. all([a, b, c, e] > 0) .and. &
          gamma % edge(a, e) > 0 .and. gamma % edge(c, e) > 0 .and. gamma % edge(b, e) == 0, &
@@ -97,8 +97,8 @@ contains
     type(execution_costs) :: costs
     integer :: a, b, c, e, operands(4)
     real(dp) :: cost(4), memory(4), scratch(4)
-    tight = execution_lagrangian(chain_graph(), [4], [0], chain_costs(4.0_dp), events=6)
-    loose = execution_lagrangian(chain_graph(), [4], [0], chain_costs(5.0_dp), events=6)
+    tight = execution_lagrangian(chain_graph(), [4], chain_costs(4.0_dp), events=6)
+    loose = execution_lagrangian(chain_graph(), [4], chain_costs(5.0_dp), events=6)
     a = tight % instruction(1); b = tight % instruction(2); c = tight % instruction(3); e = tight % instruction(4)
     retained = execution_schedule(4, [1, 2, 3, 4], [a, b, c, e], [3], [b])
     recomputed = execution_schedule(5, [1, 2, 3, 4, 5], [a, b, c, a, e], [2, 3], [a, b])
@@ -127,15 +127,15 @@ contains
     call replay(loose, retained, 47.5_dp, 'the global optimum under five words')
     ! reserved storage of the immutable inputs and outputs
     costs = chain_costs(8.0_dp); costs % reserved = 3.0_dp
-    reserving = execution_lagrangian(chain_graph(), [4], [0], costs, events=6)
+    reserving = execution_lagrangian(chain_graph(), [4], costs, events=6)
     report = reserving % audit(retained)
     call check(report % feasible, 'the reserved storage and the peak fit eight words')
     call close(report % peak_memory, 8.0_dp, 'the reserved storage counts in the memory law')
     costs % capacity = 7.5_dp
-    reserving = execution_lagrangian(chain_graph(), [4], [0], costs, events=6)
+    reserving = execution_lagrangian(chain_graph(), [4], costs, events=6)
     call violates(reserving, retained, EXEC_LAW_MEMORY, 3, c, 'the reserved storage makes the same peak exceed 7.5 words')
     costs % capacity = 2.0_dp
-    reserving = execution_lagrangian(chain_graph(), [4], [0], costs, events=6)
+    reserving = execution_lagrangian(chain_graph(), [4], costs, events=6)
     report = reserving % audit(execution_schedule(0, none, none, none, none))
     call check(.not. report % feasible .and. report % first_law == EXEC_LAW_MEMORY .and. report % first_event == 0, &
          'reserved storage alone above the capacity is refused before any event')
@@ -149,8 +149,8 @@ contains
     type(execution_lagrangian) :: emitted, resident
     integer :: a, b, c, e, t
     costs = chain_costs(5.0_dp); costs % output_write = 2.0_dp
-    emitted = execution_lagrangian(chain_graph(), [4], [0], costs, emitted=[.true.], events=6)
-    resident = execution_lagrangian(chain_graph(), [4], [0], costs, events=6)
+    emitted = execution_lagrangian(chain_graph(), [4], costs, emitted=[.true.], events=6)
+    resident = execution_lagrangian(chain_graph(), [4], costs, events=6)
     a = emitted % instruction(1); b = emitted % instruction(2); c = emitted % instruction(3)
     e = emitted % instruction(4); t = emitted % token(1)
     call check(t > 0 .and. emitted % demanded(t) .and. .not. emitted % demanded(e) .and. &
@@ -185,7 +185,7 @@ contains
     costs % instruction = 1.0_dp; costs % instruction(EXEC_VERTEX_FUNCTION) = 3.0_dp
     costs % preparation = 0.25_dp; costs % capacity = 100.0_dp
     wp = 1.0_dp; wq = 3.0_dp
-    gamma = execution_lagrangian(nodes, [2], [0], costs, events=2)
+    gamma = execution_lagrangian(nodes, [2], costs, events=2)
     p = gamma % instruction(1); q = gamma % instruction(2); e = gamma % edge(p, q)
     primal = gamma % primal_point(execution_schedule(2, [1, 2], [p, q], none, none))
     allocate(dual(gamma % num_dual()), source=0.0_dp)
@@ -221,7 +221,7 @@ contains
     call gamma % kkt(primal, dual, stationarity, infeasibility, dual_infeasibility, complementarity)
     call close(dual_infeasibility, wp, 'a negative inequality multiplier is dual infeasible')
 
-    longer = execution_lagrangian(nodes, [2], [0], costs, events=3)
+    longer = execution_lagrangian(nodes, [2], costs, events=3)
     allocate(fraction(longer % num_primal()), source=0.0_dp)
     fraction(longer % primal_index(EXEC_COMPUTE, p, 1)) = 0.5_dp
     fraction(longer % primal_index(EXEC_COMPUTE, q, 2)) = 0.5_dp
@@ -262,7 +262,7 @@ contains
     integer(int64) :: ic, ih, id, ed
     costs = chain_costs(5.0_dp); costs % output_write = 2.0_dp; costs % reserved = 0.5_dp
     steps = 3
-    gamma = execution_lagrangian(chain_graph(), [4], [0], costs, emitted=[.true.], events=steps)
+    gamma = execution_lagrangian(chain_graph(), [4], costs, emitted=[.true.], events=steps)
     a = gamma % instruction(1); b = gamma % instruction(2); c = gamma % instruction(3)
     e = gamma % instruction(4); t = gamma % token(1)
     n = gamma % num_items()
@@ -398,10 +398,11 @@ contains
   end subroutine
 
   !-------------------------------------------------------------------!
-  ! A plan of three outputs: R_1 = q_1 q_2 + q_1, its non-factorable
-  ! stationarity in lambda_1, and log(q_1), masked out. Selection masks,
-  ! distinct multiplier contexts, the reference CPU schedule and its
-  ! retention, and no pruning of a numerically zero term.
+  ! A plan of three outputs: R_1 = q_1 q_2 + q_1, the non-factorable
+  ! stationarity of lambda_1 R_1 + lambda_1^2 R_1^2 in lambda_1, a law
+  ! of its own vertices sharing R_1's, and log(q_1), masked out.
+  ! Selection masks, one item per vertex, the reference CPU schedule and
+  ! its retention, and no pruning of a numerically zero term.
   !-------------------------------------------------------------------!
   subroutine check_selection_and_contexts()
     type(expression) :: q1, q2, raw, lagrangian, stationary, guarded, zeroed
@@ -410,8 +411,8 @@ contains
     type(execution_costs) :: costs
     type(execution_lagrangian) :: gamma, values_only, everything, pruned
     type(execution_audit) :: report, residual
-    integer, allocatable :: order(:)
-    integer :: i, v_raw, n0, n1, raw_value, raw_varied, leaf
+    integer, allocatable :: vertex_of(:)
+    integer :: i, v_raw, leaf
     q1 = unknown(1); q2 = unknown(2)
     raw = q1*q2 + q1
     lagrangian = multiplier(1)*raw + multiplier(1)*raw*raw
@@ -421,31 +422,25 @@ contains
     plan = execution_plan(parts)
     gamma = execution_lagrangian(plan, costs, selected=[.true., .true., .false.])
     v_raw = plan % output(1)
-    raw_value = gamma % instruction(v_raw, 0); raw_varied = gamma % instruction(v_raw, 1)
-    call check(plan % varied_multiplier(2) == 1 .and. gamma % instruction(plan % output(3)) == 0, &
+    call check(gamma % instruction(plan % output(3)) == 0, &
          'a masked output''s law has no item: it is never computed')
-    call check(raw_value > 0 .and. raw_varied > 0 .and. raw_value /= raw_varied, &
-         'one vertex in two multiplier contexts is two items')
-    n0 = count([(gamma % item_context(i) == 0, i = 1, gamma % num_items())])
-    n1 = gamma % num_items() - n0
+    vertex_of = [(gamma % item_vertex(i), i = 1, gamma % num_items())]
+    call check(gamma % instruction(v_raw) > 0 .and. &
+         all([(count(vertex_of == vertex_of(i)) == 1, i = 1, size(vertex_of))]), &
+         'the stationarity shares the items of the law it reads: one item per vertex')
     report = gamma % audit(cpu_schedule(gamma))
     call check(report % feasible .and. report % recomputes == 0 .and. report % computes == gamma % num_items() &
          .and. report % discards == 0, &
          'the reference CPU forward schedule computes each item once and retains every value for the reverse sweep')
-    call close(report % final_memory, real(n0 + 2*n1, dp), 'a varied pass stores a value and its multiplier partial')
+    call close(report % final_memory, real(gamma % num_items(), dp), 'each item stores one value')
     residual = gamma % audit(cpu_schedule(gamma, EXEC_RETAIN_RESIDUAL))
     call check(residual % feasible .and. residual % discards > 0 .and. residual % peak_memory <= report % peak_memory, &
          'a residual-only caller may discard each value after its last read')
     call close(residual % objective, report % objective, 'retention costs nothing in G')
-    call close(residual % final_memory, 3.0_dp, 'a residual-only caller ends with the demanded roots alone')
-    order = [pack([(i, i = 1, gamma % num_items())], [(gamma % item_context(i) == 0, i = 1, gamma % num_items())]), &
-         raw_varied]
-    report = gamma % audit(execution_schedule(size(order), [(i, i = 1, size(order))], order, none, none))
-    call check(.not. report % feasible .and. report % first_law == EXEC_LAW_DEPENDENCY .and. &
-         report % first_item == raw_varied, 'a value-pass item does not stand in for a varied-pass operand')
+    call close(residual % final_memory, 2.0_dp, 'a residual-only caller ends with the demanded roots alone')
     values_only = execution_lagrangian(plan, costs, selected=[.true., .false., .false.])
     everything = execution_lagrangian(plan, costs)
-    call check(values_only % instruction(v_raw, 1) == 0 .and. everything % instruction(plan % output(3)) > 0, &
+    call check(values_only % instruction(plan % output(2)) == 0 .and. everything % instruction(plan % output(3)) > 0, &
          'the selection mask decides Gamma')
     ! no numeric-zero pruning: 0 q_1 + q_2 keeps its product
     zeroed = constant(0.0_dp)*q1 + q2
@@ -476,13 +471,13 @@ contains
     allocate(nodes(1))
     nodes(1) = execution_vertex(EXEC_VERTEX_LEAF, 0, 0, EXEC_ARGUMENT_STATE, 1, 0, 0, 0.0_dp)
     costs % capacity = 2.0_dp; costs % reserved = 3.0_dp
-    gamma = execution_lagrangian(nodes, [1], [0], costs, selected=[.false.], events=0)
+    gamma = execution_lagrangian(nodes, [1], costs, selected=[.false.], events=0)
     primal = gamma % primal_point(execution_schedule(0, none, none, none, none))
     allocate(dual(gamma % num_dual()), source=0.0_dp)
     call gamma % kkt(primal, dual, stationarity, infeasibility, dual_infeasibility, complementarity)
     call close(infeasibility, 1.0_dp, 'reserved capacity is a symbolic law even with no events or selected outputs')
     costs = execution_costs()
-    gamma = execution_lagrangian(nodes, [1], [0], costs, events=1)
+    gamma = execution_lagrangian(nodes, [1], costs, events=1)
     call check(gamma % dual_index(EXEC_LAW_FINAL, 0) == 0_int64 .and. &
          gamma % dual_index(EXEC_LAW_TRANSITION, 2, 1) == 0_int64 .and. &
          gamma % dual_index(EXEC_LAW_LOWER, 1, 2, EXEC_COMPUTE) == 0_int64, &
@@ -495,7 +490,7 @@ contains
     call gamma % kkt(primal, dual, stationarity, infeasibility, dual_infeasibility, complementarity)
     call close(infeasibility, 0.0_dp, 'the derived unlimited-capacity bound admits the feasible schedule')
     call close(complementarity, 1.0_dp, 'the default capacity gives finite laws for nonzero duals')
-    gamma = execution_lagrangian(nodes, [1], [0], costs, events=0)
+    gamma = execution_lagrangian(nodes, [1], costs, events=0)
     primal = gamma % primal_point(execution_schedule(0, none, none, none, none))
     deallocate(dual); allocate(dual(gamma % num_dual()), source=0.0_dp)
     call gamma % kkt(primal, dual, stationarity, infeasibility, dual_infeasibility, complementarity)
@@ -506,7 +501,7 @@ contains
     do i = 2, size(nodes)
        nodes(i) = execution_vertex(EXEC_VERTEX_FUNCTION, i - 1, 0, 0, 0, EXEC_SINE, 0, 0.0_dp)
     end do
-    gamma = execution_lagrangian(nodes, [size(nodes)], [0], costs)
+    gamma = execution_lagrangian(nodes, [size(nodes)], costs)
     call check(gamma % num_primal() == 50000_int64*(3_int64*50000 + 1), &
          'time-expanded counts exceed 32-bit integers without overflow or dense allocation')
     report = gamma % audit(cpu_schedule(gamma))
