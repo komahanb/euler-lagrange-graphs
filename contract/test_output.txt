@@ -5,13 +5,12 @@ Assembly: objective + laws, unknowns by name
           d  block 3  field 1  rate 0  support 4
      lambda  block 1  field 2  rate 0  support 1
         q_t  block 2  field 1  rate 1  support 1
-       psi0  block 1  field 3  rate 0  support 4
-   analytic d, psi0   2.8267819417050069E+00  3.6726250134383720E-01
+   analytic d, lambda(0)   2.8267819417050069E+00  3.6726250134383720E-01
 
 Continuous Lagrangian, minimize in function space (fields against the analytic fields)
-   stationarity norm by iteration   3.00E+00  3.12E-16
+   stationarity norm by iteration   3.00E+00  3.07E-16
    d       2.8267819417050055E+00   error  1.33E-15
-   psi0    3.6726250134383731E-01   error  1.11E-16
+   lambda(0)   3.6726250134383737E-01   error  1.67E-16
    max |q - q exact|            8.88E-16
    max |lambda - lambda exact|  3.61E-16
    assembled against stated directly, |d - d|  0.00E+00

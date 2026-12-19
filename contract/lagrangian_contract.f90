@@ -120,16 +120,15 @@ module lagrangian_contract
   ! The basis a manifold carries, when its discretization is supplied:
   ! a spline or NURBS patch, a polynomial family, or any other set of
   ! functions of the manifold. The Lagrangian never chooses it. Its
-  ! functions and their rates at a point, its quadrature, the basis of
-  ! a law of order r (the r-th rates of its functions), and a field
-  ! from coefficients.
+  ! functions and their rates at a point, its quadrature, and a field
+  ! from coefficients. Every field, a multiplier as much as a state,
+  ! lives in this one basis.
   !-------------------------------------------------------------------!
   type, abstract, public :: manifold_basis
    contains
      procedure(basis_count)     , deferred :: count
      procedure(basis_values)    , deferred :: values
      procedure(basis_quadrature), deferred :: quadrature
-     procedure(basis_lowered)   , deferred :: lowered
      procedure(basis_field)     , deferred :: field
   end type manifold_basis
 
@@ -272,13 +271,6 @@ module lagrangian_contract
        class(manifold_basis), intent(in)  :: this
        real(dp), allocatable, intent(out) :: points(:), weights(:)
      end subroutine basis_quadrature
-
-     function basis_lowered(this, r) result(lower)
-       import :: manifold_basis
-       class(manifold_basis), intent(in)  :: this
-       integer              , intent(in)  :: r
-       class(manifold_basis), allocatable :: lower
-     end function basis_lowered
 
      function basis_field(this, c, manifold) result(f)
        import :: manifold_basis, continuous_manifold, continuous_field, dp

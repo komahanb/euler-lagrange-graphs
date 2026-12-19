@@ -3,7 +3,7 @@
 ! space on the template problem,
 !
 !      L = int_0^T [1/2 (q - g)^2 + lambda (q_t + a q + b q^3 - d)] dt
-!          + psi0 (q(0) - q0) + beta/2 d^2.
+!          + lambda(0) (q(0) - q0) + beta/2 d^2.
 !
 ! The continuous Lagrangian hands down, through discretize, the
 ! leading part of each block, read from its expressions; the discrete
@@ -18,7 +18,7 @@
 !      rows (set by the rows at the ends and of the design, whose sums
 !      are first-order quadratures), and the minimize from there gives
 !      the exact discrete solution;
-!   3  the multipliers: psi_k = lambda_k and psi0_h = lambda_1 exactly
+!   3  the multipliers: psi_k = lambda_k and the start multiplier lambda_0 = lambda_1 exactly
 !      (vector space), lambda_k -> lambda(t_k) at order one (function
 !      space);
 !   4  the pattern from the expressions contains every nonzero of the
@@ -56,7 +56,7 @@ program test_preconditioning
   type(exponential_sum) :: f
   real(dp), allocatable :: K_full(:,:), P_lead(:,:)
   real(dp) :: lambda_0, now(2), previous(2), spread_now(2)
-  integer  :: i, n, m, u, v, k, iq, iqt, il, ip, id, variant, choice, steps
+  integer  :: i, n, m, u, v, k, iq, iqt, il, id, variant, choice, steps
   integer  :: counts(3, size(sizes)), newton(3, size(sizes))
   character(len=40) :: variant_name(3) = ['linear     a = 1.5                   ', &
        &                                  'stiff      a = 100                   ', &
@@ -70,7 +70,6 @@ program test_preconditioning
   iq  = find(L, 'q')
   iqt = find(L, 'q_t')
   il  = find(L, 'lambda')
-  ip  = find(L, 'psi0')
   id  = find(L, 'd')
   start = L % zero_fields()
   call L % minimize(start, continuous, by=by_fields)
@@ -92,7 +91,7 @@ program test_preconditioning
   print '(a)', ''
   print '(a)', '2-4  Handoffs against the theory of each space (rates substituted for 2; explicit for 3)'
   print '(a)', '       n  |stationarity at sampled|  order  |from sampled - from zero|  |psi - lambda|  ' // &
-       & '|psi0_h - lambda_1|  |lambda_k - lambda(t_k)|  order  nonzeros outside pattern'
+       & '|lambda_0 - lambda_1|  |lambda_k - lambda(t_k)|  order  nonzeros outside pattern'
   by_vectors % solve = SOLVE_DIRECT
   do i = 1, size(sizes)
      n = sizes(i)
@@ -132,7 +131,7 @@ program test_preconditioning
            spread_now(2) = max(spread_now(2), abs(solution % x(L_h % scheme(iqt, k)) - solution % x(L_h % entry(il, k))))
            now(2) = max(now(2), abs(solution % x(L_h % entry(il, k)) - continuous % f(il) % at(L_h % t(k))))
         end do
-        lambda_0 = abs(solution % x(L_h % entry(ip, 0)) - solution % x(L_h % entry(il, 1)))
+        lambda_0 = abs(solution % x(L_h % entry(il, 0)) - solution % x(L_h % entry(il, 1)))
         if (i == 1) previous = now
         print '(i8, es26.2, f7.2, es27.2, es16.2, es20.2, es25.2, f7.2, i26)', n, now(1), &
              & log(previous(1) / now(1)) / log(2.0_dp), spread_now(1), spread_now(2), lambda_0, now(2), &
@@ -197,7 +196,7 @@ contains
   subroutine statement(P, a, b)
     type(closed_form_lagrangian), intent(inout) :: P
     real(dp)                    , intent(in)    :: a, b
-    type(expression) :: q, lambda, psi0, d, law
+    type(expression) :: q, lambda, d, law
     integer :: u
     if (allocated(P % declared)) deallocate(P % declared)
     if (allocated(P % term)) deallocate(P % term)
@@ -207,17 +206,15 @@ contains
     P % t1 = T_end
     q = unknown(1)
     lambda = unknown(2)
-    psi0 = unknown(3)
     d = design(1)
     u = P % declare('q', BLOCK_STATES, 1)
     u = P % declare('q_t', BLOCK_STATES, 1, rate=1)
     u = P % declare('lambda', BLOCK_MULTIPLIERS, 2)
-    u = P % declare('psi0', BLOCK_MULTIPLIERS, 3, support=ONCE)
     u = P % declare('d', BLOCK_DESIGN, 1)
     law = component(q, 1) + constant(a) * q - d
     if (b /= 0.0_dp) law = law + constant(b) * q**3
     call P % add(constant(0.5_dp) * (q - constant(g))**2 + lambda * law, OVER_MANIFOLD)
-    call P % add(psi0 * (q - constant(q0)), AT_START)
+    call P % add(lambda * (q - constant(q0)), AT_START)
     call P % add(constant(0.5_dp * beta) * d**2, ONCE)
   end subroutine statement
 

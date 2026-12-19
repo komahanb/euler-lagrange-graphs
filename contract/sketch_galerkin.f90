@@ -4,13 +4,15 @@
 !
 ! The basis. A polynomial family on an interval of time: the Legendre
 ! polynomials of degree 0..p in x = (2t - t0 - t1)/(t1 - t0), Gauss
-! quadrature on enough points for the products of the laws, and the
-! basis of a law of order r, degree p - r. A spline or NURBS patch is
-! another extension of the same type.
+! quadrature on enough points for the products of the laws. A spline
+! or NURBS patch is another extension of the same type.
 !
-! The Lagrangian. Every field unknown is expanded in the manifold's
-! basis; the multiplier of a law of order r in the basis of that order,
-! so that the laws and their initial data fix the states. minimize is
+! The Lagrangian. Every field unknown, a multiplier as much as a state,
+! is expanded in the manifold's basis at its full degree. Each law is
+! written into L in its weak form, integrated by parts, so that its
+! initial data are terms of L at the start that read the multiplier
+! of the law and its rates there; no multiplier is declared for a
+! condition, and the system is square. minimize is
 ! the stationarity of L in the coefficients and the numbers, the Ritz-
 ! Galerkin decomposition, solved by Newton's method:
 !
@@ -48,7 +50,6 @@ module sketch_galerkin
      procedure :: count      => polynomial_count
      procedure :: values     => polynomial_values
      procedure :: quadrature => polynomial_quadrature
-     procedure :: lowered    => polynomial_lowered
      procedure :: field      => polynomial_field
   end type polynomial_basis
 
@@ -66,7 +67,7 @@ module sketch_galerkin
 
   type, extends(continuous_lagrangian) :: basis_lagrangian
      real(dp) :: t0 = 0.0_dp, t1 = 1.0_dp
-     integer , allocatable :: first(:), size_of(:), lowered_by(:)
+     integer , allocatable :: first(:), size_of(:)
    contains
      procedure :: laid_out
      procedure :: zero_fields     => zero_coefficients
@@ -154,16 +155,6 @@ contains
     end do
   end subroutine polynomial_quadrature
 
-  function polynomial_lowered(this, r) result(lower)
-    class(polynomial_basis), intent(in)  :: this
-    integer                , intent(in)  :: r
-    class(manifold_basis)  , allocatable :: lower
-    type(polynomial_basis) :: b
-    b = this
-    b % p = this % p - r
-    allocate(lower, source=b)
-  end function polynomial_lowered
-
   ! The field sum_k c_k P_k(x(t)) on the manifold, by the recurrence
   function polynomial_field(this, c, manifold) result(f)
     class(polynomial_basis)  , intent(in) :: this
@@ -207,27 +198,21 @@ contains
     coefficient_norm = norm2(this % g)
   end function coefficient_norm
 
-  ! The layout: each field unknown its coefficients, a multiplier in the
-  ! basis lowered by the order of its law, then one entry per number
+  ! The layout: every field unknown, a multiplier as much as a state,
+  ! its coefficients in the manifold's own basis, then one entry per
+  ! number. The conditions at the ends are terms of L that read the
+  ! multipliers there; no field lives in a basis of its own.
   subroutine laid_out(this)
     class(basis_lagrangian), intent(inout) :: this
-    integer :: n, u, v, m, at
+    integer :: n, u, at
     n = size(this % declared)
-    allocate(this % first(n), this % size_of(n), this % lowered_by(n), source=0)
+    if (allocated(this % first)) deallocate(this % first, this % size_of)
+    allocate(this % first(n), this % size_of(n), source=0)
     at = 1
     do u = 1, n
        if (this % declared(u) % support == ONCE .or. this % declared(u) % rate > 0) cycle
-       if (this % declared(u) % block == BLOCK_MULTIPLIERS) then
-          ! the order of its law: the highest rate it pairs with
-          do m = 1, size(this % term)
-             do v = 1, n
-                if (this % vanishes(this % second_partial(this % term(m) % integrand, u, v))) cycle
-                this % lowered_by(u) = max(this % lowered_by(u), this % declared(v) % rate)
-             end do
-          end do
-       end if
        this % first(u)   = at
-       this % size_of(u) = this % basis % count() - this % lowered_by(u)
+       this % size_of(u) = this % basis % count()
        at = at + this % size_of(u)
     end do
     do u = 1, n
@@ -261,7 +246,6 @@ contains
     real(dp)               , intent(in)  :: t
     integer , allocatable  , intent(out) :: at(:)
     real(dp), allocatable  , intent(out) :: by(:)
-    class(manifold_basis), allocatable :: lower
     integer :: ub, j
     if (L % declared(u) % support == ONCE) then
        at = [L % first(u)]
@@ -269,8 +253,7 @@ contains
        return
     end if
     ub = base(L, u)
-    lower = L % basis % lowered(L % lowered_by(ub))
-    by = lower % values(t, L % declared(u) % rate)
+    by = L % basis % values(t, L % declared(u) % rate)
     at = [(L % first(ub) + j - 1, j = 1, L % size_of(ub))]
   end subroutine reads_at
 
@@ -384,13 +367,11 @@ contains
     type(coefficient_fields), intent(in) :: z
     integer                 , intent(in) :: u
     type(continuous_field)               :: f
-    class(manifold_basis), allocatable :: B
     if (this % declared(u) % support == ONCE) then
        f = continuous_field(this % manifold, [z % c(this % first(u))])
        return
     end if
-    B = this % basis % lowered(this % lowered_by(u))
-    f = B % field(z % c(this % first(u):this % first(u) + this % size_of(u) - 1), this % manifold)
+    f = this % basis % field(z % c(this % first(u):this % first(u) + this % size_of(u) - 1), this % manifold)
   end function field_of
 
   real(dp) function number_of(this, z, u)

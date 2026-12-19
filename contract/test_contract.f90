@@ -5,7 +5,7 @@
 !      subject to  q_t + a q = d,   q(0) = q0,
 !
 !      L = int_0^T [1/2 (q - g)^2 + lambda (q_t + a q - d)] dt
-!          + psi0 (q(0) - q0) + beta/2 d^2,
+!          + lambda(0) (q(0) - q0) + beta/2 d^2,
 !
 ! stated as an assembly of two parts (the objective; the laws) on
 ! their own numbering of the fields. The continuous Lagrangian's
@@ -19,7 +19,8 @@
 !      q(t)      = c + A exp(-a t),  c = d/a,  A = q0 - c
 !      lambda(t) = -(c - g)(1 - exp(-a(T - t)))/a
 !                  - A (exp(-a t) - exp(a t - 2 a T))/(2 a)
-!      d         from beta d = int lambda dt,   psi0 = lambda(0)
+!      d         from beta d = int lambda dt; the multiplier of the
+!                initial data is lambda(0), read by L at the start
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -47,7 +48,7 @@ program test_contract
   type(discrete_manifold) :: fine
   type(discrete_field)   :: dq, dl
   real(dp) :: d_exact, psi0_exact, d_c, psi0_c, previous(3), now(3), reference(3)
-  integer  :: i, n, grouping, iq, il, ip, id, u
+  integer  :: i, n, grouping, iq, il, id, u
   integer, parameter :: sizes(5) = [20, 40, 80, 160, 320]
   character(len=11) :: label(2) = ['explicit   ', 'substituted']
 
@@ -61,7 +62,6 @@ program test_contract
   call L % assemble(laws)
   iq = find(L, 'q')
   il = find(L, 'lambda')
-  ip = find(L, 'psi0')
   id = find(L, 'd')
 
   print '(a)', 'The contract on a problem with a closed form'
@@ -74,7 +74,7 @@ program test_contract
 
   ! the analytic fields on the manifold
   call analytic(d_exact, psi0_exact)
-  print '(a, 2es24.16)', '   analytic d, psi0 ', d_exact, psi0_exact
+  print '(a, 2es24.16)', '   analytic d, lambda(0) ', d_exact, psi0_exact
   t = L % manifold % coordinate('t')
   q_exact      = q_on(t, d_exact)
   lambda_exact = lambda_on(t, d_exact)
@@ -88,7 +88,7 @@ program test_contract
      q_c      = solution % field(iq, L % manifold)
      lambda_c = solution % field(il, L % manifold)
      d_c      = solution % s(id)
-     psi0_c   = solution % s(ip)
+     psi0_c   = lambda_c % component(1) % value_at([0.0_dp])
   end select
   dq = difference(q_c, q_exact, fine)
   dl = difference(lambda_c, lambda_exact, fine)
@@ -96,7 +96,7 @@ program test_contract
   print '(a)', 'Continuous Lagrangian, minimize in function space (fields against the analytic fields)'
   print '(a, *(es10.2))', '   stationarity norm by iteration ', by_fields % history
   print '(a, es24.16, a, es9.2)', '   d     ', d_c, '   error ', abs(d_c - d_exact)
-  print '(a, es24.16, a, es9.2)', '   psi0  ', psi0_c, '   error ', abs(psi0_c - psi0_exact)
+  print '(a, es24.16, a, es9.2)', '   lambda(0) ', psi0_c, '   error ', abs(psi0_c - psi0_exact)
   print '(a, es9.2)', '   max |q - q exact|           ', maxval(abs(dq % value))
   print '(a, es9.2)', '   max |lambda - lambda exact| ', maxval(abs(dl % value))
 
@@ -168,40 +168,36 @@ contains
   ! the laws, the multiplier numbered first and the state second
   subroutine statement_of_laws(P)
     type(closed_form_lagrangian), intent(inout) :: P
-    type(expression) :: lambda, q, psi0, d
+    type(expression) :: lambda, q, d
     integer :: u
     lambda = unknown(1)
     q      = unknown(2)
-    psi0   = unknown(3)
     d      = design(1)
     u = P % declare('lambda', BLOCK_MULTIPLIERS, 1)
     u = P % declare('q', BLOCK_STATES, 2)
     u = P % declare('q_t', BLOCK_STATES, 2, rate=1)
-    u = P % declare('psi0', BLOCK_MULTIPLIERS, 3, support=ONCE)
     u = P % declare('d', BLOCK_DESIGN, 1)
     call P % add(lambda * (component(q, 1) + constant(a) * q - d), OVER_MANIFOLD)
-    call P % add(psi0 * (q - constant(q0)), AT_START)
+    call P % add(lambda * (q - constant(q0)), AT_START)
   end subroutine statement_of_laws
 
   subroutine statement_direct(P)
     type(closed_form_lagrangian), intent(inout) :: P
-    type(expression) :: q, lambda, psi0, d
+    type(expression) :: q, lambda, d
     integer :: u
     P % manifold = continuous_manifold(time=interval(0.0_dp, T_end))
     P % t0 = 0.0_dp
     P % t1 = T_end
     q = unknown(1)
     lambda = unknown(2)
-    psi0 = unknown(3)
     d = design(1)
     u = P % declare('q', BLOCK_STATES, 1)
     u = P % declare('q_t', BLOCK_STATES, 1, rate=1)
     u = P % declare('lambda', BLOCK_MULTIPLIERS, 2)
-    u = P % declare('psi0', BLOCK_MULTIPLIERS, 3, support=ONCE)
     u = P % declare('d', BLOCK_DESIGN, 1)
     call P % add(constant(0.5_dp) * (q - constant(g))**2 + lambda * (component(q, 1) + constant(a) * q - d), &
          & OVER_MANIFOLD)
-    call P % add(psi0 * (q - constant(q0)), AT_START)
+    call P % add(lambda * (q - constant(q0)), AT_START)
     call P % add(constant(0.5_dp * beta) * d**2, ONCE)
   end subroutine statement_direct
 

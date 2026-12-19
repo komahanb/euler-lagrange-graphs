@@ -6,12 +6,12 @@ The two siblings in one solve
    interior  (  lambda,      q_t)  block (multipliers, states)
    interior  (  lambda,        d)  block (multipliers, design)
    interior  (       d,   lambda)  block (design, multipliers)
-   start     (       q,     psi0)  block (states, multipliers)
-   start     (    psi0,        q)  block (multipliers, states)
+   start     (       q,   lambda)  block (states, multipliers)
+   start     (  lambda,        q)  block (multipliers, states)
    once      (       d,        d)  block (design, design)
 
 2-4  Handoffs against the theory of each space (rates substituted for 2; explicit for 3)
-       n  |stationarity at sampled|  order  |from sampled - from zero|  |psi - lambda|  |psi0_h - lambda_1|  |lambda_k - lambda(t_k)|  order  nonzeros outside pattern
+       n  |stationarity at sampled|  order  |from sampled - from zero|  |psi - lambda|  |lambda_0 - lambda_1|  |lambda_k - lambda(t_k)|  order  nonzeros outside pattern
       50                  2.05E-02   0.00                   2.00E-15        1.28E-15            5.00E-16                 6.88E-03   0.00                         0
      100                  1.02E-02   1.00                   2.00E-15        2.50E-15            1.17E-15                 3.50E-03   0.98                         0
      200                  5.11E-03   1.00                   1.64E-14        7.16E-15            1.17E-15                 1.76E-03   0.99                         0
