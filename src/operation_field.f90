@@ -3270,16 +3270,19 @@ contains
 
   !===================================================================!
   ! Returns the stationarity of a scalar field in an unknown along a
-  ! coordinate: the Euler-Lagrange derivative, the sum over the orders
-  ! o of (-1)^o times the o-th total derivative along the coordinate of
-  ! the partial in the component of order o; the interior equation of
-  ! the stationarity of the integral of the field, the boundary terms
-  ! of the integration by parts aside.
+  ! coordinate, a state unknown of the manifold or a design coordinate
+  ! alike: the Euler-Lagrange derivative, the sum over the orders o of
+  ! (-1)^o times the o-th total derivative along the coordinate of the
+  ! partial in the component of order o; the interior equation of the
+  ! stationarity of the integral of the field, the boundary terms of
+  ! the integration by parts aside. A design has no rates, so its
+  ! stationarity is its partial (operation_expression, stationarity).
   !
   !      E_u(f) = df/du - D (df/du_(1)) + D^2 (df/du_(2)) - ...
   !
   ! Invalid input: a field of several components, an argument that is
-  ! not a scalar unknown, or a coordinate that is not of the manifold.
+  ! neither a scalar unknown nor a design coordinate, or a coordinate
+  ! that is not of the manifold.
   !===================================================================!
 
   function field_stationarity(this, in, along) result(d)
@@ -3291,8 +3294,8 @@ contains
     if (size(this % component) /= 1) then
        error stop 'operation_field: the stationarity is of a scalar field'
     end if
-    if (size(in % component) /= 1 .or. in % index(1) < 1) then
-       error stop 'operation_field: the stationarity is in a scalar unknown of the manifold'
+    if (size(in % component) /= 1 .or. (in % index(1) < 1 .and. .not. in % design_coordinate)) then
+       error stop 'operation_field: the stationarity is in a scalar unknown of the manifold or a design coordinate'
     end if
     if (along % design_coordinate .or. along % chart_coordinate .or. along % normal_component .or. &
          & along % coordinate < 1) then
@@ -3301,7 +3304,7 @@ contains
     d = this
     d % index       = [0]
     d % declaration = undeclared()
-    d % component   = [stationarity(jet_form(this % component(1)), in % index(1), along % coordinate)]
+    d % component   = [stationarity(jet_form(this % component(1)), jet_form(in % component(1)), along % coordinate)]
 
   end function field_stationarity
 
@@ -3338,8 +3341,8 @@ contains
     if (size(this % component) /= 1) then
        error stop 'operation_field: the stationarity is of a scalar field'
     end if
-    if (size(in % component) /= 1 .or. in % index(1) < 1) then
-       error stop 'operation_field: the stationarity is in a scalar unknown of the manifold'
+    if (size(in % component) /= 1 .or. (in % index(1) < 1 .and. .not. in % design_coordinate)) then
+       error stop 'operation_field: the stationarity is in a scalar unknown of the manifold or a design coordinate'
     end if
     form = jet_form(this % component(1))
     d = this % partial(in)

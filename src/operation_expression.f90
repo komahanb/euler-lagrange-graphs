@@ -70,20 +70,26 @@
 !                along t  along x    along y     along x and y
 !
 ! The Lagrangian. A rule that reads multiplier(j), j = 1..k, is a
-! Lagrangian, its j-th multiplier paired with its j-th field, and the
-! rules it generates are its partials. euler_lagrange(l, j) is the
-! stationarity of l in its j-th multiplier, the coefficient of one
-! direction seeded on that multiplier, and at_zero(l) is l with every
-! multiplier at zero. A multiplier is not part of the tuple a rule
-! reads, so the state contract excludes it; it is supplied inside the
-! evaluation, zero in value, with its own direction when its
-! stationarity is read. Nothing is rewritten: the same vertices are
-! evaluated with one more direction, but for a Lagrangian that is a
-! sum of terms, each a multiplier times a law free of multipliers,
-! whose stationarity in a multiplier is the vertices of the law it
-! multiplies, the same numbers without the vertices of the other
-! laws.
+! Lagrangian, its j-th multiplier paired with its j-th field. Its
+! unknowns are of three blocks, the multipliers, the states and the
+! design, and its stationarity is one rule in each alike:
 !
+!      stationarity(l, multiplier(j))   in the j-th multiplier
+!      stationarity(l, unknown(i))      in the i-th state field
+!      stationarity(l, design(i))       in the i-th design
+!
+! the sum over the rates o of the unknown of (-1)^o times the o-th
+! total derivative of the partial in its rate of order o. A multiplier
+! and a design have no rates in a rule, so their stationarity is the
+! partial alone; nothing else tells the blocks apart, and no block has
+! a path of its own. A multiplier is not part of the tuple a rule
+! reads, so the state contract excludes it; it is zero in value, and
+! the stationarity reads the Lagrangian's tuple wherever that tuple
+! contains the leaves it reads. at_zero(l) is l with every multiplier at
+! zero. For a Lagrangian that is a sum of terms, each a multiplier
+! times a law free of multipliers, the partial in a multiplier is the
+! vertices of the law it multiplies, taken as they stand.
+
 ! The partials. Construction can differentiate expressions symbolically.
 ! Numerical evaluation uses operation_execution: one forward pass for
 ! values, a reverse pass for every component of a gradient, and the
@@ -96,8 +102,8 @@
 ! negative degree; a state whose extent is not the points times the
 ! components; a design that is not num_designs() values per point; a
 ! missing argument; a variation naming neither argument; a function
-! index outside those defined; a stationarity in a multiplier the rule
-! does not read. Each stops the program.
+! index outside those defined; a stationarity in an unknown the rule
+! does not read, or in anything but an unknown. Each stops the program.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -148,7 +154,7 @@ module operation_expression
   public :: expression
   public :: unknown, design, read_field, constant, multiplier, coordinate, component, component_along, component_of
   public :: derivative, jet_form, represented_component, on_domain, paired
-  public :: euler_lagrange, at_zero
+  public :: at_zero
   public :: partial_derivative, partial_in_component, partial_in_design, partial_in_coordinate, total_derivative
   public :: stationarity, boundary_terms, orders_of
   public :: flux_form, coefficient_form
@@ -232,8 +238,7 @@ module operation_expression
      ! degrees(1) + 1 components; every later coordinate stores
      ! degrees(c), its orders running from one); the state fields,
      ! each with its degree along the first coordinate; the
-     ! multipliers, absent from the tuple and zero in value; and
-     ! varied, the multiplier whose stationarity the rule is, or zero.
+     ! multipliers, absent from the tuple and zero in value.
      integer , allocatable, private :: degrees(:)
      integer              , private :: fields      = 0
      integer              , private :: multipliers = 0
@@ -254,7 +259,6 @@ module operation_expression
      type(design_reading) , private :: reading
      logical              , private :: in_place = .true.
      integer , allocatable, private :: leaf_input(:)
-     integer              , private :: varied      = 0
      ! the coordinates the expression reads from the position of a
      ! point: the highest index named, zero when none is read
      integer              , private :: position_coordinates = 0
@@ -328,6 +332,7 @@ module operation_expression
 
      ! The queries of the leaves, the tuple and the domain
      procedure :: reads_state
+     procedure :: pairs_multipliers
      procedure :: equation_degree
      procedure :: num_coordinates
      procedure :: num_position_coordinates
@@ -431,11 +436,6 @@ module operation_expression
   interface normalized_cosh
      module procedure normalized_cosh_of
   end interface normalized_cosh
-
-  ! The stationarity of a Lagrangian in one multiplier, or in each
-  interface euler_lagrange
-     module procedure euler_lagrange_in, euler_lagrange_in_each
-  end interface euler_lagrange
 
   interface heaviside
      module procedure step_of
@@ -930,107 +930,12 @@ contains
   end function represented_component
 
   !===================================================================!
-  ! Returns the stationarity of a Lagrangian in its j-th multiplier:
-  ! the partial of the rule along that multiplier, at zero. When the
-  ! Lagrangian is a sum of terms, each a multiplier times a law free of
-  ! multipliers, and the j-th multiplier is read in one term alone, the
-  ! partial is that term's law: its vertices, on the domain and the
-  ! arguments of the Lagrangian, so that it reads the Lagrangian's
-  ! tuple. A multiplier the rule does not read stops the program.
-  !
-  !      L = lambda_1 c_1 + lambda_2 c_2
-  !      euler_lagrange(L, 2)   c_2, its own vertices on L's domain
-  !      euler_lagrange(L)      [c_1, c_2], the factors found at once
-  !      any other form of L    L with lambda_2 varied, dL/dlambda_2
-  !===================================================================!
-
-  function euler_lagrange_in(lagrangian, multiplier, label) result(this)
-
-    type(expression), intent(in)           :: lagrangian
-    integer         , intent(in)           :: multiplier
-    character(len=*), intent(in), optional :: label
-    type(expression)                       :: this
-
-    character(len=250)   :: message
-    integer, allocatable :: law(:)
-
-    if (multiplier < 1 .or. multiplier > lagrangian % multipliers) then
-       write(message,'(a,i0,a,i0)') 'operation_expression: the stationarity must be in a &
-            &multiplier the Lagrangian reads; multiplier = ', multiplier, &
-            & ', lagrangian % multipliers = ', lagrangian % multipliers
-       error stop trim(message)
-    end if
-    law  = factors_of(lagrangian)
-    this = stationarity_by_factor(lagrangian, multiplier, law(multiplier), label)
-
-  end function euler_lagrange_in
-
-  !===================================================================!
-  ! Returns the stationarities of a Lagrangian in each of its
-  ! multipliers, in order (euler_lagrange_in), the factors of all of
-  ! them found in one pass over the Lagrangian (factors_of)
-  !===================================================================!
-
-  function euler_lagrange_in_each(lagrangian) result(laws)
-
-    type(expression), intent(in)  :: lagrangian
-    type(expression), allocatable :: laws(:)
-
-    integer, allocatable :: law(:)
-    integer              :: j
-
-    law = factors_of(lagrangian)
-    allocate(laws(lagrangian % multipliers))
-    do j = 1, lagrangian % multipliers
-       laws(j) = stationarity_by_factor(lagrangian, j, law(j))
-    end do
-
-  end function euler_lagrange_in_each
-
-  !===================================================================!
-  ! Returns the stationarity in the j-th multiplier, given the vertex
-  ! of the law it multiplies (factors_of): that law's ancestry on the
-  ! Lagrangian's domain where the vertex is given, the Lagrangian with
-  ! the multiplier varied where it is zero
-  !===================================================================!
-
-  function stationarity_by_factor(lagrangian, multiplier, law, label) result(this)
-
-    type(expression), intent(in)           :: lagrangian
-    integer         , intent(in)           :: multiplier, law
-    character(len=*), intent(in), optional :: label
-    type(expression)                       :: this
-
-    if (law > 0) then
-       ! the law the multiplier multiplies, the ancestry of its root,
-       ! on the Lagrangian's domain, its own never derived
-       this = subtree(lagrangian, law, declared=.false.)
-       this % fields                = lagrangian % fields
-       this % multipliers           = lagrangian % multipliers
-       this % designs               = lagrangian % designs
-       this % fields_read           = lagrangian % fields_read
-       this % designs_read          = lagrangian % designs_read
-       this % position_coordinates  = lagrangian % position_coordinates
-       this % field_degree          = lagrangian % field_degree
-       this % mixed_degree_of_field = lagrangian % mixed_degree_of_field
-       this % degrees               = lagrangian % degrees
-       this % cross_degree          = lagrangian % cross_degree
-       call this % share_arguments(lagrangian)
-       call this % declare_domain(label)
-       return
-    end if
-    this = lagrangian
-    this % varied = multiplier
-    call this % derive_domain(label)
-
-  end function stationarity_by_factor
-
-  !===================================================================!
   ! Returns, for each multiplier j, the vertex of the law it
   ! multiplies, in a Lagrangian whose terms are summed and the j-th
   ! multiplier read once, as a factor of a term whose other factor
-  ! reads no multiplier; zero for a multiplier of any other form. One
-  ! pass finds them all: the multiplier leaves and the readers of each
+  ! reads no multiplier; zero for a multiplier of any other form: the
+  ! partial in that multiplier is then the law's vertices as they
+  ! stand (differentiated). One pass finds them all: the multiplier leaves and the readers of each
   ! vertex counted, the vertices whose subtree reads a multiplier
   ! marked in evaluation order, and the terms reached from the root
   ! through sums alone, each once.
@@ -1133,7 +1038,6 @@ contains
     type(expression)                       :: this
 
     this = lagrangian
-    this % varied = 0
     call this % derive_domain(label)
 
   end function at_zero
@@ -1602,6 +1506,7 @@ contains
   !      3      the total derivative along the coordinate along
   !      4      the partial in the coordinate along, its explicit
   !             occurrence: every state component's leaf zero
+  !      5      the partial in the multiplier field
   !
   ! Given the rates of the fields (rate_field, rate_order), the total
   ! derivative reads the rate of a field's leaf as the leaf of the
@@ -1624,6 +1529,12 @@ contains
   !      d(a^n) = n a^(n-1) da        d(f(a)) = f'(a) da
   !      0 b = 0, 1 b = b, b 1 = b, 0 + b = b, b - 0 = b, 0 - b = -b
   !
+  ! A multiplier has no rates, so its partial commutes with a derivative
+  ! operator: the operator of the partial. Where the multiplier
+  ! multiplies one law of a sum of terms and is read once (factors_of),
+  ! its partial is that law, and the law's vertices are taken as they
+  ! stand, the same expression without the sweep.
+  !
   ! The derivative is the ancestry of the root's, declared unless
   ! declared is false, an operand of a further differentiation.
   !===================================================================!
@@ -1637,9 +1548,22 @@ contains
     type(expression)                       :: this
 
     type(expression)     :: g
-    integer, allocatable :: d(:), placed(:), table(:)
+    integer, allocatable :: d(:), placed(:), table(:), law(:)
     logical, allocatable :: reads(:)
     integer              :: n, m, i, a, b, da, db, p, t, k
+
+    ! the partial in a multiplier that multiplies one law: the law
+    if (mode == 5 .and. x % domain_declared .and. field >= 1 .and. field <= x % multipliers) then
+       law = factors_of(x)
+       if (law(field) > 0) then
+          this = subtree(x, law(field), declared=.false.)
+          if (present(declared)) then
+             if (.not. declared) return
+          end if
+          call this % derive_domain()
+          return
+       end if
+    end if
 
     reads = leaves_read(x, mode, field, target, along, rate_field)
     n     = x % root()
@@ -1660,8 +1584,13 @@ contains
        if (b > 0) db = d(b)
        select case (x % kind(i))
        case (VERTEX_DERIVATIVE)
-          error stop 'operation_expression: a law with a derivative operator is differentiated only in its &
-               &jet form; jet_form replaces the operator by the jet components it denotes'
+          if (mode /= 5) error stop 'operation_expression: a law with a derivative operator is differentiated &
+               &only in its jet form, unless in a multiplier; jet_form replaces the operator by the jet &
+               &components it denotes'
+          ! the operator of the partial, the multiplier having no rates
+          if (is_zero(da)) cycle
+          d(i) = placed_vertex(VERTEX_DERIVATIVE, da, 0, x % position(i), x % field(i), x % order(i), &
+               & x % along(i), x % mixed_order(i), x % coefficient(i), x % cross(:, i))
        case (VERTEX_LEAF)
           d(i) = leaf_derivative(i)
        case (VERTEX_SUM)
@@ -1789,6 +1718,8 @@ contains
       case (4)
          if (x % position(i) == ARGUMENT_COORDINATE .and. x % field(i) == along) place = constant_of(1.0_dp)
          if (x % position(i) == ARGUMENT_DESIGN .and. x % field(i) < 0) place = field_slope(i)
+      case (5)
+         if (x % position(i) == ARGUMENT_MULTIPLIER .and. x % field(i) == field) place = constant_of(1.0_dp)
       end select
     end function leaf_derivative
 
@@ -2375,6 +2306,8 @@ contains
              reads(i) = x % position(i) == ARGUMENT_COORDINATE .and. x % field(i) == along
              if (x % position(i) == ARGUMENT_DESIGN .and. x % field(i) < 0) &
                   & reads(i) = field_reads_coordinate(-x % field(i), along)
+          case (5)
+             reads(i) = x % position(i) == ARGUMENT_MULTIPLIER .and. x % field(i) == field
           case default
              reads(i) = x % position(i) == ARGUMENT_STATE .or. &
                   & (x % position(i) == ARGUMENT_COORDINATE .and. x % field(i) == along)
@@ -2393,38 +2326,98 @@ contains
   end function leaves_read
 
   !===================================================================!
-  ! Returns the Euler-Lagrange derivative in the field: the sum over
-  ! the orders o of (-1)^o times the o-th total derivative along the
-  ! coordinate of the partial in the component of order o; the
-  ! interior equation of the stationarity of the integral of x, the
-  ! boundary terms of the integration by parts aside
+  ! Returns the stationarity of x in an unknown along a coordinate, the
+  ! unknown named by its leaf: a multiplier, a state field or a design,
+  ! multiplier(j), unknown(i) or design(i). It is the sum over the
+  ! rates o of the unknown that x reads along the coordinate of (-1)^o
+  ! times the o-th total derivative of the partial in its rate of order
+  ! o; the interior equation of the stationarity of the integral of x,
+  ! the boundary terms of the integration by parts aside. One kernel
+  ! forms every partial (differentiated), the leaf of the unknown
+  ! naming the leaves it differentiates; a multiplier and a design have
+  ! no rates, so for them the sum is the partial alone. The blocks
+  ! differ in nothing else.
   !
   !      E_u(x) = dx/du - D (dx/du_(1)) + D^2 (dx/du_(2)) - ...
+  !
+  ! The stationarity reads x's tuple wherever that tuple contains every
+  ! leaf the stationarity reads, so that the stationarities of one
+  ! Lagrangian read one tuple; a stationarity that reads a rate x does
+  ! not, from its total derivatives, reads its own.
+  !
+  !      L = lambda_1 c_1 + lambda_2 c_2
+  !      stationarity(L, multiplier(2))   c_2, on L's tuple
+  !      stationarity(L, unknown(1))      the reaction in the first field
+  !
+  ! Invalid input: anything but the leaf of an unknown, of order zero;
+  ! an unknown beyond those of its block that x reads; where the
+  ! unknown has rates along the coordinate, an x that reads a mixed
+  ! component, and in every case an unknown x reads in a mixed
+  ! component, whose partials are not taken.
   !===================================================================!
 
-  function stationarity(x, field, along) result(this)
+  function stationarity(x, in, along, label) result(this)
 
-    type(expression), intent(in)           :: x
-    integer         , intent(in)           :: field
+    type(expression), intent(in)           :: x, in
     integer         , intent(in), optional :: along
+    character(len=*), intent(in), optional :: label
     type(expression)                       :: this
 
-    type(expression) :: term
-    integer          :: c, o, k, top
+    type(expression)     :: term
+    integer, allocatable :: target(:)
+    integer              :: c, o, k, i, top, mode, unknowns, index, block
+    logical              :: mixed
 
     c = FIRST_COORDINATE
     if (present(along)) c = along
-    if (field < 1 .or. field > x % fields) then
-       error stop 'operation_expression: the stationarity is in a field the expression reads'
+    if (in % num_vertices() /= 1) error stop 'operation_expression: the stationarity is in an unknown, one leaf'
+    if (in % kind(1) /= VERTEX_LEAF .or. in % order(1) /= 0 .or. in % mixed_order(1) /= 0 .or. &
+         & in % along(1) == ALONG_SEVERAL) then
+       error stop 'operation_expression: the stationarity is in an unknown, a leaf of order zero'
     end if
-    if (any(x % mixed_order > 0) .or. any(x % kind == VERTEX_LEAF .and. x % along == ALONG_SEVERAL)) then
+
+    ! the leaves the partial differentiates, and how many unknowns of
+    ! that block x reads
+    block = in % position(1)
+    index = in % field(1)
+    select case (block)
+    case (ARGUMENT_MULTIPLIER)
+       mode     = 5
+       unknowns = x % multipliers
+    case (ARGUMENT_STATE)
+       mode     = 1
+       unknowns = x % fields
+    case (ARGUMENT_DESIGN)
+       mode     = 2
+       unknowns = x % designs
+    case default
+       error stop 'operation_expression: the stationarity is in a multiplier, a state field or a design'
+    end select
+    if (index < 1 .or. index > unknowns) then
+       error stop 'operation_expression: the stationarity is in an unknown the expression reads'
+    end if
+
+    ! the highest rate of the unknown read along the coordinate, and
+    ! whether the unknown is read in a mixed component
+    top   = 0
+    mixed = .false.
+    do i = 1, x % num_vertices()
+       if (x % kind(i) /= VERTEX_LEAF .or. x % position(i) /= block .or. x % field(i) /= index) cycle
+       if (x % along(i) == c) top = max(top, x % order(i))
+       mixed = mixed .or. x % mixed_order(i) > 0 .or. x % along(i) == ALONG_SEVERAL
+    end do
+    if (top > 0) mixed = mixed .or. any(x % mixed_order > 0) .or. &
+         & any(x % kind == VERTEX_LEAF .and. x % along == ALONG_SEVERAL)
+    if (mixed) then
        error stop 'operation_expression: the stationarity of an expression reading a mixed component &
             &is not formed; the partials in the mixed components are not taken'
     end if
-    top = max(0, x % highest_degree_along(c, field))
+
+    allocate(target(max(c, FIRST_COORDINATE)), source=0)
     this = constant(0.0_dp)
     do o = 0, top
-       term = partial_derivative(x, field, o, c)
+       target(c) = o
+       term = differentiated(x, mode, index, target, c)
        do k = 1, o
           term = total_derivative(term, c)
        end do
@@ -2434,6 +2427,13 @@ contains
           this = this % simplify_difference(term)
        end if
     end do
+
+    ! on x's tuple where it contains the stationarity's leaves
+    if (contains_domain(x, this)) then
+       this = on_domain(this, x)
+       call this % share_arguments(x)
+    end if
+    if (present(label)) call this % declare_domain(label)
 
   end function stationarity
 
@@ -2973,7 +2973,7 @@ contains
     contracts =[contract(FIELD_REAL, this % num_components()), contract(FIELD_REAL, this % designs)]
     if (this % position_coordinates > 0) contracts = [contracts, contract(FIELD_REAL, this % position_coordinates)]
     call this % declare_arguments(size(contracts), contracts, label=label, &
-         & max_degree=max_subset_width() - merge(1, 0, this % varied > 0))
+         & max_degree=max_subset_width())
 
   end subroutine declare_domain
 
@@ -2989,29 +2989,7 @@ contains
     type(expression), intent(in) :: x, y
     type(expression)             :: this
 
-    integer :: f, c
-
-    if (x % fields > y % fields .or. x % multipliers > y % multipliers .or. x % designs > y % designs &
-         & .or. x % position_coordinates > y % position_coordinates .or. size(x % degrees) > size(y % degrees) &
-         & .or. x % cross_degree > y % cross_degree) then
-       error stop 'operation_expression: the domain does not contain the expression''s own'
-    end if
-    do f = 1, x % fields
-       if (x % field_degree(f) > y % field_degree(f) .or. x % mixed_degree_of_field(f) > y % mixed_degree_of_field(f)) &
-            & error stop 'operation_expression: the domain does not contain the expression''s own'
-    end do
-    do c = 1, size(x % degrees)
-       if (x % degrees(c) > y % degrees(c)) error stop 'operation_expression: the domain does not contain the &
-            &expression''s own'
-    end do
-    do f = 1, size(x % fields_read)
-       if (.not. any(y % fields_read == x % fields_read(f))) error stop 'operation_expression: the domain does not &
-            &contain the expression''s own'
-    end do
-    do f = 1, size(x % designs_read)
-       if (.not. any(y % designs_read == x % designs_read(f))) error stop 'operation_expression: the domain does not &
-            &contain the expression''s own'
-    end do
+    if (.not. contains_domain(y, x)) error stop 'operation_expression: the domain does not contain the expression''s own'
     this = x
     this % fields                = y % fields
     this % multipliers           = y % multipliers
@@ -3026,6 +3004,39 @@ contains
     call this % declare_domain()
 
   end function on_domain
+
+  !===================================================================!
+  ! Returns whether the domain of y contains the domain of x: as many
+  ! fields, multipliers and designs at least, each field's degrees at
+  ! least x's, and every field in a basis and design coordinate x reads
+  !===================================================================!
+
+  pure logical function contains_domain(y, x) result(contained)
+
+    type(expression), intent(in) :: y, x
+
+    integer :: f, c
+
+    contained = .false.
+    if (x % fields > y % fields .or. x % multipliers > y % multipliers .or. x % designs > y % designs &
+         & .or. x % position_coordinates > y % position_coordinates .or. size(x % degrees) > size(y % degrees) &
+         & .or. x % cross_degree > y % cross_degree) return
+    do f = 1, x % fields
+       if (x % field_degree(f) > y % field_degree(f) .or. x % mixed_degree_of_field(f) > y % mixed_degree_of_field(f)) &
+            & return
+    end do
+    do c = 1, size(x % degrees)
+       if (x % degrees(c) > y % degrees(c)) return
+    end do
+    do f = 1, size(x % fields_read)
+       if (.not. any(y % fields_read == x % fields_read(f))) return
+    end do
+    do f = 1, size(x % designs_read)
+       if (.not. any(y % designs_read == x % designs_read(f))) return
+    end do
+    contained = .true.
+
+  end function contains_domain
 
   !===================================================================!
   ! Returns the multi-indices along the coordinates after the first
@@ -3400,9 +3411,8 @@ contains
   !===================================================================!
   ! Returns the rule at one point over derivative terms: the loop over
   ! the vertices. The tuple evaluated stores the state and then the
-  ! multipliers; a multiplier, read from no input, is zero, and the
-  ! varied one has one more direction, the highest, whose partial is
-  ! returned over the caller's directions. A state component past
+  ! multipliers; a multiplier, read from no input, is zero. A state
+  ! component past
   ! those given, or a function index outside those defined, stops the
   ! program.
   !===================================================================!
@@ -3439,9 +3449,7 @@ contains
   contains
 
     ! the tuple evaluated stores the state and then the multipliers;
-    ! a multiplier, read from no input, is zero, and the varied one
-    ! has one more direction, the highest, whose partial is returned
-    ! over the caller's
+    ! a multiplier, read from no input, is zero
     pure subroutine evaluated(z, workspace, r)
       type(derivative_terms)   , intent(in)    :: z(:)
       type(execution_workspace), intent(inout) :: workspace
@@ -3453,9 +3461,7 @@ contains
       end if
       n = z(1) % num_directions()
       if (size(q) > 0) n = max(n, q(0) % num_directions())
-      if (this % multipliers > 0 .and. this % varied > 0) n = n + 1
       r = this % evaluated_over(q, z, n, position, time_jet)
-      if (this % multipliers > 0 .and. this % varied > 0) r = partial(r, n)
     end subroutine evaluated
 
   end function expression_at_instant
@@ -3487,11 +3493,9 @@ contains
   !===================================================================!
   ! Returns the values at every vertex, from the leaves to the root,
   ! for one state q, one design nu and, when a coordinate is read, one
-  ! position: the evaluation of the graph in real arithmetic, with the
-  ! derivative dv of every value in the varied multiplier (zero
-  ! throughout when none is varied). The multipliers are zero, as in
-  ! at_instant; the varied one has derivative one. The derivative
-  ! arithmetic of evaluated_over reads the same leaves.
+  ! position: the evaluation of the graph in real arithmetic. The
+  ! multipliers are zero, as in at_instant. The derivative arithmetic
+  ! of evaluated_over reads the same leaves.
   !===================================================================!
 
   !===================================================================!
@@ -3524,7 +3528,7 @@ contains
        plan = this % prepared
     else
        plan = execution_plan(this % kind,this % first,this % second,this % position,this % leaf_input,this % order, &
-            this % coefficient,this % leaf_component,this % varied,this % reading % num_inputs(),this % num_components())
+            this % coefficient,this % leaf_component,0,this % reading % num_inputs(),this % num_components())
     end if
   end function
 
@@ -3553,7 +3557,7 @@ contains
          call cpu % evaluate(this % prepared,q,z,workspace,value,position)
       else
          call cpu_values(this % kind, this % first, this % second, this % position, this % leaf_input, this % order, &
-           & this % coefficient, this % leaf_component, this % varied, this % root(),q,z,workspace,value,position)
+           & this % coefficient, this % leaf_component, 0, this % root(),q,z,workspace,value,position)
       end if
     end subroutine evaluated
   end subroutine value_into
@@ -3578,26 +3582,20 @@ contains
 
   !===================================================================!
   ! Returns the rule's value and its gradient in the state by one
-  ! reverse pass: for a rule that is the stationarity in multiplier j,
-  ! the value is d(root)/d(lambda_j) and g(k) = d^2(root)/d(lambda_j)
-  ! d(q(k)); for a rule without a varied multiplier, the value is the
-  ! root and g(k) = d(root)/d(q(k)). The gradients in the design and in
-  ! the coordinates of the position are formed by the same pass when
-  ! requested.
+  ! reverse pass: the value is the root and g(k) = d(root)/d(q(k)). A
+  ! rule that is a stationarity is a rule like any other, its own
+  ! vertices. The gradients in the design and in the coordinates of
+  ! the position are formed by the same pass when requested.
   !
-  !      forward   v(i), dv(i) = dv(i)/dlambda_j      leaves to root
-  !      reverse   a(i)  = d(root)/dv(i)              root to leaves
-  !                da(i) = da(i)/dlambda_j
-  !      leaf q(k) g(k) += da(i) for a stationarity, a(i) otherwise
+  !      forward   v(i)                     leaves to root
+  !      reverse   a(i)  = d(root)/dv(i)    root to leaves
+  !      leaf q(k) g(k) += a(i)
   !
-  ! The forward pass has every value with its derivative in lambda_j;
-  ! the adjoint of each vertex is formed the same way from the root
-  ! down, so that the derivative part of the adjoint at a state leaf is
-  ! the mixed partial. The vertices are in evaluation order with the
-  ! root last, so the pass from the last vertex to the first visits
-  ! every vertex after all that read it. One pass gives every partial
-  ! the jacobian of a rule needs, where the derivative arithmetic gives
-  ! one direction per pass.
+  ! The vertices are in evaluation order with the root last, so the
+  ! pass from the last vertex to the first visits every vertex after
+  ! all that read it. One pass gives every partial the jacobian of a
+  ! rule needs, where the derivative arithmetic gives one direction per
+  ! pass.
   !===================================================================!
 
   pure subroutine gradient_at(this, q, nu, value, g, position, g_design, g_position, workspace, g_inputs)
@@ -3638,7 +3636,7 @@ contains
          call cpu % gradient(this % prepared,q,z,work,value,g,position,g_design,g_position)
       else
          call cpu_gradient(this % kind, this % first, this % second, this % position, this % leaf_input, this % order, &
-         & this % coefficient, this % leaf_component, this % varied, this % root(),q,z,work,value,g,position,g_design,g_position)
+         & this % coefficient, this % leaf_component, 0, this % root(),q,z,work,value,g,position,g_design,g_position)
       end if
     end subroutine
     ! the inputs at the site z = R s; the partial in the design
@@ -3661,9 +3659,8 @@ contains
   ! derivatives along the direction (dq, dnu), by one forward sweep
   ! that forms the derivative along the direction and the reverse
   ! sweep (forward over reverse): every design coordinate's partial in
-  ! one pass, where the derivative arithmetic gives one per pass. A
-  ! rule that is the stationarity in a multiplier forms its derivative in
-  ! that multiplier instead; for it defined is false and nothing is formed.
+  ! one pass, where the derivative arithmetic gives one per pass. Every
+  ! rule, a stationarity among them, is defined.
   !===================================================================!
 
   pure subroutine tangent_gradient_at(this, q, dq, nu, dnu, g, g_design, g_tangent, g_design_tangent, position, &
@@ -3677,8 +3674,7 @@ contains
 
     type(execution_workspace) :: work
 
-    defined = this % varied == 0
-    if (.not. defined) return
+    defined = .true.
     if (size(nu) < this % designs) error stop 'operation_expression: missing design values'
     if (this % in_place) then
        call evaluated(nu, dnu, work, g, g_design, g_tangent, g_design_tangent)
@@ -3735,6 +3731,22 @@ contains
     end do
 
   end function reads_state
+
+  !===================================================================!
+  ! Returns whether any leaf reads a multiplier: the rule is a
+  ! Lagrangian, and its laws are its stationarities in its multipliers.
+  ! A rule on a Lagrangian's tuple that reads none, a law already
+  ! formed, pairs none, though its domain counts the Lagrangian's
+  ! multipliers.
+  !===================================================================!
+
+  pure logical function pairs_multipliers(this) result(pairs)
+
+    class(expression), intent(in) :: this
+
+    pairs = any(this % kind == VERTEX_LEAF .and. this % position == ARGUMENT_MULTIPLIER)
+
+  end function pairs_multipliers
 
   !===================================================================!
   ! Returns whether the zero state lies in the expression's domain. A
@@ -3796,8 +3808,7 @@ contains
   ! directions in one array, each rule of util_derivative_terms
   ! applied to the coefficients of its operands. A state leaf reads its
   ! component of q and a design leaf its design, the directions either
-  ! lacks zero; a multiplier is zero, the varied one with the
-  ! derivative one along the direction n.
+  ! lacks zero; a multiplier is zero.
   !
   !      v(s, i)         the coefficient of vertex i on the subset s of
   !                      the directions, a set of bits
@@ -3818,7 +3829,7 @@ contains
 
     type(execution_workspace) :: workspace
     call cpu_terms(this % kind, this % first, this % second, this % position, this % leaf_input, this % order, &
-         & this % coefficient, this % leaf_component, this % varied, this % root(),q,nu,n,workspace,r,position, &
+         & this % coefficient, this % leaf_component, 0, this % root(),q,nu,n,workspace,r,position, &
          & time_jet=time_jet)
   end function evaluated_over
 

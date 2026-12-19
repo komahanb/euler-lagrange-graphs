@@ -87,7 +87,7 @@ module operation_residual_operator
   use relation_correspondence           , only : many_to_one, one_to_one, identity
   use field_stored                      , only : stored_field, typed_field_domain
   use operation_stencil                 , only : stencil, combine_triples, triple_list, transposed_product
-  use operation_expression              , only : expression, euler_lagrange, multiplier
+  use operation_expression              , only : expression, stationarity, multiplier, at_zero
   use operation_expression              , only : operator(+), operator(-), operator(*), unknown
   use operation_domain                  , only : continuous_domain, discrete_domain
   use operation_linearization           , only : linearization, jacobian_of
@@ -615,10 +615,14 @@ contains
 
   !===================================================================!
   ! Returns the laws of a rule: the stationarities of its Lagrangian in
-  ! each multiplier, the rule itself where it pairs none
+  ! each multiplier, the rule itself where it pairs none. A law already
+  ! formed on a Lagrangian's tuple pairs none, though its domain counts
+  ! the Lagrangian's multipliers: it is read on its own leaves (at_zero),
+  ! once for each row of the Lagrangian it governs.
   !
   !      L = lambda_1 c_1 + lambda_2 c_2   -->   [c_1, c_2]
   !      f, no multiplier                  -->   [f]
+  !      c_1 on L's tuple                  -->   [c_1, c_1]
   !===================================================================!
 
   function stationarities(rule) result(laws)
@@ -628,13 +632,15 @@ contains
 
     integer :: j
 
-    if (rule % num_multipliers() == 0) then
-       laws = [rule]
-       call laws(1) % prepare_execution()
-       return
-    end if
-    laws = euler_lagrange(rule)
+    allocate(laws(max(1, rule % num_multipliers())))
     do j = 1, size(laws)
+       if (rule % pairs_multipliers()) then
+          laws(j) = stationarity(rule, multiplier(j))
+       else if (rule % num_multipliers() > 0) then
+          laws(j) = at_zero(rule)
+       else
+          laws(j) = rule
+       end if
        call laws(j) % prepare_execution()
     end do
 

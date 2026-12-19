@@ -19,7 +19,7 @@ module execution_lagrangian_propositions
   use util_precision, only : dp
   use operation_execution, only : execution_plan, execution_vertex, EXEC_VERTEX_LEAF, EXEC_VERTEX_PRODUCT
   use operation_execution, only : EXEC_VERTEX_FUNCTION, EXEC_ARGUMENT_STATE, EXEC_SINE, EXEC_EXPONENTIAL
-  use operation_expression, only : expression, unknown, constant, multiplier, euler_lagrange, on_domain, log
+  use operation_expression, only : expression, unknown, constant, multiplier, stationarity, on_domain, log
   use operation_expression, only : partial_derivative, operator(+), operator(*)
   use operation_execution_lagrangian, only : execution_costs, execution_lagrangian, execution_schedule
   use operation_execution_lagrangian, only : execution_audit, cpu_schedule, EXEC_RETAIN_RESIDUAL
@@ -415,7 +415,7 @@ contains
     q1 = unknown(1); q2 = unknown(2)
     raw = q1*q2 + q1
     lagrangian = multiplier(1)*raw + multiplier(1)*raw*raw
-    stationary = euler_lagrange(lagrangian, 1)
+    stationary = stationarity(lagrangian, multiplier(1))
     guarded = on_domain(log(q1), raw)
     parts(1) = raw % execution(); parts(2) = stationary % execution(); parts(3) = guarded % execution()
     plan = execution_plan(parts)

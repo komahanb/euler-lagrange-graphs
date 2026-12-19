@@ -2,7 +2,7 @@
 ! These checks also run in the dependency-free build, exercising fallback.
 module execution_llvm_propositions
   use util_precision, only : dp
-  use operation_expression, only : expression, unknown, design, coordinate, multiplier, euler_lagrange
+  use operation_expression, only : expression, unknown, design, coordinate, multiplier, stationarity
   use operation_expression, only : operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_expression, only : sin, cos, exp, log, sqrt, max, heaviside
   use operation_execution, only : execution_plan, execution_workspace, cpu_backend

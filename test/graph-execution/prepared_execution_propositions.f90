@@ -4,7 +4,7 @@
 module prepared_execution_propositions
   use util_precision, only : dp
   use operation_expression, only : expression, unknown, design, coordinate, constant, multiplier, component, on_domain
-  use operation_expression, only : euler_lagrange, operator(+), operator(-), operator(*), operator(/), operator(**)
+  use operation_expression, only : stationarity, operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_expression, only : sin, cos, exp, log, sqrt, max, heaviside
   use operation_execution, only : execution_plan, execution_vertex, execution_workspace, execution_backend, cpu_backend
   use operation_action, only : argument, binding, variation
@@ -104,11 +104,12 @@ contains
   call close(mixed_partial(result),120*q(0)*product(directions(1,:)), &
        & 'fourth derivative uses derivatives, not factorial-scaled coefficients')
 
-  ! Two occurrences of the multiplier force the genuine stationarity
-  ! path, including the mixed multiplier/state reverse derivative.
-  mixed=euler_lagrange(multiplier(1)*raw+multiplier(1)*raw*raw,1)
+  ! Two occurrences of the multiplier: the stationarity is formed by
+  ! the sweep of the one kernel, a rule of its own vertices, and its
+  ! derivatives are those of that rule.
+  mixed=stationarity(multiplier(1)*raw+multiplier(1)*raw*raw, multiplier(1))
   reference=raw+raw*raw; plan=mixed % execution()
-  call check(plan % varied_multiplier()==1,'non-factorable stationarity retains its output selector')
+  call check(plan % varied_multiplier()==0,'a non-factorable stationarity is a rule of its own, no multiplier selector')
   call mixed % prepare_execution()
   call backend % gradient(plan,q,z,workspace,value,state_gradient,position,design_gradient,position_gradient)
   call reference % gradient_at(q,z,ref_value,reference_gradient,position)
@@ -373,17 +374,16 @@ end subroutine check_prepared_execution
   !      dL/dlambda_1 = R_1,  dL/dlambda_2 = R_2
   lagrangian = multiplier(1)*residuals(1) + multiplier(1)*multiplier(1)*residuals(2) &
        + multiplier(2)*residuals(2) + multiplier(2)*multiplier(1)*residuals(3)
-  stationary(1) = euler_lagrange(lagrangian, 1)
-  stationary(2) = euler_lagrange(lagrangian, 2)
+  stationary(1) = stationarity(lagrangian, multiplier(1))
+  stationary(2) = stationarity(lagrangian, multiplier(2))
   stationary(3) = on_domain(residuals(3), lagrangian)
-  stationary(4) = euler_lagrange(lagrangian, 1)
+  stationary(4) = stationarity(lagrangian, multiplier(1))
   do o = 1, 4
      stationary_plans(o) = stationary(o) % execution()
   end do
   varied = execution_plan(stationary_plans)
-  call check(varied % varied_multiplier(1)==1 .and. varied % varied_multiplier(2)==2 .and. &
-       varied % varied_multiplier(3)==0 .and. varied % varied_multiplier(4)==1, &
-       'each output retains its own multiplier selector')
+  call check(all([(varied % varied_multiplier(o)==0, o=1,4)]), &
+       'each stationarity is a rule of its own beside the value output, no multiplier selector')
   call backend % evaluate_outputs(varied, q, z, workspace, varied_values, position)
   call close(varied_values(1), exact_values(1), 'stationarity in lambda_1 with other selectors in the batch')
   call close(varied_values(2), exact_values(2), 'stationarity in lambda_2 with other selectors in the batch')

@@ -17,7 +17,7 @@
 module execution_derivative_propositions
   use util_precision, only : dp
   use iso_fortran_env, only : real128
-  use operation_expression, only : expression, unknown, design, coordinate, multiplier, on_domain, euler_lagrange
+  use operation_expression, only : expression, unknown, design, coordinate, multiplier, on_domain, stationarity
   use operation_expression, only : operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_expression, only : sin, cos, exp, log, sqrt, max, heaviside, normalized_cosh, partial_in_component
   use operation_execution, only : execution_plan, execution_vertex, execution_workspace, cpu_backend, evaluate_vertices
@@ -242,22 +242,21 @@ contains
     call residual_laws(residuals, shared)
     lagrangian = multiplier(1)*residuals(1) + multiplier(1)*multiplier(1)*residuals(2) &
          + multiplier(2)*residuals(2) + multiplier(2)*multiplier(1)*residuals(3)
-    stationary(1) = euler_lagrange(lagrangian, 1)
-    stationary(2) = euler_lagrange(lagrangian, 2)
+    stationary(1) = stationarity(lagrangian, multiplier(1))
+    stationary(2) = stationarity(lagrangian, multiplier(2))
     stationary(3) = on_domain(residuals(3), lagrangian)
-    stationary(4) = euler_lagrange(lagrangian, 1)
+    stationary(4) = stationarity(lagrangian, multiplier(1))
     do o = 1, 4
        plans(o) = stationary(o) % execution()
     end do
     varied = execution_plan(plans)
-    call check(varied % varied_multiplier(1) == 1 .and. varied % varied_multiplier(2) == 2 .and. &
-         varied % varied_multiplier(3) == 0 .and. varied % varied_multiplier(4) == 1, &
-         'the plan has two varied multipliers and a value output')
+    call check(all([(varied % varied_multiplier(o) == 0, o = 1, 4)]), &
+         'the stationarities are rules of their own beside a value output, no multiplier selector')
     lin = execution_linearization(varied)
     call check(all([(lin % supported(o), o = 1, 4)]), 'stationarities in varied multipliers are lowered')
     extended = lin % extended_plan()
-    call check(all([(extended % varied_multiplier(o) == 0, o = 1, 4)]) .and. &
-         lin % num_lowered() > varied % num_vertices(), 'lowering replaces each varied multiplier by tangent vertices')
+    call check(all([(extended % varied_multiplier(o) == 0, o = 1, 4)]), &
+         'the extended plan carries no multiplier selector')
     call exact(point, design_value(1), position(1), exact_values, jq, jz, jx)
     call cpu % evaluate_outputs(extended, point, design_value, reference, extended_values, position)
     call cpu % evaluate_outputs(varied, point, design_value, reference, cpu_values, position)
@@ -436,8 +435,8 @@ contains
     ! the Jacobian of lowered stationarities
     lagrangian = multiplier(1)*residuals(1) + multiplier(1)*multiplier(1)*residuals(2) &
          + multiplier(2)*residuals(2) + multiplier(2)*multiplier(1)*residuals(3)
-    stationary(1) = euler_lagrange(lagrangian, 1)
-    stationary(2) = euler_lagrange(lagrangian, 2)
+    stationary(1) = stationarity(lagrangian, multiplier(1))
+    stationary(2) = stationarity(lagrangian, multiplier(2))
     plans(1) = stationary(1) % execution(); plans(2) = stationary(2) % execution()
     varied = execution_plan(plans)
     varied_lin = execution_linearization(varied)
@@ -574,10 +573,10 @@ contains
 
     q0 = unknown(1); q1 = unknown(2); q2 = unknown(3)
     lagrangian = multiplier(1)*q0 + multiplier(1)*multiplier(1)*q1 + multiplier(2)*q2
-    stationary = euler_lagrange(lagrangian, 1)
+    stationary = stationarity(lagrangian, multiplier(1))
     plan = stationary % execution()
-    call check(plan % num_components() == 3 .and. plan % varied_multiplier(1) == 1, &
-         'the stationarity reads three components and varies lambda_1')
+    call check(plan % num_components() == 3 .and. plan % varied_multiplier(1) == 0, &
+         'the stationarity reads the Lagrangian''s three components, no multiplier selector')
     lin = execution_linearization(plan)
     q = [0.5_dp, 0.6_dp, 0.7_dp]
     call cpu % evaluate_outputs(plan, q, design_value, reference, values)
@@ -585,8 +584,8 @@ contains
     g = 7.0_dp; rg = 7.0_dp
     call lin % gradient(work, 1, value, g)
     call cpu % gradient_of_output(plan, 1, reference, reference_value, rg)
-    call check(g(2) == 0.0_dp .and. rg(2) == 0.0_dp, &
-         'a component lowering removes is overwritten with zero, as gradient_of_output')
+    call check(g(2) == rg(2), &
+         'a component the stationarity does not read is left as gradient_of_output leaves it')
     call close(g(0), 1.0_dp, 'the partial in q_0 of the stationarity')
     call close(g(1), 0.0_dp, 'the partial in q_1 of the stationarity, 2 lambda_1 = 0')
     call close(g(1), rg(1), 'the partial in q_1 equals gradient_of_output')

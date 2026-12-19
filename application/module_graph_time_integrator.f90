@@ -553,7 +553,7 @@ end module gti_configuration
 module gti_physics
   use util_precision      , only : dp
   use operation_expression, only : expression, unknown, design, component, component_along, &
-       & multiplier, euler_lagrange, at_zero, &
+       & multiplier, stationarity, at_zero, &
        & FIRST_COORDINATE, &
        & operator(+), operator(-), operator(*), operator(**)
   implicit none
@@ -706,8 +706,8 @@ contains
           write(message,'(a,i0)') 'gti_physics: taylor_green must be of first order in time; degree = ', degree
           error stop trim(message)
        end if
-       r = euler_lagrange(taylor_green(kinetic_energy_rule(dimension), dimension), 1, &
-            & 'taylor-green momentum')
+       r = stationarity(taylor_green(kinetic_energy_rule(dimension), dimension), multiplier(1), &
+            & label='taylor-green momentum')
     else if (trim(name) == 'radial_oscillator') then
        if (degree /= 2) then
           write(message,'(a,i0)') 'gti_physics: the radial oscillator must be of second order in time; &
@@ -719,11 +719,11 @@ contains
                &dimension was passed; dimension = ', dimension
           error stop trim(message)
        end if
-       r = euler_lagrange(radial_lagrangian(radial_energy_rule(), degree), 1, &
-            & 'radial oscillator residual')
+       r = stationarity(radial_lagrangian(radial_energy_rule(), degree), multiplier(1), &
+            & label='radial oscillator residual')
     else
-       r = euler_lagrange(lagrangian(energy_rule(), degree, algebraic_named(name), &
-            & diffusion, dimension), 1, 'van der pol residual')
+       r = stationarity(lagrangian(energy_rule(), degree, algebraic_named(name), &
+            & diffusion, dimension), multiplier(1), label='van der pol residual')
     end if
   end function physics_named
   !===================================================================!
@@ -2975,7 +2975,7 @@ module gti_march
   use operation_grid          , only : grid, partition, partitioned
   use operation_weight        , only : scheme_weight
   use operation_scheme_stencil, only : derived_constraints
-  use operation_expression       , only : expression, euler_lagrange
+  use operation_expression       , only : expression, stationarity, multiplier, at_zero
   use operation_residual_operator      , only : residual_operator
   use util_factorisation      , only : dense_factorisation
   use operation_domain        , only : continuous_domain, discrete_domain
@@ -3198,11 +3198,16 @@ contains
             & sum(count) - fields
        error stop trim(message)
     end if
+    ! the rules are the Lagrangian's stationarities in its multipliers;
+    ! a law already formed on its tuple, pairing none, is its own rule,
+    ! read on its own leaves
     allocate(rules(fields))
-    if (physics % num_multipliers() > 0) then
+    if (physics % pairs_multipliers()) then
        do f = 1, fields
-          rules(f) = euler_lagrange(physics, f)
+          rules(f) = stationarity(physics, multiplier(f))
        end do
+    else if (physics % num_multipliers() > 0) then
+       rules(:) = at_zero(physics)
     else
        rules(1) = physics
     end if
