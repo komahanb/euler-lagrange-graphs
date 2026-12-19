@@ -39,6 +39,13 @@
 !         least weights moved and from mu_J, finds them again, in fewer
 !         iterates with its model convex along the law of the misfit
 !         than shifted
+!      the split of two units: a spring whose force is a sum of two
+!         units c_k (q + a_k q^3), trained on the motion of q + q^3/5,
+!         reads c_1 + c_2 and c_1 a_1 + c_2 a_2 alone. The split law of
+!         its slot leaves one split of the weights, the smallest: the
+!         units alike, from either of two starts and by either rule of
+!         the rank. Two units alike at the start are one: the second is
+!         removed, and the first takes its amplitude
 !      the law learned from its residual: the network states the rate,
 !         u_t = N(t; w), and J = int (u_t + u)^2 / 2 dt, so that u is
 !         e^(-t) to 1e-2, with no sample of it given
@@ -55,7 +62,7 @@ program test_network
   use util_verbosity        , only : set_verbosity
   use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points, parameter
   use operation_expansion   , only : expansion
-  use operation_field       , only : continuous_field, discrete_field, integral, tanh, operator(+), operator(-), &
+  use operation_field       , only : continuous_field, discrete_field, integral, tanh, cos, operator(+), operator(-), &
        &                             operator(*), operator(/), operator(**)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, &
        &                             operator(+), operator(*)
@@ -65,6 +72,7 @@ program test_network
   use operation_elimination , only : elimination
   use operation_dense_direct, only : dense_direct
   use operation_minimization, only : discrete_minimizer, CONVEXITY_ALONG_LAWS, TRUST_BY_CURVATURE
+  use operation_split_law   , only : split_law, SPLIT_RANK_BY_PRECISION, SPLIT_RANK_BY_CHANGE
 
   implicit none
 
@@ -206,6 +214,25 @@ program test_network
        &     multipliers=[reaction], convexity=CONVEXITY_ALONG_LAWS, trust=TRUST_BY_CURVATURE)
   call report(converged .and. maxval(abs(w_found - w_least)) < 1.0e-6_dp, 'with the retired rule of the trust &
        &radius by curvature stated besides, which chooses nothing, in six iterates')
+
+  ! the split of two units, of a spring that is not a network
+  call split_units([0.9_dp, 0.2_dp, 0.3_dp, 0.7_dp], SPLIT_RANK_BY_PRECISION, w, converged, cubic=0.2_dp)
+  call report(converged, 'a spring of two units trained under the split law of its slot meets its conditions')
+  call compare('the units alike at the weights found', maxval(abs(w(1:2) - w(3:4))), 1.0e-8_dp)
+  call compare('their sum against the stiffnesses 1 and 1/5 of the motion given', &
+       &       max(abs(w(1) + w(3) - 1.0_dp), abs(w(1)*w(2) + w(3)*w(4) - 0.2_dp)), 1.0e-2_dp)
+  call split_units([0.3_dp, 0.9_dp, 0.8_dp, -0.1_dp], SPLIT_RANK_BY_PRECISION, w_found, converged, cubic=0.2_dp)
+  call report(converged, 'the same spring, from another split')
+  call compare('the weights found from the two splits', maxval(abs(w_found - w)), 1.0e-8_dp)
+  call split_units([0.3_dp, 0.9_dp, 0.8_dp, -0.1_dp], SPLIT_RANK_BY_CHANGE, w_found, converged, cubic=0.2_dp)
+  call report(converged, 'the same spring, the rank of the law by the change of the rates')
+  call compare('the weights found by the two rules', maxval(abs(w_found - w)), 1.0e-8_dp)
+  call split_units([0.9_dp, 0.2_dp, 0.3_dp, 0.2_dp], SPLIT_RANK_BY_PRECISION, w_found, converged, cubic=0.2_dp)
+  call report(converged, 'the same spring, its units alike at the start')
+  call compare('one unit removed, its weights zero', min(maxval(abs(w_found(1:2))), maxval(abs(w_found(3:4)))), 0.0_dp)
+  call compare('the force of the unit left against that of the two', &
+       &       max(abs(w_found(1) + w_found(3) - w(1) - w(3)), &
+       &           abs(w_found(1)*w_found(2) + w_found(3)*w_found(4) - w(1)*w(2) - w(3)*w(4))), 1.0e-8_dp)
 
   ! the law learned from its residual
   call learned_law(error, converged)
@@ -444,6 +471,58 @@ contains
     end if
 
   end subroutine train
+
+  !===================================================================!
+  ! The spring of two units trained from the weights w, (c_1, a_1, c_2,
+  ! a_2), on the motion cos(t) of q_tt + q + b q^3 = b cos(t)^3,
+  !
+  !      q_tt + c_1 (q + a_1 q^3) + c_2 (q + a_2 q^3) = b cos(t)^3,
+  !      J = int (q - cos(t))^2 / 2 dt,      q(0) = 1,  q_t(0) = 0,
+  !
+  ! under the split law of the slot of its stored energy
+  !===================================================================!
+
+  subroutine split_units(w, rank, w_found, converged, cubic)
+
+    real(dp)             , intent(in)  :: w(4), cubic
+    integer              , intent(in)  :: rank
+    real(dp), allocatable, intent(out) :: w_found(:)
+    logical              , intent(out) :: converged
+
+    type(continuous_manifold)   :: omega
+    type(continuous_field)      :: t, q, c(2), a(2), loss, rest
+    type(continuous_residual)   :: r, g
+    type(continuous_lagrangian) :: L
+    type(discrete_manifold)     :: omega_h
+    type(discrete_lagrangian)   :: L_h
+    type(discrete_minimizer)    :: M_h
+    type(discrete_field)        :: solution, value
+    integer                     :: k
+
+    omega = continuous_manifold(time=interval(0.0_dp, 3.0_dp), design=[parameter('c1', w(1)), parameter('a1', w(2)), &
+         &                                                             parameter('c2', w(3)), parameter('a2', w(4))])
+    t = omega % coordinate('t')
+    q = omega % unknown('q', [t])
+    c = [omega % coordinate('c1'), omega % coordinate('c2')]
+    a = [omega % coordinate('a1'), omega % coordinate('a2')]
+    r = continuous_residual(omega, [q % derivative([t, t]) + c(1)*(q + a(1)*q*q*q) + c(2)*(q + a(2)*q*q*q) &
+         &                          - cubic*cos(t)*cos(t)*cos(t)])
+    g = continuous_residual(omega % boundary(t, 0.0_dp), [q - 1.0_dp, q % derivative([t])])
+    loss = integral((q - cos(t))**2/2.0_dp, over=omega % time())
+    L    = loss + r % multiplier('lambda_q')*r + g % multiplier('lambda_0')*g
+
+    omega_h = omega % discretize(time=points(61), design=expansion(order=1))
+    L_h     = L % discretize(omega_h, time=chain([dirk(2), dirk(2), (bdf(2), k = 3, 61)], from=[(k, k = 1, 61)]))
+    M_h     = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
+         &                       design_iterations=60, design_tolerance=1.0e-10_dp, &
+         &                       design_splits=[split_law(units=reshape([1, 2, 3, 4], [2, 2]), amplitudes=[1, 3], rank=rank)])
+    rest    = continuous_field(omega, [1.0_dp])
+    call L_h % minimize(rest % discretize(omega_h), solution, by=M_h, converged=converged)
+    value   = solution % fields(['c1', 'a1', 'c2', 'a2'])
+    w_found = value % value(1, :)
+    print '(a, 4f12.8)', ' the spring of two units, c_1, a_1, c_2, a_2: ', w_found
+
+  end subroutine split_units
 
   !===================================================================!
   ! The law u_t + u = 0, u(0) = 1 learned from its residual alone: the

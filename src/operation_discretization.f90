@@ -325,6 +325,7 @@ module operation_discretization
      procedure :: pinned_coordinates
      procedure :: functional_laws
      procedure :: design_laws_at
+     procedure :: design_rates
      procedure :: elements_at_design
      procedure :: open_line
      procedure :: represented_measure
@@ -919,6 +920,42 @@ contains
     end do
 
   end subroutine design_laws_at
+
+  !===================================================================!
+  ! Returns the rates of the physics in the design along the solution,
+  ! the state fixed: dr_i/ds_j at each point, a row for each equation i
+  ! of each point and a column for each coordinate. A force of r_i that
+  ! reads s_j alone among the terms of the law has this rate, so that
+  ! the columns of the weights of one slot are the rates of its force
+  ! over every time step. Invalid input: laws projected on the cells,
+  ! whose equations are not at the points.
+  !===================================================================!
+
+  function design_rates(this, solution) result(rates)
+
+    class(discretization), intent(in) :: this
+    type(discrete_field) , intent(in) :: solution
+    real(dp), allocatable             :: rates(:,:)
+
+    real(dp), allocatable :: values(:), g(:)
+    real(dp)              :: value
+    integer               :: stride, num_points, num_laws, p, j
+
+    if (allocated(this % elements)) error stop 'operation_lagrangian: the rates of the physics in the design are read &
+         &at the points, and a law projected on the cells has no equation there'
+    values     = this % points % expansion % values()
+    stride     = this % rule % num_components()
+    num_points = this % points % num_points()
+    num_laws   = size(this % rule_laws)
+    allocate(rates(num_laws * num_points, size(values)), g(stride))
+    do j = 1, num_laws
+       do p = 1, num_points
+          call this % rule_laws(j) % gradient_at(solution % jet(1:stride, p, 1), values, value, g, &
+               & this % points % position(p), g_design=rates((p - 1) * num_laws + j, :))
+       end do
+    end do
+
+  end function design_rates
 
   !===================================================================!
   ! Returns which of the inequalities, in the order stated, are on

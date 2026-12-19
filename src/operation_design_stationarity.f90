@@ -25,6 +25,14 @@
 ! (A + mu M) p = -F, the shift that of a trust region on the design
 ! rows, and its tolerance a stopping test on |F|, never a row.
 !
+! Where the motion reads the weights of several units by their sum
+! alone, the split law of their slot (operation_split_law) adds its
+! rows and multipliers eta to F, Z^T (w - wbar) = 0 and Z eta in the
+! design's, Z the null space of the rates of the slot's force in the
+! weights at the iterate newton last accepted:
+!
+!      F(s, mu, eta) = [ dJ/ds + A^T mu + Z eta ;  ... ;  Z^T (s - wbar) ]
+!
 ! A design at which a state is not solved, a block of its march whose
 ! Newton iteration does not converge, gives F not a number, and the
 ! trust region refuses the step to it.
@@ -47,6 +55,7 @@ module operation_design_stationarity
   use operation_newton           , only : newton, line_search, step_merit, unknown_elimination
   use operation_field            , only : discrete_field, union_shares
   use operation_minimization     , only : discrete_minimizer, bfgs_update, linear_solution
+  use operation_split_law        , only : split_rows
   use operation_discrete_minimand, only : discrete_minimand
   use util_verbosity             , only : verbosity
 
@@ -101,13 +110,19 @@ module operation_design_stationarity
      integer                              :: last     = 0
      integer                              :: accepted = 0
      real(dp)               , allocatable :: quasi_hessian(:,:)
+     ! the rows of the split laws at the iterate accepted; unallocated,
+     ! none is stated
+     type(split_rows)       , allocatable :: splits
+   contains
+     procedure :: rates_at => record_rates_at
   end type design_record
 
   !-------------------------------------------------------------------!
   ! Type that models the stationarity of a design as an operation on
   ! z = (s, mu), whose zero newton finds (zero). Its unknowns are the
   ! design coordinates, then one multiplier for each law on the design:
-  ! a law of its own, or the union of the pieces of one declaration.
+  ! a law of its own, or the union of the pieces of one declaration;
+  ! then those of the split laws, where stated.
   !
   !      entered(k)  the first member of the k-th iterate
   !      first(i)    the first of the i-th member's inequalities
@@ -170,10 +185,16 @@ module operation_design_stationarity
   type, extends(step_merit) :: design_merit
      type(design_record), pointer     :: record      => null()
      integer                          :: num_designs = 0
+     ! the unknowns an evaluation is at: the design and the multipliers
+     ! of its laws
+     integer                          :: num_marched = 0
      logical            , allocatable :: equal(:)
    contains
      procedure :: measured => merit_measured
      procedure :: foretold => merit_foretold
+     procedure :: restated => merit_restated
+     procedure :: eased    => merit_eased
+     procedure :: by_fall  => merit_by_fall
      procedure :: slot_at  => merit_slot_at
   end type design_merit
 
@@ -187,6 +208,7 @@ module operation_design_stationarity
   type, extends(iterate_observer) :: design_rows
      type(design_record), pointer :: record      => null()
      integer                      :: num_designs = 0
+     integer                      :: num_marched = 0
      logical                      :: constrained = .false.
      logical                      :: quasi       = .false.
    contains
@@ -353,7 +375,8 @@ contains
   ! Its step is shifted on the design rows by the least that makes the
   ! hessian positive definite along the laws that bind, and halved until
   ! a filter of J and the violation of the laws accepts the trial
-  ! (design_merit). The coordinates the minimizer declares to an
+  ! (design_merit). The split laws the minimizer states add their rows,
+  ! no larger than round-off at the zero. The coordinates it declares to an
   ! elimination leave the step with the multipliers of the laws that read
   ! them alone, whose rows state no other coordinate.
   ! Returns the solutions at the design found, each member's with its
@@ -372,6 +395,7 @@ contains
     type(discrete_minimizer)    :: defaults
     type(newton)                :: design
     type(line_search)           :: control
+    type(dense_direct)          :: direct
     type(design_merit)          :: merit
     type(design_rows)           :: rows
     class(unknown_elimination), allocatable :: eliminating
@@ -395,6 +419,16 @@ contains
     n  = this % num_designs
     m  = size(this % rho)
     nz = n + m
+    if (allocated(this % by)) then
+       if (allocated(this % by % design_splits)) then
+          this % record % splits = split_rows(this % by % design_splits, n)
+          do j = 1, size(this % pin)
+             if (any(this % record % splits % reads(this % pin(j)))) error stop 'operation_design_stationarity: a split &
+                  &law reads weights no pin fixes'
+          end do
+          nz = nz + this % record % splits % num_rows
+       end if
+    end if
     if (size(solutions) /= size(this % record % members)) then
        error stop 'operation_design_stationarity: a design forms one solution on the manifold of each member'
     end if
@@ -409,7 +443,7 @@ contains
        if (allocated(this % by % design_multipliers)) then
           if (size(this % by % design_multipliers) /= m) error stop 'operation_design_stationarity: the &
                &multipliers a design starts from are one for each law on the design'
-          z(n + 1:) = this % by % design_multipliers
+          z(n + 1:n + m) = this % by % design_multipliers
           stated    = .true.
        end if
     end if
@@ -446,7 +480,7 @@ contains
             z(n + seeded) = linear_solution(gram, -matmul(start % a(seeded, :), start % gradient))
          end if
        end associate
-       where (.not. this % equal) z(n + 1:) = max(z(n + 1:), 0.0_dp)
+       where (.not. this % equal) z(n + 1:n + m) = max(z(n + 1:n + m), 0.0_dp)
     end if
 
     ! newton on the stationarity: a line search whose trials a filter of
@@ -455,7 +489,10 @@ contains
     ! rows of the multipliers those of the laws
     merit % record      => this % record
     merit % num_designs = n
+    merit % num_marched = n + m
     merit % equal       = this % equal
+    ! a step whose system is singular is taken again with a larger shift
+    direct  % singular_reported = .true.
     control % convex    = .true.
     control % halvings  = 20
     allocate(control % merit, source=merit)
@@ -475,9 +512,9 @@ contains
               &    all(a(g, :) == 0.0_dp .or. [(any(declared == j), j = 1, n)]), g = 1, m)]
        end associate
        eliminating % unknowns = [eliminating % unknowns, pack([(n + g, g = 1, m)], owned)]
-       design = newton(dense_direct(), control=control, eliminating=eliminating)
+       design = newton(direct, control=control, eliminating=eliminating)
     else
-       design = newton(dense_direct(), control=control)
+       design = newton(direct, control=control)
     end if
     design % max_iterations  = most
     design % limit_kind      = by_count
@@ -486,9 +523,10 @@ contains
     design % metric_rows     = [(j, j = 1, n)]
     design % metric_columns  = [(j, j = 1, n)]
     design % metric_weights  = spread(1.0_dp, 1, n)
-    design % multiplier_rows = [(n + g, g = 1, m)]
+    design % multiplier_rows = [(n + g, g = 1, nz - n)]
     rows % record      => this % record
     rows % num_designs = n
+    rows % num_marched = n + m
     rows % constrained = m > 0
     rows % quasi       = this % quasi
     allocate(design % observer, source=rows)
@@ -496,9 +534,10 @@ contains
     call design % state(this, unknowns, unknowns % vertex_set(), nz)
     call design % solve(spread(0.0_dp, 1, nz), z, achieved)
     outcome = design % result()
-    if (allocated(eliminating) .and. verbosity >= 1) print '(a, i0, 3a, i0, a)', 'operation_design_stationarity: ', &
-         & outcome % iterations, ' Newton steps on the design, ', eliminating % name(), ' elimination, ', &
-         & design % elimination_solves, ' solves of the coordinates eliminated'
+    if (allocated(eliminating) .and. verbosity >= 1) print '(a, i0, 3a, i0, a, i0, a)', &
+         & 'operation_design_stationarity: ', outcome % iterations, ' Newton steps on the design, ', eliminating % name(), &
+         & ' elimination, ', design % elimination_solves, ' solves of the coordinates eliminated, ', design % whole_steps, &
+         & ' steps of every coordinate, their block singular'
 
     ! the solutions at the design returned, the last evaluation's or the
     ! accepted one's, with the multipliers of the design
@@ -507,7 +546,7 @@ contains
       do j = 1, size(solutions)
          solutions(j) = returned % solutions(j)
       end do
-      call this % multipliers_placed(returned, z(n + 1:), solutions)
+      call this % multipliers_placed(returned, z(n + 1:n + m), solutions)
     end associate
 
     ! the stop: the zero of F to the tolerance, or short of it
@@ -581,15 +620,24 @@ contains
     class(field), allocatable , intent(inout)        :: output
 
     type(stored_field)    :: residual
-    real(dp), allocatable :: z(:)
-    integer               :: slot
+    real(dp), allocatable :: z(:), f(:)
+    integer               :: slot, n
 
     if (.not. present(inputs)) error stop 'operation_design_stationarity: the stationarity of a design is &
          &applied at a design and its multipliers'
     call bound_real_vector(inputs, this % argument(1), z)
     call this % evaluated(z, slot)
     residual = stored_field('design stationarity', input_graph % vertex_set(), input_graph % num_vertices())
-    call residual % set_real_vector(this % record % evaluation(slot) % residual)
+    f = this % record % evaluation(slot) % residual
+    if (allocated(this % record % splits)) then
+       n = this % num_designs
+       f = [f, spread(0.0_dp, 1, size(z) - size(f))]
+       associate (excess => this % record % splits % excess(z(1:n), z(size(z) - this % record % splits % num_rows + 1:)))
+         f(1:n) = f(1:n) + excess(1:n)
+         f(size(z) - size(excess) + n + 1:) = excess(n + 1:)
+       end associate
+    end if
+    call residual % set_real_vector(f)
     if (allocated(output)) deallocate(output)
     allocate(output, source=residual)
 
@@ -624,7 +672,7 @@ contains
     call this % evaluated(z, slot)
     n  = this % num_designs
     m  = size(this % rho)
-    mu = z(n + 1:)
+    mu = z(n + 1:n + m)
     before = this % record % accepted
     this % record % accepted = slot
 
@@ -694,6 +742,24 @@ contains
          columns = [columns, (j, j = 1, n), n + g]
          weights = [weights, -along_law * at % a(g, :), along_multiplier]
       end do
+
+      ! the split laws: Z in the columns of their multipliers, Z^T in
+      ! their rows, and the unit where a multiplier has no law
+      if (allocated(record % splits)) then
+         associate (splits => record % splits)
+           do g = 1, splits % num_rows
+              if (splits % active(g)) then
+                 rows    = [rows, (j, j = 1, n), spread(n + m + g, 1, n)]
+                 columns = [columns, spread(n + m + g, 1, n), (j, j = 1, n)]
+                 weights = [weights, splits % basis(:, g), splits % basis(:, g)]
+              else
+                 rows    = [rows, n + m + g]
+                 columns = [columns, n + m + g]
+                 weights = [weights, 1.0_dp]
+              end if
+           end do
+         end associate
+      end if
     end associate
     jacobian_defined = .true.
 
@@ -716,7 +782,9 @@ contains
   !===================================================================!
   ! Returns the slot of the evaluation at z: the last, or the one at
   ! the iterate accepted, where z is that point; otherwise the marches
-  ! at z, formed in the slot that is not the accepted one
+  ! at z, formed in the slot that is not the accepted one. The marches
+  ! read no multiplier of a split law, so that a point is its design and
+  ! the multipliers of its laws.
   !===================================================================!
 
   subroutine evaluated(this, z, slot)
@@ -725,22 +793,22 @@ contains
     real(dp)                  , intent(in)  :: z(:)
     integer                   , intent(out) :: slot
 
-    associate (record => this % record)
+    associate (record => this % record, marched_at => z(1:this % num_designs + size(this % rho)))
       if (record % last > 0) then
-         if (same_point(record % evaluation(record % last) % at, z)) then
+         if (same_point(record % evaluation(record % last) % at, marched_at)) then
             slot = record % last
             return
          end if
       end if
       if (record % accepted > 0) then
-         if (same_point(record % evaluation(record % accepted) % at, z)) then
+         if (same_point(record % evaluation(record % accepted) % at, marched_at)) then
             slot = record % accepted
             record % last = slot
             return
          end if
       end if
       slot = merge(2, 1, record % accepted == 1)
-      call this % evaluation_formed(z, record % evaluation(slot))
+      call this % evaluation_formed(marched_at, record % evaluation(slot))
       record % last = slot
     end associate
 
@@ -1115,7 +1183,7 @@ contains
       if (this % constrained) then
          write(form, '(a, i0, a)') '(a, i0, a, es12.4, a, ', n, 'es24.16, a, *(es24.16))'
          print trim(form), 'design iteration ', iteration + 1, '  |dJ/ds + A^T mu| = ', norm2(at % residual(1:n)), &
-              & '  s = ', x(1:n), '  mu = ', x(n + 1:)
+              & '  s = ', x(1:n), '  mu = ', x(n + 1:this % num_marched)
       else
          print '(a, i0, a, es12.4, a, *(es24.16))', 'design iteration ', iteration + 1, '  |dJ/ds| = ', &
               & norm2(at % gradient), '  s = ', x(1:n)
@@ -1127,7 +1195,9 @@ contains
   !===================================================================!
   ! Returns J and the violation of the laws at x, each equality's
   ! magnitude and each inequality's excess, of the evaluation formed
-  ! there
+  ! there, and that of the split laws where every direction they read
+  ! is zero to round-off: J is flat along those, and their rows alone
+  ! tell a step that meets them from one that does not
   !===================================================================!
 
   subroutine merit_measured(this, x, f, h)
@@ -1141,6 +1211,9 @@ contains
       h = 0.0_dp
       if (allocated(at % c)) then
          if (size(at % c) > 0) h = sum(merge(abs(at % c), max(at % c, 0.0_dp), this % equal))
+      end if
+      if (allocated(this % record % splits)) then
+         if (.not. this % record % splits % relaxed()) h = h + this % record % splits % violation(x(1:this % num_designs))
       end if
     end associate
 
@@ -1163,6 +1236,100 @@ contains
   end function merit_foretold
 
   !===================================================================!
+  ! States the split laws again at the iterate x, their rows formed at
+  ! the rates of the physics there and their multipliers those of the
+  ! rows before; changed is false where no split law is stated. At the
+  ! start the units whose force the others' give are removed first,
+  ! which moves x and not its motion. After it none is: the split law
+  ! itself makes units alike as it is met, and removing one of them then
+  ! would leave a split that depends on round-off.
+  !===================================================================!
+
+  subroutine merit_restated(this, x, changed, moved)
+
+    class(design_merit), intent(inout) :: this
+    real(dp)           , intent(inout) :: x(:)
+    logical            , intent(out)   :: changed, moved
+
+    real(dp), allocatable :: rates(:,:)
+    integer               :: slot
+
+    moved   = .false.
+    changed = allocated(this % record % splits)
+    if (.not. changed) return
+    slot  = this % slot_at(x)
+    rates = this % record % rates_at(slot)
+    associate (splits => this % record % splits, at => this % record % evaluation(slot), n => this % num_designs)
+      if (.not. allocated(splits % rates)) call splits % reduced(rates, at % c, at % a, this % equal, x(1:n), moved)
+      if (moved) then
+         if (verbosity >= 1) print '(a, i0, a)', 'split law: ', splits % num_removed(), ' units removed, their force a sum &
+              &of the others'''
+         return
+      end if
+      call splits % spanned(rates, x(this % num_marched + 1:))
+      if (verbosity >= 1) print '(a, i0, a, i0, a, es10.3)', 'split law: ', splits % num_null(), ' of ', &
+           & splits % num_rows, ' directions of the weights leave the force unchanged, |Z^T (w - wbar)| ', &
+           & norm2(matmul(x(1:n) - splits % reference, splits % basis))
+    end associate
+
+  end subroutine merit_restated
+
+  !===================================================================!
+  ! Eases the split laws at the iterate x by one direction at the least,
+  ! and returns false where they read none that is not zero to round-off
+  !===================================================================!
+
+  logical function merit_eased(this, x) result(eased)
+
+    class(design_merit), intent(inout) :: this
+    real(dp)           , intent(inout) :: x(:)
+
+    eased = .false.
+    if (.not. allocated(this % record % splits)) return
+    eased = this % record % splits % eased(x(this % num_marched + 1:))
+    if (eased .and. verbosity >= 1) print '(a, i0, a)', 'split law: eased to ', this % record % splits % num_null(), &
+         & ' directions, J not lowered by the step'
+
+  end function merit_eased
+
+  !===================================================================!
+  ! Returns whether the split laws read a direction that is not zero to
+  ! round-off, so that a step is accepted by the fall of J
+  !===================================================================!
+
+  logical function merit_by_fall(this) result(by_fall)
+
+    class(design_merit), intent(in) :: this
+
+    by_fall = .false.
+    if (allocated(this % record % splits)) by_fall = this % record % splits % relaxed()
+
+  end function merit_by_fall
+
+  !===================================================================!
+  ! Returns the rates of the physics in the design at an evaluation,
+  ! those of every member, one below another
+  !===================================================================!
+
+  function record_rates_at(this, slot) result(rates)
+
+    class(design_record), intent(in) :: this
+    integer             , intent(in) :: slot
+    real(dp), allocatable            :: rates(:,:)
+
+    real(dp), allocatable :: one(:,:)
+    integer               :: i, n
+
+    n = size(this % evaluation(slot) % gradient)
+    allocate(rates(0, n))
+    do i = 1, size(this % members)
+       one   = this % members(i) % one % design_rates(this % evaluation(slot) % solutions(i))
+       rates = reshape([transpose(rates), transpose(one)], [size(rates, 1) + size(one, 1), n], order=[2, 1])
+    end do
+
+  end function record_rates_at
+
+  !===================================================================!
   ! Returns the slot of the evaluation formed at x, the last point
   ! newton evaluated or the iterate it accepted
   !===================================================================!
@@ -1175,8 +1342,8 @@ contains
     do slot = 1, size(this % record % evaluation)
        associate (at => this % record % evaluation(slot))
          if (.not. allocated(at % at)) cycle
-         if (size(at % at) /= size(x)) cycle
-         if (all(at % at == x)) return
+         if (size(at % at) /= this % num_marched) cycle
+         if (all(at % at == x(1:this % num_marched))) return
        end associate
     end do
     error stop 'operation_design_stationarity: the merit reads the evaluation formed at a point newton evaluated, &

@@ -466,12 +466,23 @@ module operation_newton
   ! taken, and where the violation is slight and the model foretells a
   ! fall of f that it does not outweigh, f falls by a part of the fall
   ! foretold, Armijo's condition, and the filter takes no pair.
+  !
+  ! A merit may state laws of its own that depend on the iterate, as
+  ! those of a null space do (operation_split_law). It states them again
+  ! at each iterate accepted (restated), which changes F there and may
+  ! move x where f does not change. A step under laws it can still ease
+  ! (by_fall) is taken whole where f falls by it, and otherwise
+  ! withdrawn, the laws eased (eased) and the step solved again. The
+  ! merits that state none change nothing.
   !-------------------------------------------------------------------!
 
   type, abstract :: step_merit
    contains
      procedure(merit_measured), deferred :: measured
      procedure(merit_foretold), deferred :: foretold
+     procedure :: restated => merit_unchanged
+     procedure :: eased    => merit_not_eased
+     procedure :: by_fall  => merit_by_filter
   end type step_merit
 
   abstract interface
@@ -559,6 +570,11 @@ module operation_newton
   ! elimination's, before alpha is reduced. The steps so taken are counted
   ! in linear_steps. An estimate whose x_E are nearer the solution than
   ! those its x_K give is therefore not lost.
+  !
+  ! Where A_EE is singular to half the digits, F_E does not determine x_E
+  ! and the complement does not exist, though the step of every unknown
+  ! may. Nothing is eliminated there: that step is none's, and its point
+  ! x + alpha p. The steps so solved are counted in whole_steps.
   !
   ! The unknowns declared are their numbers in x. Unallocated, they are
   ! those of the tying rows of the statement, which its pairing states
@@ -699,6 +715,9 @@ module operation_newton
      ! The steps of the last solve that a nonlinear elimination took by
      ! the linear one, its own point not accepted
      integer                           :: linear_steps = 0
+     ! The steps of the last solve solved for every unknown, the block of
+     ! those declared singular there
+     integer                           :: whole_steps = 0
      type(dense_factorisation), private :: own_block
 
      ! M, the metric of the step's length that the shift weighs, by its
@@ -726,6 +745,7 @@ module operation_newton
      procedure, private, non_overridable :: halley_correction
      procedure, private, non_overridable :: members_formed
      procedure, private, non_overridable :: controlled_solve
+     procedure, private, non_overridable :: restated_at
      procedure, private, non_overridable :: shifted_entries
      procedure, private, non_overridable :: convexity_shift
      procedure, private, non_overridable :: metric_length
@@ -969,9 +989,6 @@ contains
           right = -residual
           call this % own_right_side(eliminated, right)
           call this % inner % solve(right, dq, linear_achieved)
-       else if (united) then
-          call this % record_result(achieved, it - 1, SOLVE_INNER_FAILED)
-          return
        else
           call this % inner % solve(-residual, dq, linear_achieved)
        end if
@@ -1691,12 +1708,15 @@ contains
     real(dp)                        :: initial, previous, mu, least, floor, length, predicted, actual, agreement
     real(dp)                        :: linear_achieved, reach, alpha, f, h, f_trial, h_trial, fall, slight
     real(dp), parameter             :: roundoff = 10.0_dp * epsilon(1.0_dp)
+    ! the rise of f, of its own value, that a step of laws restated may
+    ! leave, for along those laws f is flat to its evaluation alone
+    real(dp), parameter             :: fall_roundoff = 1.0e-10_dp
     logical                         :: defined, refused, bounded, solved, accepted, switched
     integer                         :: it, attempt, halvings, at_zeros
     type(solve_result)              :: outcome
     integer           , allocatable :: eliminated(:)
     real(dp)          , allocatable :: right(:)
-    logical                         :: projecting, united, regular, projection_solved, at_zero
+    logical                         :: projecting, united, regular, projection_solved, at_zero, by_fall, changed
 
     call this % unknowns_eliminated(size(x), eliminated, projecting, united)
 
@@ -1715,6 +1735,7 @@ contains
     projection_solved = .true.
     if (projecting) call this % begun(eliminated, rhs, x, control % convex, projection_solved)
     call this % evaluate(x, y, inputs)
+    if (allocated(merit)) call this % restated_at(merit, x, y, inputs, changed)
     residual = y - rhs
     achieved = this % measured(residual)
     initial  = achieved
@@ -1746,203 +1767,215 @@ contains
 
        call this % record_event(primal_loops)
 
-       ! A by its entries at the iterate, or under a frozen construction
-       ! the first step's. A secant's is formed at the iterate too: its
-       ! update is of an A solved against without a shift
-       if (.not. defined .or. model % formed_at_each_iterate() .or. model % updated_by_each_step()) then
-          call this % action % explicit_jacobian(this % graph, this % action % bind(inputs), 1, rows, columns, &
-               & weights, defined)
-          if (.not. defined) error stop 'operation_newton: a trust region, a pseudo-time or a filter solves &
-               &A + mu M by its entries, which the statement does not give'
-       end if
+       ! Where the merit restates laws of its own at each iterate, a step
+       ! of laws it can ease that does not lower f is withdrawn, and solved
+       ! again under the laws eased, until they are eased no further
+       do
+          by_fall = .false.
+          if (allocated(merit)) by_fall = merit % by_fall()
 
-       ! the shift: the control's, at least the least that makes A + mu M
-       ! positive definite on M's rows where the step is a minimization's
-       least = 0.0_dp
-       if (control % convex) least = this % convexity_shift(rows, columns, weights)
-       select type (control)
-       type is (pseudo_time)
-          mu = max(1.0_dp / control % tau, control % shift, least)
-       class default
-          mu = max(control % shift, least)
-       end select
-       floor = 1.0e-3_dp * max(1.0e-12_dp, maxval(abs(weights), mask=rows == columns))
-
-       previous = achieved
-       refused  = .true.
-       bounded  = .false.
-       solved   = .false.
-       alpha    = 1.0_dp
-       ! at_zero, the trial with x_E at the zero of F_E, and at_zeros, the
-       ! trials so refused, each followed by the linear one's, no halving
-       at_zero  = projecting
-       at_zeros = 0
-       do attempt = 1, 60
-          ! the step against the shifted entries; a line search with a
-          ! merit solves it once and halves it
-          if (.not. solved) then
-             call this % shifted_entries(rows, columns, weights, mu, control % regularization, s_rows, s_columns, &
-                  & s_weights)
-             right   = -residual
-             regular = .true.
-             if (united) call this % own_rows_united(eliminated, s_rows, s_columns, s_weights, regular)
-             if (.not. regular) then
-                mu = max(4.0_dp * mu, floor)
-                cycle
-             end if
-             if (united) call this % own_right_side(eliminated, right)
-             jacobians_formed = jacobians_formed + 1
-             shifted = stencil(s_rows, s_columns, s_weights, spread(0.0_dp, 1, this % num_unknowns), 'shifted jacobian')
-             call shifted % versioned(jacobians_formed)
-             this % inner % distribution = this % distribution
-             call this % inner % state(shifted, shifted % pattern, this % unknown_domain, this % num_unknowns, &
-                  & num_components = this % num_components, coupling = shifted % pattern)
-             if (control % forcing > 0.0_dp) then
-                this % inner % tolerance = control % forcing
-                this % inner % criterion = relative
-             end if
-             p = 0.0_dp
-             call this % inner % solve(right, p, linear_achieved)
-             call this % distribution % gather(p)
-             outcome = this % inner % result()
-             if (outcome % failed() .or. .not. ieee_is_finite(linear_achieved)) then
-                mu = max(4.0_dp * mu, floor)
-                cycle
-             end if
-             length = this % metric_length(p)
-             if (allocated(merit)) then
-                solved = .true.
-                call merit % measured(x, f, h)
-                fall = merit % foretold(x, p)
-             end if
+          ! A by its entries at the iterate, or under a frozen construction
+          ! the first step's. A secant's is formed at the iterate too: its
+          ! update is of an A solved against without a shift
+          if (.not. defined .or. model % formed_at_each_iterate() .or. model % updated_by_each_step()) then
+             call this % action % explicit_jacobian(this % graph, this % action % bind(inputs), 1, rows, columns, &
+                  & weights, defined)
+             if (.not. defined) error stop 'operation_newton: a trust region, a pseudo-time or a filter solves &
+                  &A + mu M by its entries, which the statement does not give'
           end if
-          ! a step longer than the radius: the shift raised
+
+          ! the shift: the control's, at least the least that makes A + mu M
+          ! positive definite on M's rows where the step is a minimization's
+          least = 0.0_dp
+          if (control % convex) least = this % convexity_shift(rows, columns, weights)
           select type (control)
-          type is (trust_region)
-             if (length > control % radius) then
-                mu = max(4.0_dp * mu, floor)
-                bounded = .true.
-                cycle
-             end if
+          type is (pseudo_time)
+             mu = max(1.0_dp / control % tau, control % shift, least)
+          class default
+             mu = max(control % shift, least)
           end select
-          ! the trial
-          trial = x + alpha * p
-          projection_solved = .true.
-          if (at_zero) call this % projected(eliminated, rhs, trial, control % convex, projection_solved)
-          call this % evaluate(trial, y, trial_inputs)
-          trial_residual = y - rhs
-          ! a nonlinear elimination's point not solved for: the linear one's
-          if (at_zero .and. .not. (projection_solved .and. all(ieee_is_finite(trial_residual)))) then
-             at_zero  = .false.
-             at_zeros = at_zeros + 1
-             cycle
-          end if
-          ! a trial at which F is not a number, a statement not defined
-          ! there: refused before it is measured
-          if (.not. all(ieee_is_finite(trial_residual))) then
-             at_zero = projecting
+          floor = 1.0e-3_dp * max(1.0e-12_dp, maxval(abs(weights), mask=rows == columns))
+
+          previous = achieved
+          refused  = .true.
+          bounded  = .false.
+          solved   = .false.
+          alpha    = 1.0_dp
+          ! at_zero, the trial with x_E at the zero of F_E, and at_zeros, the
+          ! trials so refused, each followed by the linear one's, no halving
+          at_zero  = projecting
+          at_zeros = 0
+          do attempt = 1, 60
+             ! the step against the shifted entries; a line search with a
+             ! merit solves it once and halves it
+             if (.not. solved) then
+                call this % shifted_entries(rows, columns, weights, mu, control % regularization, s_rows, s_columns, &
+                     & s_weights)
+                right   = -residual
+                regular = .true.
+                if (united) call this % own_rows_united(eliminated, s_rows, s_columns, s_weights, regular)
+                if (united .and. regular) call this % own_right_side(eliminated, right)
+                jacobians_formed = jacobians_formed + 1
+                shifted = stencil(s_rows, s_columns, s_weights, spread(0.0_dp, 1, this % num_unknowns), 'shifted jacobian')
+                call shifted % versioned(jacobians_formed)
+                this % inner % distribution = this % distribution
+                call this % inner % state(shifted, shifted % pattern, this % unknown_domain, this % num_unknowns, &
+                     & num_components = this % num_components, coupling = shifted % pattern)
+                if (control % forcing > 0.0_dp) then
+                   this % inner % tolerance = control % forcing
+                   this % inner % criterion = relative
+                end if
+                p = 0.0_dp
+                call this % inner % solve(right, p, linear_achieved)
+                call this % distribution % gather(p)
+                outcome = this % inner % result()
+                if (outcome % failed() .or. .not. ieee_is_finite(linear_achieved)) then
+                   mu = max(4.0_dp * mu, floor)
+                   cycle
+                end if
+                length = this % metric_length(p)
+                if (allocated(merit)) then
+                   solved = .true.
+                   call merit % measured(x, f, h)
+                   fall = merit % foretold(x, p)
+                end if
+             end if
+             ! a step longer than the radius: the shift raised
              select type (control)
              type is (trust_region)
-                control % radius = length / 4.0_dp
-                mu = max(4.0_dp * mu, floor)
-                bounded = .true.
-             type is (pseudo_time)
-                control % tau = control % tau / 4.0_dp
-                mu = max(1.0_dp / control % tau, mu)
-             class default
-                if (allocated(merit)) then
-                   if (attempt - at_zeros > halvings) exit
-                   alpha = alpha / 2.0_dp
-                else
+                if (length > control % radius) then
                    mu = max(4.0_dp * mu, floor)
+                   bounded = .true.
+                   cycle
                 end if
              end select
-             cycle
-          end if
-          achieved = this % measured(trial_residual)
-
-          ! a line search with a merit: the trial below each of the
-          ! filter's pairs in h or in f; where the violation is slight and
-          ! the fall of f foretold outweighs it, f falls by a part of it,
-          ! and elsewhere h or f falls against the iterate, each fall less
-          ! ten units of round-off of its reference value, so that near
-          ! the zero of F a fall below the round-off of f or h does not
-          ! refuse the step (Wachter and Biegler)
-          if (allocated(merit)) then
-             call merit % measured(trial, f_trial, h_trial)
-             accepted = all(h_trial < filter_h .or. f_trial < filter_f)
-             switched = h <= slight .and. fall > 0.0_dp .and. alpha * fall**2.3_dp > h**1.1_dp
-             if (switched) then
-                accepted = accepted .and. f_trial <= f - 1.0e-4_dp * alpha * fall + roundoff * abs(f)
-             else
-                accepted = accepted .and. ((h > 0.0_dp .and. h_trial <= (1.0_dp - 1.0e-5_dp) * h + roundoff * h) &
-                     & .or. f_trial <= f - 1.0e-5_dp * h + roundoff * abs(f))
-             end if
-             ! the trial at verbosity 2: alpha, f and h there and at the
-             ! iterate, the fall foretold, the switch and the acceptance
-             if (verbosity >= 2) print '(a, i3, 6es13.4, 2l2)', '   trial', attempt, alpha, f_trial, &
-                  & h_trial, f, h, fall, switched, accepted
-             if (.not. accepted .and. at_zero) then
+             ! the trial
+             trial = x + alpha * p
+             projection_solved = .true.
+             if (at_zero) call this % projected(eliminated, rhs, trial, control % convex, projection_solved)
+             call this % evaluate(trial, y, trial_inputs)
+             trial_residual = y - rhs
+             ! a nonlinear elimination's point not solved for: the linear one's
+             if (at_zero .and. .not. (projection_solved .and. all(ieee_is_finite(trial_residual)))) then
                 at_zero  = .false.
                 at_zeros = at_zeros + 1
                 cycle
              end if
-             if (.not. accepted) then
-                if (attempt - at_zeros > halvings) exit
-                alpha   = alpha / 2.0_dp
+             ! a trial at which F is not a number, a statement not defined
+             ! there: refused before it is measured
+             if (.not. all(ieee_is_finite(trial_residual))) then
                 at_zero = projecting
+                select type (control)
+                type is (trust_region)
+                   control % radius = length / 4.0_dp
+                   mu = max(4.0_dp * mu, floor)
+                   bounded = .true.
+                type is (pseudo_time)
+                   control % tau = control % tau / 4.0_dp
+                   mu = max(1.0_dp / control % tau, mu)
+                class default
+                   if (allocated(merit)) then
+                      if (by_fall .or. attempt - at_zeros > halvings) exit
+                      alpha = alpha / 2.0_dp
+                   else
+                      mu = max(4.0_dp * mu, floor)
+                   end if
+                end select
                 cycle
              end if
-             if (.not. switched) then
-                filter_h = [filter_h, (1.0_dp - 1.0e-5_dp) * h]
-                filter_f = [filter_f, f - 1.0e-5_dp * h]
+             achieved = this % measured(trial_residual)
+
+             ! a line search with a merit: the trial below each of the
+             ! filter's pairs in h or in f; where the violation is slight and
+             ! the fall of f foretold outweighs it, f falls by a part of it,
+             ! and elsewhere h or f falls against the iterate, each fall less
+             ! ten units of round-off of its reference value, so that near
+             ! the zero of F a fall below the round-off of f or h does not
+             ! refuse the step (Wachter and Biegler)
+             if (allocated(merit)) then
+                call merit % measured(trial, f_trial, h_trial)
+                accepted = all(h_trial < filter_h .or. f_trial < filter_f)
+                switched = h <= slight .and. fall > 0.0_dp .and. alpha * fall**2.3_dp > h**1.1_dp
+                if (by_fall) then
+                   accepted = accepted .and. f_trial <= f - 1.0e-4_dp * max(fall, 0.0_dp) + fall_roundoff * abs(f)
+                else if (switched) then
+                   accepted = accepted .and. f_trial <= f - 1.0e-4_dp * alpha * fall + roundoff * abs(f)
+                else
+                   accepted = accepted .and. ((h > 0.0_dp .and. h_trial <= (1.0_dp - 1.0e-5_dp) * h + roundoff * h) &
+                        & .or. f_trial <= f - 1.0e-5_dp * h + roundoff * abs(f))
+                end if
+                ! the trial at verbosity 2: alpha, f and h there and at the
+                ! iterate, the fall foretold, the switch and the acceptance
+                if (verbosity >= 2) print '(a, i3, 6es13.4, 2l2)', '   trial', attempt, alpha, f_trial, &
+                     & h_trial, f, h, fall, switched, accepted
+                if (.not. accepted .and. at_zero) then
+                   at_zero  = .false.
+                   at_zeros = at_zeros + 1
+                   cycle
+                end if
+                if (.not. accepted) then
+                   if (by_fall .or. attempt - at_zeros > halvings) exit
+                   alpha   = alpha / 2.0_dp
+                   at_zero = projecting
+                   cycle
+                end if
+                if (.not. (switched .or. by_fall)) then
+                   filter_h = [filter_h, (1.0_dp - 1.0e-5_dp) * h]
+                   filter_f = [filter_f, f - 1.0e-5_dp * h]
+                end if
+                length    = alpha * length
+                reach     = alpha
+                agreement = 0.0_dp
+                if (fall > 0.0_dp) agreement = (f - f_trial) / (alpha * fall)
+                refused = .false.
+                exit
              end if
-             length    = alpha * length
-             reach     = alpha
+
+             ! the agreement of the fall of |F|^2 with the model's
+             predicted = previous**2 - this % measured(residual + this % product_of(rows, columns, weights, p))**2
+             actual    = previous**2 - achieved**2
              agreement = 0.0_dp
-             if (fall > 0.0_dp) agreement = (f - f_trial) / (alpha * fall)
+             if (predicted > 0.0_dp) agreement = actual / predicted
+             ! the trial at verbosity 2: mu, |p|_M, |F| there, the fall of
+             ! |F|^2 foretold and rho
+             if (verbosity >= 2) print '(a, i3, 5es13.4)', '   trial', attempt, mu, length, achieved, predicted, agreement
+             if (at_zero .and. .not. (agreement > 1.0e-4_dp)) then
+                at_zero  = .false.
+                at_zeros = at_zeros + 1
+                cycle
+             end if
+             select type (control)
+             type is (trust_region)
+                if (.not. agreement > 1.0e-4_dp) then
+                   at_zero = projecting
+                   control % radius = length / 4.0_dp
+                   mu = max(4.0_dp * mu, floor)
+                   bounded = .true.
+                   cycle
+                end if
+                call control % widened(agreement, bounded)
+                reach = control % radius
+             type is (pseudo_time)
+                if (.not. achieved <= 10.0_dp * previous) then
+                   at_zero = projecting
+                   control % tau = control % tau / 4.0_dp
+                   mu = max(1.0_dp / control % tau, mu)
+                   cycle
+                end if
+                call control % relaxed(previous, achieved)
+                reach = control % tau
+             class default
+                reach = 0.0_dp
+             end select
              refused = .false.
              exit
-          end if
-
-          ! the agreement of the fall of |F|^2 with the model's
-          predicted = previous**2 - this % measured(residual + this % product_of(rows, columns, weights, p))**2
-          actual    = previous**2 - achieved**2
-          agreement = 0.0_dp
-          if (predicted > 0.0_dp) agreement = actual / predicted
-          ! the trial at verbosity 2: mu, |p|_M, |F| there, the fall of
-          ! |F|^2 foretold and rho
-          if (verbosity >= 2) print '(a, i3, 5es13.4)', '   trial', attempt, mu, length, achieved, predicted, agreement
-          if (at_zero .and. .not. (agreement > 1.0e-4_dp)) then
-             at_zero  = .false.
-             at_zeros = at_zeros + 1
-             cycle
-          end if
-          select type (control)
-          type is (trust_region)
-             if (.not. agreement > 1.0e-4_dp) then
-                at_zero = projecting
-                control % radius = length / 4.0_dp
-                mu = max(4.0_dp * mu, floor)
-                bounded = .true.
-                cycle
-             end if
-             call control % widened(agreement, bounded)
-             reach = control % radius
-          type is (pseudo_time)
-             if (.not. achieved <= 10.0_dp * previous) then
-                at_zero = projecting
-                control % tau = control % tau / 4.0_dp
-                mu = max(1.0_dp / control % tau, mu)
-                cycle
-             end if
-             call control % relaxed(previous, achieved)
-             reach = control % tau
-          class default
-             reach = 0.0_dp
-          end select
-          refused = .false.
-          exit
+          end do
+          if (.not. (refused .and. by_fall)) exit
+          if (.not. merit % eased(x)) exit
+          call this % evaluate(x, y, inputs)
+          residual = y - rhs
+          achieved = this % measured(residual)
+          defined  = .false.
        end do
        if (refused) then
           achieved = previous
@@ -1954,6 +1987,13 @@ contains
        x        = trial
        residual = trial_residual
        inputs   = trial_inputs
+       if (allocated(merit)) then
+          call this % restated_at(merit, x, y, inputs, changed)
+          if (changed) then
+             residual = y - rhs
+             achieved = this % measured(residual)
+          end if
+       end if
        if (verbosity >= 1) print '(i5,6es13.4)', it, achieved, achieved / max(initial, tiny(1.0_dp)), &
             & length, mu, reach, agreement
        if (allocated(this % observer)) call this % observer % observed(x, it)
@@ -1962,6 +2002,69 @@ contains
     end do
 
   end subroutine controlled_solve
+
+  !===================================================================!
+  ! Has the merit state its laws again at the iterate x, where F was
+  ! evaluated, and evaluates F there under them; again where the merit
+  ! moved x, along which its f does not change. changed is false where
+  ! the merit has no laws of its own, and nothing is evaluated.
+  !===================================================================!
+
+  subroutine restated_at(this, merit, x, y, inputs, changed)
+
+    class(newton)                  , intent(inout) :: this
+    class(step_merit)              , intent(inout) :: merit
+    real(dp)                       , intent(inout) :: x(:)
+    real(dp)          , allocatable, intent(inout) :: y(:)
+    type(stored_field), allocatable, intent(inout) :: inputs(:)
+    logical                        , intent(out)   :: changed
+
+    logical :: moved
+
+    do
+       call merit % restated(x, changed, moved)
+       if (.not. changed) return
+       call this % evaluate(x, y, inputs)
+       if (.not. moved) return
+    end do
+
+  end subroutine restated_at
+
+  !===================================================================!
+  ! The laws of a merit that states none of its own: unchanged at every
+  ! iterate, never eased, and each trial accepted by the filter
+  !===================================================================!
+
+  subroutine merit_unchanged(this, x, changed, moved)
+
+    class(step_merit), intent(inout) :: this
+    real(dp)         , intent(inout) :: x(:)
+    logical          , intent(out)   :: changed, moved
+
+    associate (u1 => this, u2 => x); end associate
+    changed = .false.
+    moved   = .false.
+
+  end subroutine merit_unchanged
+
+  logical function merit_not_eased(this, x) result(eased)
+
+    class(step_merit), intent(inout) :: this
+    real(dp)         , intent(inout) :: x(:)
+
+    associate (u1 => this, u2 => x); end associate
+    eased = .false.
+
+  end function merit_not_eased
+
+  logical function merit_by_filter(this) result(by_fall)
+
+    class(step_merit), intent(in) :: this
+
+    associate (u1 => this); end associate
+    by_fall = .false.
+
+  end function merit_by_filter
 
   !===================================================================!
   ! Returns the entries of A + mu M - delta P: A's, M's times mu, the
@@ -2200,6 +2303,7 @@ contains
     united     = .false.
     this % elimination_solves = 0
     this % linear_steps       = 0
+    this % whole_steps        = 0
     if (.not. allocated(this % eliminating)) return
     if (.not. this % eliminating % by_complement()) return
     projecting = this % eliminating % solved_at_each_point()
@@ -2243,9 +2347,10 @@ contains
   !      [ A_EK  A_EE ]  ->  [ A_EE^-1 A_EK   I ],
   !
   ! the unit block the complement of operation_elimination is stated on,
-  ! whatever the couplings among them; regular false where the block is
-  ! singular. The factors are stored for the right sides
-  ! (own_right_side).
+  ! whatever the couplings among them. Where the block is singular to
+  ! half the digits regular is false, the rows are left as they are and
+  ! the complement's flags cleared, so that it solves for every unknown.
+  ! The factors are stored for the right sides (own_right_side).
   !===================================================================!
 
   subroutine own_rows_united(this, eliminated, rows, columns, weights, regular)
@@ -2268,9 +2373,16 @@ contains
     do k = 1, size(rows)
        if (place(rows(k)) > 0) own(place(rows(k)), columns(k)) = own(place(rows(k)), columns(k)) + weights(k)
     end do
-    call this % own_block % factorise(own(:, eliminated), 10.0_dp * epsilon(1.0_dp), equilibrated=.true.)
+    call this % own_block % factorise(own(:, eliminated), half_digits, equilibrated=.true.)
     regular = .not. this % own_block % singular()
-    if (.not. regular) return
+    select type (inner => this % inner)
+    type is (elimination)
+       inner % eliminated = place > 0 .and. regular
+    end select
+    if (.not. regular) then
+       this % whole_steps = this % whole_steps + 1
+       return
+    end if
     others    = place(rows) == 0
     rows    = [pack(rows, others), eliminated]
     columns = [pack(columns, others), eliminated]
@@ -2316,7 +2428,8 @@ contains
   ! falls. With convex, A_EE is shifted by the least that makes it
   ! positive definite along the laws among the rows that bind, as the
   ! step's own system is (convexity_shift). solved is false where the
-  ! block is singular, the steps do not decrease |F_E| above the rounding
+  ! block A_EE is singular to half the digits at the point begun from,
+  ! which is then left as it is, the steps do not decrease |F_E| above the rounding
   ! of its evaluation, or fifty do not reach its zero. Each solve is
   ! counted in elimination_solves.
   !===================================================================!
@@ -2334,7 +2447,7 @@ contains
     type(dense_factorisation)       :: factors
     type(stored_field), allocatable :: inputs(:), trial_inputs(:)
     integer           , allocatable :: rows(:), columns(:), place(:), s_rows(:), s_columns(:), at(:)
-    real(dp)          , allocatable :: weights(:), s_weights(:), y(:), r(:), terms(:), d(:), trial(:), block(:,:)
+    real(dp)          , allocatable :: weights(:), s_weights(:), y(:), r(:), terms(:), d(:), trial(:), block(:,:), own(:,:)
     real(dp)                        :: previous, achieved, first, alpha, mu
     integer                         :: n, ne, i, k, count, halving
     logical                         :: defined
@@ -2385,6 +2498,14 @@ contains
           columns = place(columns(at))
           weights = weights(at)
           mu      = 0.0_dp
+          if (count == 0) then
+             own = spread(spread(0.0_dp, 1, ne), 2, ne)
+             do k = 1, size(rows)
+                own(rows(k), columns(k)) = own(rows(k), columns(k)) + weights(k)
+             end do
+             call factors % factorise(own, half_digits, equilibrated=.true.)
+             if (factors % singular()) exit
+          end if
           if (convex) mu = within % convexity_shift(rows, columns, weights)
           call within % shifted_entries(rows, columns, weights, mu, 0.0_dp, s_rows, s_columns, s_weights)
           if (allocated(block)) deallocate(block)

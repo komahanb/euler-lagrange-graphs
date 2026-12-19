@@ -65,12 +65,20 @@
 ! amplitudes is mu at the teacher, and unit=squares, the default,
 ! states the same units by the squares of their scales, about which the
 ! convergence of Newton at the teacher is quadratic at width 1
-! (network_closure). At the default width of 4 the hessian there is
-! singular, and the design iteration ends at its hundredth iterate
-! short of its tolerance, at J = 6.0e-6, where unit=normalized meets it
-! at J = 1.6e-3. For both units normalized at a reference the program
-! prints J and its hessian at the teacher's member first. It is trained
-! against the same teacher.
+! (network_closure). At the default width of 4 the units share one
+! slot, and the hessian at the teacher is singular along every change of
+! the split that leaves their sum. The split law of the slot
+! (operation_split_law) states those directions, Z^T w = 0, and the
+! design iteration meets its conditions at its seventh iterate: every
+! amplitude mu / 8, every scale and centre zero. With split=none, and
+! with split=precision, which reads as zero the singular values of
+! round-off alone, it ends at its hundredth iterate short of its
+! tolerance, at J = 6.0e-6: until the units are alike no singular value
+! is so small. split=none is the default of unit=normalized and
+! unit=cosh, whose weights split=change draws to zero scales, where J is
+! even in them and stationary, at J = 1.4 for the first. For both units
+! normalized at a reference the program prints J and its hessian at the
+! teacher's member first. It is trained against the same teacher.
 !
 ! THE AMPLITUDES ELIMINATED. The law of the learner is linear in the
 ! amplitudes c_k, and elimination=linear or nonlinear declares them to
@@ -83,7 +91,9 @@
 ! start and once or twice after it, where a misfit of the law along a
 ! given motion would need one. At width 1 with no bound, Newton's steps
 ! fall from 45 to 16 with unit=reference and from 11 to 6 with
-! unit=squares, and the marches go from 55 to 44 and from 15 to 20.
+! unit=squares, and the marches go from 55 to 44 and from 15 to 20, all
+! with split=none. Where the amplitudes' own block is singular, as the
+! split law makes it, the step is of every weight.
 !
 ! THE ENRICHMENT (adjoint_enrichment). Each round adds every candidate
 ! the cone admits at zero coefficient and pins every coordinate. One
@@ -178,7 +188,10 @@
 ! c_k cosh(a_k q + d_k) (cosh(b_k p) - 1) / b_k^2, cosh, the network of
 ! cosh - 1 units, or product, each unit c_k phi(a_k, q) phi(b_k, p)),
 ! elimination (none, the default, linear or
-! nonlinear, of the perceptron's amplitudes), check, anchor, adapt;
+! nonlinear, of the perceptron's amplitudes), split (the rule of the
+! split law's rank: change, the default of unit=squares, reference and
+! product, precision, or none, without the law, the default of the two
+! others), check, anchor, adapt;
 ! catch (the coefficient of the catch, 0, none, the default), catch_at,
 ! catch_width, catch_speed (q*, w and v: -1, 0.3 and 1), support (none,
 ! centroid, entropy or residual), support_width (a residual patch's
@@ -202,6 +215,7 @@ program van_der_pol_neural
        &                             operator(+), operator(*), minimize_together
   use operation_family      , only : dirk, bdf, adams, chain
   use view_residual         , only : formula
+  use operation_split_law   , only : split_law, SPLIT_RANK_BY_CHANGE, SPLIT_RANK_BY_PRECISION
   use operation_newton      , only : newton, unknown_elimination, linear_elimination, &
        &                             nonlinear_elimination
   use operation_elimination , only : elimination
@@ -251,7 +265,7 @@ program van_der_pol_neural
   ! the arguments and their defaults
   character(len=32) :: families = 'polynomial', convexity = 'shift', trust = 'curvature', closure = 'cone', &
        &               support = 'none', entry = 'bulk', support_size = 'fixed', unit = 'squares', &
-       &               eliminate = 'none'
+       &               eliminate = 'none', split = ''
   ! the evaluations of the paths of entry, over the rounds
   integer           :: path_solves = 0
   integer           :: instants = 161, order = 1, most = 100, scenarios = 1, rounds = 8, degree = 2, levels = 6, &
@@ -524,7 +538,8 @@ program van_der_pol_neural
        type(parameter), allocatable :: weights(:)
        real(dp)       , allocatable :: s_p(:), kappa_member(:), hessian_member(:,:)
        real(dp)                     :: J_member
-       integer        , allocatable :: amplitudes(:)
+       integer        , allocatable :: amplitudes(:), units(:,:)
+       type(split_law), allocatable :: splits(:)
        select case (trim(unit))
        case ('reference', 'squares')
           perceptron = oscillator(T_P, V_P, reference_perceptron_dissipation(width, squares=trim(unit) == 'squares'), F_P)
@@ -542,7 +557,11 @@ program van_der_pol_neural
        select type (R => perceptron % dissipation)
        class is (perceptron_dissipation)
           amplitudes = pack([(k, k = 1, size(weights))], [(any(R % amplitudes() == weights(k) % name), k = 1, size(weights))])
+          units      = R % units(names_of(perceptron))
        end select
+       ! the split law of the dissipation's slot, the sum of the units
+       if (trim(split) /= 'none') splits = [split_law(units, amplitudes, &
+            & rank=merge(SPLIT_RANK_BY_CHANGE, SPLIT_RANK_BY_PRECISION, trim(split) == 'change'))]
        ! the teacher's member of the units normalized at a reference, and
        ! the hessian there, whose zero rows make Newton's convergence
        ! linear
@@ -560,12 +579,13 @@ program van_der_pol_neural
             &      admissible=.true.)
        select case (trim(eliminate))
        case ('linear')
-          M_h = trainer(st % L_h, linear_elimination(amplitudes))
+          M_h = trainer(st % L_h, linear_elimination(amplitudes), splits)
        case ('nonlinear')
-          M_h = trainer(st % L_h, nonlinear_elimination(amplitudes))
+          M_h = trainer(st % L_h, nonlinear_elimination(amplitudes), splits)
        case default
-          M_h = trainer(st % L_h)
+          M_h = trainer(st % L_h, splits=splits)
        end select
+       print '(a)', '(g) the split law of the units, its rank by: ' // trim(split)
        if (trim(eliminate) /= 'none') print '(a)', '(g) the elimination of the amplitudes: ' // trim(eliminate)
        call set_verbosity(1)
        call system_clock(clock_start)
@@ -1433,17 +1453,18 @@ contains
   ! the state, the design iteration of the order of the expansion
   !===================================================================!
 
-  function trainer(L_h, eliminating) result(M)
+  function trainer(L_h, eliminating, splits) result(M)
 
     type(discrete_lagrangian) , intent(in)           :: L_h
     class(unknown_elimination), intent(in), optional :: eliminating
+    type(split_law)           , intent(in), optional :: splits(:)
     type(discrete_minimizer)                         :: M
 
     M = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
          &                 design_iterations=most, design_tolerance=tolerance, &
          &                 design_convexity=merge(CONVEXITY_ALONG_LAWS, CONVEXITY_BY_SHIFT, trim(convexity) == 'laws'), &
          &                 design_trust=merge(TRUST_BY_CURVATURE, TRUST_BY_DOUBLING, trim(trust) == 'curvature'), &
-         &                 design_elimination=eliminating)
+         &                 design_elimination=eliminating, design_splits=splits)
 
   end function trainer
 
@@ -1653,6 +1674,8 @@ contains
           unit = value
        case ('elimination')
           eliminate = value
+       case ('split')
+          split = value
        case ('support_width'); read(value, *) support_width
        case ('support_size') ; support_size = value
        case default
@@ -1674,6 +1697,11 @@ contains
     end if
     if (trim(eliminate) /= 'none' .and. trim(eliminate) /= 'linear' .and. trim(eliminate) /= 'nonlinear') then
        error stop 'van_der_pol_neural: elimination=none, elimination=linear or elimination=nonlinear'
+    end if
+    if (len_trim(split) == 0) split = merge('change', 'none  ', trim(unit) == 'squares' .or. trim(unit) == 'reference' &
+         & .or. trim(unit) == 'product')
+    if (trim(split) /= 'change' .and. trim(split) /= 'precision' .and. trim(split) /= 'none') then
+       error stop 'van_der_pol_neural: split=change, split=precision or split=none'
     end if
     if (catch < 0.0_dp) error stop 'van_der_pol_neural: catch=0 or more, the coefficient of a dissipation'
     if (catch_width <= 0.0_dp .or. catch_speed <= 0.0_dp) then

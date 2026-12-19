@@ -9,7 +9,9 @@
 ! pivot handled by partial pivoting; a stencil compiled from an
 ! operation by evaluation on the standard basis, constants split
 ! from weights; and the transpose of a stencil, solved through the
-! same minimizer.
+! same minimizer; and the orthogonal factors by which a rank is read,
+! the triangle with pivoted columns and the singular values, of a
+! matrix whose values are known down to 1e-13 of the largest.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -21,6 +23,7 @@ program test_graph_dense_direct
   use field_stored  , only : stored_field
   use operation_stencil , only : stencil
   use util_factorisation, only : dense_factorisation
+  use util_orthogonal   , only : pivoted_triangle, right_singular
   use relation_correspondence, only : many_to_many
   use util_tally, only : tally, factorisations
   use operation_dense_direct, only : dense_direct
@@ -43,6 +46,7 @@ program test_graph_dense_direct
 
   num_failures = 0
   call check_automatic_schur(num_failures)
+  call check_orthogonal(num_failures)
   write(*,'(1x,a)') "============================================="
   write(*,'(1x,a)') "graph dense direct minimizer suite"
   write(*,'(1x,a)') "============================================="
@@ -355,6 +359,63 @@ contains
     call factors % factorise_entries(2,[1],[1],[1.0_dp],epsilon(1.0_dp),.true.,nested_dissection=.true.)
     call report(factors % singular(),'a singular final interface is reported without inventing a pivot',num_failures)
   end subroutine check_automatic_schur
+
+  !-------------------------------------------------------------------!
+  ! The factors of A = U diag(sigma) V^T, U and V reflections: the
+  ! triangle's diagonal falls and its A^T A is the pivoted one, and the
+  ! singular values and the right vectors are those stated, the last
+  ! value zero
+  !-------------------------------------------------------------------!
+
+  subroutine check_orthogonal(num_failures)
+
+    integer, intent(inout) :: num_failures
+
+    real(dp), parameter   :: stated(4) = [2.0_dp, 1.0e-5_dp, 1.0e-13_dp, 0.0_dp]
+    real(dp), allocatable :: a(:,:), r(:,:), v(:,:), sigma(:), of_rows(:,:), of_columns(:,:), unit(:,:)
+    integer , allocatable :: pivot(:)
+    integer               :: i
+
+    of_rows    = reflection([1.0_dp, -2.0_dp, 0.5_dp, 3.0_dp, 1.0_dp, -1.0_dp])
+    of_columns = reflection([1.0_dp, 1.0_dp, -3.0_dp, 0.7_dp])
+    a = matmul(of_rows(:, 1:4), matmul(reshape([(merge(stated((i - 1)/4 + 1), 0.0_dp, mod(i - 1, 5) == 0), i = 1, 16)], &
+         & [4, 4]), transpose(of_columns)))
+
+    call pivoted_triangle(a, r, pivot)
+    call report(all([(abs(r(i, i)) >= abs(r(i + 1, i + 1)), i = 1, 3)]) .and. &
+         & maxval(abs(matmul(transpose(r), r) - matmul(transpose(a(:, pivot)), a(:, pivot)))) < 1.0e-14_dp, &
+         & 'the triangle of pivoted columns falls along its diagonal and is a factor of A^T A', num_failures)
+    call report(abs(r(2, 2)) > 1.0e-7_dp .and. abs(r(3, 3)) < 1.0e-12_dp, &
+         & 'its diagonal reads the rank', num_failures)
+
+    call right_singular(r, sigma, v)
+    unit = matmul(transpose(v), v)
+    do i = 1, 4
+       unit(i, i) = unit(i, i) - 1.0_dp
+    end do
+    call report(maxval(abs(sigma - stated)) < 1.0e-15_dp*8.0_dp .and. maxval(abs(unit)) < 1.0e-14_dp, &
+         & 'the singular values are those stated to round-off of the largest, 1e-13 of it among them', num_failures)
+    v(pivot, :) = v
+    call report(abs(abs(dot_product(v(:, 1), of_columns(:, 1))) - 1.0_dp) < 1.0e-14_dp .and. &
+         & abs(abs(dot_product(v(:, 2), of_columns(:, 2))) - 1.0_dp) < 1.0e-9_dp, &
+         & 'the right vectors are those stated', num_failures)
+
+  end subroutine check_orthogonal
+
+  pure function reflection(along) result(q)
+
+    real(dp), intent(in) :: along(:)
+    real(dp)             :: q(size(along), size(along))
+
+    integer :: i, j
+
+    do j = 1, size(along)
+       do i = 1, size(along)
+          q(i, j) = merge(1.0_dp, 0.0_dp, i == j) - 2.0_dp*along(i)*along(j)/sum(along**2)
+       end do
+    end do
+
+  end function reflection
 
   !-------------------------------------------------------------------!
   ! Column j of a two-vertex stencil: the stencil applied to e_j on

@@ -72,6 +72,7 @@ module operation_minimization
   use util_verbosity             , only : verbosity, set_verbosity
   use operation_minimizer        , only : minimizer, solve_result, coarse_space, iterate_observer, balanced
   use operation_newton           , only : newton, unknown_elimination
+  use operation_split_law        , only : split_law
   use operation_dense_direct     , only : dense_direct
   use operation_elimination      , only : elimination
   use operation_substructured    , only : substructured, direct_over
@@ -561,6 +562,9 @@ module operation_minimization
      ! The elimination of the design coordinates it declares to enter the
      ! stationarity linearly, by their numbers; unallocated, none
      class(unknown_elimination), allocatable :: design_elimination
+     ! The split laws of the design, one for each slot whose force is a
+     ! sum of units; unallocated, none
+     type(split_law), allocatable   :: design_splits(:)
      ! Whether the program stated the stop of the design, which the tree
      ! then prints
      logical                        :: design_stated = .false.
@@ -639,6 +643,13 @@ contains
   !
   !      discrete_minimizer(L_h, design_elimination=nonlinear_elimination([1, 4]))
   !
+  ! The weights of the units of a slot, whose sum alone the motion
+  ! reads, are the nearest to a reference, zero where none is stated,
+  ! by the split law of each slot (operation_split_law), the units'
+  ! coordinates by column and the amplitude of each:
+  !
+  !      discrete_minimizer(L_h, design_splits=[split_law(reshape([1, 2, 3, 4], [2, 2]), [2, 4])])
+  !
   ! With a
   ! predictor, a minimand on the same instants and blocks, each block
   ! begins from the predictor's solution of that block, the predictor
@@ -669,7 +680,7 @@ contains
 
   function discrete_minimizer_of(data, block, design_iterations, design_tolerance, predictor, predictor_minimizer, &
        & restrictions, prolongations, monitors, design_penalty, design_refusal, bfgs_start, design_multipliers, &
-       & design_convexity, design_trust, design_elimination) result(this)
+       & design_convexity, design_trust, design_elimination, design_splits) result(this)
 
     class(minimand) , intent(in)           :: data
     class(minimizer), intent(in), optional :: block
@@ -684,6 +695,7 @@ contains
     integer         , intent(in), optional :: design_trust
     real(dp)        , intent(in), optional :: design_multipliers(:)
     class(unknown_elimination), intent(in), optional :: design_elimination
+    type(split_law) , intent(in), optional :: design_splits(:)
     type(discrete_minimizer)               :: this
 
     integer, allocatable    :: from_part(:), from_vertex(:), to_part(:), to_vertex(:), read(:)
@@ -759,9 +771,11 @@ contains
        this % design_multipliers = design_multipliers
     end if
     if (present(design_elimination)) allocate(this % design_elimination, source=design_elimination)
+    if (present(design_splits)) this % design_splits = design_splits
     this % design_stated = present(design_iterations) .or. present(design_tolerance) .or. present(design_penalty) &
          & .or. present(design_refusal) .or. present(bfgs_start) .or. present(design_multipliers) &
-         & .or. present(design_convexity) .or. present(design_trust) .or. present(design_elimination)
+         & .or. present(design_convexity) .or. present(design_trust) .or. present(design_elimination) &
+         & .or. present(design_splits)
     this % facts  = data % facts()
     this % blocks = data % num_blocks()
     allocate(from_part(0), from_vertex(0), to_part(0), to_vertex(0))
@@ -1975,6 +1989,10 @@ contains
        end if
        if (allocated(this % design_elimination)) then
           text = text // '; ' // this % design_elimination % name() // ' elimination of the coordinates declared'
+       end if
+       if (allocated(this % design_splits)) then
+          write(count, '(i0)') size(this % design_splits)
+          text = text // '; the split law of ' // trim(count) // ' slots of units'
        end if
        text = text // new_line('a')
     end if

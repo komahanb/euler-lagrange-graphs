@@ -133,7 +133,9 @@
 ! 2.3e-20, mu to 3.3e-10, the last three |F| 3.5e-3, 1.6e-5 and 1.9e-9.
 ! At width 4 neither meets them in 400 iterates, at J = 3.4e-6 and
 ! 1.6e-6: every split of mu/2 among the units is the teacher, so that the
-! hessian there is singular.
+! hessian there is singular. These are without the split law of the
+! units (operation_split_law), under which the two meet them at iterate
+! 6 and 7, mu/2 shared equally and every scale and centre zero.
 !
 ! The cubic damping w_1 p + w_2 q^2 p of the earlier program is gone:
 ! the pumping and the dissipation it mixed are two slots of the
@@ -180,6 +182,7 @@ module network_closure
      procedure :: formula       => perceptron_formula
      procedure :: admissibility => perceptron_admissibility
      procedure :: amplitudes    => perceptron_amplitudes
+     procedure :: units         => perceptron_units
   end type perceptron_dissipation
 
   interface perceptron_dissipation
@@ -528,6 +531,33 @@ contains
     end do
 
   end function perceptron_amplitudes
+
+  !===================================================================!
+  ! Returns the weights of each unit by their numbers in a list of
+  ! names, those of unit k in column k: its input weights w1_k_i and its
+  ! amplitude w2_1_k, zero below the last
+  !===================================================================!
+
+  function perceptron_units(this, among) result(units)
+
+    class(perceptron_dissipation), intent(in) :: this
+    character(len=*)             , intent(in) :: among(:)
+    integer, allocatable                      :: units(:,:)
+
+    character(len=32)    :: inputs, output
+    integer, allocatable :: own(:)
+    integer              :: k, i
+
+    allocate(units(size(among), this % width), source=0)
+    do k = 1, this % width
+       write(inputs, '(a, i0, a)') 'w1_', k, '_'
+       write(output, '(a, i0)') 'w2_1_', k
+       own = pack([(i, i = 1, size(among))], &
+            & [(index(among(i), trim(inputs)) == 1 .or. among(i) == output, i = 1, size(among))])
+       units(1:size(own), k) = own
+    end do
+
+  end function perceptron_units
 
   !===================================================================!
   ! Returns the laws -c_k <= 0 of the amplitudes, and with squares the
