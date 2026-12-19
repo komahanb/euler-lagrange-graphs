@@ -1,0 +1,12 @@
+The rung of the basis of degree 24 (25 functions) and the scheme on n + 1 points:
+the prolongation after the restriction, against the identity, at the fields of Van der Pol
+   n =   24   max |c - P(R(c))|   2.74E-12
+   n =   32   max |c - P(R(c))|   1.25E-14
+   n =   40   max |c - P(R(c))|   3.08E-15
+   n =   48   max |c - P(R(c))|   1.76E-15
+   n =   56   max |c - P(R(c))|   8.05E-16
+   n =   64   max |c - P(R(c))|   8.75E-16
+
+real	0m0.223s
+user	0m0.221s
+sys	0m0.000s

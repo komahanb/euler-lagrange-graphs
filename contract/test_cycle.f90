@@ -13,7 +13,7 @@
 program test_cycle
   use iso_fortran_env     , only : int64
   use lagrangian_contract
-  use sketch_galerkin     , only : polynomial_basis, basis_lagrangian, coefficient_fields, galerkin_minimizer
+  use sketch_galerkin     , only : polynomial_basis, basis_lagrangian, coefficient_fields, galerkin_minimizer, restricted, prolonged
   use sketch_continuous   , only : closed_form_lagrangian, closed_form_fields, closed_form_minimizer
   use sketch_discrete     , only : scheme_lagrangian, vector_fields, block_minimizer
   use operation_expression, only : expression, unknown, design, constant, component, &
@@ -85,7 +85,7 @@ program test_cycle
         ! warm: the restriction of the field of the cycle before
         select type (previous_field)
         type is (coefficient_fields)
-           start = L % sampled_on(previous_field, L_h)
+           start = restricted(L, previous_field, L_h)
         end select
         call L_h % minimize(start, solution, by=by_vectors)
         warm_its = maxval(abs(by_vectors % inner))
@@ -95,7 +95,7 @@ program test_cycle
         ! cold
         select type (cold)
         type is (coefficient_fields)
-           start = L0 % sampled_on(cold, L_h)
+           start = restricted(L0, cold, L_h)
         end select
         call L_h % minimize(start, reference, by=by_vectors)
         cold_its = maxval(abs(by_vectors % inner))
@@ -108,7 +108,7 @@ program test_cycle
         select type (solution)
         type is (vector_fields)
            nu_h = solution % x(L_h % entry(6, 0))
-           previous_field = L % prolonged(solution % x, L_h)
+           previous_field = prolonged(L, solution % x, L_h)
         end select
         select type (previous_field)
         type is (coefficient_fields)

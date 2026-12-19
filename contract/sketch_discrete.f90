@@ -33,6 +33,9 @@ module sketch_discrete
   use operation_stencil   , only : stencil
   use graph_fractal       , only : graph
   use view_directed_stored, only : stored_directed_graph
+  use view_directed       , only : directed_graph
+  use operation_action    , only : operation
+  use field_stored        , only : stored_field
 
   implicit none
 
@@ -84,12 +87,15 @@ module sketch_discrete
      procedure :: step => step_blocks
   end type block_minimizer
 
-  ! The direct solve of the library, counting its applications: as the
-  ! preconditioner of the library's GMRES, one per Krylov direction
+  ! The direct solve of the library on an operator of its own, which a
+  ! GMRES stated on another does not restate: the leading part handed
+  ! down. It counts its applications, one per Krylov direction.
   type, extends(dense_direct) :: counted_direct
      integer :: applied = 0
+     logical :: fixed = .false.
    contains
      procedure :: solve => counted_solve
+     procedure :: state => counted_state
   end type counted_direct
 
 contains
@@ -598,7 +604,9 @@ contains
        M = stencil(identity)
        version = version + 1
        call M % versioned(version)
+       inverse % fixed = .false.
        call inverse % state(M, host, u, n)
+       inverse % fixed = .true.
     end if
     inverse % applied = 0
     if (tol == 0.0_dp) then
@@ -614,7 +622,7 @@ contains
     b = x
     select type (pc => solver % preconditioner)
     type is (counted_direct)
-       iterations = pc % applied
+       iterations = pc % applied - 1      ! the last forms the candidate
     end select
     outcome = solver % result()
     if (.not. outcome % converged()) iterations = -iterations
@@ -625,6 +633,21 @@ contains
       if (same) same = all(a == b)
     end function same
   end subroutine solved
+
+  subroutine counted_state(this, action, context, unknown_domain, num_unknowns, num_components, coupling, &
+       & stored_inputs)
+    class(counted_direct)        , intent(inout)        :: this
+    class(operation)             , intent(in)           :: action
+    class(directed_graph)        , intent(in)           :: context
+    type(graph)                  , intent(in)           :: unknown_domain
+    integer                      , intent(in)           :: num_unknowns
+    integer                      , intent(in), optional :: num_components
+    class(directed_graph)        , intent(in), optional :: coupling
+    type(stored_field)           , intent(in), optional :: stored_inputs(:)
+    if (this % fixed) return
+    call this % dense_direct % state(action, context, unknown_domain, num_unknowns, num_components, coupling, &
+         & stored_inputs)
+  end subroutine counted_state
 
   subroutine counted_solve(this, rhs, x, achieved)
     class(counted_direct), intent(inout) :: this

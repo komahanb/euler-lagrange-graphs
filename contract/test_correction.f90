@@ -13,7 +13,7 @@
 program test_correction
   use iso_fortran_env     , only : int64
   use lagrangian_contract
-  use sketch_galerkin     , only : polynomial_basis, basis_lagrangian, coefficient_fields, coefficient_residual, galerkin_minimizer
+  use sketch_galerkin     , only : polynomial_basis, basis_lagrangian, coefficient_fields, coefficient_residual, galerkin_minimizer, restricted, prolonged
   use sketch_continuous   , only : closed_form_lagrangian, closed_form_fields, closed_form_minimizer
   use sketch_discrete     , only : scheme_lagrangian, vector_fields, vector_residual, block_minimizer
   use operation_expression, only : expression, unknown, design, constant, component, &
@@ -97,12 +97,12 @@ program test_correction
         start = initial(L)
         select type (start)
         type is (coefficient_fields)
-           x_at = L % sampled_on(start, L_h)
+           x_at = restricted(L, start, L_h)
         end select
         call L_h % minimize(x_at, solution, by=by_vectors)
         select type (solution)
         type is (vector_fields)
-           current = L % prolonged(solution % x, L_h)
+           current = prolonged(L, solution % x, L_h)
         end select
         print '(a)', ''
         print '(a, i0, a)', '   n = ', n, ': cycle, variation of L, contraction, GMRES, |nu - nu_ref|, max|u - u_ref|'
@@ -124,7 +124,7 @@ program test_correction
               ! the stationarity of the continuous L, restricted to the rows
               ! of the discrete sibling by the transpose of the prolongation
               g_c = L % stationarity(current)
-              x_at = L % sampled_on(current, L_h)
+              x_at = restricted(L, current, L_h)
               allocate(r_h % g(L_h % nx), source=0.0_dp)
               r_h % active = L_h % active
               select type (g_c)

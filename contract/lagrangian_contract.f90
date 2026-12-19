@@ -224,6 +224,25 @@ module lagrangian_contract
   end type discrete_lagrangian
 
   !-------------------------------------------------------------------!
+  ! A rung of the ladder: the continuous and the discrete Lagrangian of
+  ! one problem, and the two maps between their fields. The restriction
+  ! takes continuous fields to discrete ones; the prolongation takes
+  ! discrete fields to continuous ones in the manifold's basis. Every
+  ! pair supplies both. The prolongation after the restriction is the
+  ! identity on the fields the basis holds, and identity measures how
+  ! far that is from holding.
+  !-------------------------------------------------------------------!
+  type, abstract, public :: rung
+     class(continuous_lagrangian), allocatable :: continuous
+     class(discrete_lagrangian)  , allocatable :: discrete
+   contains
+     procedure(rung_map)  , deferred :: restriction
+     procedure(rung_map)  , deferred :: prolongation
+     procedure(rung_apart), deferred :: apart
+     procedure, non_overridable      :: identity
+  end type rung
+
+  !-------------------------------------------------------------------!
   ! The minimizer: one Newton loop for both siblings, the step in the
   ! sibling's space
   !-------------------------------------------------------------------!
@@ -252,6 +271,19 @@ module lagrangian_contract
   end type discrete_minimizer
 
   abstract interface
+
+     function rung_map(this, z) result(image)
+       import :: rung, lagrangian_fields
+       class(rung)             , intent(in) :: this
+       class(lagrangian_fields), intent(in) :: z
+       class(lagrangian_fields), allocatable :: image
+     end function rung_map
+
+     real(dp) function rung_apart(this, a, b)
+       import :: rung, lagrangian_fields, dp
+       class(rung)             , intent(in) :: this
+       class(lagrangian_fields), intent(in) :: a, b
+     end function rung_apart
 
      integer function basis_count(this)
        import :: manifold_basis
@@ -358,6 +390,14 @@ module lagrangian_contract
   end interface
 
 contains
+
+  ! How far the prolongation after the restriction is from the identity
+  ! at the continuous fields z: zero when the points resolve the basis
+  real(dp) function identity(this, z)
+    class(rung)             , intent(in) :: this
+    class(lagrangian_fields), intent(in) :: z
+    identity = this % apart(this % prolongation(this % restriction(z)), z)
+  end function identity
 
   !===================================================================!
   ! Declares an unknown; returns its index among the declared

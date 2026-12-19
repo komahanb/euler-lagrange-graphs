@@ -13,7 +13,7 @@
 program test_ratio
   use iso_fortran_env     , only : int64
   use lagrangian_contract
-  use sketch_galerkin     , only : polynomial_basis, basis_lagrangian, coefficient_fields, coefficient_residual, galerkin_minimizer
+  use sketch_galerkin     , only : polynomial_basis, basis_lagrangian, coefficient_fields, coefficient_residual, galerkin_minimizer, restricted, prolonged
   use sketch_continuous   , only : closed_form_lagrangian, closed_form_fields, closed_form_minimizer
   use sketch_discrete     , only : scheme_lagrangian, vector_fields, vector_residual, block_minimizer
   use operation_expression, only : expression, unknown, design, constant, component, &
@@ -164,7 +164,7 @@ contains
     type(coefficient_fields), intent(in) :: z
     integer :: a, b, nk
     integer, allocatable :: rows(:), columns(:)
-    x_at = L % sampled_on(z, S_h)
+    x_at = restricted(L, z, S_h)
     nk = size(at)
     if (allocated(Kd)) deallocate(Kd, Pl, lpivot)
     allocate(Kd(nk, nk), Pl(nk, nk), source=0.0_dp)

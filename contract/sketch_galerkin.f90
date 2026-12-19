@@ -37,7 +37,8 @@ module sketch_galerkin
   implicit none
 
   private
-  public :: polynomial_basis, basis_lagrangian, coefficient_fields, coefficient_residual, galerkin_minimizer
+  public :: polynomial_basis, basis_lagrangian, coefficient_fields, coefficient_residual, galerkin_minimizer, &
+       & basis_rung, restricted, prolonged
 
   !-------------------------------------------------------------------!
   ! The Legendre polynomials of degree 0..p on [t0, t1]
@@ -78,9 +79,21 @@ module sketch_galerkin
      procedure :: system          => system_coefficients
      procedure :: field           => field_of
      procedure :: number          => number_of
-     procedure :: sampled_on      => sampled_coefficients
-     procedure :: prolonged       => prolongation
   end type basis_lagrangian
+
+  ! The rung of a basis on an interval and a scheme on its points:
+  ! restriction the values at the points, prolongation the coefficients
+  ! that the values fix in the discrete inner product
+  type, extends(rung) :: basis_rung
+   contains
+     procedure :: restriction  => rung_restriction
+     procedure :: prolongation => rung_prolongation
+     procedure :: apart        => rung_apart_coefficients
+  end type basis_rung
+
+  interface basis_rung
+     module procedure basis_rung_of
+  end interface basis_rung
 
   type, extends(continuous_minimizer) :: galerkin_minimizer
    contains
@@ -407,7 +420,7 @@ contains
   ! The fields sampled on the points of the discrete sibling, the
   ! multipliers of its scheme laws, which the continuous sibling does
   ! not hold, left at zero
-  function sampled_coefficients(this, z, L_h) result(s)
+  function restricted(this, z, L_h) result(s)
     class(basis_lagrangian) , intent(in) :: this
     type(coefficient_fields), intent(in) :: z
     type(scheme_lagrangian) , intent(in) :: L_h
@@ -424,7 +437,7 @@ contains
        end do
     end do
     allocate(s, source=vector_fields(x))
-  end function sampled_coefficients
+  end function restricted
 
   ! The prolongation: the values of a discrete field at the points of
   ! the discrete sibling to a continuous field in the manifold's basis,
@@ -432,7 +445,7 @@ contains
   ! (trapezoid weights), and each number as it stands. When the points
   ! are no more than the functions of the basis, the values fix c
   ! exactly and the restriction after the prolongation is the identity.
-  function prolongation(this, x, L_h) result(z)
+  function prolonged(this, x, L_h) result(z)
     class(basis_lagrangian), intent(in) :: this
     real(dp)               , intent(in) :: x(:)
     type(scheme_lagrangian), intent(in) :: L_h
@@ -459,7 +472,7 @@ contains
        c(this % first(u):this % first(u) + nb - 1) = b(1:nb)
     end do
     allocate(z, source=coefficient_fields(c))
-  end function prolongation
+  end function prolonged
 
   !-------------------------------------------------------------------!
   ! The Newton step in the coefficients
@@ -491,5 +504,61 @@ contains
     end select
     end select
   end function step_galerkin
+
+  ! The rung of L on n points: the discretization is the restriction of
+  ! the Lagrangian, and the rung holds both siblings
+  function basis_rung_of(L, n, grouping, alpha) result(r)
+    type(basis_lagrangian), intent(in) :: L
+    integer               , intent(in) :: n, grouping
+    real(dp)              , intent(in) :: alpha(:)
+    type(basis_rung) :: r
+    allocate(r % continuous, source=L)
+    r % discrete = L % discretize(n, grouping, alpha)
+  end function basis_rung_of
+
+  function rung_restriction(this, z) result(image)
+    class(basis_rung)       , intent(in) :: this
+    class(lagrangian_fields), intent(in) :: z
+    class(lagrangian_fields), allocatable :: image
+    select type (L => this % continuous)
+    type is (basis_lagrangian)
+    select type (L_h => this % discrete)
+    type is (scheme_lagrangian)
+    select type (z)
+    type is (coefficient_fields)
+       image = restricted(L, z, L_h)
+    end select
+    end select
+    end select
+  end function rung_restriction
+
+  function rung_prolongation(this, z) result(image)
+    class(basis_rung)       , intent(in) :: this
+    class(lagrangian_fields), intent(in) :: z
+    class(lagrangian_fields), allocatable :: image
+    select type (L => this % continuous)
+    type is (basis_lagrangian)
+    select type (L_h => this % discrete)
+    type is (scheme_lagrangian)
+    select type (z)
+    type is (vector_fields)
+       image = prolonged(L, z % x, L_h)
+    end select
+    end select
+    end select
+  end function rung_prolongation
+
+  real(dp) function rung_apart_coefficients(this, a, b)
+    class(basis_rung)       , intent(in) :: this
+    class(lagrangian_fields), intent(in) :: a, b
+    rung_apart_coefficients = huge(1.0_dp)
+    select type (a)
+    type is (coefficient_fields)
+    select type (b)
+    type is (coefficient_fields)
+       rung_apart_coefficients = maxval(abs(a % c - b % c))
+    end select
+    end select
+  end function rung_apart_coefficients
 
 end module sketch_galerkin

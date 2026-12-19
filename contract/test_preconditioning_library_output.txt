@@ -1,0 +1,35 @@
+The two siblings in one solve
+
+1  The leading part handed down by the continuous Lagrangian
+   interior  (       q,        q)  block (states, states)
+   interior  (     q_t,   lambda)  block (states, multipliers)
+   interior  (  lambda,      q_t)  block (multipliers, states)
+   interior  (  lambda,        d)  block (multipliers, design)
+   interior  (       d,   lambda)  block (design, multipliers)
+   start     (       q,   lambda)  block (states, multipliers)
+   start     (  lambda,        q)  block (multipliers, states)
+   once      (       d,        d)  block (design, design)
+
+2-4  Handoffs against the theory of each space (rates substituted for 2; explicit for 3)
+       n  |stationarity at sampled|  order  |from sampled - from zero|  |psi - lambda|  |lambda_0 - lambda_1|  |lambda_k - lambda(t_k)|  order  nonzeros outside pattern
+      50                  2.05E-02   0.00                   2.00E-15        1.52E-14            7.22E-16                 6.88E-03   0.00                         0
+     100                  1.02E-02   1.00                   1.78E-15        2.73E-14            1.22E-15                 3.50E-03   0.98                         0
+     200                  5.11E-03   1.00                   1.33E-14        5.75E-14            2.16E-15                 1.76E-03   0.99                         0
+     400                  2.56E-03   1.00                   1.02E-14        1.28E-13            2.44E-15                 8.85E-04   0.99                         0
+     800                  1.28E-03   1.00                   2.07E-14        3.13E-13            1.28E-15                 4.44E-04   1.00                         0
+
+5  The spectrum of P^(-1) K, P the leading part handed down (rates substituted)
+       n  max |mu - 1|  min |mu|  max |mu|
+      50  5.06E-01  1.00E+00  1.25E+00
+     100  5.00E-01  1.00E+00  1.24E+00
+     200  4.96E-01  1.00E+00  1.23E+00
+     400  4.95E-01  1.00E+00  1.22E+00
+
+6  GMRES iterations per Newton step (largest over the steps), rates substituted, to 1e-10
+
+   linear     a = 1.5
+       n  unknowns   none  frozen  leading   Newton steps
+      50       103    104       2       15    1    1    2
+     100       203    204       2       15    1    1    2
+     200       403    404       2       15    1    1    2
+     400       803    804       2       15    2    1    2

@@ -33,7 +33,7 @@ program test_basis
 
   use iso_fortran_env     , only : int64
   use lagrangian_contract
-  use sketch_galerkin     , only : polynomial_basis, basis_lagrangian, coefficient_fields, galerkin_minimizer
+  use sketch_galerkin     , only : polynomial_basis, basis_lagrangian, coefficient_fields, galerkin_minimizer, restricted, prolonged, basis_rung
   use sketch_continuous   , only : closed_form_lagrangian, closed_form_fields, closed_form_minimizer
   use sketch_discrete     , only : scheme_lagrangian, vector_fields, block_minimizer
   use operation_expression, only : expression, unknown, design, constant, component, &
@@ -60,6 +60,7 @@ program test_basis
   character(len=8) :: shown(3)
   real(dp) :: nu_rk_saved, sv(3), undone
   real(dp), allocatable :: kept(:)
+  type(basis_rung) :: R
 
   test = polynomial_basis(p=30, nodes=64, t0=0.0_dp, t1=T_end)
   by_vectors % memory = memory_available()
@@ -136,6 +137,12 @@ program test_basis
   end do
 
   print '(a)', ''
+  print '(a)', '   the rung of the basis of degree 24: prolongation after restriction against the identity'
+  do n = 8, 64, 8
+     R = basis_rung(L, n + 1, RATES_EXPLICIT, [1.0_dp, -1.0_dp])
+     print '(a, i4, a, es10.2)', '      n = ', n, '   max |c - P(R(c))| ', R % identity(reference)
+  end do
+  print '(a)', ''
   print '(a)', '   discrete sibling, rates explicit, started from the fields of the basis of degree 24'
   print '(a)', '       n  unknowns      none    frozen   leading    steps   |nu_h - nu|'
   do i = 1, size(sizes)
@@ -148,7 +155,7 @@ program test_basis
         do choice = PRECONDITION_NONE, PRECONDITION_LEADING
            by_vectors % solve = SOLVE_ITERATIVE
            by_vectors % preconditioner = choice
-           start = L % sampled_on(reference, L_h)
+           start = restricted(L, reference, L_h)
            call L_h % minimize(start, solution, by=by_vectors)
            counts(choice + 1) = maxval(abs(by_vectors % inner))
            steps(choice + 1)  = size(by_vectors % inner)
