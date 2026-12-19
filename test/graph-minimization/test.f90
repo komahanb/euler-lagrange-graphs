@@ -127,6 +127,13 @@ end module cubic_statement_fixture
 ! its jacobian by entries. F is linear in c at every theta. The
 ! recorder retains the distance of each iterate from the truth.
 !
+! With a quartic part of weight rho in each amplitude, rho c_k^4 / 4
+! added to J, the amplitudes enter nonlinearly; with the decays at
+! values given, the rows of theta are theta less those, and F is zero
+! where the amplitudes alone are solved for; and interleaved, each pair
+! (c_k, theta_k) is one unknown of two components, F given by its
+! products alone, with no entry of its jacobian.
+!
 ! An exponential statement: two unknowns, the second the image of the
 ! first by a steep map,
 !
@@ -139,10 +146,10 @@ end module cubic_statement_fixture
 module separable_statement_fixture
 
   use iso_fortran_env    , only : dp => REAL64
-  use operation_action   , only : operation, binding, bound_real_vector
+  use operation_action   , only : operation, binding, bound_real_vector, variation, contract
   use operation_minimizer, only : iterate_observer
   use view_directed      , only : directed_graph
-  use field_calculus     , only : field
+  use field_calculus     , only : field, FIELD_REAL
   use graph_fractal      , only : graph
   use field_stored       , only : stored_field
 
@@ -155,8 +162,12 @@ module separable_statement_fixture
   real(dp), allocatable :: recorded(:)
 
   type, extends(operation) :: separable_statement
-     real(dp), allocatable :: t(:), y(:), columns(:,:)
+     real(dp), allocatable :: t(:), y(:), columns(:,:), decays(:)
+     real(dp)              :: rho = 0.0_dp
+     logical               :: interleaved = .false.
    contains
+     procedure :: value             => separable_value
+     procedure :: partial_action    => separable_partial
      procedure :: name              => separable_name
      procedure :: domain            => separable_domain
      procedure :: apply             => separable_apply
@@ -185,14 +196,18 @@ module separable_statement_fixture
 
 contains
 
-  function create_separable(t, y, columns) result(this)
+  function create_separable(t, y, columns, rho, decays, interleaved) result(this)
     real(dp), intent(in)           :: t(:), y(:)
-    real(dp), intent(in), optional :: columns(:,:)
+    real(dp), intent(in), optional :: columns(:,:), rho, decays(:)
+    logical , intent(in), optional :: interleaved
     type(separable_statement)      :: this
-    call this % declare_arguments(1)
     this % t = t
     this % y = y
-    if (present(columns)) this % columns = columns
+    if (present(columns))     this % columns     = columns
+    if (present(rho))         this % rho         = rho
+    if (present(decays))      this % decays      = decays
+    if (present(interleaved)) this % interleaved = interleaved
+    call this % declare_arguments(1, [contract(FIELD_REAL, merge(2, 1, this % interleaved))])
   end function create_separable
 
   function create_exponential() result(this)
@@ -227,6 +242,65 @@ contains
     num_entries = input_graph % num_vertices()
   end subroutine separable_domain
 
+  ! J at x, of amplitudes and decays
+  function separable_value(this, x) result(J)
+    class(separable_statement), intent(in) :: this
+    real(dp)                  , intent(in) :: x(:)
+    real(dp)                               :: J
+    real(dp), allocatable :: r(:)
+    integer               :: m, k
+    m = size(x) / 2
+    r = -this % y
+    do k = 1, m
+       r = r + x(k) * exp(-x(m + k) * this % t)
+    end do
+    J = sum(r**2) / 2.0_dp + this % rho * sum(x(1:m)**4) / 4.0_dp
+  end function separable_value
+
+  ! The numbers of x in the order of amplitudes, then decays: of pairs
+  ! interleaved, c_k the entry 2k - 1 and theta_k the entry 2k
+  pure function separable_order(this, n) result(at)
+    class(separable_statement), intent(in) :: this
+    integer                   , intent(in) :: n
+    integer                                :: at(n)
+    integer :: k
+    at = [(k, k = 1, n)]
+    if (this % interleaved) at = [(2 * k - 1, k = 1, n / 2), (2 * k, k = 1, n / 2)]
+  end function separable_order
+
+  ! The product of the jacobian with a direction
+  subroutine separable_partial(this, input_graph, inputs, variations, output)
+    class(separable_statement), intent(in)    :: this
+    class(directed_graph)     , intent(in)    :: input_graph
+    type(binding)             , intent(in)    :: inputs(:)
+    type(variation)           , intent(in)    :: variations(:)
+    class(field), allocatable , intent(inout) :: output
+    real(dp), allocatable :: x(:), v(:), y(:), gradient(:), hessian(:,:)
+    integer , allocatable :: at(:)
+    if (size(variations) /= 1) error stop 'separable statement: the first partial alone'
+    call bound_real_vector(inputs, this % argument(1), x)
+    call variations(1) % direction(v)
+    at = separable_order(this, size(x))
+    call this % derivatives(x(at), gradient, hessian)
+    allocate(y(size(x)))
+    y(at) = matmul(hessian, v(at))
+    call returned_on(input_graph, size(x), y, output)
+  end subroutine separable_partial
+
+  ! Returns the values on the statement's unknowns
+  subroutine returned_on(input_graph, n, values, output)
+    class(directed_graph)    , intent(in)    :: input_graph
+    integer                  , intent(in)    :: n
+    real(dp)                 , intent(in)    :: values(:)
+    class(field), allocatable, intent(inout) :: output
+    type(stored_field) :: out
+    out = stored_field('separable', input_graph % vertex_set(), input_graph % num_vertices(), &
+         & num_components=n / input_graph % num_vertices())
+    call out % set_real_vector(values)
+    if (allocated(output)) deallocate(output)
+    allocate(output, source=out)
+  end subroutine returned_on
+
   ! The gradient and the hessian of J at x
   subroutine separable_derivatives(this, x, gradient, hessian)
     class(separable_statement), intent(in)  :: this
@@ -255,7 +329,16 @@ contains
        hessian(k, m + k)     = hessian(k, m + k) - sum(r * this % t * f(:, k))
        hessian(m + k, k)     = hessian(k, m + k)
        hessian(m + k, m + k) = hessian(m + k, m + k) + x(k) * sum(r * this % t**2 * f(:, k))
+       gradient(k)           = gradient(k) + this % rho * x(k)**3
+       hessian(k, k)         = hessian(k, k) + 3.0_dp * this % rho * x(k)**2
     end do
+    if (allocated(this % decays)) then
+       gradient(m + 1:)   = x(m + 1:) - this % decays
+       hessian(m + 1:, :) = 0.0_dp
+       do k = m + 1, 2 * m
+          hessian(k, k) = 1.0_dp
+       end do
+    end if
   end subroutine separable_derivatives
 
   subroutine separable_apply(this, input_graph, inputs, output)
@@ -263,15 +346,15 @@ contains
     class(directed_graph)     , intent(in)           :: input_graph
     type(binding)             , intent(in), optional :: inputs(:)
     class(field), allocatable , intent(inout)        :: output
-    type(stored_field)    :: out
-    real(dp), allocatable :: x(:), gradient(:), hessian(:,:)
-    allocate(x(input_graph % num_vertices()), source=0.0_dp)
+    real(dp), allocatable :: x(:), y(:), gradient(:), hessian(:,:)
+    integer , allocatable :: at(:)
+    allocate(x(input_graph % num_vertices() * merge(2, 1, this % interleaved)), source=0.0_dp)
     if (present(inputs)) call bound_real_vector(inputs, this % argument(1), x)
-    call this % derivatives(x, gradient, hessian)
-    out = stored_field('separable', input_graph % vertex_set(), size(x))
-    call out % set_real_vector(gradient)
-    if (allocated(output)) deallocate(output)
-    allocate(output, source=out)
+    at = separable_order(this, size(x))
+    call this % derivatives(x(at), gradient, hessian)
+    allocate(y(size(x)))
+    y(at) = gradient
+    call returned_on(input_graph, size(x), y, output)
   end subroutine separable_apply
 
   subroutine separable_jacobian(this, input_graph, inputs, which, rows, columns, weights, jacobian_defined)
@@ -285,13 +368,17 @@ contains
     real(dp), allocatable :: x(:), gradient(:), hessian(:,:)
     integer               :: i, j, n
     associate (u1 => input_graph, u2 => which); end associate
+    jacobian_defined = .not. this % interleaved
+    if (.not. jacobian_defined) then
+       allocate(rows(0), columns(0), weights(0))
+       return
+    end if
     call bound_real_vector(inputs, this % argument(1), x)
     call this % derivatives(x, gradient, hessian)
     n       = size(x)
     rows    = [((i, i = 1, n), j = 1, n)]
     columns = [((j, i = 1, n), j = 1, n)]
     weights = reshape(hessian, [n * n])
-    jacobian_defined = .true.
   end subroutine separable_jacobian
 
   subroutine distance_observed(this, x, iteration)
@@ -1237,7 +1324,171 @@ contains
          & recorded(size(recorded)) < 1.0e-12_dp, 'where solving the unknowns eliminated does not decrease F, newton &
          &begins from the estimate as it is stated, takes the linear step and converges', num_failures)
 
+    call check_reduced_derivative(num_failures)
+    call check_eliminated_components(num_failures)
+
   end subroutine check_elimination_axis
+
+  ! THE REDUCED DERIVATIVE: J read as a function of the decays alone,
+  ! the amplitudes the zero of their rows, nonlinear by the quartic part,
+  !
+  !      J_r(theta)  =  J(c(theta), theta)         F_c(c(theta), theta) = 0
+  !
+  !      the reduced    g = F_theta(c, theta)      c from the partial solve
+  !      the full       F_theta + F_c . dc/dtheta  dc/dtheta = -F_cc^-1 F_ct
+  !
+  ! the two equal where F_c is zero, the reduced off dJ_r/dtheta by
+  ! F_c . dc/dtheta of the first order in what the partial solve leaves,
+  ! and J off J_r by the second. The amplitudes are newton's, at decays
+  ! given, its inner solve ended at each of twelve tolerances.
+  subroutine check_reduced_derivative(num_failures)
+    integer, intent(inout) :: num_failures
+    real(dp), parameter       :: rho = 0.3_dp, theta(2) = [1.1_dp, 2.6_dp], step = 2.0e-3_dp
+    type(separable_statement) :: law
+    real(dp), allocatable     :: g(:), h(:,:), truth(:), complement(:,:), reference(:,:), rate(:,:)
+    real(dp)                  :: t(41), x(4), at(2), side(4), along(2, 4), differences(2), twice(2, 2), tolerance
+    real(dp)                  :: J_r, left(13), gap(13), full(13), second(13), value(13), bound
+    logical                   :: falling
+    integer                   :: i, k
+    t   = [(0.1_dp * (i - 1), i = 1, size(t))]
+    law = separable_statement(t, 1.0_dp*exp(-t) + 0.5_dp*exp(-3.0_dp*t), rho=rho)
+
+    ! dJ_r/dtheta and its derivative by central differences of the
+    ! fourth order, each J_r and each g at amplitudes solved for to the
+    ! rounding
+    x = amplitudes_at(law, theta, 0.0_dp)
+    call law % derivatives(x, g, h)
+    truth     = g(3:4)
+    J_r       = law % value(x)
+    rate      = -matmul(inverse_of(h(1:2, 1:2)), h(1:2, 3:4))
+    reference = h(3:4, 3:4) + matmul(h(3:4, 1:2), rate)
+    do k = 1, 2
+       do i = 1, 4
+          at    = theta
+          at(k) = theta(k) + step * real(merge(i - 3, i - 2, i < 3), dp)
+          x     = amplitudes_at(law, at, 0.0_dp)
+          call law % derivatives(x, g, h)
+          side(i)     = law % value(x)
+          along(:, i) = g(3:4)
+       end do
+       differences(k) = (side(1) - 8.0_dp * side(2) + 8.0_dp * side(3) - side(4)) / (12.0_dp * step)
+       twice(:, k)    = (along(:, 1) - 8.0_dp * along(:, 2) + 8.0_dp * along(:, 3) - along(:, 4)) / (12.0_dp * step)
+    end do
+    call report(maxval(abs(differences - truth)) <= 1.0e-9_dp * maxval(abs(truth)), &
+         & 'the reduced derivative is that of J with the unknowns eliminated solved for, by central differences', num_failures)
+    call report(maxval(abs(twice - reference)) <= 1.0e-8_dp * maxval(abs(reference)), &
+         & 'the complement is the reduced derivative''s own, by central differences', num_failures)
+
+    ! the gaps as the inner solve tightens
+    print '(a)', '   tolerance       |F_c|     reduced        full  complement       value'
+    do i = 1, 13
+       tolerance = merge(0.0_dp, 10.0_dp**(-i), i == 13)
+       x = amplitudes_at(law, theta, tolerance)
+       call law % derivatives(x, g, h)
+       rate       = -matmul(inverse_of(h(1:2, 1:2)), h(1:2, 3:4))
+       complement = h(3:4, 3:4) + matmul(h(3:4, 1:2), rate)
+       left(i)   = norm2(g(1:2))
+       gap(i)    = norm2(g(3:4) - truth)
+       full(i)   = norm2(g(3:4) + matmul(g(1:2), rate) - truth)
+       second(i) = norm2(complement - reference)
+       value(i)  = abs(law % value(x) - J_r)
+       print '(6es12.2)', tolerance, left(i), gap(i), full(i), second(i), value(i)
+    end do
+    falling = all(gap(2:) <= gap(:12)) .and. all(second(2:) <= second(:12)) .and. all(full(2:) <= full(:12) + 1.0e-14_dp)
+    call report(falling .and. gap(1) > 1.0e-4_dp .and. gap(13) <= 1.0e-14_dp .and. second(13) <= 1.0e-13_dp, &
+         & 'the reduced derivative and the complement reach the full ones as the inner solve tightens, no gap rising', &
+         & num_failures)
+    bound = 2.0_dp * norm2(rate)
+    call report(all(gap <= bound * left + 1.0e-14_dp), &
+         & 'the gap of the reduced derivative is of the first order in what the inner solve leaves', num_failures)
+    bound = 2.0_dp * norm2(inverse_of(h(1:2, 1:2)))
+    call report(all(value <= bound * left**2 + 1.0e-15_dp), &
+         & 'the gap of J is of the second order in what the inner solve leaves', num_failures)
+
+  end subroutine check_reduced_derivative
+
+  ! The amplitudes of the law at decays given, by a nonlinear elimination
+  ! whose solve ends at the tolerance, then the decays
+  function amplitudes_at(law, theta, tolerance) result(x)
+    type(separable_statement), intent(in) :: law
+    real(dp)                 , intent(in) :: theta(2), tolerance
+    real(dp)                    :: x(4)
+    type(newton)                :: by
+    type(nonlinear_elimination) :: eliminating
+    type(separable_statement)   :: fixed
+    type(stored_directed_graph) :: unknowns
+    real(dp)                    :: achieved
+    fixed = separable_statement(law % t, law % y, rho=law % rho, decays=theta)
+    eliminating = nonlinear_elimination([1, 2])
+    eliminating % tolerance = tolerance
+    ! every row but those eliminated is zero at the estimate, and newton,
+    ! whose tolerance admits any residual, takes no step
+    by       = newton(dense_direct(), tolerance=2.0_dp, eliminating=eliminating)
+    unknowns = stored_directed_graph(4, tails=[integer ::], heads=[integer ::])
+    call by % state(fixed, unknowns, unknowns % vertex_set(), 4)
+    x = [2.0_dp, 2.0_dp, theta]
+    call by % solve(spread(0.0_dp, 1, 4), x, achieved)
+  end function amplitudes_at
+
+  ! The inverse of a matrix of two rows
+  pure function inverse_of(a) result(b)
+    real(dp), intent(in) :: a(2, 2)
+    real(dp)             :: b(2, 2)
+    b = reshape([a(2, 2), -a(2, 1), -a(1, 2), a(1, 1)], [2, 2]) / (a(1, 1) * a(2, 2) - a(1, 2) * a(2, 1))
+  end function inverse_of
+
+  ! SEVERAL COMPONENTS AN UNKNOWN: the decays and their amplitudes as two
+  ! unknowns of two components, the statement given by its products alone,
+  ! the amplitudes eliminated. Newton's steps are those of the four
+  ! unknowns of one component.
+  subroutine check_eliminated_components(num_failures)
+    integer, intent(inout) :: num_failures
+    real(dp), parameter :: begun(4) = [1.01_dp, 0.49_dp, 1.01_dp, 2.98_dp], truth(4) = [1.0_dp, 0.5_dp, 1.0_dp, 3.0_dp]
+    real(dp) :: t(41), x(4), pairs(4)
+    integer  :: i, form, steps(2), solves(2)
+    character(len=9), parameter :: names(2) = ['linear   ', 'nonlinear']
+    t = [(0.1_dp * (i - 1), i = 1, size(t))]
+    do form = 1, 2
+       x = begun
+       call solved_of_components(separable_statement(t, 1.0_dp*exp(-t) + 0.5_dp*exp(-3.0_dp*t)), form, [1, 2], x, 1, steps(1), solves(1))
+       pairs = begun([1, 3, 2, 4])
+       call solved_of_components(separable_statement(t, 1.0_dp*exp(-t) + 0.5_dp*exp(-3.0_dp*t), interleaved=.true.), form, [1, 3], &
+            & pairs, 2, steps(2), solves(2))
+       print '(3a, 4(i0, a), 2es10.2)', '   ', names(form), ' of one component and of two: ', steps(1), ' and ', steps(2), &
+            & ' steps, ', solves(1), ' and ', solves(2), ' solves, |x - truth| ', norm2(x - truth), &
+            & norm2(pairs([1, 3, 2, 4]) - truth)
+       call report(steps(1) == steps(2) .and. norm2(x - truth) < 1.0e-9_dp .and. norm2(pairs([1, 3, 2, 4]) - truth) < 1.0e-9_dp, &
+            & trim(names(form)) // ': unknowns of two components are eliminated as those of one', num_failures)
+    end do
+
+  end subroutine check_eliminated_components
+
+  ! Solves a statement of the components an unknown given, by newton over
+  ! gmres, the unknowns eliminated linearly (form 1) or nonlinearly
+  subroutine solved_of_components(statement, form, unknowns, x, components, steps, solves)
+    type(separable_statement), intent(in)    :: statement
+    integer                  , intent(in)    :: form, unknowns(:), components
+    real(dp)                 , intent(inout) :: x(:)
+    integer                  , intent(out)   :: steps, solves
+    class(unknown_elimination), allocatable :: eliminating
+    type(newton)                :: by
+    type(stored_directed_graph) :: points
+    type(solve_result)          :: outcome
+    real(dp)                    :: achieved
+    if (form == 1) then
+       allocate(eliminating, source=linear_elimination(unknowns))
+    else
+       allocate(eliminating, source=nonlinear_elimination(unknowns))
+    end if
+    by = newton(gmres(tolerance=1.0e-15_dp), tolerance=1.0e-13_dp, eliminating=eliminating)
+    by % max_iterations = 50
+    points = stored_directed_graph(size(x) / components, tails=[integer ::], heads=[integer ::])
+    call by % state(statement, points, points % vertex_set(), size(x) / components, num_components=components)
+    call by % solve(spread(0.0_dp, 1, size(x)), x, achieved)
+    outcome = by % result()
+    steps   = outcome % iterations
+    solves  = by % elimination_solves
+  end subroutine solved_of_components
 
   ! Solves a separable statement from x by newton with the elimination
   ! given, and returns the steps it took, the solves it made and the

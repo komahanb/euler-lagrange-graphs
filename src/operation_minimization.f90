@@ -1296,6 +1296,13 @@ contains
   !                                        part (direct_over): itself
   !                                        on the whole, substructured
   !                                        where the rows are cut
+  !      newton that declares an           over rows cut, the step of every
+  !      elimination                       unknown, by the minimizer inside
+  !                                        the complement over the part, the
+  !                                        unknowns eliminated those
+  !                                        declared, or the tying rows, in
+  !                                        the whole's numbers
+  !                                        (operation_newton)
   !      any other                         itself, the part the whole
   !
   ! The program states its method once, a direct solve or an iterated
@@ -1303,15 +1310,26 @@ contains
   ! rows are cut.
   !===================================================================!
 
-  function parted(M_b, part) result(P_b)
-    class(minimizer), intent(in)  :: M_b
-    type(exchange)  , intent(in)  :: part
-    class(minimizer), allocatable :: P_b
-    class(minimizer), allocatable :: direct
+  function parted(M_b, part, rows) result(P_b)
+    class(minimizer)       , intent(in) :: M_b
+    type(exchange)         , intent(in) :: part
+    type(residual_operator), intent(in) :: rows
+    class(minimizer), allocatable       :: P_b
+    class(minimizer), allocatable       :: direct
+    integer                             :: i
     allocate(P_b, source=M_b)
     select type (P_b)
     type is (newton)
        if (.not. allocated(P_b % inner)) return
+       if (.not. part % identity .and. allocated(P_b % eliminating)) then
+          select type (inner => P_b % inner)
+          type is (elimination)
+             if (.not. allocated(P_b % eliminating % unknowns) .and. allocated(rows % tying)) &
+                  & P_b % eliminating % unknowns = pack([(i, i = 1, size(rows % tying))], rows % tying)
+             allocate(direct, source=inner % inner)
+          end select
+          if (allocated(direct)) call move_alloc(direct, P_b % inner)
+       end if
        select type (inner => P_b % inner)
        type is (dense_direct)
           allocate(direct, source=direct_over(inner, part))
@@ -1323,7 +1341,9 @@ contains
   !===================================================================!
   ! Returns whether a minimizer solves its part of rows cut over the
   ! images, of a join where joined. Newton solves a part where its inner
-  ! minimizer does, and over a direct solve, substructured (parted).
+  ! minimizer does, and over a direct solve, substructured (parted); a
+  ! newton that declares an elimination, where the minimizer inside the
+  ! complement does, which solves the step of every unknown there.
   ! GMRES solves a part where its preconditioner does, or without one.
   ! Gauss-Seidel solves a part where its blocks are the exchange's, the
   ! tuples of the points: not of a join, whose sweeps relax its moments,
@@ -1343,6 +1363,15 @@ contains
        select type (inner => M_b % inner)
        type is (dense_direct)
           parts = .true.
+       type is (elimination)
+          if (allocated(M_b % eliminating) .and. allocated(inner % inner)) then
+             select type (own => inner % inner)
+             type is (dense_direct)
+                parts = .true.
+             class default
+                parts = distributed(own, joined)
+             end select
+          end if
        end select
     type is (gmres)
        parts = .true.
@@ -1400,7 +1429,10 @@ contains
   ! Pairs a minimizer with rows: each minimizer in it reads from the
   ! rows what it needs.
   !
-  !      newton          its inner minimizer, paired in turn
+  !      newton          its inner minimizer, paired in turn; where it
+  !                      declares the unknowns it eliminates and the rows
+  !                      state no tying ones, the minimizer inside the
+  !                      complement, whose flags newton sets
   !      elimination     the tying rows to remove; rows without them
   !                      are refused, and the reason is named
   !      gmres           its preconditioner, paired in turn
@@ -1434,6 +1466,7 @@ contains
 
     select type (M_b)
     type is (newton)
+       if (declared_alone()) return
        if (allocated(M_b % inner)) call paired_with(M_b % inner, rows, facts)
     type is (elimination)
        if (.not. allocated(rows % tying)) then
@@ -1453,6 +1486,25 @@ contains
        M_b % block_width = width_of_a_block(rows, facts)
        if (allocated(rows % reaction_rows)) M_b % unrelaxed = rows % reaction_rows
     end select
+
+  contains
+
+    ! whether a newton declares its unknowns on rows without tying ones,
+    ! the minimizer inside its complement then paired
+    logical function declared_alone()
+      declared_alone = .false.
+      if (allocated(rows % tying)) return
+      select type (M_b)
+      type is (newton)
+         if (.not. allocated(M_b % eliminating)) return
+         if (.not. allocated(M_b % eliminating % unknowns)) return
+         select type (inner => M_b % inner)
+         type is (elimination)
+            if (allocated(inner % inner)) call paired_with(inner % inner, rows, facts)
+            declared_alone = .true.
+         end select
+      end select
+    end function declared_alone
 
   end subroutine paired_with
 
@@ -1628,7 +1680,7 @@ contains
           solver % jacobian_reused = .true.
        end select
     else
-       allocate(solver, source=parted(M_b, part))
+       allocate(solver, source=parted(M_b, part, rows))
     end if
     ! the rows themselves where the part is the whole, not a copy
     if (part % identity) then
@@ -1821,12 +1873,19 @@ contains
     ! the inner minimizer of the block's newton, its form over the part,
     ! paired with the part's rows
     subroutine inner_paired()
-      allocate(P_b, source=parted(M_b, part))
+      allocate(P_b, source=parted(M_b, part, blk % rows))
       call move_alloc(P_b, M_b)
       call paired_with(M_b, sub, data % facts())
       select type (M_b)
       type is (newton)
-         call move_alloc(M_b % inner, system)
+         ! a complement whose unknowns newton declares reads their rows by
+         ! the inverse of their own block, which an adjoint's rows are not:
+         ! its inner minimizer solves every unknown
+         select type (inner => M_b % inner)
+         type is (elimination)
+            if (.not. allocated(inner % eliminated)) allocate(system, source=inner % inner)
+         end select
+         if (.not. allocated(system)) call move_alloc(M_b % inner, system)
       class default
          call move_alloc(M_b, system)
       end select

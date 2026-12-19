@@ -161,7 +161,7 @@ module operation_elimination
      integer              , allocatable :: retained_at(:), eliminated_at(:)
      real(dp)             , allocatable :: affine(:), diagonal(:)
      type(dense_factorisation), allocatable :: own_block
-     integer                            :: levels = 0
+     integer                            :: levels = 0, num_components = 1
 
    contains
 
@@ -366,25 +366,28 @@ contains
     end if
     this % storage = elimination_storage(limit = int(this % max_entries, int64))
 
-    if (present(num_components)) then
-       if (num_components > 1) then
-          write(message,'(a,i0,a)') 'elimination: an eliminated system stores one value per unknown; &
-               &num_components = ', num_components, ' requests a wider right-hand side, which is not supported'
+    ! The entries of a stencil number its points, one value each; the
+    ! products of any other statement are over every component
+    n = num_unknowns * this % num_components
+    select type (action)
+    type is (stencil)
+       if (this % num_components > 1) then
+          write(message,'(a,i0,a)') 'elimination: a system of entries stores one value per unknown; &
+               &num_components = ', num_components, ' is eliminated by the products of its statement alone'
           error stop trim(message)
        end if
-    end if
+    end select
     if (.not. allocated(this % inner)) then
        error stop 'elimination: an inner minimizer solves the complement, and this % inner is &
             &not allocated'
     end if
-    n = num_unknowns
     if (.not. allocated(this % eliminated)) then
        error stop 'elimination: one flag per unknown states which rows are eliminated, and &
             &this % eliminated is not allocated'
     end if
     if (size(this % eliminated) /= n) then
        write(message,'(a,i0,a,i0)') 'elimination: one flag is required per unknown; &
-            &size(eliminated) = ', size(this % eliminated), ', num_unknowns = ', n
+            &size(eliminated) = ', size(this % eliminated), ', num_unknowns * num_components = ', n
        error stop trim(message)
     end if
 
@@ -574,7 +577,6 @@ contains
 
     type(stencil)               :: pattern
     type(stored_directed_graph) :: retained
-    type(typed_field_domain)    :: unknowns
     real(dp), allocatable       :: own(:,:), unit(:), y(:), d(:,:,:)
     integer , allocatable       :: level(:)
     integer                     :: i, j, k, e, n, nk
@@ -591,8 +593,9 @@ contains
       allocate(c % on, source=context)
       c % unknown_domain = this % unknown_domain
       c % affine         = this % affine
-      unknowns           = typed_field_domain(this % unknown_domain, n)
-      substituted = .not. this % coupled .and. allocated(this % coupling) .and. any(this % eliminated)
+      c % num_components = this % num_components
+      substituted = .not. this % coupled .and. allocated(this % coupling) .and. any(this % eliminated) .and. &
+           & this % num_components == 1
 
       ! the own block of rows that read one another, by its columns
       if (.not. substituted .and. any(this % eliminated)) then
@@ -618,7 +621,7 @@ contains
 
       ! the pattern eliminated: the levels, and the coupling retained
       if (allocated(this % coupling)) then
-         call this % partitioned(unit_pattern(this % coupling, this % eliminated, this % coupled), pattern)
+         call this % partitioned(unit_pattern(this % coupling, this % eliminated, .not. substituted), pattern)
          if (this % storage_exceeded) return
       end if
       if (substituted) then
@@ -658,7 +661,10 @@ contains
   ! elimination has the pattern of the statement's: one on the diagonal
   ! of an eliminated row, minus one elsewhere. Of rows inverted whole
   ! (coupled), each eliminated row reads every unknown retained that any
-  ! of them reads, as it does after the inverse of their own block.
+  ! of them reads, as it does after the inverse of their own block. Of a
+  ! statement of several components an unknown, the coupling is over the
+  ! unknowns, and couples every component of one to every component of
+  ! the other, and those of one unknown among themselves.
   !===================================================================!
 
   function unit_pattern(coupling, eliminated, coupled) result(pattern)
@@ -669,14 +675,24 @@ contains
 
     integer, allocatable :: rows(:), columns(:), own(:)
     logical, allocatable :: read(:)
-    integer              :: n, e, i, j
+    integer              :: n, e, i, j, c
 
     n = size(eliminated)
-    if (coupling % num_vertices() /= n) then
+    c = max(1, n / max(1, coupling % num_vertices()))
+    if (coupling % num_vertices() * c /= n) then
        error stop 'elimination: the coupling of a statement given by its products is over its unknowns'
     end if
     rows    = [(coupling % edge_head(e), e = 1, coupling % num_edges())]
     columns = [(coupling % edge_tail(e), e = 1, coupling % num_edges())]
+    if (c > 1) then
+       own     = [(i, i = 1, n / c)]
+       rows    = [rows, own]
+       columns = [columns, own]
+       own     = [((i, i = 1, c), j = 1, c)]
+       rows    = [((rows(e) - 1) * c + own, e = 1, size(rows))]
+       own     = [((j, i = 1, c), j = 1, c)]
+       columns = [((columns(e) - 1) * c + own, e = 1, size(columns))]
+    end if
     if (coupled) then
        own  = pack([(i, i = 1, n)], eliminated)
        allocate(read(n), source=.false.)
@@ -779,7 +795,7 @@ contains
     type(stored_field)        :: given(1)
     class(field), allocatable :: image
 
-    unknowns = typed_field_domain(this % unknown_domain, size(z))
+    unknowns = typed_field_domain(this % unknown_domain, size(z) / this % num_components, this % num_components)
     given(1) = unknowns % state(z)
     call this % of % apply(this % on, this % of % bind(given), image)
     call image % real_vector(y)

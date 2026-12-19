@@ -576,13 +576,29 @@ module operation_newton
   ! may. Nothing is eliminated there: that step is none's, and its point
   ! x + alpha p. The steps so solved are counted in whole_steps.
   !
-  ! The unknowns declared are their numbers in x. Unallocated, they are
-  ! those of the tying rows of the statement, which its pairing states
-  ! (operation_minimization).
+  ! The unknowns declared are their numbers in x, of every component of
+  ! every unknown. Unallocated, they are those of the tying rows of the
+  ! statement, which its pairing states (operation_minimization).
+  !
+  ! Over rows cut on several images the numbers are the whole's, and the
+  ! unknowns declared are solved for by one block, theirs, each image
+  ! adding the entries of the rows it owns: the order of the block is
+  ! their count over every image. The step there is solved for every
+  ! unknown, over the parts (operation_minimization, parted). It is the
+  ! complement's step, and no image forms A_EE^-1 A_EK, whose rows read
+  ! unknowns beyond its halo. A linear elimination is there none's.
+  !
+  ! The solve for x_E ends where |F_E| is at most the tolerance, or a
+  ! hundred units of round-off where that is larger, of the terms its
+  ! rows sum. Where F is the gradient of J, J read at that x_E as a
+  ! function of x_K alone has the derivative F_K up to F_E . dx_E/dx_K,
+  ! of the first order in what the solve leaves, and its value is that at
+  ! the zero of F_E up to the second.
   !-------------------------------------------------------------------!
 
   type, abstract :: unknown_elimination
      integer, allocatable :: unknowns(:)
+     real(dp)             :: tolerance = 0.0_dp
    contains
      procedure(elimination_reads), deferred :: by_complement
      procedure(elimination_reads), deferred :: solved_at_each_point
@@ -721,6 +737,10 @@ module operation_newton
 
      ! Whether the form of the solve gives no entries
      logical, private                  :: products_alone = .false.
+     ! The place of each unknown among those eliminated, in the order of
+     ! their numbers in the whole, zero where it is not, and their count
+     integer, allocatable, private     :: place(:)
+     integer, private                  :: num_eliminated = 0
      type(dense_factorisation), private :: own_block
 
      ! M, the metric of the step's length that the shift weighs, by its
@@ -755,6 +775,7 @@ module operation_newton
      procedure, private, non_overridable :: metric_length
      procedure, private, non_overridable :: product_of
      procedure, private, non_overridable :: unknowns_eliminated
+     procedure, private, non_overridable :: rows_eliminated
      procedure, private, non_overridable :: own_rows_united
      procedure, private, non_overridable :: own_block_read
      procedure, private, non_overridable :: own_right_side
@@ -881,13 +902,13 @@ contains
     real(dp)          , allocatable   :: preconditioning_weights(:)
     integer                           :: preconditioning_version
     integer           , allocatable   :: eliminated(:)
-    logical                           :: projecting, solved, united, regular, at_zero
+    logical                           :: projecting, solved, united, regular, at_zero, every
     real(dp)          , allocatable   :: right(:)
 
     call this % record_event(newton_solves)
 
     ! The unknowns eliminated, and whether they are solved at each point
-    call this % unknowns_eliminated(size(x), eliminated, projecting, united)
+    call this % unknowns_eliminated(size(x), eliminated, projecting, united, every)
     regular = .true.
 
     ! The members: those stated, and each other formed from the
@@ -961,7 +982,7 @@ contains
     end if
     if (allocated(this % observer)) call this % observer % observed(x, 0)
     if (this % terminated(achieved, 0)) return
-    if (projecting .and. size(eliminated) == size(x)) then
+    if (projecting .and. every) then
        call this % record_result(achieved, 0, merge(SOLVE_CONVERGED, SOLVE_STAGNATED, solved))
        return
     end if
@@ -1255,7 +1276,7 @@ contains
          select type (inner => this % inner)
          type is (elimination)
             inner % coupled    = .true.
-            inner % eliminated = [(any(eliminated == i), i = 1, this % num_unknowns)]
+            inner % eliminated = [(any(eliminated == i), i = 1, this % num_unknowns * this % num_components)]
          end select
       end if
       if (allocated(this % coupling)) then
@@ -1779,9 +1800,9 @@ contains
     type(solve_result)              :: outcome
     integer           , allocatable :: eliminated(:)
     real(dp)          , allocatable :: right(:)
-    logical                         :: projecting, united, regular, projection_solved, at_zero, by_fall, changed
+    logical                         :: projecting, united, regular, projection_solved, at_zero, by_fall, changed, every
 
-    call this % unknowns_eliminated(size(x), eliminated, projecting, united)
+    call this % unknowns_eliminated(size(x), eliminated, projecting, united, every)
 
     if (.not. form % entries()) error stop 'operation_newton: a trust region, a pseudo-time or a filter solves &
          &A + mu M by its entries, which the matrix-free form does not give'
@@ -1819,7 +1840,7 @@ contains
     end if
     if (allocated(this % observer)) call this % observer % observed(x, 0)
     if (this % terminated(achieved, 0)) return
-    if (projecting .and. size(eliminated) == size(x)) then
+    if (projecting .and. every) then
        call this % record_result(achieved, 0, merge(SOLVE_CONVERGED, SOLVE_STAGNATED, projection_solved))
        return
     end if
@@ -2340,68 +2361,125 @@ contains
   !===================================================================!
   ! Returns the unknowns eliminated of the n of a solve, in ascending
   ! order, none where every unknown is stepped; projecting, whether they
-  ! are solved at each point; and united, whether the caller declared
-  ! them, so that their rows are read by the inverse of their own block
-  ! (own_rows_united), the form the complement eliminates. The flags of
-  ! the complement are set for unknowns declared, and are otherwise the
-  ! ones its pairing set. Invalid input: an unknown declared outside the
-  ! solve's or twice; none declared and no tying rows paired; every
-  ! unknown declared to a linear elimination; a statement of several
-  ! components an unknown, or parted over images, whose unknowns are
-  ! solved at each point.
+  ! are solved at each point; united, whether the caller declared them,
+  ! so that their rows are read by the inverse of their own block
+  ! (own_rows_united), the form the complement eliminates; and every,
+  ! whether they are all the unknowns there are. The flags of the
+  ! complement are set for unknowns declared, and are otherwise the ones
+  ! its pairing set.
+  !
+  ! Over rows cut on the images n is the part's count, its halo included,
+  ! the unknowns declared are numbered in the whole, and their places are
+  ! those of the whole, the same on every image. The step is solved for
+  ! every unknown, by an inner minimizer that solves the parts.
+  !
+  ! Invalid input: an unknown declared outside the solve's or twice; none
+  ! declared and no tying rows paired; every unknown declared to a linear
+  ! elimination; over rows cut, none declared, or the complement, which
+  ! reads whole rows.
   !===================================================================!
 
-  subroutine unknowns_eliminated(this, n, eliminated, projecting, united)
+  subroutine unknowns_eliminated(this, n, eliminated, projecting, united, every)
 
     class(newton)       , intent(inout) :: this
     integer             , intent(in)    :: n
     integer, allocatable, intent(out)   :: eliminated(:)
-    logical             , intent(out)   :: projecting, united
+    logical             , intent(out)   :: projecting, united, every
 
-    logical, allocatable :: flag(:)
-    integer              :: i
+    integer, allocatable :: numbers(:), place_whole(:)
+    logical, allocatable :: flag(:), marked(:)
+    integer              :: i, count_whole
+    logical              :: cut
 
     allocate(eliminated(0))
     projecting = .false.
     united     = .false.
+    every      = .false.
+    this % num_eliminated     = 0
     this % elimination_solves = 0
     this % linear_steps       = 0
     this % whole_steps        = 0
     if (.not. allocated(this % eliminating)) return
     if (.not. this % eliminating % by_complement()) return
     projecting = this % eliminating % solved_at_each_point()
-    if (projecting .and. (this % num_components /= 1 .or. .not. this % distribution % identity)) then
-       error stop 'operation_newton: the unknowns a nonlinear elimination solves at each point are of one component &
-            &and whole on one image'
+
+    ! each unknown's number in the whole, and the count of the whole
+    cut         = .not. this % distribution % identity
+    numbers     = [(i, i = 1, n)]
+    count_whole = n
+    if (cut) then
+       count_whole = size(this % distribution % assembled(spread(0.0_dp, 1, n)))
+       if (count_whole /= n .or. allocated(this % distribution % whole_index)) then
+          numbers = nint(this % distribution % restriction([(real(i, dp), i = 1, count_whole)]))
+       end if
     end if
 
+    ! the unknowns declared, or the flags the pairing set
+    if (allocated(this % eliminating % unknowns)) then
+       associate (declared => this % eliminating % unknowns)
+         if (size(declared) < 1) error stop 'operation_newton: an elimination declares an unknown at least'
+         if (any(declared < 1) .or. any(declared > count_whole)) error stop 'operation_newton: an unknown declared to &
+              &an elimination is one of the statement''s'
+         allocate(marked(count_whole), source=.false.)
+         marked(declared) = .true.
+         if (count(marked) /= size(declared)) error stop 'operation_newton: an unknown is declared to an &
+              &elimination once'
+       end associate
+       flag = marked(numbers)
+    end if
     select type (inner => this % inner)
     type is (elimination)
-       if (allocated(this % eliminating % unknowns)) then
-          associate (declared => this % eliminating % unknowns)
-            if (size(declared) < 1) error stop 'operation_newton: an elimination declares an unknown at least'
-            if (any(declared < 1) .or. any(declared > n)) error stop 'operation_newton: an unknown declared to an &
-                 &elimination is one of the statement''s'
-            allocate(flag(n), source=.false.)
-            flag(declared) = .true.
-            if (count(flag) /= size(declared)) error stop 'operation_newton: an unknown is declared to an &
-                 &elimination once'
-          end associate
-          if (all(flag) .and. .not. projecting) error stop 'operation_newton: a linear elimination leaves the step &
-               &an unknown at least'
+       if (cut) error stop 'operation_newton: the complement reads whole rows; over rows cut on the images the step is &
+            &solved for every unknown, by a minimizer of the parts'
+       if (allocated(flag)) then
           inner % eliminated = flag
           united = .true.
        else
           if (.not. allocated(inner % eliminated)) error stop 'operation_newton: an elimination that declares no &
                &unknown is paired with rows that state their tying ones'
-          flag = inner % eliminated
+          flag   = inner % eliminated
+          marked = flag
        end if
     class default
-       error stop 'operation_newton: an elimination solves the step by the complement of operation_elimination'
+       if (.not. cut) error stop 'operation_newton: an elimination solves the step by the complement of &
+            &operation_elimination'
+       if (.not. allocated(flag)) error stop 'operation_newton: over rows cut on the images an elimination declares &
+            &its unknowns'
     end select
-    eliminated = pack([(i, i = 1, n)], flag)
+    every = all(marked)
+    if (every .and. .not. projecting) error stop 'operation_newton: a linear elimination leaves the step an unknown &
+         &at least'
+
+    ! their places, ascending in the numbers of the whole
+    eliminated             = pack([(i, i = 1, n)], flag)
+    this % num_eliminated  = count(marked)
+    allocate(place_whole(count_whole), source=0)
+    place_whole(pack([(i, i = 1, count_whole)], marked)) = [(i, i = 1, this % num_eliminated)]
+    this % place = place_whole(numbers)
 
   end subroutine unknowns_eliminated
+
+  !===================================================================!
+  ! Returns the entries of a vector at the unknowns eliminated, in the
+  ! order of their places: over the images, each the entry of the image
+  ! that owns it
+  !===================================================================!
+
+  function rows_eliminated(this, y) result(r)
+
+    class(newton), intent(in) :: this
+    real(dp)     , intent(in) :: y(:)
+    real(dp), allocatable     :: r(:)
+
+    integer :: i
+
+    allocate(r(this % num_eliminated), source=0.0_dp)
+    do i = 1, this % distribution % num_owned(size(y))
+       if (this % place(i) > 0) r(this % place(i)) = y(i)
+    end do
+    call this % distribution % summed(r)
+
+  end function rows_eliminated
 
   !===================================================================!
   ! Reads the rows of the unknowns eliminated by the inverse of their
@@ -2494,7 +2572,11 @@ contains
   ! block A_EE is singular to half the digits at the point begun from,
   ! which is then left as it is, the steps do not decrease |F_E| above the rounding
   ! of its evaluation, or fifty do not reach its zero. Each solve is
-  ! counted in elimination_solves.
+  ! counted in elimination_solves. The elimination's tolerance, where it
+  ! states one, ends the solve at that part of the terms. Over the images
+  ! the block and F_E are the whole's, so that every image takes the same
+  ! d, and x_E at the halo moves with its owner's. Invalid input: a convex
+  ! step over rows cut, whose shift reads the whole metric.
   !===================================================================!
 
   subroutine projected(this, eliminated, rhs, x, convex, solved)
@@ -2509,43 +2591,42 @@ contains
     type(newton)                    :: within
     type(dense_factorisation)       :: factors
     type(stored_field), allocatable :: inputs(:), trial_inputs(:)
-    integer           , allocatable :: rows(:), columns(:), place(:), s_rows(:), s_columns(:), at(:)
+    integer           , allocatable :: rows(:), columns(:), s_rows(:), s_columns(:), at(:)
     real(dp)          , allocatable :: weights(:), s_weights(:), y(:), r(:), terms(:), d(:), trial(:), block(:,:), own(:,:)
     real(dp)                        :: previous, achieved, first, alpha, mu
-    integer                         :: n, ne, i, k, count, halving
+    integer                         :: ne, k, count, halving
 
-    n  = size(x)
-    ne = size(eliminated)
-    allocate(place(n), source=0)
-    place(eliminated) = [(i, i = 1, ne)]
+    if (convex .and. .not. this % distribution % identity) error stop 'operation_newton: a convex step of the unknowns &
+         &eliminated reads the whole metric, which rows cut on the images do not give'
+    ne = this % num_eliminated
 
     ! the metric and the rows of multipliers among the unknowns
     ! eliminated, which the shift of their block reads
     within % num_unknowns = ne
     if (allocated(this % metric_rows)) then
-       at = pack([(k, k = 1, size(this % metric_rows))], place(this % metric_rows) > 0 .and. &
-            & place(this % metric_columns) > 0)
-       within % metric_rows    = place(this % metric_rows(at))
-       within % metric_columns = place(this % metric_columns(at))
+       at = pack([(k, k = 1, size(this % metric_rows))], this % place(this % metric_rows) > 0 .and. &
+            & this % place(this % metric_columns) > 0)
+       within % metric_rows    = this % place(this % metric_rows(at))
+       within % metric_columns = this % place(this % metric_columns(at))
        within % metric_weights = this % metric_weights(at)
     end if
     if (allocated(this % multiplier_rows)) then
-       within % multiplier_rows = pack(place(this % multiplier_rows), place(this % multiplier_rows) > 0)
+       within % multiplier_rows = pack(this % place(this % multiplier_rows), this % place(this % multiplier_rows) > 0)
     end if
 
     solved = .false.
     count  = 0
     call this % evaluate(x, y, inputs)
-    r = y(eliminated) - rhs(eliminated)
+    r = this % rows_eliminated(y - rhs)
     if (all(ieee_is_finite(r))) then
        achieved = norm2(r)
        first    = achieved
        do
           ! the rows' own block at x, and the terms they sum: by the
           ! entries, or by products where they are not formed
-          call this % own_block_read(eliminated, place, inputs, x, rows, columns, weights, terms)
-          terms = terms + abs(rhs(eliminated))
-          solved = achieved <= 100.0_dp * epsilon(1.0_dp) * norm2(terms)
+          call this % own_block_read(inputs, x, rows, columns, weights, terms)
+          terms = terms + abs(this % rows_eliminated(rhs))
+          solved = achieved <= max(100.0_dp * epsilon(1.0_dp), this % eliminating % tolerance) * norm2(terms)
           if (this % criterion == absolute) solved = solved .or. achieved <= 0.1_dp * this % tolerance
           if (solved .or. count == 50) exit
 
@@ -2576,9 +2657,9 @@ contains
           alpha    = 1.0_dp
           do halving = 0, 20
              trial = x
-             trial(eliminated) = x(eliminated) + alpha * d
+             trial(eliminated) = x(eliminated) + alpha * d(this % place(eliminated))
              call this % evaluate(trial, y, trial_inputs)
-             r = y(eliminated) - rhs(eliminated)
+             r = this % rows_eliminated(y - rhs)
              achieved = huge(1.0_dp)
              if (all(ieee_is_finite(r))) achieved = norm2(r)
              if (achieved <= (1.0_dp - 1.0e-4_dp * alpha) * previous) exit
@@ -2603,70 +2684,71 @@ contains
 
   !===================================================================!
   ! Returns the own block A_EE of the unknowns eliminated at the inputs,
-  ! as triples in their own numbering, and the sum of the magnitudes of
-  ! the terms of each of their rows,
+  ! as triples in the numbering of their places, and the sum of the
+  ! magnitudes of the terms of each of their rows,
   !
   !      by the entries     sum over c of |A(r, c) x(c)|
   !      by products        sum over c in E of |A(r, c) x(c)|
   !                         + |A_E x - A_EE x_E|
   !
   ! The columns of the block are products of A, as many as the unknowns
-  ! eliminated, where the statement gives no entries or the form is
-  ! matrix-free.
+  ! eliminated, where the statement gives no entries, the form is
+  ! matrix-free or an unknown has several components. Over the images
+  ! each adds the entries of the rows it owns.
   !===================================================================!
 
-  subroutine own_block_read(this, eliminated, place, inputs, x, rows, columns, weights, terms)
+  subroutine own_block_read(this, inputs, x, rows, columns, weights, terms)
 
     class(newton)        , intent(in)  :: this
-    integer              , intent(in)  :: eliminated(:), place(:)
     type(stored_field)   , intent(in)  :: inputs(:)
     real(dp)             , intent(in)  :: x(:)
     integer , allocatable, intent(out) :: rows(:), columns(:)
     real(dp), allocatable, intent(out) :: weights(:), terms(:)
 
     type(linearization)   :: linearized
-    real(dp), allocatable :: unit(:), y(:)
-    integer , allocatable :: at(:)
-    integer               :: i, j, k, ne
+    real(dp), allocatable :: own(:,:), y(:), x_own(:)
+    logical , allocatable :: read(:)
+    integer               :: i, j, k, ne, owned
     logical               :: defined
 
-    ne = size(eliminated)
+    ne = this % num_eliminated
     allocate(terms(ne), source=0.0_dp)
     defined = .false.
-    if (.not. this % products_alone) call this % action % explicit_jacobian(this % graph, this % action % bind(inputs), &
-         & 1, rows, columns, weights, defined)
-    if (defined) then
-       do k = 1, size(rows)
-          if (place(rows(k)) > 0) terms(place(rows(k))) = terms(place(rows(k))) + abs(weights(k) * x(columns(k)))
-       end do
-       at      = pack([(k, k = 1, size(rows))], place(rows) > 0 .and. place(columns) > 0)
-       rows    = place(rows(at))
-       columns = place(columns(at))
-       weights = weights(at)
-       return
+    if (.not. this % products_alone .and. this % num_components == 1) then
+       call this % action % explicit_jacobian(this % graph, this % action % bind(inputs), 1, rows, columns, weights, defined)
     end if
-
-    linearized = jacobian_of(this % action, this % action % argument(1))
-    call linearized % freeze(inputs)
+    if (defined) then
+       owned = this % distribution % num_owned(size(x))
+       read  = this % place(rows) > 0 .and. rows <= owned
+       do k = 1, size(rows)
+          if (read(k)) terms(this % place(rows(k))) = terms(this % place(rows(k))) + abs(weights(k) * x(columns(k)))
+       end do
+       read    = read .and. this % place(columns) > 0
+       rows    = this % place(pack(rows, read))
+       columns = this % place(pack(columns, read))
+       weights = pack(weights, read)
+       if (this % distribution % identity) return
+       call this % distribution % summed(terms)
+       allocate(own(ne, ne), source=0.0_dp)
+       do k = 1, size(rows)
+          own(rows(k), columns(k)) = own(rows(k), columns(k)) + weights(k)
+       end do
+       call this % distribution % summed(own)
+    else
+       linearized = jacobian_of(this % action, this % action % argument(1))
+       call linearized % freeze(inputs)
+       allocate(own(ne, ne))
+       do j = 1, ne
+          call product_along(merge(1.0_dp, 0.0_dp, this % place == j), y)
+          own(:, j) = this % rows_eliminated(y)
+       end do
+       call product_along(x, y)
+       x_own = this % rows_eliminated(x)
+       terms = abs(this % rows_eliminated(y) - matmul(own, x_own)) + matmul(abs(own), abs(x_own))
+    end if
     rows    = [((i, i = 1, ne), j = 1, ne)]
     columns = [((j, i = 1, ne), j = 1, ne)]
-    if (allocated(weights)) deallocate(weights)
-    allocate(weights(ne * ne), unit(size(x)))
-    do j = 1, ne
-       unit = 0.0_dp
-       unit(eliminated(j)) = 1.0_dp
-       call product_along(unit, y)
-       weights((j - 1) * ne + 1:j * ne) = y(eliminated)
-    end do
-    call product_along(x, y)
-    terms = y(eliminated)
-    do k = 1, size(weights)
-       terms(rows(k)) = terms(rows(k)) - weights(k) * x(eliminated(columns(k)))
-    end do
-    terms = abs(terms)
-    do k = 1, size(weights)
-       terms(rows(k)) = terms(rows(k)) + abs(weights(k) * x(eliminated(columns(k))))
-    end do
+    weights = reshape(own, [ne * ne])
 
   contains
 
@@ -2702,19 +2784,20 @@ contains
 
     type(stored_field), allocatable :: inputs(:)
     real(dp)          , allocatable :: y(:), point(:)
-    real(dp)                        :: stated
+    real(dp)                        :: stated, given
 
     call this % evaluate(x, y, inputs)
-    stated = norm2(y - rhs)
+    stated = this % norm(y - rhs)
     point  = x
     call this % projected(eliminated, rhs, point, convex, solved)
     if (.not. solved) return
     call this % evaluate(point, y, inputs)
-    if (norm2(y - rhs) <= stated) then
+    given  = this % norm(y - rhs)
+    if (given <= stated) then
        x = point
     else if (verbosity >= 1) then
        print '(a, 2(es10.3, a))', '   the iteration begins from the estimate as stated, |F| ', stated, ' against ', &
-            & norm2(y - rhs), ' with the unknowns eliminated solved for'
+            & given, ' with the unknowns eliminated solved for'
     end if
 
   end subroutine begun

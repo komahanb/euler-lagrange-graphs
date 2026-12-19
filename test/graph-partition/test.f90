@@ -24,11 +24,14 @@
 !                          one, many to many, and a mesh from geometry
 !     I  on the images     the move carried by the template's acts
 !                          across the images, the parts the images
+!     J  eliminated        unknowns eliminated across the cuts of the
+!                          images, their own block summed over them: the
+!                          solution, and newton's steps, of the whole
 !
 ! Laws A to H state parts within one image, so that on several images
-! (make COARRAY=lib, mpiexec.mpich -np N ./run) propositions I alone
-! apply, the parts being the images; on one image I is the one-part
-! case.
+! (make COARRAY=lib, mpiexec.mpich -np N ./run) propositions I and J
+! alone apply, the parts being the images; on one image I and J are the
+! one-part case.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -45,6 +48,13 @@ program partition_law
   use transform_correspondence, only : assembly, disassembly
   use relation_correspondence, only : correspondence, many_to_one, many_to_many, compose, distinct
   use map_set, only : finite_set
+  use operation_stencil, only : stencil
+  use operation_expression, only : component, constant, design, unknown, operator(+), operator(*), operator(**)
+  use operation_residual_operator, only : residual_operator
+  use operation_dense_direct, only : dense_direct
+  use operation_newton, only : newton, unknown_elimination, no_elimination, linear_elimination, nonlinear_elimination
+  use operation_minimizer, only : minimizer, solve_result
+  use operation_minimization, only : system_solution, block_facts
 
   implicit none
 
@@ -97,6 +107,9 @@ program partition_law
 
   ! the move on the images; on one image the one-part case
   call move_on_images()
+
+  ! unknowns eliminated over rows cut on the images
+  call eliminated_on_images()
 
   call conclude()
 
@@ -927,6 +940,92 @@ contains
          & ' ns, the busiest image receiving ', 8 * copies, ' bytes'
 
   end subroutine move_on_images
+
+  !===================================================================!
+  ! J . ELIMINATED ON THE IMAGES. The march
+  !
+  !      q' + c q^3 + nu q = 0,      q'_p = (q_p - q_(p-1)) / h
+  !
+  ! at n instants, the first fixed, all solved at once, its points cut
+  ! over the images. The unknowns eliminated lie on every image: the
+  ! states q of the middle instants, whose rows read one another through
+  ! the cuts and are nonlinear in them; or, none declared, the rates q',
+  ! the tying rows of the march. Against the same on the whole, which
+  ! each image solves alone:
+  !
+  !      the solution       to the tolerance of newton
+  !      newton's steps     as many
+  !
+  ! and the linear elimination, over the cut, takes the steps of none.
+  !===================================================================!
+
+  subroutine eliminated_on_images()
+
+    integer , parameter :: n = 24
+    real(dp), parameter :: h = 0.2_dp, c = 2.0_dp
+
+    character(len=*), parameter :: names(4) = [character(len=48) :: 'nonlinear, the states of the middle declared', &
+         & 'nonlinear, the tying rows', 'linear, the states of the middle declared', 'none']
+
+    type(residual_operator)                 :: march
+    class(unknown_elimination), allocatable :: eliminating
+    class(minimizer)          , allocatable :: solver
+    type(stored_field)                      :: inputs(2)
+    type(newton)                            :: M_b
+    type(solve_result)                      :: outcome
+    real(dp)                                :: begun(2 * n), q(2 * n, 2, 4)
+    integer                                 :: owners(2 * n), middle(n / 2), p, form, on, steps(2, 4), solves(2, 4)
+    logical                                 :: converged(2, 4)
+    character(len=96)                       :: label
+
+    march = residual_operator(stencil([(2 * p, 2 * p, 2 * p, p = 2, n)], [(2 * p, 2 * p - 1, 2 * p - 3, p = 2, n)], &
+         & [(1.0_dp, -1.0_dp / h, 1.0_dp / h, p = 2, n)], spread(0.0_dp, 1, 2 * n), 'tying rows'), &
+         & component(unknown(), 1) + constant(c) * component(unknown(), 0)**3 + design() * component(unknown(), 0), &
+         & [(2 * (p - 1), p = 1, n)], 2 * n, 2, [0], [1, 2], [1.5_dp, -c * 1.5_dp**3 - 0.3_dp * 1.5_dp])
+    march % tying = [(mod(p, 2) == 0 .and. p > 2, p = 1, 2 * n)]
+    begun         = [(merge(1.5_dp, 0.0_dp, mod(p, 2) == 1), p = 1, 2 * n)]
+    inputs        = march % frozen_tuple(begun, spread(0.3_dp, 1, n))
+    owners        = [(((p - 1) / 2) * num_images() / n + 1, p = 1, 2 * n)]
+    middle        = [(2 * (n / 4 + p) - 1, p = 1, n / 2)]
+
+    do form = 1, 4
+       if (allocated(eliminating)) deallocate(eliminating)
+       select case (form)
+       case (1) ; allocate(eliminating, source=nonlinear_elimination(middle))
+       case (2) ; allocate(eliminating, source=nonlinear_elimination())
+       case (3) ; allocate(eliminating, source=linear_elimination(middle))
+       case (4) ; allocate(eliminating, source=no_elimination())
+       end select
+       M_b = newton(dense_direct(equilibrated=.true.), tolerance=1.0e-13_dp, eliminating=eliminating)
+       do on = 1, 2
+          q(:, on, form) = begun
+          if (allocated(solver)) deallocate(solver)
+          if (on == 1) then
+             call system_solution(M_b, march, block_facts(), inputs(2), q(:, on, form), converged(on, form), preceding=solver)
+          else
+             call system_solution(M_b, march, block_facts(), inputs(2), q(:, on, form), converged(on, form), owners=owners, &
+                  & preceding=solver)
+          end if
+          outcome         = solver % result()
+          steps(on, form) = outcome % iterations
+          select type (solver)
+          type is (newton)
+             solves(on, form) = solver % elimination_solves
+          end select
+       end do
+       if (this_image() == 1) print '(2a, 2(2(i0, a)), es9.2)', '       ', names(form), steps(1, form), ' and ', &
+            & steps(2, form), ' steps, ', solves(1, form), ' and ', solves(2, form), ' solves, the solutions apart by ', &
+            & maxval(abs(q(:, 1, form) - q(:, 2, form)))
+       write(label, '(a,i0,2a)') 'J  on ', num_images(), ' images: ', trim(names(form))
+       call check(trim(label), all(converged(:, form)) .and. steps(1, form) == steps(2, form) .and. &
+            & maxval(abs(q(:, 1, form) - q(:, 2, form))) < 1.0e-11_dp)
+    end do
+    call check('   and the states, nonlinear in their rows, are solved for at every step, in fewer steps than none', &
+         & all(solves(:, 1) >= steps(:, 1)) .and. all(steps(:, 1) < steps(:, 4)))
+    call check('   and the tying rows, linear, and the linear elimination take the steps of none', &
+         & all(solves(:, 2:4) == 0) .and. all(steps(:, 2:3) == spread(steps(:, 4), 2, 2)))
+
+  end subroutine eliminated_on_images
 
   ! the value of each cell, a whole number, so that every sum is exact
   elemental real(dp) function cell_value(c)
