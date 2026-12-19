@@ -1,0 +1,8 @@
+Van der Pol: discrete minimize, prolong, variation of the continuous L, refine, repeat
+   reference nu (continuous sibling, degree 24)     1.48375238552171
+
+ cycle     n   p   GMRES (warm, cold)   Newton (warm, cold)   variation of L   ratio   |nu - nu_ref|   max|u - u_ref|
+     1    50   8    16     16              7      7         5.73E+01     -          2.92E-02        3.70E-03
+     2   100  12    17     15              3      6         2.84E+01    2.02        1.38E-02        1.83E-03
+     3   200  16    17     15              3      7         1.41E+01    2.01        6.72E-03        1.03E-03
+     4   400  20    17     15              3      8         7.06E+00    2.00        3.31E-03        5.40E-04

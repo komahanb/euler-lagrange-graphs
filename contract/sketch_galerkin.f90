@@ -79,6 +79,7 @@ module sketch_galerkin
      procedure :: field           => field_of
      procedure :: number          => number_of
      procedure :: sampled_on      => sampled_coefficients
+     procedure :: prolonged       => prolongation
   end type basis_lagrangian
 
   type, extends(continuous_minimizer) :: galerkin_minimizer
@@ -424,6 +425,42 @@ contains
     end do
     allocate(s, source=vector_fields(x))
   end function sampled_coefficients
+
+  ! The prolongation: the values of a discrete field at the points of
+  ! the discrete sibling to a continuous field in the manifold's basis,
+  ! c the coefficients that the values fix in the discrete inner product
+  ! (trapezoid weights), and each number as it stands. When the points
+  ! are no more than the functions of the basis, the values fix c
+  ! exactly and the restriction after the prolongation is the identity.
+  function prolongation(this, x, L_h) result(z)
+    class(basis_lagrangian), intent(in) :: this
+    real(dp)               , intent(in) :: x(:)
+    type(scheme_lagrangian), intent(in) :: L_h
+    class(lagrangian_fields), allocatable :: z
+    real(dp), allocatable :: c(:), A(:,:), b(:), w(:), work(:)
+    integer :: u, k, m, nb, info
+    allocate(c(sum(this % size_of)), source=0.0_dp)
+    nb = this % basis % count()
+    m  = L_h % n
+    allocate(A(m, nb), b(m), w(m), work(64 * (m + nb)))
+    w = L_h % h
+    w(1) = 0.5_dp * L_h % h
+    w(m) = 0.5_dp * L_h % h
+    do u = 1, size(this % declared)
+       if (this % declared(u) % rate > 0) cycle
+       if (this % declared(u) % support == ONCE) then
+          c(this % first(u)) = x(L_h % entry(u, 0))
+          cycle
+       end if
+       do k = 0, m - 1
+          A(k + 1, :) = sqrt(w(k + 1)) * this % basis % values(L_h % t(k), 0)
+          b(k + 1)    = sqrt(w(k + 1)) * x(L_h % entry(u, k))
+       end do
+       call dgels('N', m, nb, 1, A, m, b, m, work, size(work), info)
+       c(this % first(u):this % first(u) + nb - 1) = b(1:nb)
+    end do
+    allocate(z, source=coefficient_fields(c))
+  end function prolongation
 
   !-------------------------------------------------------------------!
   ! The Newton step in the coefficients
