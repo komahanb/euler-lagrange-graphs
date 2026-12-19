@@ -126,6 +126,14 @@ end module cubic_statement_fixture
 ! F = dJ/d(c, theta), its unknowns the amplitudes, then the decays, and
 ! its jacobian by entries. F is linear in c at every theta. The
 ! recorder retains the distance of each iterate from the truth.
+!
+! An exponential statement: two unknowns, the second the image of the
+! first by a steep map,
+!
+!      F_1 = 10 (x_2 - 1),      F_2 = x_2 - exp(3 x_1),
+!
+! zero at (0, 1). At x_2 = 1 and x_1 away from zero, F_1 is zero and
+! |F_2| below one; solving F_2 for x_2 there gives F_1 ten times it.
 !=====================================================================!
 
 module separable_statement_fixture
@@ -141,7 +149,7 @@ module separable_statement_fixture
   implicit none
 
   private
-  public :: separable_statement, distance_recorder, recorded
+  public :: separable_statement, exponential_statement, distance_recorder, recorded
 
   ! the distances of the iterates of the last solve observed
   real(dp), allocatable :: recorded(:)
@@ -155,6 +163,15 @@ module separable_statement_fixture
      procedure :: explicit_jacobian => separable_jacobian
      procedure :: derivatives       => separable_derivatives
   end type separable_statement
+
+  type, extends(separable_statement) :: exponential_statement
+   contains
+     procedure :: derivatives => exponential_derivatives
+  end type exponential_statement
+
+  interface exponential_statement
+     module procedure create_exponential
+  end interface exponential_statement
 
   interface separable_statement
      module procedure create_separable
@@ -177,6 +194,21 @@ contains
     this % y = y
     if (present(columns)) this % columns = columns
   end function create_separable
+
+  function create_exponential() result(this)
+    type(exponential_statement) :: this
+    call this % declare_arguments(1)
+  end function create_exponential
+
+  ! F and its jacobian at x
+  subroutine exponential_derivatives(this, x, gradient, hessian)
+    class(exponential_statement), intent(in)  :: this
+    real(dp)                    , intent(in)  :: x(:)
+    real(dp), allocatable       , intent(out) :: gradient(:), hessian(:,:)
+    associate (u1 => this); end associate
+    gradient = [10.0_dp * (x(2) - 1.0_dp), x(2) - exp(3.0_dp * x(1))]
+    hessian  = reshape([0.0_dp, -3.0_dp * exp(3.0_dp * x(1)), 10.0_dp, 1.0_dp], [2, 2])
+  end subroutine exponential_derivatives
 
   pure function separable_name(this) result(name)
     class(separable_statement), intent(in) :: this
@@ -496,7 +528,8 @@ program test_graph_minimization
        & operator(+), operator(*), operator(**)
   use field_stored, only : typed_field_domain
   use cubic_statement_fixture, only : cubic_statement
-  use separable_statement_fixture, only : separable_statement, distance_recorder, recorded
+  use separable_statement_fixture, only : separable_statement, exponential_statement, &
+       & distance_recorder, recorded
   use restriction_fixture, only : delegating_solver, march_residual, designed_march_residual, &
        & connected_march_residual, num_restrictions
   use operation_minimization, only : block_facts, default_minimizer, system_solution
@@ -1130,13 +1163,15 @@ contains
   !      the truth in the class     two decays and two amplitudes free:
   !                                 linear, the steps of none; nonlinear,
   !                                 quadratic and in fewer steps
+  !      an unknown steep in the    the point at its zero does not decrease
+  !      others                     F: the step taken by the linear one
   subroutine check_elimination_axis(num_failures)
 
     integer, intent(inout) :: num_failures
 
-    real(dp)              :: t(41), c, w, x(4), by_none(4), by_linear(4)
+    real(dp)              :: t(41), c, w, x(4), by_none(4), by_linear(4), steep(2)
     real(dp), allocatable :: v(:,:), errors_none(:), errors(:)
-    integer               :: i, steps_none, steps, solves, n
+    integer               :: i, steps_none, steps, solves, n, linear_steps
     real(dp)              :: order
 
     t = [(0.1_dp * (i - 1), i = 1, size(t))]
@@ -1191,22 +1226,40 @@ contains
     call report(solves >= steps + 1, 'a nonlinear elimination solves its unknowns at the start and at every step', &
          & num_failures)
 
+    ! an estimate and a step whose points at the zero of F_E have a larger
+    ! F: begun from the estimate as stated, and the step the linear one's
+    steep = [-1.0_dp, 1.0_dp]
+    call solved_eliminating(exponential_statement(), nonlinear_elimination([2]), [0.0_dp, 1.0_dp], steep, steps, solves, &
+         & linear_steps, convex=.false.)
+    print '(2(a, i0), a, *(es9.2))', '   steep      ', steps, ' steps, ', linear_steps, ' of them linear, |x - truth| ', &
+         & recorded
+    call report(recorded(1) == 1.0_dp .and. linear_steps >= 1 .and. steps < 10 .and. &
+         & recorded(size(recorded)) < 1.0e-12_dp, 'where solving the unknowns eliminated does not decrease F, newton &
+         &begins from the estimate as it is stated, takes the linear step and converges', num_failures)
+
   end subroutine check_elimination_axis
 
   ! Solves a separable statement from x by newton with the elimination
-  ! given, and returns the steps it took and the solves it made
-  subroutine solved_eliminating(statement, eliminating, truth, x, steps, solves)
-    type(separable_statement), intent(in)    :: statement
+  ! given, and returns the steps it took, the solves it made and the
+  ! steps a nonlinear elimination took by the linear one; its steps
+  ! convex, unless stated otherwise
+  subroutine solved_eliminating(statement, eliminating, truth, x, steps, solves, linear_steps, convex)
+    class(separable_statement), intent(in)   :: statement
     class(unknown_elimination)  , intent(in)    :: eliminating
     real(dp)                 , intent(in)    :: truth(:)
     real(dp)                 , intent(inout) :: x(:)
     integer                  , intent(out)   :: steps, solves
+    integer                  , intent(out), optional :: linear_steps
+    logical                  , intent(in) , optional :: convex
     type(newton)                :: by
     type(distance_recorder)     :: recorder
     type(stored_directed_graph) :: unknowns
     type(solve_result)          :: outcome
     real(dp)                    :: achieved
-    by = newton(dense_direct(), tolerance=1.0e-14_dp, control=line_search(convex=.true.), eliminating=eliminating)
+    logical                     :: shifted
+    shifted = .true.
+    if (present(convex)) shifted = convex
+    by = newton(dense_direct(), tolerance=1.0e-14_dp, control=line_search(convex=shifted), eliminating=eliminating)
     by % max_iterations = 50
     recorder % truth = truth
     allocate(by % observer, source=recorder)
@@ -1216,6 +1269,7 @@ contains
     outcome = by % result()
     steps   = outcome % iterations
     solves  = by % elimination_solves
+    if (present(linear_steps)) linear_steps = by % linear_steps
   end subroutine solved_eliminating
 
   !===================================================================!

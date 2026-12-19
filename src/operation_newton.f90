@@ -550,10 +550,15 @@ module operation_newton
   ! repeated to the zero, and their count, printed, shows it. F, its
   ! zeros and the Lagrangian it is the stationarity of do not change.
   !
-  ! The nonlinear elimination begins from the x_E that solve F_E at the
-  ! x_K of the estimate, and reads nothing the estimate states of x_E: an
-  ! estimate whose x_K are far from those of its x_E begins farther from
-  ! the zero than the others do.
+  ! Each solve for x_E begins from a whole point: the estimate, its x_E
+  ! as they are stated, and then the point x + alpha p of the linear
+  ! elimination, alpha the length of the trial. The point it gives
+  ! replaces the one it began from only where it reaches the zero of F_E
+  ! and |F|, or the merit of the step control, accepts it. Elsewhere the
+  ! iteration begins from the estimate itself, and the trial is the linear
+  ! elimination's, before alpha is reduced. The steps so taken are counted
+  ! in linear_steps. An estimate whose x_E are nearer the solution than
+  ! those its x_K give is therefore not lost.
   !
   ! The unknowns declared are their numbers in x. Unallocated, they are
   ! those of the tying rows of the statement, which its pairing states
@@ -691,6 +696,9 @@ module operation_newton
      ! the factors of their own block A_EE, by whose inverse their rows
      ! are read where the caller declares them
      integer                           :: elimination_solves = 0
+     ! The steps of the last solve that a nonlinear elimination took by
+     ! the linear one, its own point not accepted
+     integer                           :: linear_steps = 0
      type(dense_factorisation), private :: own_block
 
      ! M, the metric of the step's length that the shift weighs, by its
@@ -726,6 +734,8 @@ module operation_newton
      procedure, private, non_overridable :: own_rows_united
      procedure, private, non_overridable :: own_right_side
      procedure, private, non_overridable :: projected
+     procedure, private, non_overridable :: begun
+     procedure, private, non_overridable :: taken_linearly
   end type newton
 
   ! A newton stated by its inner minimizer and its options
@@ -846,7 +856,7 @@ contains
     real(dp)          , allocatable   :: preconditioning_weights(:)
     integer                           :: preconditioning_version
     integer           , allocatable   :: eliminated(:)
-    logical                           :: projecting, solved, united, regular
+    logical                           :: projecting, solved, united, regular, at_zero
     real(dp)          , allocatable   :: right(:)
 
     call this % record_event(newton_solves)
@@ -886,7 +896,8 @@ contains
 
     call this % initialize_residual_history()
 
-    if (projecting) call this % projected(eliminated, rhs, x, control % convex, solved)
+    solved = .true.
+    if (projecting) call this % begun(eliminated, rhs, x, control % convex, solved)
     call this % evaluate(x, y, inputs)
     residual = y - rhs
     ! A measure that reads the jacobian is informed of it at the start,
@@ -1032,9 +1043,23 @@ contains
        before_step = residual
        factor      = 1.0_dp
        full_step   = this % norm(dq)
+       at_zero     = .false.
        do halving = 0, halvings
+          ! a nonlinear elimination's point first, x_E at the zero of F_E;
+          ! where it does not decrease the residual, the linear one's
+          if (projecting) then
+             trial = x + factor * dq
+             call this % projected(eliminated, rhs, trial, control % convex, solved)
+             if (solved) then
+                call this % evaluate(trial, y, inputs)
+                residual = y - rhs
+                achieved = this % measured(residual)
+                at_zero  = achieved <= (1.0_dp - sufficient * factor) * previous
+             end if
+             decreased = at_zero
+             if (decreased) exit
+          end if
           trial = x + factor * dq
-          if (projecting) call this % projected(eliminated, rhs, trial, control % convex, solved)
           call this % evaluate(trial, y, inputs)
           residual  = y - rhs
           achieved  = this % measured(residual)
@@ -1050,10 +1075,11 @@ contains
           achieved = previous
           dq       = 0.0_dp
        end if
-       if (projecting) then
+       if (at_zero) then
           dq = trial - x
        else
           dq = factor * dq
+          if (projecting) call this % taken_linearly()
        end if
        x = trial
        ! The secant: the jacobian solved against updated by this step and
@@ -1666,11 +1692,11 @@ contains
     real(dp)                        :: linear_achieved, reach, alpha, f, h, f_trial, h_trial, fall, slight
     real(dp), parameter             :: roundoff = 10.0_dp * epsilon(1.0_dp)
     logical                         :: defined, refused, bounded, solved, accepted, switched
-    integer                         :: it, attempt, halvings
+    integer                         :: it, attempt, halvings, at_zeros
     type(solve_result)              :: outcome
     integer           , allocatable :: eliminated(:)
     real(dp)          , allocatable :: right(:)
-    logical                         :: projecting, united, regular, projection_solved
+    logical                         :: projecting, united, regular, projection_solved, at_zero
 
     call this % unknowns_eliminated(size(x), eliminated, projecting, united)
 
@@ -1687,7 +1713,7 @@ contains
 
     call this % initialize_residual_history()
     projection_solved = .true.
-    if (projecting) call this % projected(eliminated, rhs, x, control % convex, projection_solved)
+    if (projecting) call this % begun(eliminated, rhs, x, control % convex, projection_solved)
     call this % evaluate(x, y, inputs)
     residual = y - rhs
     achieved = this % measured(residual)
@@ -1747,6 +1773,10 @@ contains
        bounded  = .false.
        solved   = .false.
        alpha    = 1.0_dp
+       ! at_zero, the trial with x_E at the zero of F_E, and at_zeros, the
+       ! trials so refused, each followed by the linear one's, no halving
+       at_zero  = projecting
+       at_zeros = 0
        do attempt = 1, 60
           ! the step against the shifted entries; a line search with a
           ! merit solves it once and halves it
@@ -1798,13 +1828,19 @@ contains
           ! the trial
           trial = x + alpha * p
           projection_solved = .true.
-          if (projecting) call this % projected(eliminated, rhs, trial, control % convex, projection_solved)
+          if (at_zero) call this % projected(eliminated, rhs, trial, control % convex, projection_solved)
           call this % evaluate(trial, y, trial_inputs)
           trial_residual = y - rhs
+          ! a nonlinear elimination's point not solved for: the linear one's
+          if (at_zero .and. .not. (projection_solved .and. all(ieee_is_finite(trial_residual)))) then
+             at_zero  = .false.
+             at_zeros = at_zeros + 1
+             cycle
+          end if
           ! a trial at which F is not a number, a statement not defined
-          ! there, or at which the unknowns eliminated are not solved:
-          ! refused before it is measured
-          if (.not. projection_solved .or. .not. all(ieee_is_finite(trial_residual))) then
+          ! there: refused before it is measured
+          if (.not. all(ieee_is_finite(trial_residual))) then
+             at_zero = projecting
              select type (control)
              type is (trust_region)
                 control % radius = length / 4.0_dp
@@ -1815,7 +1851,7 @@ contains
                 mu = max(1.0_dp / control % tau, mu)
              class default
                 if (allocated(merit)) then
-                   if (attempt > halvings) exit
+                   if (attempt - at_zeros > halvings) exit
                    alpha = alpha / 2.0_dp
                 else
                    mu = max(4.0_dp * mu, floor)
@@ -1846,9 +1882,15 @@ contains
              ! iterate, the fall foretold, the switch and the acceptance
              if (verbosity >= 2) print '(a, i3, 6es13.4, 2l2)', '   trial', attempt, alpha, f_trial, &
                   & h_trial, f, h, fall, switched, accepted
+             if (.not. accepted .and. at_zero) then
+                at_zero  = .false.
+                at_zeros = at_zeros + 1
+                cycle
+             end if
              if (.not. accepted) then
-                if (attempt > halvings) exit
-                alpha = alpha / 2.0_dp
+                if (attempt - at_zeros > halvings) exit
+                alpha   = alpha / 2.0_dp
+                at_zero = projecting
                 cycle
              end if
              if (.not. switched) then
@@ -1871,9 +1913,15 @@ contains
           ! the trial at verbosity 2: mu, |p|_M, |F| there, the fall of
           ! |F|^2 foretold and rho
           if (verbosity >= 2) print '(a, i3, 5es13.4)', '   trial', attempt, mu, length, achieved, predicted, agreement
+          if (at_zero .and. .not. (agreement > 1.0e-4_dp)) then
+             at_zero  = .false.
+             at_zeros = at_zeros + 1
+             cycle
+          end if
           select type (control)
           type is (trust_region)
              if (.not. agreement > 1.0e-4_dp) then
+                at_zero = projecting
                 control % radius = length / 4.0_dp
                 mu = max(4.0_dp * mu, floor)
                 bounded = .true.
@@ -1883,6 +1931,7 @@ contains
              reach = control % radius
           type is (pseudo_time)
              if (.not. achieved <= 10.0_dp * previous) then
+                at_zero = projecting
                 control % tau = control % tau / 4.0_dp
                 mu = max(1.0_dp / control % tau, mu)
                 cycle
@@ -1900,6 +1949,7 @@ contains
           call this % record_result(achieved, it - 1, SOLVE_STAGNATED)
           return
        end if
+       if (projecting .and. .not. at_zero) call this % taken_linearly()
 
        x        = trial
        residual = trial_residual
@@ -2149,6 +2199,7 @@ contains
     projecting = .false.
     united     = .false.
     this % elimination_solves = 0
+    this % linear_steps       = 0
     if (.not. allocated(this % eliminating)) return
     if (.not. this % eliminating % by_complement()) return
     projecting = this % eliminating % solved_at_each_point()
@@ -2375,6 +2426,54 @@ contains
          & achieved, merge('       ', ', short', solved)
 
   end subroutine projected
+
+  !===================================================================!
+  ! Begins a nonlinear elimination from the estimate x: the unknowns
+  ! eliminated solved for from it, and x replaced by the point they give
+  ! only where |F| there is not above |F| at the estimate
+  !===================================================================!
+
+  subroutine begun(this, eliminated, rhs, x, convex, solved)
+
+    class(newton), intent(inout) :: this
+    integer      , intent(in)    :: eliminated(:)
+    real(dp)     , intent(in)    :: rhs(:)
+    real(dp)     , intent(inout) :: x(:)
+    logical      , intent(in)    :: convex
+    logical      , intent(out)   :: solved
+
+    type(stored_field), allocatable :: inputs(:)
+    real(dp)          , allocatable :: y(:), point(:)
+    real(dp)                        :: stated
+
+    call this % evaluate(x, y, inputs)
+    stated = norm2(y - rhs)
+    point  = x
+    call this % projected(eliminated, rhs, point, convex, solved)
+    if (.not. solved) return
+    call this % evaluate(point, y, inputs)
+    if (norm2(y - rhs) <= stated) then
+       x = point
+    else if (verbosity >= 1) then
+       print '(a, 2(es10.3, a))', '   the iteration begins from the estimate as stated, |F| ', stated, ' against ', &
+            & norm2(y - rhs), ' with the unknowns eliminated solved for'
+    end if
+
+  end subroutine begun
+
+  !===================================================================!
+  ! Counts a step of a nonlinear elimination taken by the linear one, in
+  ! linear_steps, and prints it at verbosity 1
+  !===================================================================!
+
+  subroutine taken_linearly(this)
+
+    class(newton), intent(inout) :: this
+
+    this % linear_steps = this % linear_steps + 1
+    if (verbosity >= 1) print '(a)', '   the step taken by the linear elimination'
+
+  end subroutine taken_linearly
 
   !===================================================================!
   ! Return whether each elimination steps by the complement, whether it

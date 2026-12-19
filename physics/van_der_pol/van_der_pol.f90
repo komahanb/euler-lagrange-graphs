@@ -385,12 +385,13 @@
 ! The tying rows are affine, so that the members differ in the start
 ! alone. At the defaults, none, linear and tying take the same 42 steps
 ! in (a) and reach J = 3.135946904565068 in (b), and their steps differ
-! by one in the 4463 to (i). nonlinear takes 37 steps in (a) and 3950 to
-! (i), its J within 3e-14 of theirs. It begins each block from the
-! displacements its estimated accelerations give, and not from the
-! displacements estimated: at a nu the trim of (j) tries, a block
-! begun there stagnates, the trial is refused, and the iteration of the
-! trim stops short at nu = -0.8, where the others reach -1.078.
+! by one in the 4463 to (i) and the 5001 of the whole program.
+! nonlinear takes 35 steps in (a), 3936 to (i) and 4438 in the whole,
+! its J within 3e-14 of theirs and its trim the nu = -1.078 of (j). It
+! solves the tying rows from the block's whole estimate, and begins from
+! the point they give where the residual there is not the larger, which
+! it is at blocks the trim of (j) tries: there it begins from the
+! estimate as stated.
 !
 ! The figures in the past tense were recorded with the implicit
 ! midpoint rule as dirk(2) and Crouzeix's tableaus as dirk(3) and
