@@ -1,0 +1,32 @@
+The basis comes from the manifold
+
+a  Polynomial basis of degree 3 that contains the fields (a = 0)
+   |q - exact|, |lambda - exact|, |d - exact|   4.44E-16  4.44E-16  0.00E+00   variation of L   8.57E-14
+
+b  Polynomial bases of degree p that do not contain the fields (a = 1.5)
+     p  |q - exact|  |lambda - exact|  |d - exact|  variation of L
+     2     5.01E-02          7.28E-02     3.53E-02        5.22E-01
+     4     1.37E-03          4.00E-03     6.42E-05        2.24E-02
+     6     1.69E-05          7.58E-05     2.08E-08        4.21E-04
+     8     1.28E-07          7.91E-07     2.02E-12        4.36E-06
+    10     6.42E-10          5.18E-09     4.44E-16        2.79E-08
+    12     2.29E-12          2.32E-11     4.44E-16        1.21E-10
+
+c  No basis, a single function: the closed form (a = 1.5)
+   |d - exact|   1.33E-15   variation of L   5.51E-14
+
+Van der Pol, problem (d), on polynomial bases of degree p
+   independent RK4 route, nu =     1.483752390230
+     p  Newton steps          nu            |nu - RK4|  variation of L
+     8         6      1.48373956879955      1.28E-05      1.19E+00
+    12         6      1.48375238693698      3.29E-09      9.60E-03
+    16         7      1.48375238552152      4.71E-09      4.31E-05
+    20         7      1.48375238552172      4.71E-09      2.38E-07
+    24         7      1.48375238552172      4.71E-09      3.21E-09
+
+   discrete sibling, rates explicit, started from the fields of the basis of degree 24
+       n  unknowns      none    frozen   leading    steps   |nu_h - nu|
+      50       305       224         6        17        3      2.92E-02
+     100       605       422         5        17        3      1.38E-02
+     200      1205       822         5        17        3      6.72E-03
+     400      2405  >   1200         4        17        3      3.31E-03

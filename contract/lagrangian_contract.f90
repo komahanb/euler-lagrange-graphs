@@ -57,6 +57,7 @@ module lagrangian_contract
   use operation_expression, only : expression, expression_vertex, partial_derivative, partial_in_design, on_domain
   use operation_expression, only : VERTEX_LEAF, VERTEX_CONSTANT, operator(+)
   use operation_manifold  , only : continuous_manifold, discrete_manifold
+  use operation_field     , only : continuous_field
 
   implicit none
 
@@ -116,6 +117,23 @@ module lagrangian_contract
   end type block_form
 
   !-------------------------------------------------------------------!
+  ! The basis a manifold carries, when its discretization is supplied:
+  ! a spline or NURBS patch, a polynomial family, or any other set of
+  ! functions of the manifold. The Lagrangian never chooses it. Its
+  ! functions and their rates at a point, its quadrature, the basis of
+  ! a law of order r (the r-th rates of its functions), and a field
+  ! from coefficients.
+  !-------------------------------------------------------------------!
+  type, abstract, public :: manifold_basis
+   contains
+     procedure(basis_count)     , deferred :: count
+     procedure(basis_values)    , deferred :: values
+     procedure(basis_quadrature), deferred :: quadrature
+     procedure(basis_lowered)   , deferred :: lowered
+     procedure(basis_field)     , deferred :: field
+  end type manifold_basis
+
+  !-------------------------------------------------------------------!
   ! The unknowns at a point of the Lagrangian's space: continuous
   ! fields or discrete fields, with the arithmetic of that space
   !-------------------------------------------------------------------!
@@ -167,7 +185,15 @@ module lagrangian_contract
   !-------------------------------------------------------------------!
   type, abstract, extends(lagrangian), public :: continuous_lagrangian
      type(continuous_manifold) :: manifold
+     ! the basis of the manifold, when it carries one; minimize then
+     ! decomposes every field in it, and otherwise seeks the closed form
+     ! or hands the structure of its operator down to the discrete
+     class(manifold_basis), allocatable :: basis
    contains
+     ! the first variation of L at any fields on the manifold, against
+     ! every function of a test basis: zero where the fields are
+     ! stationary, its size the error of fields that are not
+     procedure, non_overridable :: variation
      ! the second partials as operators on fields: the coefficients of
      ! each field and of its rate in the stationarity of each field
      procedure(operator_coefficients), deferred :: linear_operator
@@ -227,6 +253,40 @@ module lagrangian_contract
   end type discrete_minimizer
 
   abstract interface
+
+     integer function basis_count(this)
+       import :: manifold_basis
+       class(manifold_basis), intent(in) :: this
+     end function basis_count
+
+     function basis_values(this, t, r) result(v)
+       import :: manifold_basis, dp
+       class(manifold_basis), intent(in) :: this
+       real(dp)             , intent(in) :: t
+       integer              , intent(in) :: r
+       real(dp), allocatable              :: v(:)
+     end function basis_values
+
+     subroutine basis_quadrature(this, points, weights)
+       import :: manifold_basis, dp
+       class(manifold_basis), intent(in)  :: this
+       real(dp), allocatable, intent(out) :: points(:), weights(:)
+     end subroutine basis_quadrature
+
+     function basis_lowered(this, r) result(lower)
+       import :: manifold_basis
+       class(manifold_basis), intent(in)  :: this
+       integer              , intent(in)  :: r
+       class(manifold_basis), allocatable :: lower
+     end function basis_lowered
+
+     function basis_field(this, c, manifold) result(f)
+       import :: manifold_basis, continuous_manifold, continuous_field, dp
+       class(manifold_basis)    , intent(in) :: this
+       real(dp)                 , intent(in) :: c(:)
+       type(continuous_manifold), intent(in) :: manifold
+       type(continuous_field)                :: f
+     end function basis_field
 
      function fields_combined(this, c, other) result(sum)
        import :: lagrangian_fields, dp
@@ -643,5 +703,104 @@ contains
     end do
 
   end function forms
+
+  !===================================================================!
+  ! The first variation of L at fields on the manifold: field(u) the
+  ! continuous field of each declared field unknown, number(u) the value
+  ! of each number, against every function w of the test basis,
+  !
+  !      dL[w] = int sum over o of dl/du^(o) w^(o) dt
+  !              + the terms at the start and end, in w and its rates,
+  !
+  ! for every field unknown, and dL/ds for every number. Returns the
+  ! norm of all of them. Nothing in it knows how the fields were made.
+  !===================================================================!
+
+  real(dp) function variation(this, field, number, test, t0, t1) result(norm)
+
+    class(continuous_lagrangian), intent(in) :: this
+    type(continuous_field)      , intent(in) :: field(:)
+    real(dp)                    , intent(in) :: number(:), t0, t1
+    class(manifold_basis)       , intent(in) :: test
+
+    type(continuous_field), allocatable :: component(:)
+    type(continuous_field) :: t
+    type(expression)       :: x
+    real(dp), allocatable  :: points(:), weights(:), q(:), nu(:), w(:), dl(:,:), s(:)
+    integer :: n, u, v, b, k, j, m, r
+
+    n = size(this % declared)
+    t = this % manifold % coordinate('t')
+    ! every component, a field and its rates
+    allocate(component(n))
+    do u = 1, n
+       if (this % declared(u) % support == ONCE) cycle
+       do b = 1, n
+          if (this % declared(b) % support /= ONCE .and. this % declared(b) % field == this % declared(u) % field &
+               & .and. this % declared(b) % rate == 0) exit
+       end do
+       component(u) = field(b)
+       do r = 1, this % declared(u) % rate
+          component(u) = component(u) % derivative([t])
+       end do
+       ! a rate is read in its jet form, the operator replaced by the
+       ! components it denotes
+       component(u) = component(u) % jet_form()
+    end do
+    call test % quadrature(points, weights)
+    allocate(dl(test % count(), n), s(n), source=0.0_dp)
+    do k = 1, size(points) + 2
+       ! the quadrature points, then the start and the end
+       if (k <= size(points)) then
+          call tuple(points(k))
+       else if (k == size(points) + 1) then
+          call tuple(t0)
+       else
+          call tuple(t1)
+       end if
+       do m = 1, size(this % term)
+          if (k <= size(points) .and. this % term(m) % measured /= OVER_MANIFOLD) cycle
+          if (k == size(points) + 1 .and. this % term(m) % measured /= AT_START .and. &
+               & this % term(m) % measured /= ONCE) cycle
+          if (k == size(points) + 2 .and. this % term(m) % measured /= AT_END) cycle
+          do u = 1, n
+             x = this % partial(this % term(m) % integrand, u)
+             if (this % vanishes(x)) cycle
+             if (this % declared(u) % support == ONCE) then
+                s(u) = s(u) + merge(weights(min(k, size(points))), 1.0_dp, k <= size(points)) * x % value_on(q, nu)
+             else
+                w = test % values(merge(points(min(k, size(points))), merge(t0, t1, k == size(points) + 1), &
+                     & k <= size(points)), this % declared(u) % rate)
+                do b = 1, n
+                   if (this % declared(b) % support /= ONCE .and. this % declared(b) % field == &
+                        & this % declared(u) % field .and. this % declared(b) % rate == 0) exit
+                end do
+                dl(:, b) = dl(:, b) + merge(weights(min(k, size(points))), 1.0_dp, k <= size(points)) * &
+                     & x % value_on(q, nu) * w
+             end if
+          end do
+       end do
+    end do
+    norm = sqrt(sum(dl**2) + sum(s**2))
+
+  contains
+
+    subroutine tuple(at)
+      real(dp), intent(in) :: at
+      integer :: u
+      q  = [(0.0_dp, u = 1, this % domain % num_components())]
+      nu = [(0.0_dp, u = 1, max(1, this % domain % num_designs()))]
+      do u = 1, n
+         if (this % declared(u) % block == BLOCK_DESIGN) then
+            nu(this % declared(u) % field) = number(u)
+         else if (this % declared(u) % support == ONCE) then
+            q(this % slot(u)) = number(u)
+         else
+            q(this % slot(u)) = component(u) % component(1) % value_at([at])
+         end if
+      end do
+    end subroutine tuple
+
+  end function variation
 
 end module lagrangian_contract
