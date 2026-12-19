@@ -27,7 +27,11 @@
 ! The hand-off to the minimizer is three readings of a Lagrangian at a
 ! point of its space: the stationarity, its right side; the second
 ! partials, the blocks of its matrix, each in its own form; and the
-! leading part of each block, its preconditioner.
+! leading part of each block, its preconditioner. The continuous
+! sibling reads the leading part from its expressions and hands it
+! down through discretize; the discrete sibling discretizes it as it
+! discretizes the block, and the discrete minimizer preconditions its
+! iterative solve with it, a part that does not depend on the points.
 !
 !      form of a block   zero          every second partial vanishes
 !                                      symbolically
@@ -75,6 +79,12 @@ module lagrangian_contract
 
   ! The strategy of the minimizer
   integer, parameter, public :: STRATEGY_FULL = 1, STRATEGY_REDUCED = 2, STRATEGY_PARTITIONED = 3
+
+  ! The linear solve of the step, and its preconditioner: none, the
+  ! frozen second partials of the first step, or the leading part that
+  ! the continuous sibling hands down
+  integer, parameter, public :: SOLVE_DIRECT = 1, SOLVE_ITERATIVE = 2
+  integer, parameter, public :: PRECONDITION_NONE = 0, PRECONDITION_FROZEN = 1, PRECONDITION_LEADING = 2
 
   !-------------------------------------------------------------------!
   ! One unknown of the Lagrangian: its block, its support, its field
@@ -175,9 +185,14 @@ module lagrangian_contract
      ! the scheme law of a rate: sum_i alpha(i) q_(k-i) / h - q_t(k);
      ! a multi-stage scheme lists its stages as history the same way
      real(dp), allocatable   :: alpha(:)
+     ! the leading part, handed down by the continuous sibling: the
+     ! pairs (u, v) of each term in the leading part of their block
+     logical , allocatable   :: leading_pair(:,:,:)
    contains
      ! the second partials of block (a, b) and their symbolic pattern
      procedure(block_entries_of), deferred :: block_entries
+     ! the leading part of block (a, b), discretized as the block is
+     procedure(block_entries_of), deferred :: preconditioner_entries
      procedure(extent_of)       , deferred :: extent
      procedure(pattern_count)   , deferred :: nonzeros
      procedure, non_overridable :: forms
@@ -204,8 +219,11 @@ module lagrangian_contract
      ! the axes of the step: the linear model, each derivative exact,
      ! the elimination of none, a direct solve and the full step; the
      ! form of each block from the Lagrangian
-     integer :: approximation = 1, construction = 1, elimination = 0, solve = 1, control = 1
+     integer :: approximation = 1, construction = 1, elimination = 0, control = 1
+     integer :: solve = SOLVE_ITERATIVE, preconditioner = PRECONDITION_LEADING
      type(block_form) :: form(3,3)
+     ! the iterations of the linear solve of each step
+     integer, allocatable :: inner(:)
   end type discrete_minimizer
 
   abstract interface
@@ -471,35 +489,37 @@ contains
   end function of_block
 
   !===================================================================!
-  ! Returns whether the pair (u, v) is in the leading part of its
-  ! block: the highest rate of the block's unknowns that a nonvanishing
-  ! second partial reads, the part that preconditions the block
+  ! Returns whether the pair (u, v) of term m is in the leading part of
+  ! its block: of the terms measured where m is, the highest sum of
+  ! the rates of a block pair that a nonvanishing second partial reads.
+  ! The leading part of the operator inside the manifold and of each
+  ! operator at its ends: the part that preconditions the block, read
+  ! from the continuous expression and discretized as the block is.
   !===================================================================!
 
-  logical function leading(this, u, v)
+  logical function leading(this, m, u, v)
 
     class(lagrangian), intent(in) :: this
-    integer          , intent(in) :: u, v
+    integer          , intent(in) :: m, u, v
 
     integer :: i, j, k, top
 
+    leading = .false.
+    if (this % vanishes(this % second_partial(this % term(m) % integrand, u, v))) return
     top = -1
-    do i = 1, size(this % declared)
-       if (this % declared(i) % block /= this % declared(u) % block) cycle
-       do j = 1, size(this % declared)
-          if (this % declared(j) % block /= this % declared(v) % block) cycle
-          do k = 1, size(this % term)
+    do k = 1, size(this % term)
+       if (this % term(k) % measured /= this % term(m) % measured) cycle
+       do i = 1, size(this % declared)
+          if (this % declared(i) % block /= this % declared(u) % block) cycle
+          do j = 1, size(this % declared)
+             if (this % declared(j) % block /= this % declared(v) % block) cycle
              if (.not. this % vanishes(this % second_partial(this % term(k) % integrand, i, j))) then
                 top = max(top, this % declared(i) % rate + this % declared(j) % rate)
              end if
           end do
        end do
     end do
-    leading = .false.
-    do k = 1, size(this % term)
-       if (.not. this % vanishes(this % second_partial(this % term(k) % integrand, u, v))) leading = .true.
-    end do
-    leading = leading .and. this % declared(u) % rate + this % declared(v) % rate == top
+    leading = this % declared(u) % rate + this % declared(v) % rate == top
 
   end function leading
 
@@ -537,7 +557,8 @@ contains
 
   !===================================================================!
   ! The Newton loop: the stationarity, its norm, the step in the
-  ! sibling's space, until the norm is the tolerance or stops falling
+  ! sibling's space, taken whole or halved until the norm falls, until
+  ! the norm is the tolerance or no part of the step lowers it
   !===================================================================!
 
   subroutine minimized(this, L, start, z)
@@ -547,23 +568,29 @@ contains
     class(lagrangian_fields)             , intent(in)    :: start
     class(lagrangian_fields), allocatable, intent(out)   :: z
 
-    class(lagrangian_residual), allocatable :: g
+    class(lagrangian_residual), allocatable :: g, trial
     class(lagrangian_fields)  , allocatable :: dz, next
-    integer :: k
+    real(dp) :: length
+    integer  :: k
 
     allocate(z, source=start)
     if (allocated(this % history)) deallocate(this % history)
     allocate(this % history(0))
+    g = L % stationarity(z)
     do k = 1, this % iterations
-       g = L % stationarity(z)
        this % history = [this % history, g % norm()]
        if (this % history(k) <= this % tolerance) exit
-       if (k > 1) then
-          if (this % history(k) >= this % history(k - 1)) exit
-       end if
-       dz   = this % step(L, z, g)
-       next = z % combined(1.0_dp, dz)
+       dz = this % step(L, z, g)
+       length = 1.0_dp
+       do
+          next  = z % combined(length, dz)
+          trial = L % stationarity(next)
+          if (trial % norm() < this % history(k)) exit
+          length = length / 2
+          if (length < epsilon(1.0_dp)) return
+       end do
        call move_alloc(next, z)
+       call move_alloc(trial, g)
     end do
 
   end subroutine minimized

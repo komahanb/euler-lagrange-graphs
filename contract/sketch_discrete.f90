@@ -29,7 +29,7 @@ module sketch_discrete
   implicit none
 
   private
-  public :: scheme_lagrangian, scheme_lagrangian_of, vector_fields, vector_residual, direct_minimizer
+  public :: scheme_lagrangian, scheme_lagrangian_of, vector_fields, vector_residual, block_minimizer
 
   type, extends(lagrangian_fields) :: vector_fields
      real(dp), allocatable :: x(:)
@@ -60,17 +60,21 @@ module sketch_discrete
      procedure :: value         => value_vector
      procedure :: stationarity  => stationarity_vector
      procedure :: block_entries => entries_vector
+     procedure :: preconditioner_entries => leading_entries_vector
      procedure :: extent        => extent_vector
      procedure :: nonzeros      => nonzeros_vector
      procedure :: second_partials
      procedure :: field         => field_vector
   end type scheme_lagrangian
 
-  type, extends(discrete_minimizer) :: direct_minimizer
+  type, extends(discrete_minimizer) :: block_minimizer
      integer(int64) :: memory = 0
+     real(dp)       :: inner_tolerance = 1.0e-10_dp
+     real(dp), allocatable :: frozen(:,:)
+     integer , allocatable :: frozen_pivot(:)
    contains
-     procedure :: step => step_direct
-  end type direct_minimizer
+     procedure :: step => step_blocks
+  end type block_minimizer
 
 contains
 
@@ -253,18 +257,23 @@ contains
   ! The value, the stationarity and the second partials at x
   !===================================================================!
 
-  subroutine second_partials(this, x, value, g, H, pattern_only)
+  subroutine second_partials(this, x, value, g, H, pattern_only, leading_only)
     class(scheme_lagrangian), intent(inout)         :: this
     real(dp)                , intent(in)            :: x(:)
     real(dp)                , intent(out), optional :: value, g(:), H(:,:)
-    logical                 , intent(in) , optional :: pattern_only
+    logical                 , intent(in) , optional :: pattern_only, leading_only
     integer , allocatable :: points(:), au(:), av(:)
     real(dp), allocatable :: w(:), q(:), nu(:), bu(:), bv(:)
     integer  :: m, j, k, u, v, a, b, i, e
     real(dp) :: puv, s
-    logical  :: only
+    logical  :: only, lead
     only = .false.
     if (present(pattern_only)) only = pattern_only
+    lead = .false.
+    if (present(leading_only)) lead = leading_only
+    if (lead .and. .not. allocated(this % leading_pair)) error stop 'sketch_discrete: no leading part was handed &
+         &down; a discrete Lagrangian takes it from its continuous sibling'
+
     if (present(value)) value = 0.0_dp
     if (present(g)) g = 0.0_dp
     if (present(H)) H = 0.0_dp
@@ -282,6 +291,9 @@ contains
              end if
              do v = 1, size(this % declared)
                 if (this % zero(m, u, v)) cycle
+                if (lead) then
+                   if (.not. this % leading_pair(m, u, v)) cycle
+                end if
                 call reads(this, v, k, av, bv)
                 do a = 1, size(au)
                    do b = 1, size(av)
@@ -382,6 +394,29 @@ contains
     entries = H(rows, columns)
   end function entries_vector
 
+  ! The leading part of block (a, b): the pairs the continuous sibling
+  ! handed down, discretized as the block is; the scheme laws, which
+  ! define the rates, whole
+  function leading_entries_vector(this, z, a, b) result(entries)
+    class(scheme_lagrangian), intent(in) :: this
+    class(lagrangian_fields), intent(in) :: z
+    integer                 , intent(in) :: a, b
+    real(dp), allocatable                :: entries(:,:)
+    type(scheme_lagrangian) :: copy
+    real(dp), allocatable :: H(:,:)
+    integer , allocatable :: rows(:), columns(:)
+    integer :: i
+    copy = this
+    allocate(H(this % nx, this % nx))
+    select type (z)
+    type is (vector_fields)
+       call copy % second_partials(z % x, H=H, leading_only=.true.)
+    end select
+    rows    = pack([(i, i = 1, this % nx)], this % active .and. this % block_of == a)
+    columns = pack([(i, i = 1, this % nx)], this % active .and. this % block_of == b)
+    entries = H(rows, columns)
+  end function leading_entries_vector
+
   integer(int64) function extent_vector(this, a)
     class(scheme_lagrangian), intent(in) :: this
     integer                 , intent(in) :: a
@@ -421,18 +456,19 @@ contains
 
   !===================================================================!
   ! The Newton step in vector space: the full system, each block in
-  ! its form, solved directly
+  ! its form; solved directly, or by GMRES preconditioned by nothing,
+  ! by the frozen system of the first step, or by the leading part
   !===================================================================!
 
-  function step_direct(this, L, z, g) result(dz)
-    class(direct_minimizer)   , intent(inout) :: this
+  function step_blocks(this, L, z, g) result(dz)
+    class(block_minimizer)    , intent(inout) :: this
     class(lagrangian)         , intent(in)    :: L
     class(lagrangian_fields)  , intent(in)    :: z
     class(lagrangian_residual), intent(in)    :: g
     class(lagrangian_fields)  , allocatable   :: dz
-    real(dp), allocatable :: K(:,:), rhs(:), dx(:)
-    integer , allocatable :: at(:), pivot(:), rows(:), columns(:)
-    integer :: a, b, n, i, info
+    real(dp), allocatable :: K(:,:), P(:,:), rhs(:), dx(:)
+    integer , allocatable :: at(:), pivot(:)
+    integer :: n, i, info, iterations
     if (this % strategy /= STRATEGY_FULL) error stop 'sketch_discrete: the reduced and partitioned strategies &
          &are the agent''s work'
     select type (L)
@@ -440,31 +476,132 @@ contains
     select type (g)
     type is (vector_residual)
        this % form = L % forms(this % memory)
-       at = pack([(i, i = 1, L % nx)], L % active)
-       n  = size(at)
-       allocate(K(n, n), source=0.0_dp)
-       do a = 1, 3
-          do b = 1, 3
-             select case (this % form(a, b) % form)
-             case (FORM_ZERO)
-                cycle
-             case (FORM_MATRIX_FREE)
-                error stop 'sketch_discrete: a matrix-free block is the agent''s work'
-             end select
-             rows    = pack([(i, i = 1, n)], L % block_of(at) == a)
-             columns = pack([(i, i = 1, n)], L % block_of(at) == b)
-             K(rows, columns) = L % block_entries(z, a, b)
-          end do
-       end do
+       at  = pack([(i, i = 1, L % nx)], L % active)
+       n   = size(at)
+       K   = assembled(L, z, at, leading=.false.)
        rhs = -g % g(at)
+       if (size(this % history) == 1) then
+          if (allocated(this % inner)) deallocate(this % inner)
+          allocate(this % inner(0))
+       end if
        allocate(pivot(n))
-       call dgesv(n, 1, K, n, pivot, rhs, n, info)
-       if (info /= 0) error stop 'sketch_discrete: the stationarity system is singular'
+       if (this % solve == SOLVE_DIRECT) then
+          call dgesv(n, 1, K, n, pivot, rhs, n, info)
+          if (info /= 0) error stop 'sketch_discrete: the stationarity system is singular'
+          iterations = 0
+       else
+          select case (this % preconditioner)
+          case (PRECONDITION_NONE)
+             allocate(P(0, 0))
+          case (PRECONDITION_FROZEN)
+             if (size(this % history) == 1 .or. .not. allocated(this % frozen)) then
+                this % frozen = K
+                if (allocated(this % frozen_pivot)) deallocate(this % frozen_pivot)
+                allocate(this % frozen_pivot(n))
+                call dgetrf(n, n, this % frozen, n, this % frozen_pivot, info)
+             end if
+             P = this % frozen
+             pivot = this % frozen_pivot
+          case (PRECONDITION_LEADING)
+             P = assembled(L, z, at, leading=.true.)
+             call dgetrf(n, n, P, n, pivot, info)
+             if (info /= 0) error stop 'sketch_discrete: the leading part is singular'
+          end select
+          call gmres(K, rhs, P, pivot, this % inner_tolerance, iterations)
+       end if
+       this % inner = [this % inner, iterations]
        allocate(dx(L % nx), source=0.0_dp)
        dx(at) = rhs
        allocate(dz, source=vector_fields(dx))
     end select
     end select
-  end function step_direct
+
+  contains
+
+    ! the system on the entries at, block by block in their forms
+    function assembled(L, z, at, leading) result(K)
+      class(scheme_lagrangian), intent(in) :: L
+      class(lagrangian_fields), intent(in) :: z
+      integer                 , intent(in) :: at(:)
+      logical                 , intent(in) :: leading
+      real(dp), allocatable :: K(:,:)
+      integer , allocatable :: rows(:), columns(:)
+      integer :: a, b, i, n
+      n = size(at)
+      allocate(K(n, n), source=0.0_dp)
+      do a = 1, 3
+         do b = 1, 3
+            select case (this % form(a, b) % form)
+            case (FORM_ZERO)
+               cycle
+            case (FORM_MATRIX_FREE)
+               error stop 'sketch_discrete: a matrix-free block is the agent''s work'
+            end select
+            rows    = pack([(i, i = 1, n)], L % block_of(at) == a)
+            columns = pack([(i, i = 1, n)], L % block_of(at) == b)
+            if (leading) then
+               K(rows, columns) = L % preconditioner_entries(z, a, b)
+            else
+               K(rows, columns) = L % block_entries(z, a, b)
+            end if
+         end do
+      end do
+    end function assembled
+
+  end function step_blocks
+
+  !===================================================================!
+  ! GMRES, preconditioned on the right by the factors of P (none when
+  ! P is empty), to the relative residual tol; x returns in b
+  !===================================================================!
+
+  subroutine gmres(A, b, P, pivot, tol, iterations)
+    real(dp), intent(in)    :: A(:,:), P(:,:), tol
+    real(dp), intent(inout) :: b(:)
+    integer , intent(in)    :: pivot(:)
+    integer , intent(out)   :: iterations
+    real(dp), allocatable :: V(:,:), Z(:,:), H(:,:), cs(:), sn(:), e(:), y(:), w(:)
+    real(dp) :: beta, temp
+    integer :: n, j, i, info, top
+    n   = size(b)
+    top = n
+    allocate(V(n, top + 1), Z(n, top), H(top + 1, top), cs(top), sn(top), e(top + 1), source=0.0_dp)
+    beta = norm2(b)
+    iterations = 0
+    if (beta == 0.0_dp) return
+    V(:, 1) = b / beta
+    e(1) = beta
+    do j = 1, top
+       Z(:, j) = V(:, j)
+       if (size(P) > 0) call dgetrs('N', n, 1, P, n, pivot, Z(:, j), n, info)
+       w = matmul(A, Z(:, j))
+       do i = 1, j
+          H(i, j) = dot_product(w, V(:, i))
+          w = w - H(i, j) * V(:, i)
+       end do
+       H(j + 1, j) = norm2(w)
+       if (H(j + 1, j) > 0.0_dp) V(:, j + 1) = w / H(j + 1, j)
+       do i = 1, j - 1
+          temp        =  cs(i) * H(i, j) + sn(i) * H(i + 1, j)
+          H(i + 1, j) = -sn(i) * H(i, j) + cs(i) * H(i + 1, j)
+          H(i, j)     = temp
+       end do
+       temp  = sqrt(H(j, j)**2 + H(j + 1, j)**2)
+       cs(j) = H(j, j) / temp
+       sn(j) = H(j + 1, j) / temp
+       H(j, j) = temp
+       H(j + 1, j) = 0.0_dp
+       e(j + 1) = -sn(j) * e(j)
+       e(j)     =  cs(j) * e(j)
+       iterations = j
+       if (abs(e(j + 1)) <= tol * beta) exit
+    end do
+    ! y from the triangle, x = Z y
+    allocate(y(iterations))
+    do i = iterations, 1, -1
+       y(i) = (e(i) - dot_product(H(i, i + 1:iterations), y(i + 1:iterations))) / H(i, i)
+    end do
+    b = matmul(Z(:, 1:iterations), y)
+  end subroutine gmres
 
 end module sketch_discrete

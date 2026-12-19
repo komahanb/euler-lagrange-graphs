@@ -502,8 +502,20 @@ contains
     real(dp)                     , intent(in)  :: alpha(:)
     class(discrete_lagrangian)   , allocatable :: image
     type(discrete_manifold) :: on
+    logical, allocatable    :: pair(:,:,:)
+    integer :: m, u, v
     on = this % manifold % discretize(time=points(n))
     allocate(image, source=scheme_lagrangian_of(this, on, grouping, alpha))
+    ! the leading part, read from the continuous expressions
+    allocate(pair(size(this % term), size(this % declared), size(this % declared)))
+    do m = 1, size(this % term)
+       do u = 1, size(this % declared)
+          do v = 1, size(this % declared)
+             pair(m, u, v) = this % leading(m, u, v)
+          end do
+       end do
+    end do
+    image % leading_pair = pair
   end function discretize_closed
 
   !-------------------------------------------------------------------!

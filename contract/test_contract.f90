@@ -28,7 +28,7 @@ program test_contract
   use iso_fortran_env     , only : int64
   use lagrangian_contract
   use sketch_continuous   , only : closed_form_lagrangian, closed_form_fields, closed_form_minimizer
-  use sketch_discrete     , only : scheme_lagrangian, vector_fields, direct_minimizer
+  use sketch_discrete     , only : scheme_lagrangian, vector_fields, block_minimizer
   use operation_expression, only : expression, unknown, design, constant, component, &
        &                           operator(+), operator(-), operator(*), operator(**)
   use operation_manifold  , only : continuous_manifold, discrete_manifold, interval, points
@@ -40,7 +40,7 @@ program test_contract
   real(dp), parameter :: a = 1.5_dp, g = 2.0_dp, q0 = 1.0_dp, beta = 0.1_dp, T_end = 2.0_dp
   type(closed_form_lagrangian)  :: L, objective, laws, direct
   type(closed_form_minimizer)   :: by_fields
-  type(direct_minimizer)        :: by_vectors
+  type(block_minimizer)        :: by_vectors
   class(lagrangian_fields), allocatable :: start, solution
   class(discrete_lagrangian), allocatable :: L_h
   type(continuous_field) :: t, q_exact, lambda_exact, q_c, lambda_c
@@ -111,6 +111,7 @@ program test_contract
 
   ! the discrete Lagrangian: minimize returns discrete fields
   by_vectors % memory = memory_available()
+  by_vectors % solve  = SOLVE_DIRECT
   do grouping = RATES_EXPLICIT, RATES_SUBSTITUTED
      print '(a)', ''
      print '(a, a)', 'Discrete Lagrangian, first-order backward scheme, rates ', trim(label(grouping))

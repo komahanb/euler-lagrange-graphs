@@ -1,0 +1,52 @@
+The two siblings in one solve
+
+1  The leading part handed down by the continuous Lagrangian
+   interior  (       q,        q)  block (states, states)
+   interior  (     q_t,   lambda)  block (states, multipliers)
+   interior  (  lambda,      q_t)  block (multipliers, states)
+   interior  (  lambda,        d)  block (multipliers, design)
+   interior  (       d,   lambda)  block (design, multipliers)
+   start     (       q,     psi0)  block (states, multipliers)
+   start     (    psi0,        q)  block (multipliers, states)
+   once      (       d,        d)  block (design, design)
+
+2-4  Handoffs against the theory of each space (rates substituted for 2; explicit for 3)
+       n  |stationarity at sampled|  order  |from sampled - from zero|  |psi - lambda|  |psi0_h - lambda_1|  |lambda_k - lambda(t_k)|  order  nonzeros outside pattern
+      50                  2.05E-02   0.00                   2.00E-15        1.28E-15            5.00E-16                 6.88E-03   0.00                         0
+     100                  1.02E-02   1.00                   2.00E-15        2.50E-15            1.17E-15                 3.50E-03   0.98                         0
+     200                  5.11E-03   1.00                   1.64E-14        7.16E-15            1.17E-15                 1.76E-03   0.99                         0
+     400                  2.56E-03   1.00                   1.29E-14        1.30E-14            7.22E-15                 8.85E-04   0.99                         0
+     800                  1.28E-03   1.00                   2.31E-14        2.65E-14            8.33E-16                 4.44E-04   1.00                         0
+
+5  The spectrum of P^(-1) K, P the leading part handed down (rates substituted)
+       n  max |mu - 1|  min |mu|  max |mu|
+      50  5.06E-01  1.00E+00  1.25E+00
+     100  5.00E-01  1.00E+00  1.24E+00
+     200  4.96E-01  1.00E+00  1.23E+00
+     400  4.95E-01  1.00E+00  1.22E+00
+
+6  GMRES iterations per Newton step (largest over the steps), rates substituted, to 1e-10
+
+   linear     a = 1.5
+       n  unknowns   none  frozen  leading   Newton steps
+      50       103    103       1       14    1    1    2
+     100       203    203       1       14    1    1    2
+     200       403    403       1       14    1    1    2
+     400       803    803       1       14    2    1    2
+     800      1603   1603       1       14    2    1    2
+
+   stiff      a = 100
+       n  unknowns   none  frozen  leading   Newton steps
+      50       103     41       1       56    2    1    2
+     100       203     55       1       69    2    1    2
+     200       403     81       1       79    2    1    2
+     400       803    129       1       86    2    1    2
+     800      1603    223       1       90    2    1    2
+
+   nonlinear  a = 1.5, b = 2 (q^3 term)
+       n  unknowns   none  frozen  leading   Newton steps
+      50       103    103      21       25    6    6    6
+     100       203    203      21       26    6    6    6
+     200       403    403      22       26    6    6    6
+     400       803    803      34       37    6    6    6
+     800      1603   1603      34       38    6    6    6
