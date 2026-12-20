@@ -15,8 +15,9 @@
 ! (control_points(patch), operation_manifold), each span a cell over
 ! the control points of its functions, and the method reads the patch:
 !
-!      omega_h = omega % discretize(time=points(n), space=control_points(patch))
-!      L_h     = L % discretize(omega_h, time=..., space=isogeometric(patch))
+!      omega_h = omega % discretize(time=points(n), space=control_points(patch), &
+!                                   scheme=..., method=isogeometric(patch))
+!      L_h     = restriction(L, onto=omega_h)
 !
 ! A region of several patches is discretized at their control points
 ! joined along the faces they share (joined_points, operation_spline),
