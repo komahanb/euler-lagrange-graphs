@@ -1205,8 +1205,12 @@ contains
     class(design_merit), intent(in)  :: this
     real(dp)           , intent(in)  :: x(:)
     real(dp)           , intent(out) :: f, h
+    integer :: slot
 
-    associate (at => this % record % evaluation(this % slot_at(x)))
+    ! the slot read first: gfortran 14 does not resolve the function
+    ! inside the selector of an associate
+    slot = this % slot_at(x)
+    associate (at => this % record % evaluation(slot))
       f = at % objective
       h = 0.0_dp
       if (allocated(at % c)) then
@@ -1228,8 +1232,10 @@ contains
 
     class(design_merit), intent(in) :: this
     real(dp)           , intent(in) :: x(:), p(:)
+    integer :: slot
 
-    associate (at => this % record % evaluation(this % slot_at(x)))
+    slot = this % slot_at(x)
+    associate (at => this % record % evaluation(slot))
       fall = -dot_product(at % gradient, p(1:this % num_designs))
     end associate
 
