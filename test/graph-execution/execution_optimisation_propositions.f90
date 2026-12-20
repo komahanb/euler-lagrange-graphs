@@ -425,6 +425,13 @@ contains
     call close(found % objective, 0.25_dp + 1.5_dp + 7.5_dp + 30.5_dp + 5.0_dp, &
          'sin and exp, of one kind, are priced apart; operand reads and C_prep are added separately')
     call close(found % lower_bound, found % objective, 'the per-vertex closed form has a zero gap')
+    costs % iterations = [1, 1, 12, 1]
+    by_vertex = execution_lagrangian(chain_graph(), [4], costs, events=6)
+    found = by_vertex % optimum()
+    call check(found % certificate == EXEC_CERTIFICATE_CLOSED_FORM, 'an iterated vertex keeps the closed-form certificate')
+    call close(found % objective, 0.25_dp + 1.5_dp + 7.5_dp + (12*30.0_dp + 0.5_dp) + 5.0_dp, &
+         'an iterative solve is priced by its iterations times the cost of one apply')
+    deallocate(costs % iterations)
 
     plan = execution_plan(lagrangian_graph(), [4, 7, 2, 9], 1, 1)
     plain % per_vertex = [(1.0_dp, v = 1, plan % num_vertices())]; plain % per_vertex_unit = 'instruction'
