@@ -348,7 +348,8 @@ Each replaces `associate (at => this % record % evaluation(this % slot_at(x)))`.
 
    The stationarity residual of L is 1.6e-7 at p = 24 and 8e-10 at p = 32. The rung's identity is 2.7e-12 at 24 instants, 1.3e-14 at 32 and about 1e-15 from 40. The ν error falls from 2.9e-2 (bdf(1), n = 50) to the Galerkin value as p grows.
 5. Rewrite every call site of `contract/CALL_SITES.md`: minimize to the one call, moving the facts the removed arguments carried onto the Lagrangians, and discretize on a Lagrangian, residual or field to restriction, moving the chain, method and placement onto the discrete manifold. Check: each front end builds, and the check of Section 5 holds.
-6. Run Taylor–Green (test/graph-scheme/taylor_green_study.f90) with `space=finite_difference(order)` and `space=finite_volume(order)` through the contract. Check: the numbers of the study on master, unchanged to round-off, with the integration rule supplied by each space discretization.
+6. Build contract/van_der_pol_locked.f90 against the library. Check: the numbers of Section 5a.
+7. Run Taylor–Green (test/graph-scheme/taylor_green_study.f90) with `space=finite_difference(order)` and `space=finite_volume(order)` through the contract. Check: the numbers of the study on master, unchanged to round-off, with the integration rule supplied by each space discretization.
 
 ## 5. Front-end programs
 
@@ -373,7 +374,46 @@ No front end extends `minimand`, `discretization` or `discrete_minimand`, and no
 
 One numeric change is expected, and only one. Where several manifolds are assembled, a design is free and the instants move with the design, master drops the term (dt/ds)ᵀπ of the design gradient; with the assembly calling `design_multipliers_of`, those gradients change because they were wrong. Every other number stays the same to round-off.
 
-Check (the last step, after step 6): every front end builds with no change to its source but the call sites of `contract/CALL_SITES.md`, and its output matches the baseline of step 1 to round-off. Any difference is listed with its program, and is accepted only where it is the term (dt/ds)ᵀπ above, confirmed against a finite-difference gradient.
+Check (the last step, after step 7): every front end builds with no change to its source but the call sites of `contract/CALL_SITES.md`, and its output matches the baseline of step 1 to round-off. Any difference is listed with its program, and is accepted only where it is the term (dt/ds)ᵀπ above, confirmed against a finite-difference gradient.
+
+## 5a. Van der Pol in the locked interfaces
+
+`contract/van_der_pol_locked.f90` restates problems (a)-(d) of physics/van_der_pol/van_der_pol.f90 in these interfaces, with the program's statement, chain, comment style and print-out. Nothing in it asks for an adjoint, a tangent or an optimizer: what is stated on L and on the manifold decides what the one minimize returns.
+
+| Question | What is stated | The call |
+|---|---|---|
+| (a) forward | L = λω·rω + λic·ric + λs·rs, no J | `call L_bar % minimize(solution, from=estimate)`; the multipliers return zero |
+| (b) adjoint | add J to L | the same call; the multipliers return the sensitivities of J (λic = −(∂J/∂u0, ∂J/∂u̇0), λs = −∂J/∂ν) |
+| (c) tangent | `design=expansion(order=order)` on the discrete manifold | the same solve as (b); every field carries its derivatives along ν |
+| (d) optimization | remove λs·rs | the same call finds ν where ∂J/∂ν = 0; `call L % minimize(field, on=manifold_bar)` does the same in the function space |
+
+Before and after, the calls that change:
+
+| Before (van_der_pol.f90) | After (van_der_pol_locked.f90) |
+|---|---|
+| `manifold_bar = manifold % discretize(time=points(n), design=expansion(order=order))` | the same, with `scheme=chain(...)` of the program's chain |
+| `estimate = rest % discretize(manifold_bar)` | `estimate = restriction(rest, onto=manifold_bar)` |
+| `L_bar = discrete_image(L)`, which called `L % discretize(manifold_bar, time=chain(...), placement=...)` | `L_bar = restriction(L, onto=manifold_bar)`; the function `discrete_image` is deleted |
+| `M_bar = discrete_minimizer(L_bar, newton(elimination(dense_direct()), tolerance=newton_tolerance))`, with a select on the elimination | deleted |
+| `call L_bar % minimize(estimate, solution, by=M_bar)` | `call L_bar % minimize(solution, from=estimate)` |
+| `eta = L_bar % disagreement(solution, by=M_bar)`; `sum(eta)` | `solution % verdict % estimate`; where the contributions per instant are needed, as in (e), `L_bar % disagreement(solution)` |
+| `print tree(M_bar)` | deleted, since no minimizer is stated |
+| none | `solution % verdict % converged` printed in (a) and (d) |
+
+Numbers to reproduce, at the defaults (11 instants, u0 = 2, u̇0 = 0, order 1), recorded in the header of van_der_pol.f90; they could not be run here, since the interfaces are not yet built and the run needs gfortran 15:
+
+- (a) max |λω| = 0, u(T) = 0.28956442931103255.
+- (b) J = 3.1359469045650852 (3.135946904565068 in the program's note on the elimination, within the Newton tolerance); λic = (−1.3713603200629496, −0.10396244132847343).
+- (c) at 21 instants and order three (`21 2 0 3`): ∂u(T)/∂ν = 1.2504570, ∂J/∂ν = −0.6567586, ∂²J/∂ν² = 1.548994, ∂³J/∂ν³ = 1.0204; the state less the multipliers 2.2e-16, 2.2e-16, 2.2e-15.
+- (d) ν = 1.5272289792, J = 2.9652827, with |∂J/∂ν| falling 7.09e-1, 3.89e-2, 1.86e-3, 5.13e-6, 3.92e-11; the continuous minimize, ν = 1.48375238552171 (degree 24 in the sketch), against 1.4837523856 from the order-three chain at 2561 instants.
+
+All four questions are stated without a new argument. Three things of the old program have no place yet:
+
+1. The eighth command-line value, the elimination of the tying rows (tying, none, linear, nonlinear), awaits open item 1. The old program shows that the four members give the same J, so the choice is one of cost.
+2. The sixth, Newton's tolerance, is decided by the estimate and is dropped.
+3. Reading the design from a continuous solution needs `value()` on a field of the design factor, a number; `fields([...])` mirrors the discrete read-out.
+
+Problems (e)-(l) follow the same patterns: (e)-(h) state their placement on the discrete manifold (`placement=equidistribution(...)`), (i) states the blend's chain on its own discrete manifold, and (j)-(k) state the trim law on L and the assembly with `assembly([...])`.
 
 ## 6. Decided, and what stays open
 
