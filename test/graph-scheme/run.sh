@@ -35,6 +35,11 @@
 #                        the history would have given; and GMRES along
 #                        the two-grid cycle the prolongations' derivatives
 #                        span reaches the march's solution
+#   network_start        the law of the trained start: a march whose
+#                        blocks start from a network trained on its
+#                        last steps takes one Newton step a block once
+#                        the network has them, where the polynomial
+#                        takes two; the solution the same
 #   bdf_blend            bdf(p) and bdf(p + 1) blended by the weights
 #                        that cancel the leading term of their
 #                        dissipation (cancelling=DISSIPATION): the
@@ -132,6 +137,8 @@ else
     cat monitored.out; echo " FAIL : a monitor's rate departs from its field's rate"; exit 1
 fi
 rm -f monitored.out followed.out recomputed.out
+echo "== network_start"
+./network_start
 echo "== bdf_blend"
 ./bdf_blend
 declare -A blend_reason=([weights]="sum to one" [adams]="a blend is of BDF families" [odd]="a weight of zero" [dispersion]="a weight of zero")

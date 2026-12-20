@@ -53,21 +53,59 @@
 ! loss and the manifold are choices independent of the kind, arguments
 ! and never kinds.
 !
+! A network as the start of a block. network_extension extends the
+! history of a march (operation_start) by the polynomial through its
+! last instants and the correction a dense network of no width states,
+! trained at each block on the steps the march has already made:
+!
+!      c_i = x(t_i) - E(x; t_i) = W z_i ,   z_i = (x(t_(i-k)), c_(i-k))
+!
+! each component times the power of the step that makes it a
+! displacement, h^a x^(a); k the instants of a block, W the weights.
+! The training is the one minimize of a Lagrangian, the weights its
+! design and the misfit of the steps its unknown, with its law:
+!
+!      L = int l dt + lambda (l - 1/2 sum_i |W z_i - c_i|^2 - 1/2 eps |W|^2)
+!
+! eps the rounding of the sums of products of the inputs scaled to one,
+! the precision times their count: at the precision alone the training
+! of two masses on a stiff spring under dirk(3) stopped short of its
+! tolerance at 12 of 41 blocks, at the count times it at none. Before
+! the march has made a step to train on, or where the training does not
+! converge, the start is the polynomial's.
+!
+!      discrete_minimizer(R_h, start=history_start(of_time=network_extension()))
+!
+! The oscillator of van der Pol, nu = 1, steps of 0.05 over 10 units of
+! time: begun by the polynomial, 458 to 461 Newton steps to an absolute
+! 1e-9 under dirk(2), dirk(3) and dirk(4), 402 under bdf(2); begun by
+! the network, 207 and 210, one a block from the twelfth instant on
+! (test/graph-scheme/network_start). The training costs more than the
+! steps it saves on a problem of one unknown, 14 s against 0.13 s
+! unoptimised under dirk(2); it pays where a block's solve is dearer
+! than a training of 18 weights.
+!
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
 
 module operation_network
 
   use util_precision      , only : dp
-  use operation_field     , only : continuous_field, tanh, operator(+), operator(-), operator(*), operator(**)
-  use operation_manifold  , only : continuous_manifold, parameter
+  use util_verbosity      , only : set_verbosity, verbosity
+  use operation_start     , only : history_extension, polynomial_extension
+  use operation_field     , only : continuous_field, discrete_field, tanh, integral
+  use operation_field     , only : operator(+), operator(-), operator(*), operator(/), operator(**)
+  use operation_manifold  , only : continuous_manifold, discrete_manifold, parameter, interval, points
+  use operation_expansion , only : expansion
+  use operation_family    , only : dirk, chain
   use operation_functional, only : functional_sum
-  use operation_lagrangian, only : continuous_lagrangian, continuous_residual, operator(+), operator(*)
+  use operation_lagrangian, only : continuous_lagrangian, continuous_residual, discrete_lagrangian
+  use operation_lagrangian, only : restriction, operator(+), operator(*)
 
   implicit none
 
   private
-  public :: network, dense_network, scalar_function
+  public :: network, dense_network, scalar_function, network_extension
 
   ! The longest name of a design coordinate that is an argument of an
   ! unknown
@@ -173,6 +211,25 @@ module operation_network
   interface dense_network
      module procedure create_dense_network
   end interface dense_network
+
+  !-------------------------------------------------------------------!
+  ! Type that extends a history by the polynomial and the correction a
+  ! network trained on its last steps states
+  !-------------------------------------------------------------------!
+
+  type, extends(history_extension) :: network_extension
+     private
+     type(polynomial_extension) :: polynomial
+   contains
+     procedure :: instants_read => network_instants
+     procedure :: extended      => network_extended
+     procedure :: reads_stages  => network_reads_stages
+     procedure, private :: correction
+  end type network_extension
+
+  interface network_extension
+     module procedure create_network_extension
+  end interface network_extension
 
 contains
 
@@ -582,5 +639,288 @@ contains
     sigma = tanh(z)
 
   end function hyperbolic_tangent
+
+  !===================================================================!
+  ! Creates the extension by a network, the polynomial its start
+  !===================================================================!
+
+  function create_network_extension() result(this)
+
+    type(network_extension) :: this
+
+    this % polynomial = polynomial_extension()
+
+  end function create_network_extension
+
+  !===================================================================!
+  ! Returns the instants the extension reads: those of the steps that
+  ! determine the weights of an unknown of the second degree, with the
+  ! polynomial's before the first of them
+  !===================================================================!
+
+  pure integer function network_instants(this, depth) result(count)
+
+    class(network_extension), intent(in) :: this
+    integer                 , intent(in) :: depth
+
+    integer, parameter :: components = 3
+
+    associate (unread => depth); end associate
+
+    count = 2 * components + 2 + this % polynomial % instants_read(3)
+
+  end function network_instants
+
+  !===================================================================!
+  ! Returns true: a stage's correction, as an instant's, is learned
+  ! from its own past
+  !===================================================================!
+
+  pure logical function network_reads_stages(this) result(reads)
+
+    class(network_extension), intent(in) :: this
+
+    associate (unread => this); end associate
+
+    reads = .true.
+
+  end function network_reads_stages
+
+  !===================================================================!
+  ! Extends the history to the instant at: the polynomial's extension
+  ! and the correction the network states there, trained on the last
+  ! steps of the history, every cell's alike
+  !===================================================================!
+
+  subroutine network_extended(this, history, times, at, x)
+
+    class(network_extension), intent(in)    :: this
+    real(dp)                , intent(in)    :: history(:,:,:)
+    real(dp)                , intent(in)    :: times(:)
+    real(dp)                , intent(in)    :: at
+    real(dp)                , intent(inout) :: x(:,:)
+
+    ! the samples: what the network reads, z, and the corrections it
+    ! states, c, a column each
+    real(dp), allocatable :: z(:,:), c(:,:)
+    real(dp), allocatable :: read(:,:), step(:,:)
+
+    ! the scale of each input and of each correction
+    real(dp), allocatable :: of_read(:), of_c(:)
+
+    ! the weights, and the correction they state at the instant at
+    real(dp), allocatable :: w(:,:), state(:,:), change(:,:)
+
+    real(dp) :: h
+    integer  :: n, na, nc, k, first, samples, i, j, s, a
+
+    na = size(x, 1)
+    nc = size(x, 2)
+    n  = size(times)
+
+    ! a history of one instant has no step to train on
+    if (n < 2) then
+       call this % polynomial % extended(history, times, at, x)
+       return
+    end if
+
+    ! the instants of a block, from the length of the last step
+    h = at - times(n)
+    k = max(1, nint(h / (times(n) - times(n - 1))))
+
+    ! the steps made whose correction, and the one before, the history
+    ! states; the last of them, as many as determine the weights
+    first   = 2 * k + 2
+    samples = min(n - first + 1, 2 * na)
+
+    if (samples < 1) then
+       call this % polynomial % extended(history(:, :, max(1, n - 2):), times(max(1, n - 2):), at, x)
+       return
+    end if
+
+    ! the samples of every cell
+    allocate(z(2 * na, samples * nc), c(na, samples * nc))
+
+    s = 0
+    do i = n - samples + 1, n
+
+       read = inputs(i - k, times(i) - times(i - k))
+       step = scaled(this % correction(history, times, i, k), times(i) - times(i - k))
+
+       do j = 1, nc
+          s       = s + 1
+          z(:, s) = read(:, j)
+          c(:, s) = step(:, j)
+       end do
+
+    end do
+
+    ! each input and each component of the correction scaled to one
+    of_read = maxval(abs(z), dim=2)
+    of_c    = maxval(abs(c), dim=2)
+
+    where (of_read <= 0.0_dp) of_read = 1.0_dp
+    where (of_c    <= 0.0_dp) of_c    = 1.0_dp
+
+    ! the weights trained on the samples
+    w = trained(z / spread(of_read, 2, size(z, 2)), &
+         &      c / spread(of_c   , 2, size(c, 2)))
+
+    ! the correction the network states at the instant at
+    state  = inputs(n, h)
+    change = matmul(w, state / spread(of_read, 2, nc)) * spread(of_c, 2, nc)
+
+    ! the polynomial's extension, corrected
+    call this % polynomial % extended(history(:, :, max(1, n - 2):), times(max(1, n - 2):), at, x)
+
+    do a = 1, na
+       x(a, :) = x(a, :) + change(a, :) / h**(a - 1)
+    end do
+
+  contains
+
+    !-----------------------------------------------------------------!
+    ! Returns what the network reads to state the correction a step h
+    ! ahead of instant i: the state there and its own correction
+    !-----------------------------------------------------------------!
+
+    function inputs(i, h) result(read)
+
+      integer , intent(in)  :: i
+      real(dp), intent(in)  :: h
+      real(dp), allocatable :: read(:,:)
+
+      real(dp), allocatable :: of_state(:,:), of_correction(:,:)
+
+      of_state      = scaled(history(:, :, i), h)
+      of_correction = scaled(this % correction(history, times, i, k), h)
+
+      ! a cell a column: its state, then its correction
+      read = transpose(reshape([transpose(of_state), transpose(of_correction)], [nc, 2 * na]))
+
+    end function inputs
+
+  end subroutine network_extended
+
+  !===================================================================!
+  ! Returns the correction of instant i: its state less the polynomial's
+  ! extension to it from the instants up to k before it
+  !===================================================================!
+
+  function correction(this, history, times, i, k) result(c)
+
+    class(network_extension), intent(in) :: this
+    real(dp)                , intent(in) :: history(:,:,:)
+    real(dp)                , intent(in) :: times(:)
+    integer                 , intent(in) :: i, k
+    real(dp), allocatable                :: c(:,:)
+
+    integer :: from
+
+    from = max(1, i - k - 2)
+    c    = history(:, :, i - k)
+
+    call this % polynomial % extended(history(:, :, from:i - k), times(from:i - k), times(i), c)
+
+    c = history(:, :, i) - c
+
+  end function correction
+
+  !===================================================================!
+  ! Returns the components each times the power of the step of its
+  ! order, h^a x^(a): a displacement each
+  !===================================================================!
+
+  pure function scaled(x, h) result(displacement)
+
+    real(dp), intent(in)  :: x(:,:)
+    real(dp), intent(in)  :: h
+    real(dp), allocatable :: displacement(:,:)
+
+    integer :: a
+
+    displacement = x
+
+    do a = 2, size(x, 1)
+       displacement(a, :) = x(a, :) * h**(a - 1)
+    end do
+
+  end function scaled
+
+  !===================================================================!
+  ! Returns the weights of the linear network from the inputs z to the
+  ! outputs c, a sample a column, at the minimum of its Lagrangian; zero
+  ! where its minimization does not converge
+  !===================================================================!
+
+  function trained(z, c) result(w)
+
+    real(dp), intent(in)  :: z(:,:)
+    real(dp), intent(in)  :: c(:,:)
+    real(dp), allocatable :: w(:,:)
+
+    type(dense_network)         :: net
+    type(continuous_manifold)   :: omega
+    type(discrete_manifold)     :: omega_h
+    type(continuous_field)      :: t, loss, misfit
+    type(continuous_field)      :: inputs(size(z, 1))
+    type(continuous_residual)   :: law
+    type(continuous_lagrangian) :: L
+    type(discrete_lagrangian)   :: L_h
+    type(discrete_field)        :: solution, weights
+    integer                     :: s, i, j, k, printed
+
+    ! the network, its weights the design of its manifold
+    net   = dense_network(from=size(z, 1), through=[integer ::], to=size(c, 1), biased=.false.)
+    omega = continuous_manifold(time=interval(0.0_dp, 1.0_dp), design=net % design())
+    t     = omega % coordinate('t')
+    loss  = omega % unknown('loss', [t])
+
+    ! the misfit of every sample, and the least weights at the rounding
+    misfit = real(size(z), dp) * epsilon(1.0_dp) * net % squared_length(omega)
+
+    do s = 1, size(z, 2)
+
+       do i = 1, size(inputs)
+          inputs(i) = continuous_field(omega, [z(i, s)])
+       end do
+
+       call net % connect(from=inputs, on=omega)
+
+       do i = 1, size(c, 1)
+          misfit = misfit + (net % output(i) - c(i, s))**2
+       end do
+
+    end do
+
+    ! the Lagrangian: the loss an unknown, its law paired with its
+    ! multiplier
+    law = continuous_residual(omega, [loss - misfit / 2.0_dp])
+    L   = integral(loss, over=omega % time()) + law % multiplier('lambda')*law
+
+    omega_h = omega % discretize(time=points(2), design=expansion(order=1), scheme=chain([dirk(2)], from=[1]))
+    L_h     = restriction(L, onto=omega_h)
+
+    ! trained by the one minimize, silently
+    printed = verbosity
+    call set_verbosity(0)
+    call L_h % minimize(solution)
+    call set_verbosity(printed)
+
+    allocate(w(size(c, 1), size(z, 1)), source=0.0_dp)
+    if (.not. solution % outcome % converged) return
+
+    ! the weights, an output a row
+    weights = solution % fields([(net % start(k) % name, k = 1, net % num_weights())])
+
+    k = 0
+    do i = 1, size(w, 1)
+       do j = 1, size(w, 2)
+          k       = k + 1
+          w(i, j) = weights % value(1, k)
+       end do
+    end do
+
+  end function trained
 
 end module operation_network
