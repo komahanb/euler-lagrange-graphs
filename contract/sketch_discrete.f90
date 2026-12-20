@@ -8,10 +8,10 @@
 ! The rates are grouped one of two ways, one Lagrangian either way:
 !
 !      explicit      q_t(k) an unknown, the scheme law
-!                    psi_k (sum_i alpha_i q_(k-i) - h q_t(k)) added;
+!                    psi_k (the family's row at step k) added;
 !                    a rate of order r the same law on the rate of
 !                    order r - 1
-!      substituted   q_t(k) = sum_i alpha_i q_(k-i) / h in every term
+!      substituted   q_t(k) from the family's row in every term (BDF)
 !
 ! An entry that no second partial reads (the multiplier at point 0, a
 ! rate at point 0) is not an unknown. The second partials come from
@@ -25,6 +25,8 @@ module sketch_discrete
 
   use iso_fortran_env     , only : int64
   use lagrangian_contract
+  use operation_family    , only : family, bdf, adams
+  use util_derivative_terms, only : derivative_terms, value
   use operation_expression, only : expression
   use operation_field     , only : discrete_field
   use operation_minimizer , only : solve_result
@@ -55,9 +57,19 @@ module sketch_discrete
      procedure :: norm => vector_norm
   end type vector_residual
 
+  ! The row of the scheme at one step: sum over e of c_e x_e = 0, x_e the
+  ! rate below (upper = 0) or the rate (upper = 1) at the instant
+  ! offset_e behind, scaled so that the rate's own coefficient is the
+  ! step's power that the library's tower gives it
+  type :: scheme_row
+     integer , allocatable :: offset(:), upper(:)
+     real(dp), allocatable :: c(:)
+  end type scheme_row
+
   type, extends(discrete_lagrangian) :: scheme_lagrangian
      integer  :: n = 0
      real(dp) :: h = 0.0_dp
+     type(scheme_row), allocatable :: row(:)        ! row(k), k = 1 .. n - 1
      real(dp), allocatable :: t(:)
      integer , allocatable :: entry(:,:)     ! entry(u, k), zero for none
      integer , allocatable :: scheme(:,:)    ! the multiplier of the scheme law of rate u at k
@@ -75,6 +87,7 @@ module sketch_discrete
      procedure :: extent        => extent_vector
      procedure :: nonzeros      => nonzeros_vector
      procedure :: second_partials
+     procedure :: placed
      procedure :: field         => field_vector
   end type scheme_lagrangian
 
@@ -122,13 +135,13 @@ contains
   ! The discrete Lagrangian of a statement on its points
   !===================================================================!
 
-  function scheme_lagrangian_of(statement, points, grouping, alpha) result(this)
+  function scheme_lagrangian_of(statement, points, grouping, scheme) result(this)
 
     use operation_manifold, only : discrete_manifold
     class(lagrangian)      , intent(in) :: statement
     type(discrete_manifold), intent(in) :: points
     integer                , intent(in) :: grouping
-    real(dp)               , intent(in) :: alpha(:)
+    class(family)          , intent(in) :: scheme
     type(scheme_lagrangian)             :: this
 
     integer :: u, v, k, m, nd, nt, i, j
@@ -139,7 +152,7 @@ contains
     allocate(this % domain, source=statement % domain)
     this % points   = points
     this % grouping = grouping
-    this % alpha    = alpha
+    allocate(this % scheme_family, source=scheme)
     this % n        = points % num_points()
     allocate(this % t(0:this % n - 1))
     do k = 0, this % n - 1
@@ -147,6 +160,7 @@ contains
        this % t(k) = position(1)
     end do
     this % h = this % t(1) - this % t(0)
+    call this % placed(this % t)
 
     ! the entries
     nd = size(this % declared)
@@ -224,13 +238,18 @@ contains
             if (this % declared(b) % field == d % field .and. this % declared(b) % rate == 0 &
                  & .and. this % declared(b) % block /= BLOCK_DESIGN) exit
          end do
-         at = [integer ::]
-         by = [real(dp) ::]
-         do i = 1, size(this % alpha)
-            if (k - i + 1 < 0) cycle
-            at = [at, this % entry(b, k - i + 1)]
-            by = [by, this % alpha(i) / (this % t(max(k, 1)) - this % t(max(k, 1) - 1))]
-         end do
+         ! the rate from the row: the rate alone at offset zero
+         associate (r => this % row(max(k, 1)))
+           if (any(r % upper == 1 .and. r % offset > 0)) error stop 'sketch_discrete: a family whose row &
+                &reads earlier rates (Adams) keeps its rates explicit'
+           at = [integer ::]
+           by = [real(dp) ::]
+           do i = 1, size(r % c)
+              if (r % upper(i) == 1 .or. k - r % offset(i) < 0) cycle
+              at = [at, this % entry(b, k - r % offset(i))]
+              by = [by, -r % c(i) / r % c(findloc(r % upper, 1, dim=1))]
+           end do
+         end associate
       end if
     end associate
   end subroutine reads
@@ -265,8 +284,8 @@ contains
     integer :: j
     select case (measured)
     case (OVER_MANIFOLD)
-       k = [(j, j = 1, this % n - 1)]
-       w = this % t(1:this % n - 1) - this % t(0:this % n - 2)
+       k = [(findloc(this % t, this % rule % points(j), dim=1) - 1, j = 1, size(this % rule % points))]
+       w = this % rule % weights
     case (AT_START, ONCE)
        k = [0]
        w = [1.0_dp]
@@ -332,7 +351,7 @@ contains
           end do
        end do
     end do
-    ! the scheme laws: psi_k (sum_i alpha_i q_(k-i) - h q_t(k))
+    ! the scheme laws: psi_k (the row of the family at step k)
     do u = 1, size(this % declared)
        if (this % declared(u) % rate < 1 .or. this % grouping /= RATES_EXPLICIT) cycle
        ! the law of a rate reads the rate one order lower
@@ -343,12 +362,12 @@ contains
        end do
        do k = 1, this % n - 1
           e  = this % scheme(u, k)
-          au = [this % entry(u, k)]
-          bu = [-(this % t(k) - this % t(k - 1))]
-          do i = 1, size(this % alpha)
-             if (k - i + 1 < 0) cycle
-             au = [au, this % entry(b, k - i + 1)]
-             bu = [bu, this % alpha(i)]
+          au = [integer ::]
+          bu = [real(dp) ::]
+          do i = 1, size(this % row(k) % c)
+             if (k - this % row(k) % offset(i) < 0) cycle
+             au = [au, this % entry(merge(u, b, this % row(k) % upper(i) == 1), k - this % row(k) % offset(i))]
+             bu = [bu, this % row(k) % c(i)]
           end do
           s = sum(bu * x(au))
           if (present(value)) value = value + x(e) * s
@@ -657,5 +676,56 @@ contains
     this % applied = this % applied + 1
     call this % dense_direct % solve(rhs, x, achieved)
   end subroutine counted_solve
+
+  ! The instants t, the rows of the scheme on them and its rule, all
+  ! from the family: a BDF row determines the rate from the slope of
+  ! the interpolant through the instants, an Adams row the rate below
+  ! from the quadrature of the rate over the step; the step quadrature
+  ! of the family is the rule of the integrals of L. The first steps
+  ! take the family of the order the instants behind allow.
+  subroutine placed(this, t)
+    class(scheme_lagrangian), intent(inout) :: this
+    real(dp)                , intent(in)    :: t(0:)
+    type(derivative_terms), allocatable :: dt(:), weight(:)
+    class(family), allocatable :: step
+    integer, allocatable :: offset(:), tail(:), instant(:)
+    real(dp), allocatable :: w(:)
+    integer :: k, e, head, order
+    logical :: is_bdf
+    this % t = t
+    dt = [(derivative_terms(t(k) - t(k - 1), 0), k = 1, size(t) - 1)]
+    call this % scheme_family % row_pattern(1, 1, offset, tail)
+    is_bdf = size(offset) > 0
+    order  = merge(size(offset) - 1, 0, is_bdf)
+    if (.not. is_bdf) then
+       call this % scheme_family % row_pattern(0, 1, offset, tail)
+       if (size(offset) == 0) error stop 'sketch_discrete: a staged family (DIRK) or Newmark is the agent''s work'
+       order = size(offset) - 1
+    end if
+    if (allocated(this % row)) deallocate(this % row)
+    allocate(this % row(size(t) - 1))
+    allocate(w(0:size(t) - 1), source=0.0_dp)
+    do k = 1, size(t) - 1
+       if (allocated(step)) deallocate(step)
+       if (is_bdf) then
+          allocate(step, source=bdf(min(order, k)))
+       else
+          allocate(step, source=adams(min(order, k)))
+       end if
+       head = merge(1, 0, is_bdf)
+       call step % row_pattern(head, 1, offset, tail)
+       associate (r => this % row(k))
+         r % offset = [0, offset]
+         r % upper  = [head, tail]
+         r % c      = [-1.0_dp, (value(step % edge_coefficient(dt(1:k), k - offset(e), k, tail(e), head)) &
+              & * value(dt(k))**(tail(e) - head), e = 1, size(offset))]
+         ! scaled as the rows of the first-order backward scheme were
+         r % c = r % c * value(dt(k))**max(0, head - minval(tail))
+       end associate
+       call step % step_quadrature(dt(1:k), k, weight, instant=instant)
+       w(instant) = w(instant) + [(value(weight(e)) * value(dt(k)), e = 1, size(weight))]
+    end do
+    this % rule = quadrature_rule(pack(t, w /= 0.0_dp), pack(w, w /= 0.0_dp))
+  end subroutine placed
 
 end module sketch_discrete

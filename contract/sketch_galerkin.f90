@@ -29,6 +29,7 @@
 module sketch_galerkin
 
   use lagrangian_contract
+  use operation_family    , only : family
   use operation_expression, only : expression
   use operation_manifold  , only : continuous_manifold, discrete_manifold, points
   use operation_field     , only : continuous_field, operator(+), operator(-), operator(*)
@@ -69,6 +70,7 @@ module sketch_galerkin
   type, extends(continuous_lagrangian) :: basis_lagrangian
      real(dp) :: t0 = 0.0_dp, t1 = 1.0_dp
      integer , allocatable :: first(:), size_of(:)
+     type(quadrature_rule), allocatable :: rule(:)   ! the rule of each term
    contains
      procedure :: laid_out
      procedure :: zero_fields     => zero_coefficients
@@ -142,13 +144,16 @@ contains
   end function polynomial_values
 
   ! Gauss-Legendre points and weights on [t0, t1]
-  subroutine polynomial_quadrature(this, points, weights)
+  subroutine polynomial_quadrature(this, points, weights, products, extra)
     class(polynomial_basis), intent(in)  :: this
     real(dp), allocatable  , intent(out) :: points(:), weights(:)
+    integer, optional      , intent(in)  :: products, extra
     real(dp), parameter :: pi = 3.141592653589793238_dp
     real(dp) :: x, p0, p1, p2, dp1
     integer  :: n, i, k, it
+    ! Gauss points: n of them are exact to degree 2n - 1
     n = this % nodes
+    if (present(products)) n = (products * this % p + extra) / 2 + 1
     allocate(points(n), weights(n))
     do i = 1, n
        x = cos(pi * (i - 0.25_dp) / (n + 0.5_dp))
@@ -235,6 +240,13 @@ contains
        this % size_of(u) = 1
        at = at + 1
     end do
+    ! the rule of each term, as its expression decides
+    if (allocated(this % rule)) deallocate(this % rule)
+    allocate(this % rule(size(this % term)))
+    do u = 1, size(this % term)
+       if (this % term(u) % measured == OVER_MANIFOLD) &
+            & call this % rule_of(u, this % rule(u) % points, this % rule(u) % weights)
+    end do
   end subroutine laid_out
 
   integer function base(L, u) result(b)
@@ -281,30 +293,29 @@ contains
     integer , allocatable :: au(:), av(:)
     type(expression) :: x
     real(dp) :: t, w, pu
-    integer  :: k, m, u, v, n, a, measured_here
+    integer  :: k, m, u, v, n, a
     n = size(this % declared)
-    call this % basis % quadrature(points, weights)
     if (present(value)) value = 0.0_dp
     if (present(g)) g = 0.0_dp
     if (present(H)) H = 0.0_dp
-    do k = 1, size(points) + 2
-       if (k <= size(points)) then
+    ! each term on its own rule: exact where its integral closes, a
+    ! term at an end on that end alone
+    do m = 1, size(this % term)
+       select case (this % term(m) % measured)
+       case (OVER_MANIFOLD)
+          points  = this % rule(m) % points
+          weights = this % rule(m) % weights
+       case (AT_END)
+          points  = [this % t1]
+          weights = [1.0_dp]
+       case default
+          points  = [this % t0]
+          weights = [1.0_dp]
+       end select
+       do k = 1, size(points)
           t = points(k)
           w = weights(k)
-          measured_here = OVER_MANIFOLD
-       else if (k == size(points) + 1) then
-          t = this % t0
-          w = 1.0_dp
-          measured_here = AT_START
-       else
-          t = this % t1
-          w = 1.0_dp
-          measured_here = AT_END
-       end if
-       call tuple_at(t)
-       do m = 1, size(this % term)
-          if (this % term(m) % measured /= measured_here .and. .not. (this % term(m) % measured == ONCE &
-               & .and. measured_here == AT_START)) cycle
+          call tuple_at(t)
           if (present(value)) value = value + w * this % term(m) % integrand % value_on(q, nu)
           do u = 1, n
              call reads_at(this, u, t, au, bu)
@@ -396,16 +407,16 @@ contains
   end function number_of
 
   ! The discrete sibling on n points, with the leading part handed down
-  function discretize_basis(this, n, grouping, alpha) result(image)
+  function discretize_basis(this, n, grouping, scheme) result(image)
     class(basis_lagrangian)   , intent(in)  :: this
     integer                   , intent(in)  :: n, grouping
-    real(dp)                  , intent(in)  :: alpha(:)
+    class(family)             , intent(in)  :: scheme
     class(discrete_lagrangian), allocatable :: image
     type(discrete_manifold) :: on
     logical, allocatable    :: pair(:,:,:)
     integer :: m, u, v
     on = this % manifold % discretize(time=points(n))
-    allocate(image, source=scheme_lagrangian_of(this, on, grouping, alpha))
+    allocate(image, source=scheme_lagrangian_of(this, on, grouping, scheme))
     allocate(pair(size(this % term), size(this % declared), size(this % declared)))
     do m = 1, size(this % term)
        do u = 1, size(this % declared)
@@ -507,13 +518,13 @@ contains
 
   ! The rung of L on n points: the discretization is the restriction of
   ! the Lagrangian, and the rung holds both siblings
-  function basis_rung_of(L, n, grouping, alpha) result(r)
+  function basis_rung_of(L, n, grouping, scheme) result(r)
     type(basis_lagrangian), intent(in) :: L
     integer               , intent(in) :: n, grouping
-    real(dp)              , intent(in) :: alpha(:)
+    class(family)         , intent(in) :: scheme
     type(basis_rung) :: r
     allocate(r % continuous, source=L)
-    r % discrete = L % discretize(n, grouping, alpha)
+    r % discrete = L % discretize(n, grouping, scheme)
   end function basis_rung_of
 
   function rung_restriction(this, z) result(image)

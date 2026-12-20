@@ -26,6 +26,7 @@ program test_van_der_pol
 
   use iso_fortran_env     , only : int64
   use lagrangian_contract
+  use operation_family    , only : bdf, adams
   use sketch_spectral     , only : spectral_lagrangian, spectral_fields, spectral_minimizer
   use sketch_discrete     , only : scheme_lagrangian, vector_fields, block_minimizer
   use operation_expression, only : expression, unknown, design, constant, component, &
@@ -98,7 +99,7 @@ program test_van_der_pol
        & '  |lambda_h - lambda|  order  |phi - pi_2|  |psi - pi_1|'
   do i = 1, size(sizes)
      n = sizes(i)
-     L_h = L % discretize(n + 1, RATES_EXPLICIT, [1.0_dp, -1.0_dp])
+     L_h = L % discretize(n + 1, RATES_EXPLICIT, bdf(1))
      select type (L_h)
      type is (scheme_lagrangian)
      select type (reference)

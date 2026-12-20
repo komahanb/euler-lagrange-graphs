@@ -13,6 +13,7 @@
 program test_ratio
   use iso_fortran_env     , only : int64
   use lagrangian_contract
+  use operation_family    , only : bdf, adams
   use sketch_galerkin     , only : polynomial_basis, basis_lagrangian, coefficient_fields, coefficient_residual, galerkin_minimizer, restricted, prolonged
   use sketch_continuous   , only : closed_form_lagrangian, closed_form_fields, closed_form_minimizer
   use sketch_discrete     , only : scheme_lagrangian, vector_fields, vector_residual, block_minimizer
@@ -84,12 +85,12 @@ program test_ratio
      do iq = 1, size(ratios_k)
         nn = ratios_k(iq) * p
         if (nn > 600) cycle
-        L_h = L % discretize(nn + 1, RATES_EXPLICIT, [1.0_dp, -1.0_dp])
+        L_h = L % discretize(nn + 1, RATES_EXPLICIT, bdf(1))
         ! the instants clustered at the ends as the basis resolves them:
         ! the Chebyshev-Gauss-Lobatto points of the interval
         select type (L_h)
         type is (scheme_lagrangian)
-           if (clustered) L_h % t = [(0.5_dp * T_end * (1.0_dp - cos(acos(-1.0_dp) * k / nn)), k = 0, nn)]
+           if (clustered) call L_h % placed([(0.5_dp * T_end * (1.0_dp - cos(acos(-1.0_dp) * k / nn)), k = 0, nn)])
            S_h = L_h
         end select
         by_vectors % form = S_h % forms(by_vectors % memory)

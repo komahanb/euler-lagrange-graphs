@@ -28,6 +28,7 @@ program test_contract
 
   use iso_fortran_env     , only : int64
   use lagrangian_contract
+  use operation_family    , only : bdf, adams
   use sketch_continuous   , only : closed_form_lagrangian, closed_form_fields, closed_form_minimizer
   use sketch_discrete     , only : scheme_lagrangian, vector_fields, block_minimizer
   use operation_expression, only : expression, unknown, design, constant, component, &
@@ -119,7 +120,7 @@ program test_contract
           & '  |d - d exact|  order'
      do i = 1, size(sizes)
         n = sizes(i)
-        L_h = L % discretize(n + 1, grouping, [1.0_dp, -1.0_dp])
+        L_h = L % discretize(n + 1, grouping, bdf(1))
         start = L_h % zero_fields()
         call L_h % minimize(start, solution, by=by_vectors)
         select type (L_h)

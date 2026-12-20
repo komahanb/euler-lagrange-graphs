@@ -54,8 +54,10 @@ module lagrangian_contract
 
   use iso_fortran_env     , only : int64
   use util_precision      , only : dp
-  use operation_expression, only : expression, expression_vertex, partial_derivative, partial_in_design, on_domain
+  use operation_expression, only : expression, expression_vertex, partial_derivative, partial_in_design, on_domain, &
+       & FIRST_COORDINATE
   use operation_expression, only : VERTEX_LEAF, VERTEX_CONSTANT, operator(+)
+  use operation_family    , only : family
   use operation_manifold  , only : continuous_manifold, discrete_manifold
   use operation_field     , only : continuous_field
 
@@ -193,13 +195,25 @@ module lagrangian_contract
      ! every function of a test basis: zero where the fields are
      ! stationary, its size the error of fields that are not
      procedure, non_overridable :: variation
+     ! the rule that integrates a term exactly where its integral closes
+     procedure, non_overridable :: rule_of
      ! the second partials as operators on fields: the coefficients of
      ! each field and of its rate in the stationarity of each field
      procedure(operator_coefficients), deferred :: linear_operator
      ! the discrete sibling on n points of the manifold, its rates
-     ! grouped and related by the scheme alpha
+     ! grouped and related by the scheme, a family of the library
      procedure(discretized_by)       , deferred :: discretize
   end type continuous_lagrangian
+
+  !-------------------------------------------------------------------!
+  ! A quadrature rule: the points of the manifold an integral of L is
+  ! evaluated at, and their weights. The continuous sibling takes the
+  ! rule from its basis, exact where the integral closes; the discrete
+  ! sibling's scheme is its rule. Both integrate the same L.
+  !-------------------------------------------------------------------!
+  type, public :: quadrature_rule
+     real(dp), allocatable :: points(:), weights(:)
+  end type quadrature_rule
 
   !-------------------------------------------------------------------!
   ! The discrete sibling: discrete fields on the points, vector space
@@ -207,9 +221,12 @@ module lagrangian_contract
   type, abstract, extends(lagrangian), public :: discrete_lagrangian
      type(discrete_manifold) :: points
      integer                 :: grouping = RATES_EXPLICIT
-     ! the scheme law of a rate: sum_i alpha(i) q_(k-i) / h - q_t(k);
-     ! a multi-stage scheme lists its stages as history the same way
-     real(dp), allocatable   :: alpha(:)
+     ! the scheme: a family of the library (BDF, Adams), whose rows
+     ! relate a rate to the one below and whose step quadrature is the
+     ! rule of the integrals of L
+     class(family), allocatable :: scheme_family
+     ! the scheme as the rule of the integrals of L over the manifold
+     type(quadrature_rule)   :: rule
      ! the leading part, handed down by the continuous sibling: the
      ! pairs (u, v) of each term in the leading part of their block
      logical , allocatable   :: leading_pair(:,:,:)
@@ -298,10 +315,14 @@ module lagrangian_contract
        real(dp), allocatable              :: v(:)
      end function basis_values
 
-     subroutine basis_quadrature(this, points, weights)
+     ! a rule exact for a product of `products` functions of the basis
+     ! times a polynomial of degree `extra` in the coordinate; without
+     ! them, the basis's own rule
+     subroutine basis_quadrature(this, points, weights, products, extra)
        import :: manifold_basis, dp
        class(manifold_basis), intent(in)  :: this
        real(dp), allocatable, intent(out) :: points(:), weights(:)
+       integer, optional    , intent(in)  :: products, extra
      end subroutine basis_quadrature
 
      function basis_field(this, c, manifold) result(f)
@@ -350,11 +371,11 @@ module lagrangian_contract
        real(dp), allocatable       , intent(out) :: rate(:,:), value(:,:), design(:,:)
      end subroutine operator_coefficients
 
-     function discretized_by(this, n, grouping, alpha) result(image)
-       import :: continuous_lagrangian, discrete_lagrangian, dp
+     function discretized_by(this, n, grouping, scheme) result(image)
+       import :: continuous_lagrangian, discrete_lagrangian, dp, family
        class(continuous_lagrangian), intent(in)  :: this
        integer                     , intent(in)  :: n, grouping
-       real(dp)                    , intent(in)  :: alpha(:)
+       class(family)               , intent(in)  :: scheme
        class(discrete_lagrangian)  , allocatable :: image
      end function discretized_by
 
@@ -747,6 +768,43 @@ contains
   ! for every field unknown, and dL/ds for every number. Returns the
   ! norm of all of them. Nothing in it knows how the fields were made.
   !===================================================================!
+
+  !===================================================================!
+  ! The rule for the term m over the manifold. The expression decides:
+  ! where the integrand is a polynomial in the unknowns and in the
+  ! coordinate, a field of the basis entering it to degree d_u, the
+  ! integral closes and the basis returns the rule exact for the
+  ! product of sum d_u of its functions; otherwise its own rule.
+  !===================================================================!
+
+  subroutine rule_of(this, m, points, weights)
+
+    class(continuous_lagrangian), intent(in)  :: this
+    integer                     , intent(in)  :: m
+    real(dp), allocatable       , intent(out) :: points(:), weights(:)
+
+    type(expression) :: x
+    integer :: u, d, products, extra
+
+    products = 0
+    extra = this % term(m) % integrand % polynomial_degree(FIRST_COORDINATE)
+    do u = 1, size(this % declared)
+       if (this % declared(u) % block == BLOCK_DESIGN .or. this % declared(u) % support == ONCE) cycle
+       x = this % term(m) % integrand
+       do d = 0, 8
+          if (this % vanishes(x)) exit
+          x = this % partial(x, u)
+       end do
+       if (d > 8) extra = -1
+       products = products + max(d - 1, 0)
+    end do
+    if (extra < 0) then
+       call this % basis % quadrature(points, weights)
+    else
+       call this % basis % quadrature(points, weights, products, extra)
+    end if
+
+  end subroutine rule_of
 
   real(dp) function variation(this, field, number, test, t0, t1) result(norm)
 

@@ -33,6 +33,7 @@ program test_basis
 
   use iso_fortran_env     , only : int64
   use lagrangian_contract
+  use operation_family    , only : bdf, adams
   use sketch_galerkin     , only : polynomial_basis, basis_lagrangian, coefficient_fields, galerkin_minimizer, restricted, prolonged, basis_rung
   use sketch_continuous   , only : closed_form_lagrangian, closed_form_fields, closed_form_minimizer
   use sketch_discrete     , only : scheme_lagrangian, vector_fields, block_minimizer
@@ -139,7 +140,7 @@ program test_basis
   print '(a)', ''
   print '(a)', '   the rung of the basis of degree 24: prolongation after restriction against the identity'
   do n = 8, 64, 8
-     R = basis_rung(L, n + 1, RATES_EXPLICIT, [1.0_dp, -1.0_dp])
+     R = basis_rung(L, n + 1, RATES_EXPLICIT, bdf(1))
      print '(a, i4, a, es10.2)', '      n = ', n, '   max |c - P(R(c))| ', R % identity(reference)
   end do
   print '(a)', ''
@@ -147,7 +148,7 @@ program test_basis
   print '(a)', '       n  unknowns      none    frozen   leading    steps   |nu_h - nu|'
   do i = 1, size(sizes)
      n = sizes(i)
-     L_h = L % discretize(n + 1, RATES_EXPLICIT, [1.0_dp, -1.0_dp])
+     L_h = L % discretize(n + 1, RATES_EXPLICIT, bdf(1))
      select type (L_h)
      type is (scheme_lagrangian)
      select type (reference)

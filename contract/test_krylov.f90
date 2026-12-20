@@ -13,6 +13,7 @@
 program test_krylov
   use iso_fortran_env     , only : int64
   use lagrangian_contract
+  use operation_family    , only : bdf, adams
   use sketch_galerkin     , only : polynomial_basis, basis_lagrangian, coefficient_fields, coefficient_residual, galerkin_minimizer, restricted, prolonged
   use sketch_continuous   , only : closed_form_lagrangian, closed_form_fields, closed_form_minimizer
   use sketch_discrete     , only : scheme_lagrangian, vector_fields, vector_residual, block_minimizer, gmres
@@ -80,7 +81,7 @@ program test_krylov
      write(shown_none, '(i6)') most_none
      do iq = 1, size(sizes_k)
         nn = sizes_k(iq)
-        L_h = L % discretize(nn + 1, RATES_EXPLICIT, [1.0_dp, -1.0_dp])
+        L_h = L % discretize(nn + 1, RATES_EXPLICIT, bdf(1))
         select type (L_h)
         type is (scheme_lagrangian)
            S_h = L_h

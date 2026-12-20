@@ -35,6 +35,7 @@ program test_preconditioning
 
   use iso_fortran_env     , only : int64
   use lagrangian_contract
+  use operation_family    , only : bdf, adams
   use sketch_continuous   , only : closed_form_lagrangian, closed_form_fields, closed_form_minimizer, exponential_sum
   use sketch_discrete     , only : scheme_lagrangian, vector_fields, block_minimizer
   use operation_expression, only : expression, unknown, design, constant, component, &
@@ -96,7 +97,7 @@ program test_preconditioning
   do i = 1, size(sizes)
      n = sizes(i)
      ! 2: the continuous fields as the start of the discrete minimize
-     L_h = L % discretize(n + 1, RATES_SUBSTITUTED, [1.0_dp, -1.0_dp])
+     L_h = L % discretize(n + 1, RATES_SUBSTITUTED, bdf(1))
      select type (L_h)
      type is (scheme_lagrangian)
      select type (continuous)
@@ -116,7 +117,7 @@ program test_preconditioning
      end select
      end select
      ! 3: the multipliers, rates explicit
-     L_h = L % discretize(n + 1, RATES_EXPLICIT, [1.0_dp, -1.0_dp])
+     L_h = L % discretize(n + 1, RATES_EXPLICIT, bdf(1))
      from_zero = L_h % zero_fields()
      call L_h % minimize(from_zero, solution, by=by_vectors)
      select type (L_h)
@@ -147,7 +148,7 @@ program test_preconditioning
   print '(a)', '       n  max |mu - 1|  min |mu|  max |mu|'
   do i = 1, size(sizes) - 1
      n = sizes(i)
-     L_h = L % discretize(n + 1, RATES_SUBSTITUTED, [1.0_dp, -1.0_dp])
+     L_h = L % discretize(n + 1, RATES_SUBSTITUTED, bdf(1))
      select type (L_h)
      type is (scheme_lagrangian)
         start = L_h % zero_fields()
@@ -166,7 +167,7 @@ program test_preconditioning
      print '(a)', '       n  unknowns   none  frozen  leading   Newton steps'
      do i = 1, size(sizes)
         n = sizes(i)
-        L_h = L % discretize(n + 1, RATES_SUBSTITUTED, [1.0_dp, -1.0_dp])
+        L_h = L % discretize(n + 1, RATES_SUBSTITUTED, bdf(1))
         do choice = PRECONDITION_NONE, PRECONDITION_LEADING
            by_vectors % solve = SOLVE_ITERATIVE
            by_vectors % preconditioner = choice

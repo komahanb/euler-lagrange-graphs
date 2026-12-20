@@ -13,6 +13,7 @@
 program test_cycle
   use iso_fortran_env     , only : int64
   use lagrangian_contract
+  use operation_family    , only : bdf, adams
   use sketch_galerkin     , only : polynomial_basis, basis_lagrangian, coefficient_fields, galerkin_minimizer, restricted, prolonged
   use sketch_continuous   , only : closed_form_lagrangian, closed_form_fields, closed_form_minimizer
   use sketch_discrete     , only : scheme_lagrangian, vector_fields, block_minimizer
@@ -79,7 +80,7 @@ program test_cycle
   previous_residual = 0.0_dp
   do cycle = 1, size(sizes_c)
      n = sizes_c(cycle)
-     L_h = L % discretize(n + 1, RATES_EXPLICIT, [1.0_dp, -1.0_dp])
+     L_h = L % discretize(n + 1, RATES_EXPLICIT, bdf(1))
      select type (L_h)
      type is (scheme_lagrangian)
         ! warm: the restriction of the field of the cycle before

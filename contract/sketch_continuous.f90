@@ -26,6 +26,7 @@
 module sketch_continuous
 
   use lagrangian_contract
+  use operation_family    , only : family
   use operation_expression, only : expression
   use operation_manifold  , only : continuous_manifold, discrete_manifold, points
   use sketch_discrete     , only : scheme_lagrangian_of
@@ -496,16 +497,16 @@ contains
   end subroutine operator_closed
 
   ! The discrete sibling on n points of the manifold
-  function discretize_closed(this, n, grouping, alpha) result(image)
+  function discretize_closed(this, n, grouping, scheme) result(image)
     class(closed_form_lagrangian), intent(in)  :: this
     integer                      , intent(in)  :: n, grouping
-    real(dp)                     , intent(in)  :: alpha(:)
+    class(family)                , intent(in)  :: scheme
     class(discrete_lagrangian)   , allocatable :: image
     type(discrete_manifold) :: on
     logical, allocatable    :: pair(:,:,:)
     integer :: m, u, v
     on = this % manifold % discretize(time=points(n))
-    allocate(image, source=scheme_lagrangian_of(this, on, grouping, alpha))
+    allocate(image, source=scheme_lagrangian_of(this, on, grouping, scheme))
     ! the leading part, read from the continuous expressions
     allocate(pair(size(this % term), size(this % declared), size(this % declared)))
     do m = 1, size(this % term)

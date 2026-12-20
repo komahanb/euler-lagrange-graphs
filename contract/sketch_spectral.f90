@@ -33,6 +33,7 @@
 module sketch_spectral
 
   use lagrangian_contract
+  use operation_family    , only : family
   use operation_expression, only : expression
   use operation_manifold  , only : continuous_manifold, discrete_manifold, points
   use operation_field     , only : continuous_field, operator(+), operator(-), operator(*)
@@ -584,16 +585,16 @@ contains
   end subroutine operator_spectral
 
   ! The discrete sibling on n points, with the leading part handed down
-  function discretize_spectral(this, n, grouping, alpha) result(image)
+  function discretize_spectral(this, n, grouping, scheme) result(image)
     class(spectral_lagrangian), intent(in)  :: this
     integer                   , intent(in)  :: n, grouping
-    real(dp)                  , intent(in)  :: alpha(:)
+    class(family)             , intent(in)  :: scheme
     class(discrete_lagrangian), allocatable :: image
     type(discrete_manifold) :: on
     logical, allocatable    :: pair(:,:,:)
     integer :: m, u, v
     on = this % manifold % discretize(time=points(n))
-    allocate(image, source=scheme_lagrangian_of(this, on, grouping, alpha))
+    allocate(image, source=scheme_lagrangian_of(this, on, grouping, scheme))
     allocate(pair(size(this % term), size(this % declared), size(this % declared)))
     do m = 1, size(this % term)
        do u = 1, size(this % declared)
