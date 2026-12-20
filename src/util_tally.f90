@@ -61,6 +61,7 @@ module util_tally
   public :: tally
   public :: tally_num_events, tally_event_name, tally_event_of
   public :: resident_kilobytes
+  public :: memory_of_an_image, require_memory
 
   ! The levels an amount can be recorded under are the caller's,
   ! declared outermost first at open; the kinds of amount are named
@@ -448,5 +449,110 @@ contains
     close(unit)
 
   end function resident_kilobytes
+
+  !===================================================================!
+  ! Returns the memory an image may take, in bytes: the least of its
+  ! equal share of the machine's physical memory, of its share of the
+  ! limit of every control group the process is in, and of the limits on
+  ! the process's own address space and data; huge where none is
+  ! readable. Every one is a fact of the machine and of how the program
+  ! was started, not of what else runs, so that two runs, and the images
+  ! of one machine, read the same number.
+  !===================================================================!
+
+  real(dp) function memory_of_an_image() result(bytes)
+
+    character(len=512) :: line, group
+    real(dp)           :: limit
+    integer            :: unit, status, at
+    ! read once
+    real(dp), save     :: stated = -1.0_dp
+
+    bytes = stated
+    if (stated >= 0.0_dp) return
+    bytes = huge(1.0_dp)
+    open(newunit=unit, file='/proc/meminfo', status='old', action='read', iostat=status)
+    if (status == 0) then
+       do
+          read(unit, '(a)', iostat=status) line
+          if (status /= 0) exit
+          if (line(1:9) /= 'MemTotal:') cycle
+          read(line(10:), *, iostat=status) limit
+          if (status == 0) bytes = 1024.0_dp * limit / real(num_images(), dp)
+          exit
+       end do
+       close(unit)
+    end if
+
+    ! the control groups, from the process's own up to the root
+    group = ''
+    open(newunit=unit, file='/proc/self/cgroup', status='old', action='read', iostat=status)
+    if (status == 0) then
+       do
+          read(unit, '(a)', iostat=status) line
+          if (status /= 0) exit
+          if (line(1:3) == '0::') group = line(4:)
+       end do
+       close(unit)
+    end if
+    do while (len_trim(group) > 1)
+       open(newunit=unit, file='/sys/fs/cgroup' // trim(group) // '/memory.max', status='old', action='read', &
+            & iostat=status)
+       if (status == 0) then
+          read(unit, '(a)', iostat=status) line
+          if (status == 0) call limited(line, real(num_images(), dp))
+          close(unit)
+       end if
+       group = group(:index(group, '/', back=.true.) - 1)
+    end do
+
+    open(newunit=unit, file='/proc/self/limits', status='old', action='read', iostat=status)
+    if (status == 0) then
+       do
+          read(unit, '(a)', iostat=status) line
+          if (status /= 0) exit
+          at = 0
+          if (line(1:17) == 'Max address space') at = 18
+          if (line(1:13) == 'Max data size') at = 14
+          if (at > 0) call limited(line(at:), 1.0_dp)
+       end do
+       close(unit)
+    end if
+    stated = bytes
+
+  contains
+
+    ! bytes at most the number the text begins with, a share of it; a
+    ! text without a number, max or unlimited, states no limit
+    subroutine limited(text, shares)
+      character(len=*), intent(in) :: text
+      real(dp)        , intent(in) :: shares
+      real(dp) :: most
+      if (scan(adjustl(text), '0123456789') /= 1) return
+      read(text, *, iostat=status) most
+      if (status == 0) bytes = min(bytes, most / shares)
+      status = 0
+    end subroutine limited
+
+  end function memory_of_an_image
+
+  !===================================================================!
+  ! Stops the program where a solve takes more bytes than an image may,
+  ! naming both: called before any of them is allocated
+  !===================================================================!
+
+  subroutine require_memory(solve, bytes)
+
+    character(len=*), intent(in) :: solve
+    real(dp)        , intent(in) :: bytes
+
+    character(len=300) :: message
+
+    if (bytes <= memory_of_an_image()) return
+    write(message, '(a, a, f0.1, a, f0.1, a)') solve, ' takes ', bytes / 1024.0_dp**3, ' GiB, and an image may take ', &
+         & memory_of_an_image() / 1024.0_dp**3, ' GiB'
+    error stop trim(message)
+
+  end subroutine require_memory
 
 end module util_tally

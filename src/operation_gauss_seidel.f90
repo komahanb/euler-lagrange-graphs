@@ -62,7 +62,7 @@ module operation_gauss_seidel
   use operation_stencil  , only : stencil
   use relation_binary    , only : group_by_key
   use util_factorisation , only : dense_factorisation
-  use util_tally         , only : linear_solves, factorisations
+  use util_tally         , only : linear_solves, factorisations, require_memory
   use operation_traversal, only : traversal, ordered_colours, TRAVERSAL_LEVEL
   use field_calculus     , only : field
 
@@ -259,6 +259,10 @@ contains
     formed = .not. this % diagonal_valid
     if (formed) then
 
+       ! the block of every position, and the factors of this image's
+       call require_memory('gauss_seidel: the diagonal blocks of the sweep', real(storage_size(1.0_dp) / 8, dp) &
+            & * real(w, dp)**2 * real(nb + merge(count([(this % distribution % is_owned((b - 1) * w + 1), b = 1, nb)]), 0, &
+            & w > 1), dp))
        call this % block_diagonal(d)
 
        ! The unknowns the blocks relax: all but the reactions of an

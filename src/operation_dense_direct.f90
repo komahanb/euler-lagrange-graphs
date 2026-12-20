@@ -48,7 +48,7 @@ module operation_dense_direct
   use operation_minimizer, only : minimizer, restrict, solve_result, SOLVE_SINGULAR, SOLVE_CONTINUE, SOLVE_EXHAUSTED
   use iso_fortran_env    , only : int64
   use util_factorisation , only : dense_factorisation
-  use util_tally         , only : linear_solves, factorisations
+  use util_tally         , only : linear_solves, factorisations, require_memory
 
   implicit none
 
@@ -258,6 +258,8 @@ contains
        this % retained_version    = this % action % version()
        this % retained_transposed = this % action % transpose_version()
     else if (.not. factors_current) then
+       ! the matrix and its factors
+       call require_memory('dense_direct: the solve', 2.0_dp * real(storage_size(1.0_dp) / 8, dp) * real(n, dp)**2)
        call compile_matrix_from_action(this % action, this % graph, this % unknown_domain, &
             & this % num_unknowns, n, this % num_components, a, constant, stored=this % stored)
        call this % record_event(factorisations)

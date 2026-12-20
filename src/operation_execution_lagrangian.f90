@@ -101,6 +101,9 @@
 !   counting     K < N: every item of Gamma lies in the ancestry of a
 !                demanded item, so each is computed at least once, one
 !                compute per event; no schedule exists for this K.
+!                With every value retained, M_r + sum_i m_i > M: the
+!                memory law at the last event has every value resident
+!                or computed, so that no schedule exists for any K.
 !   closed form  every w_i >= 0: G >= C_prep + sum_i w_i for any
 !                feasible schedule, by the same argument. The
 !                compute-once schedule of cpu_schedule under the
@@ -200,6 +203,10 @@ module operation_execution_lagrangian
      ! scratch of one compute by kind, the bound M, and M_r: the immutable
      ! inputs and the reserved output storage
      real(dp) :: word = 1.0_dp
+     ! Optional, per plan vertex v: the storage its value takes while
+     ! resident, in memory_unit, replacing word for that vertex, as the
+     ! row and the column of the factors a pivot writes
+     real(dp), allocatable :: stored(:)
      real(dp) :: scratch(EXEC_VERTEX_DERIVATIVE) = 0.0_dp
      ! huge means unspecified; construction derives a finite nonbinding bound.
      real(dp) :: capacity = huge(1.0_dp), reserved = 0.0_dp
@@ -329,6 +336,12 @@ contains
        if (any(costs % iterations < 1)) &
             error stop 'operation_execution_lagrangian: a vertex executes its instruction at least once'
     end if
+    if (allocated(costs % stored)) then
+       if (size(costs % stored) /= n) &
+            error stop 'operation_execution_lagrangian: the storage of a value is given for every vertex of the graph'
+       if (.not. all(ieee_is_finite(costs % stored)) .or. any(costs % stored < 0.0_dp)) &
+            error stop 'operation_execution_lagrangian: storage and scratch are finite nonnegative quantities'
+    end if
     if (any(outputs < 1) .or. any(outputs > n)) &
          error stop 'operation_execution_lagrangian: each output names a vertex'
     do v = 1, n
@@ -412,6 +425,7 @@ contains
           if (allocated(costs % iterations)) this % cost(i) = real(costs % iterations(v), dp) * this % cost(i)
           this % cost(i) = this % cost(i) + costs % operand_read * reads(nodes(v))
           this % memory(i) = costs % word
+          if (allocated(costs % stored)) this % memory(i) = costs % stored(v)
           this % scratch(i) = costs % scratch(nodes(v) % kind)
        end if
     end do
@@ -1319,6 +1333,14 @@ contains
     end if
     if (this % num_primal() >= huge(1) .or. this % num_dual() >= huge(1) .or. this % num_triplets() >= huge(1)) then
        found % status = EXEC_STATUS_UNSUPPORTED
+       return
+    end if
+    ! every value resident after the last event is resident before it or
+    ! computed at it, so that the memory law there bounds their sum
+    ! whatever the order and the count of events
+    if (found % retention == EXEC_RETAIN_ALL .and. this % reserved + sum(this % memory) - this % capacity > &
+         64*epsilon(1.0_dp)*max(1.0_dp, abs(this % capacity))) then
+       call settled(EXEC_STATUS_INFEASIBLE, EXEC_CERTIFICATE_COUNTING)
        return
     end if
     if (present(size_limit)) then

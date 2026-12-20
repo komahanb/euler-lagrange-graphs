@@ -72,12 +72,13 @@ module operation_minimization
   use util_verbosity             , only : verbosity, set_verbosity
   use operation_execution        , only : execution_vertex, EXEC_VERTEX_LEAF, EXEC_VERTEX_INTEGER_POWER
   use operation_execution_lagrangian, only : execution_costs, execution_lagrangian, execution_optimum, &
-       &                                  EXEC_STATUS_OPTIMAL
+       &                                  EXEC_STATUS_OPTIMAL, EXEC_STATUS_INFEASIBLE, EXEC_STATUS_UNSUPPORTED
   use operation_minimizer        , only : minimizer, solve_result, coarse_space, iterate_observer, balanced
   use operation_newton           , only : newton, unknown_elimination
   use operation_split_law        , only : split_law
   use operation_dense_direct     , only : dense_direct
-  use operation_elimination      , only : elimination
+  use operation_elimination      , only : elimination, entry_bytes
+  use util_tally                 , only : memory_of_an_image, require_memory
   use operation_substructured    , only : substructured, direct_over
   use operation_gmres            , only : gmres
   use operation_gauss_seidel     , only : gauss_seidel
@@ -136,6 +137,9 @@ module operation_minimization
   ! (least_solve): direct, its tying rows retained or eliminated, or
   ! iterated
   integer, parameter :: RETAINED_DIRECT = 1, ELIMINATED_DIRECT = 2, ITERATED = 3
+
+  ! The bytes of a real
+  real(dp), parameter :: word = real(storage_size(1.0_dp) / 8, dp)
 
   ! The actions of a scheduled reverse sweep (reversal_schedule)
   integer, parameter, public :: ACTION_RESTORE = 1, ACTION_ADVANCE = 2, ACTION_STORE = 3, ACTION_REVERSE = 4
@@ -1787,6 +1791,24 @@ contains
   ! relax, where the rows of every point determine its unknowns
   ! (relaxed_by_points), and not of a join.
   !
+  ! The cost is minimized under the law of memory of the execution
+  ! Lagrangian, M_r + sum of m_i - M <= 0, every value stored for the
+  ! substitutions: M_r the system as the solve reads it, m_i what vertex
+  ! i stores, M the memory of an image (util_tally). A solve that does
+  ! not meet it is no candidate, whatever its count; where none meets
+  ! it, the program stops before the storage is allocated.
+  !
+  !      bytes          reserved                  a vertex stores
+  !      retained       8 n^2, the matrix         8 (2 m + 1), m = n - k
+  !      eliminated     8 (n - e)^2, the          tying row i, 12 (2 r_i
+  !                     complement                + c_i + 1); pivot k,
+  !                                               8 (2 m + 1)
+  !      iterated       12 z, the entries         pivot k of the points'
+  !                                               blocks, twice 8 (n / w)
+  !                                               (2 m + 1); a direction
+  !                                               of one cycle, 8 n; the
+  !                                               applies, 8 n (1 + 2 g)
+  !
   ! The counts of a direct solve are without fill left out, the same on
   ! both sides. The comparison is a function of the numbers of facts
   ! alone, so that each is formed once and then read by them: the blocks
@@ -1807,8 +1829,8 @@ contains
     integer , allocatable, save :: found(:)
     type(stored_directed_graph) :: over
     integer , allocatable :: reads(:), read_by(:)
-    real(dp), allocatable :: eliminated(:), applies(:)
-    real(dp)              :: numbers(6), cost(3)
+    real(dp), allocatable :: eliminated(:), applies(:), tied(:)
+    real(dp)              :: numbers(6), cost(3), bytes(3)
     logical               :: iterable
     integer               :: n, e, g, w, sweeps, i, k, at
 
@@ -1834,9 +1856,15 @@ contains
        return
     end do
 
-    cost                    = huge(1.0_dp)
-    cost(RETAINED_DIRECT)   = executed([(pivot(n - i), i = 1, n)])
-    cost(ELIMINATED_DIRECT) = executed([eliminated, [(pivot(n - e - i), i = 1, n - e)]])
+    cost  = huge(1.0_dp)
+    bytes = huge(1.0_dp)
+    ! the entries a tying row's elimination keeps: its own, as they are
+    ! and substituted, its diagonal, and those of the rows that read it
+    tied  = pack(real(entry_bytes, dp) * (2.0_dp * real(reads, dp) + real(read_by, dp) + 1.0_dp), rows % tying)
+    call executed(RETAINED_DIRECT, [(pivot(n - i), i = 1, n)], [(factors(n - i), i = 1, n)], &
+         &        reserved=word * real(n, dp)**2)
+    call executed(ELIMINATED_DIRECT, [eliminated, [(pivot(n - e - i), i = 1, n - e)]], &
+         &        [tied, [(factors(n - e - i), i = 1, n - e)]], reserved=word * real(n - e, dp)**2)
     if (iterable) iterable = relaxed_by_points(over, w, rows % tying, rows % reaction_rows)
     if (iterable) then
        k      = iterations()
@@ -1848,8 +1876,16 @@ contains
             &     [(4.0_dp * real(n, dp) * real(modulo(i - 1, krylov % restart) + 1, dp), i = 1, k)], &
             &     2.0_dp * real(over % num_edges(), dp) + real(sweeps, dp) * (2.0_dp * real(over % num_edges(), dp) &
             &      + 2.0_dp * real(w, dp) * real(n, dp) + 4.0_dp * real(n, dp) * real(g, dp))]
-       cost(ITERATED) = executed(applies, iterations=[(merge(k, 1, i == size(applies)), i = 1, size(applies))])
+       ! the blocks of the points and their factors; the directions of
+       ! one cycle, which the next cycles overwrite; the residual and
+       ! the response of a sweep to each reaction, with its product
+       call executed(ITERATED, applies, [[(2.0_dp * real(n / w, dp) * factors(w - i), i = 1, w)], &
+            &        [(merge(word * real(n, dp), 0.0_dp, i <= krylov % restart), i = 1, k)], &
+            &        word * real(n, dp) * real(1 + 2*g, dp)], reserved=real(entry_bytes, dp) * real(over % num_edges(), dp), &
+            &        iterations=[(merge(k, 1, i == size(applies)), i = 1, size(applies))])
     end if
+    if (all(cost == huge(1.0_dp))) call require_memory('operation_minimization: the linear system of a block, by the &
+         &solve that takes least,', minval(bytes))
     ! the elimination where two cost the same
     least = ELIMINATED_DIRECT
     do i = 1, size(cost)
@@ -1864,6 +1900,13 @@ contains
       integer, intent(in) :: m
       pivot = real(m, dp) + 2.0_dp * real(m, dp)**2
     end function pivot
+
+    ! the bytes of the row and the column of the factors pivot k writes,
+    ! m rows after it
+    pure real(dp) function factors(m)
+      integer, intent(in) :: m
+      factors = word * (2.0_dp * real(m, dp) + 1.0_dp)
+    end function factors
 
     ! the points between the two farthest from each other, the farthest
     ! from the first point taken as one of them, in the part of the
@@ -1899,18 +1942,25 @@ contains
       end do
     end function iterations
 
-    ! the least cost of executing the vertices, each after the one
-    ! before it, its operations as often as it iterates
-    real(dp) function executed(operations, iterations)
-      real(dp), intent(in)           :: operations(:)
+    ! the least cost of executing the vertices of a solve, each after the
+    ! one before it, its operations as often as it iterates, and the
+    ! bytes it takes: reserved, the system as it is read, and what each
+    ! vertex stores, every one stored until the substitutions. A solve that
+    ! takes more than an image may is left out, at no finite cost.
+    subroutine executed(solve, operations, stored, reserved, iterations)
+      integer , intent(in)           :: solve
+      real(dp), intent(in)           :: operations(:), stored(:), reserved
       integer , intent(in), optional :: iterations(:)
       type(execution_vertex)     :: vertex(size(operations))
       type(execution_costs)      :: costs
       type(execution_lagrangian) :: execution
       type(execution_optimum)    :: optimum
       integer :: v
-      executed = 0.0_dp
-      if (size(operations) == 0) return
+      bytes(solve) = reserved + sum(stored)
+      if (size(operations) == 0) then
+         cost(solve) = 0.0_dp
+         return
+      end if
       do v = 1, size(operations)
          vertex(v) = execution_vertex(merge(EXEC_VERTEX_LEAF, EXEC_VERTEX_INTEGER_POWER, v == 1), v - 1, 0, &
               & 0, 0, 0, 0, 1.0_dp)
@@ -1918,13 +1968,20 @@ contains
       costs % cost_unit       = 'operation'
       costs % per_vertex_unit = 'operation'
       costs % per_vertex      = operations
+      costs % memory_unit     = 'byte'
+      costs % stored          = stored
+      costs % reserved        = reserved
+      costs % capacity        = memory_of_an_image()
       if (present(iterations)) costs % iterations = iterations
       execution = execution_lagrangian(vertex, [size(operations)], costs)
       optimum   = execution % optimum()
+      ! no schedule of every value retained within the memory, whether
+      ! counted or beyond the size the time expansion is formed at
+      if (optimum % status == EXEC_STATUS_INFEASIBLE .or. optimum % status == EXEC_STATUS_UNSUPPORTED) return
       if (optimum % status /= EXEC_STATUS_OPTIMAL) error stop &
            & 'operation_minimization: the execution of a block''s solve has no certified schedule'
-      executed = optimum % objective
-    end function executed
+      cost(solve) = optimum % objective
+    end subroutine executed
 
   end function least_solve
 
