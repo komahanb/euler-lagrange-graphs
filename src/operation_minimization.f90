@@ -1685,7 +1685,6 @@ contains
     joined = .false.
     if (present(rows)) then
        own % tying = allocated(rows % tying)
-       if (own % tying) own % tying = cheaper_eliminated(rows)
        joined      = rows % is_join()
     end if
     if (own % with_space) then
@@ -1706,7 +1705,26 @@ contains
     else
        M_b = newton(dense_direct(), tolerance=1.0e-13_dp)
     end if
-    if (present(rows)) call paired_with(M_b, rows, own)
+    if (.not. present(rows)) return
+    if (own % tying) then
+       if (.not. cheaper_eliminated(rows)) call retain_tying_rows()
+    end if
+    call paired_with(M_b, rows, own)
+
+  contains
+
+    ! the minimizer inside the elimination in its place
+    subroutine retain_tying_rows()
+      class(minimizer), allocatable :: inside
+      select type (M_b)
+      type is (newton)
+         select type (complement => M_b % inner)
+         type is (elimination)
+            allocate(inside, source=complement % inner)
+         end select
+         if (allocated(inside)) call move_alloc(inside, M_b % inner)
+      end select
+    end subroutine retain_tying_rows
 
   end subroutine default_minimizer
 
@@ -1722,33 +1740,37 @@ contains
   !                    pivot k of the n - e left  m + 2 m^2 , m = n - e - k
   !
   ! The counts are of a direct solve without fill left out, the same on
-  ! both sides. Blocks of as many rows and tying rows share one
-  ! comparison, formed once for a run of them.
+  ! both sides. The comparison reads n, e and the sum of r_i c_i alone,
+  ! and is formed again where one of them changes. It decides whether the
+  ! elimination is taken, not the minimizer inside it.
   !===================================================================!
 
   logical function cheaper_eliminated(rows) result(cheaper)
 
     type(residual_operator), intent(in) :: rows
 
-    integer, save         :: compared(2) = -1
-    logical, save         :: lower      = .true.
+    real(dp), save        :: compared(3) = -1.0_dp
+    logical , save        :: lower       = .true.
     integer , allocatable :: reads(:), read_by(:)
+    real(dp), allocatable :: eliminated(:)
+    real(dp)              :: facts(3)
     integer               :: n, e, i, k
 
     n = rows % num_unknowns()
     e = count(rows % tying)
-    if (any(compared /= [n, e])) then
-       allocate(reads(n), read_by(n), source=0)
-       associate (over => rows % coupling(by_rules=.true.))
-         do k = 1, over % num_edges()
-            if (over % edge_tail(k) == over % edge_head(k)) cycle
-            reads(over % edge_head(k))   = reads(over % edge_head(k)) + 1
-            read_by(over % edge_tail(k)) = read_by(over % edge_tail(k)) + 1
-         end do
-       end associate
-       lower = executed([pack(2.0_dp * real(reads, dp) * real(read_by, dp), rows % tying), &
-            & [(pivot(n - e - i), i = 1, n - e)]]) < executed([(pivot(n - i), i = 1, n)])
-       compared = [n, e]
+    allocate(reads(n), read_by(n), source=0)
+    associate (over => rows % coupling(by_rules=.true.))
+      do k = 1, over % num_edges()
+         if (over % edge_tail(k) == over % edge_head(k)) cycle
+         reads(over % edge_head(k))   = reads(over % edge_head(k)) + 1
+         read_by(over % edge_tail(k)) = read_by(over % edge_tail(k)) + 1
+      end do
+    end associate
+    eliminated = pack(2.0_dp * real(reads, dp) * real(read_by, dp), rows % tying)
+    facts      = [real(n, dp), real(e, dp), sum(eliminated)]
+    if (any(facts /= compared)) then
+       lower    = executed([eliminated, [(pivot(n - e - i), i = 1, n - e)]]) < executed([(pivot(n - i), i = 1, n)])
+       compared = facts
     end if
     cheaper = lower
 
