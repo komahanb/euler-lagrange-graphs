@@ -137,6 +137,9 @@ module operation_minimization
   !-------------------------------------------------------------------!
 
   type, abstract :: march_state
+     ! the largest residual of the rows of a block at the march's
+     ! solution
+     real(dp) :: stationarity = 0.0_dp
   end type march_state
 
   !-------------------------------------------------------------------!
@@ -222,6 +225,11 @@ module operation_minimization
      procedure(multiplier_received), deferred :: adjoint_received
      procedure(multipliers_placed), deferred :: adjoint_placed
      procedure(solution_with_multipliers), deferred :: adjoint_solution
+     ! The solution from an estimate, by a minimizer stated or, absent,
+     ! by the one the facts choose, on one manifold and on the manifold
+     ! of each part of a join
+     procedure(minimand_solution) , deferred :: minimized
+     procedure(minimand_solutions), deferred :: minimized_on_parts
      ! A predictor: matched to the data, its instants, blocks and
      ! continuation the data's, its own fields each restricted by one
      ! of the restrictions, and the data's fields it does not have
@@ -569,8 +577,21 @@ module operation_minimization
      ! Whether the program stated the stop of the design, which the tree
      ! then prints
      logical                        :: design_stated = .false.
+     ! The blocks between the states a reverse sweep stores, or the
+     ! states it stores by the binomial schedule; zero, every state
+     integer                        :: checkpoint = 0
+     integer                        :: snapshots  = 0
+     ! Whether each block after the first begins from the history, and
+     ! the start of its unknowns of time alone and of its fields of
+     ! space (operation_discretization); unallocated, as the laws state:
+     ! from the estimate
+     logical, allocatable           :: continued
+     integer, allocatable           :: start, start_of_space
    contains
-     procedure :: minimize => minimization_minimize
+     procedure, private :: minimizer_solution
+     procedure, private :: minimizer_solutions
+     generic   :: minimize => minimizer_solution, minimizer_solutions
+     procedure :: marched  => minimization_marched
      procedure :: reversed => minimization_reversed
      procedure :: tree     => minimizer_tree
      procedure, private :: block_solved
@@ -581,6 +602,30 @@ module operation_minimization
      procedure, private, non_overridable :: factorised
      procedure, private, non_overridable :: linearized_solution
   end type discrete_minimizer
+
+  abstract interface
+
+     !----------------------------------------------------------------!
+     ! Interfaces for the solution from an estimate, with its outcome
+     !----------------------------------------------------------------!
+
+     recursive subroutine minimand_solution(this, solution, estimate, by)
+       import :: minimand, discrete_field, discrete_minimizer
+       class(minimand)         , intent(in)           :: this
+       type(discrete_field)    , intent(out)          :: solution
+       type(discrete_field)    , intent(in)           :: estimate
+       type(discrete_minimizer), intent(in), optional :: by
+     end subroutine minimand_solution
+
+     recursive subroutine minimand_solutions(this, solutions, estimates, by)
+       import :: minimand, discrete_field, discrete_minimizer
+       class(minimand)         , intent(in)           :: this
+       type(discrete_field)    , intent(out)          :: solutions(:)
+       type(discrete_field)    , intent(in)           :: estimates(:)
+       type(discrete_minimizer), intent(in), optional :: by
+     end subroutine minimand_solutions
+
+  end interface
 
   !-------------------------------------------------------------------!
   ! Type that models a tier of a predicted march: its minimand, its
@@ -681,7 +726,7 @@ contains
 
   function discrete_minimizer_of(data, block, design_iterations, design_tolerance, predictor, predictor_minimizer, &
        & restrictions, prolongations, monitors, design_penalty, design_refusal, bfgs_start, design_multipliers, &
-       & design_convexity, design_trust, design_elimination, design_splits) result(this)
+       & checkpoint, snapshots, continued, start, start_of_space, design_convexity, design_trust, design_elimination, design_splits) result(this)
 
     class(minimand) , intent(in)           :: data
     class(minimizer), intent(in), optional :: block
@@ -697,6 +742,9 @@ contains
     real(dp)        , intent(in), optional :: design_multipliers(:)
     class(unknown_elimination), intent(in), optional :: design_elimination
     type(split_law) , intent(in), optional :: design_splits(:)
+    integer         , intent(in), optional :: checkpoint, snapshots
+    logical         , intent(in), optional :: continued
+    integer         , intent(in), optional :: start, start_of_space
     type(discrete_minimizer)               :: this
 
     integer, allocatable    :: from_part(:), from_vertex(:), to_part(:), to_vertex(:), read(:)
@@ -773,6 +821,11 @@ contains
     end if
     if (present(design_elimination)) allocate(this % design_elimination, source=design_elimination)
     if (present(design_splits)) this % design_splits = design_splits
+    if (present(checkpoint)) this % checkpoint = checkpoint
+    if (present(snapshots))  this % snapshots  = snapshots
+    if (present(continued))  this % continued  = continued
+    if (present(start))      this % start      = start
+    if (present(start_of_space)) this % start_of_space = start_of_space
     this % design_stated = present(design_iterations) .or. present(design_tolerance) .or. present(design_penalty) &
          & .or. present(design_refusal) .or. present(bfgs_start) .or. present(design_multipliers) &
          & .or. present(design_convexity) .or. present(design_trust) .or. present(design_elimination) &
@@ -798,7 +851,38 @@ contains
   end function discrete_minimizer_of
 
   !===================================================================!
-  ! Minimizes: the march. Forward, each block's rows at the state solved
+  ! Minimizes the data by this minimizer, from an estimate: the one
+  ! field of a manifold, or one on the manifold of each part of a join.
+  ! A program that states its own minimizer calls it so; every other
+  ! calls the minimization of its Lagrangian, whose facts choose one.
+  !
+  !      call M_h % minimize(L_h, solution, from=estimate)
+  !===================================================================!
+
+  recursive subroutine minimizer_solution(this, data, solution, from)
+
+    class(discrete_minimizer), intent(in)  :: this
+    class(minimand)          , intent(in)  :: data
+    type(discrete_field)     , intent(out) :: solution
+    type(discrete_field)     , intent(in)  :: from
+
+    call data % minimized(solution, from, by=this)
+
+  end subroutine minimizer_solution
+
+  recursive subroutine minimizer_solutions(this, data, solutions, from)
+
+    class(discrete_minimizer), intent(in)  :: this
+    class(minimand)          , intent(in)  :: data
+    type(discrete_field)     , intent(out) :: solutions(:)
+    type(discrete_field)     , intent(in)  :: from(:)
+
+    call data % minimized_on_parts(solutions, from, by=this)
+
+  end subroutine minimizer_solutions
+
+  !===================================================================!
+  ! Marches. Forward, each block's rows at the state solved
   ! by its minimizer, the solution written, and each column of the
   ! expansion solved against the factors of the jacobian at the
   ! solution; the solutions assembled, one on each manifold of the
@@ -808,7 +892,7 @@ contains
   ! once; state present, the state of the march.
   !===================================================================!
 
-  subroutine minimization_minimize(this, data, estimates, solutions, converged, state)
+  subroutine minimization_marched(this, data, estimates, solutions, converged, state)
 
     class(discrete_minimizer)      , intent(in)            :: this
     class(minimand)                , intent(in)            :: data
@@ -837,6 +921,7 @@ contains
     type(monitor)     , allocatable :: monitors(:)
     class(iterate_observer), allocatable :: observer
     integer                         :: i, b, j, k, n
+    real(dp)                        :: residual
 
     call data % validate()
     if (allocated(this % monitors)) then
@@ -921,9 +1006,9 @@ contains
           ! the block corrected along the space the predictor spans,
           ! where its minimizer corrects along one
           call data % spanning(b, march, blk, tiers(1) % blk, space)
-          call this % block_solved(data, blk, met, reference, space, observer)
+          call this % block_solved(data, blk, met, reference, space, observer, residual=residual)
        else
-          call this % block_solved(data, blk, met, observer=observer, preceding=preceding)
+          call this % block_solved(data, blk, met, observer=observer, preceding=preceding, residual=residual)
        end if
        if (.not. met) then
           if (present(converged)) then
@@ -934,6 +1019,7 @@ contains
           error stop 'operation_minimization: minimize did not converge on the rows of a block'
        end if
        call data % written(blk, blk % q, 0, march)
+       march % stationarity = max(march % stationarity, residual)
        if (size(columns, 2) == 0) cycle
        part = this % block_exchange(data, blk)
        call this % factorised(data, blk, part, .false., system, tolerance)
@@ -964,7 +1050,7 @@ contains
     end if
     if (present(state)) call move_alloc(march, state)
 
-  end subroutine minimization_minimize
+  end subroutine minimization_marched
 
   !===================================================================!
   ! Composes a coarser tier into a minimand: the coarser minimand, the
@@ -1194,7 +1280,7 @@ contains
   ! reused where it solves as many unknowns (system_solution).
   !===================================================================!
 
-  subroutine block_solved(this, data, blk, converged, reference, spanned, observer, preceding)
+  subroutine block_solved(this, data, blk, converged, reference, spanned, observer, preceding, residual)
 
     class(discrete_minimizer), intent(in)           :: this
     class(minimand)          , intent(in)           :: data
@@ -1204,6 +1290,7 @@ contains
     type(coarse_space)       , intent(in), optional :: spanned
     class(iterate_observer)  , intent(in), optional, allocatable :: observer
     class(minimizer), allocatable, intent(inout), optional :: preceding
+    real(dp)                 , intent(out), optional :: residual
 
     class(minimizer), allocatable :: M_b
 
@@ -1214,7 +1301,7 @@ contains
        if (allocated(observer)) allocate(M_b % observer, source=observer)
     end if
     call system_solution(M_b, blk % rows, data % facts(), blk % design, blk % q, converged, &
-         & owners=data % unknown_owners(blk), preceding=preceding)
+         & owners=data % unknown_owners(blk), preceding=preceding, residual=residual)
 
   end subroutine block_solved
 
@@ -1651,7 +1738,7 @@ contains
   ! first step that does not contract.
   !===================================================================!
 
-  subroutine system_solution(M_b, rows, facts, design, q, converged, owners, inputs, preceding)
+  subroutine system_solution(M_b, rows, facts, design, q, converged, owners, inputs, preceding, residual)
 
     class(minimizer)               , intent(in)            :: M_b
     type(residual_operator)        , intent(in)            :: rows
@@ -1662,6 +1749,7 @@ contains
     integer                        , intent(in) , optional :: owners(:)
     type(stored_field), allocatable, intent(out), optional :: inputs(:)
     class(minimizer), allocatable, intent(inout), optional :: preceding
+    real(dp)                       , intent(out), optional :: residual
 
     class(minimizer), allocatable :: solver
     type(solve_result)            :: outcome
@@ -1694,6 +1782,7 @@ contains
     q = part % assembled(local)
     outcome   = solver % result()
     converged = outcome % converged()
+    if (present(residual)) residual = achieved
     if (present(inputs) .and. converged) call rows_evaluated(rows, design, q, y, inputs)
     if (present(preceding)) call move_alloc(solver, preceding)
 

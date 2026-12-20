@@ -50,6 +50,7 @@ module operation_field
   private
   public :: continuous_support, discrete_support
   public :: continuous_field, discrete_field, restriction, prolongation, monitor, tuple_evaluation
+  public :: outcome
   public :: unknown_field, coordinate_field, integral, maximum, representation
   public :: united, union_at, union_shares, points_matched, functional_value
   public :: WHOLE, TIME_FACE, TIME_FACTOR, SPACE_FACTOR, DESIGN_FACTOR, SPACE_FACE
@@ -178,6 +179,20 @@ module operation_field
   end interface
 
   !-------------------------------------------------------------------!
+  ! Type that models the outcome of a minimization, returned with its
+  ! solution: whether the march converged and the design it leaves free
+  ! was found, the stationarity of the Lagrangian reached, and the
+  ! estimate of the error of the objective, J - J_h. Each magnitude is
+  ! the largest real until it is formed.
+  !-------------------------------------------------------------------!
+
+  type :: outcome
+     logical  :: converged    = .false.
+     real(dp) :: stationarity = huge(1.0_dp)
+     real(dp) :: estimate     = huge(1.0_dp)
+  end type outcome
+
+  !-------------------------------------------------------------------!
   ! Type that models the continuous field: one expression per
   ! component, on one support.
   !
@@ -265,7 +280,8 @@ module operation_field
      ! integrals over the space factor; such an integral enters a field
      ! linearly, times fields of time alone
      type(expression), allocatable :: integrand(:)
-
+     ! Of a solution of a minimization, what it reached
+     type(outcome)                 :: outcome
    contains
 
      ! The derivatives, the partials and the stationarity
@@ -280,7 +296,6 @@ module operation_field
      procedure :: boundary_terms => field_boundary_terms
 
      ! The discrete image and the functionals of a solution
-     procedure :: discretize     => field_discretize
      procedure :: at             => field_at
      procedure :: on_tuple       => field_on_tuple
      procedure :: prepared_on    => field_prepared_on
@@ -345,8 +360,12 @@ module operation_field
      type(tuple_evaluation), allocatable :: jet(:)
   end type restriction
 
+  ! The same word, of a field onto a discrete manifold: its values at
+  ! the points. The restriction of a Lagrangian or a residual extends
+  ! this generic (operation_lagrangian).
   interface restriction
      module procedure restriction_of
+     module procedure field_restricted
   end interface restriction
 
   !-------------------------------------------------------------------!
@@ -533,7 +552,8 @@ module operation_field
      ! summed segment by segment, and the formula it is recognised by,
      ! of each piece of the objective
      type(functional_value) , allocatable :: objective_value(:)
-
+     ! of a solution of a minimization, what it reached
+     type(outcome)                        :: outcome
    contains
 
      procedure :: values
@@ -3438,28 +3458,28 @@ contains
   !      value(p, k) = component k at position(p)
   !===================================================================!
 
-  function field_discretize(this, on) result(sampled)
+  function field_restricted(f, onto) result(sampled)
 
-    class(continuous_field), intent(in) :: this
-    class(discrete_support), intent(in) :: on
+    class(continuous_field), intent(in) :: f
+    class(discrete_support), intent(in) :: onto
     type(discrete_field)                :: sampled
 
     integer :: p, k
 
-    if (.not. on % identity % matches(this % on)) then
-       error stop 'operation_field: discretize requires the discretization of the field''s own manifold'
+    if (.not. onto % identity % matches(f % on)) then
+       error stop 'operation_field: a restriction is onto the discretization of the field''s own manifold'
     end if
-    allocate(sampled % on, source=on)
-    allocate(sampled % name(size(this % component)))
-    sampled % name = this % name
-    allocate(sampled % value(on % num_points(), size(this % component)))
-    do p = 1, on % num_points()
-       do k = 1, size(this % component)
-          sampled % value(p, k) = this % component(k) % value_at(on % position(p))
+    allocate(sampled % on, source=onto)
+    allocate(sampled % name(size(f % component)))
+    sampled % name = f % name
+    allocate(sampled % value(onto % num_points(), size(f % component)))
+    do p = 1, onto % num_points()
+       do k = 1, size(f % component)
+          sampled % value(p, k) = f % component(k) % value_at(onto % position(p))
        end do
     end do
 
-  end function field_discretize
+  end function field_restricted
 
   !===================================================================!
   ! Creates the discrete field from values: value(p, k) at point p,

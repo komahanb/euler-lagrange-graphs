@@ -131,17 +131,12 @@ module operation_design_stationarity
   !                  maxima, zero otherwise
   !      equal(g)    whether the g-th law is an equality
   !      pins(j)     the members that pin the j-th coordinate
-  !      checkpoint  the blocks between the states stored, and the
-  !      snapshots   states stored, each unallocated where minimize
-  !                  states none, so that the march is told none
   !-------------------------------------------------------------------!
 
   type, extends(operation) :: design_stationarity
      type(design_record)     , pointer     :: record => null()
      type(discrete_field)    , allocatable :: estimates(:)
      type(discrete_minimizer), allocatable :: by
-     integer                 , allocatable :: checkpoint
-     integer                 , allocatable :: snapshots
      integer                               :: num_designs   = 0
      integer                               :: bfgs_start    = 0
      logical                               :: quasi         = .false.
@@ -230,11 +225,10 @@ contains
   ! nor BFGS's.
   !===================================================================!
 
-  function stationarity_of(iterates, estimates, checkpoint, snapshots, by) result(this)
+  function stationarity_of(iterates, estimates, by) result(this)
 
     class(discrete_minimand) , intent(in)           :: iterates(:)
     class(discrete_field)    , intent(in)           :: estimates(:)
-    integer                  , intent(in), optional :: checkpoint, snapshots
     class(discrete_minimizer), intent(in), optional :: by
     type(design_stationarity)                       :: this
 
@@ -242,10 +236,8 @@ contains
     integer, allocatable     :: pin(:)
     integer                  :: k, p, i, j, n
 
-    ! the schedule of the states, the blocks' minimizer and its rule of
-    ! the BFGS start
-    if (present(checkpoint)) this % checkpoint = checkpoint
-    if (present(snapshots))  this % snapshots  = snapshots
+    ! the blocks' minimizer, with the schedule of the states it stores,
+    ! and its rule of the BFGS start
     this % bfgs_start = defaults % bfgs_start
     if (present(by)) then
        allocate(this % by, source=by)
@@ -380,17 +372,16 @@ contains
   ! elimination leave the step with the multipliers of the laws that read
   ! them alone, whose rows state no other coordinate.
   ! Returns the solutions at the design found, each member's with its
-  ! multipliers of the design (multipliers_placed); converged false
-  ! where the iteration stopped short of its tolerance, which stops the
-  ! program where converged is absent. The members are left at the
-  ! design returned.
+  ! multipliers of the design (multipliers_placed) and the outcome: not
+  ! converged where the iteration stopped short of its tolerance, and
+  ! the stationarity reached. The members are left at the design
+  ! returned.
   !===================================================================!
 
-  subroutine zero(this, solutions, converged)
+  subroutine zero(this, solutions)
 
     class(design_stationarity), intent(inout)         :: this
     type(discrete_field)      , intent(out)           :: solutions(:)
-    logical                   , intent(out), optional :: converged
 
     type(discrete_minimizer)    :: defaults
     type(newton)                :: design
@@ -409,7 +400,6 @@ contains
     logical , allocatable       :: owned(:)
     character(len=900)          :: message
 
-    if (present(converged)) converged = .true.
     most     = defaults % design_iterations
     relative = defaults % design_tolerance
     if (allocated(this % by)) then
@@ -548,6 +538,10 @@ contains
       end do
       call this % multipliers_placed(returned, z(n + 1:n + m), solutions)
     end associate
+    do j = 1, size(solutions)
+       solutions(j) % outcome % converged    = outcome % reason == SOLVE_CONVERGED
+       solutions(j) % outcome % stationarity = max(solutions(j) % outcome % stationarity, achieved)
+    end do
 
     ! the stop: the zero of F to the tolerance, or short of it
     if (outcome % reason == SOLVE_CONVERGED) then
@@ -566,8 +560,6 @@ contains
        end if
        message = trim(message) // '. The design returned is the last it accepted. Its multipliers are those of &
             &that iterate, not the rates of J, which they are at a stationary point alone'
-       if (.not. present(converged)) error stop trim(message)
-       converged = .false.
        if (verbosity >= 1) print '(a)', trim(message)
     end if
     deallocate(this % record)
@@ -967,10 +959,6 @@ contains
     e2 = this % entered(k + 1) - 1
     associate (iterate => this % record % iterates(k))
       if (allocated(iterate % parts)) then
-         if (allocated(this % checkpoint) .or. allocated(this % snapshots)) then
-            error stop 'operation_design_stationarity: a join is solved without a schedule of checkpoints or &
-                 &snapshots'
-         end if
          if (this % quasi) then
             call iterate % joined_zero_at_design(this % estimates(e1:e2), solutions(e1:e2), kappa, &
                  & functional_kappa, this % by)
@@ -980,14 +968,13 @@ contains
          return
       end if
       if (this % quasi) then
-         call iterate % zero_at_design(this % estimates(e1), solutions(e1), this % checkpoint, this % snapshots, &
-              & one_kappa, one_functional, converged=solved, by=this % by)
+         call iterate % zero_at_design(this % estimates(e1), solutions(e1), one_kappa, one_functional, &
+              & converged=solved, by=this % by)
          if (.not. solved) return
          allocate(functional_kappa(size(one_functional, 1), size(one_functional, 2), 1))
          functional_kappa(:, :, 1) = one_functional
       else
-         call iterate % zero_at_design(this % estimates(e1), solutions(e1), this % checkpoint, this % snapshots, &
-              & one_kappa, converged=solved, by=this % by)
+         call iterate % zero_at_design(this % estimates(e1), solutions(e1), one_kappa, converged=solved, by=this % by)
          if (.not. solved) return
       end if
     end associate

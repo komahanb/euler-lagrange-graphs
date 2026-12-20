@@ -132,6 +132,7 @@ module operation_family
      procedure :: caution   => chain_caution
      procedure :: work        => chain_work
      procedure :: family_runs => chain_runs
+     procedure :: has_enrichment => chain_has_enrichment
      procedure, private :: chain_equal
      generic :: operator(==) => chain_equal
 
@@ -199,6 +200,7 @@ module operation_family
      generic :: operator(==) => family_equal
 
      procedure, private, non_overridable :: require_newmark_equation
+     procedure :: has_enrichment     => family_has_enrichment
      procedure, private, non_overridable :: family_enrichment
      procedure, private, non_overridable :: tableau_order
   end type family
@@ -1839,6 +1841,48 @@ contains
     end select
 
   end function family_enrichment
+
+  !===================================================================!
+  ! Returns whether a family has an enrichment: every Adams family, a
+  ! BDF family below order six, a tableau below order four
+  !===================================================================!
+
+  function family_has_enrichment(this) result(has)
+
+    class(family), intent(in) :: this
+    logical                   :: has
+
+    select case (this % geometry)
+    case (FAMILY_ADAMS)
+       has = .true.
+    case (FAMILY_BDF)
+       has = this % order < 6
+    case (FAMILY_DIRK)
+       has = this % tableau_order() < 4
+    case default
+       has = .false.
+    end select
+
+  end function family_has_enrichment
+
+  !===================================================================!
+  ! Returns whether every family of a chain has an enrichment
+  !===================================================================!
+
+  function chain_has_enrichment(this) result(has)
+
+    class(chain), intent(in) :: this
+    logical                  :: has
+
+    integer :: b
+
+    has = .false.
+    do b = 1, size(this % scheme)
+       if (.not. this % scheme(b) % has_enrichment()) return
+    end do
+    has = .true.
+
+  end function chain_has_enrichment
 
   !===================================================================!
   ! Returns the chain of the enrichments, block by block, on the same

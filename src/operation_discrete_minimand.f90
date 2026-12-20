@@ -44,7 +44,8 @@ module operation_discrete_minimand
   use util_derivative_terms             , only : product_derivative
   use util_derivative_terms             , only : value
   use util_derivative_terms             , only : operator(*)
-  use operation_field                   , only : continuous_field, discrete_field, TIME_FACE
+  use, intrinsic :: iso_fortran_env    , only : error_unit
+  use operation_field                   , only : continuous_field, discrete_field, TIME_FACE, outcome
   use operation_field                   , only : restriction, prolongation, monitor
   use operation_field                   , only : tuple_evaluation
   use operation_field                   , only : operator(+)
@@ -59,7 +60,7 @@ module operation_discrete_minimand
   use view_read_write                   , only : bipartite_digraph, FIRST_PART, SECOND_PART
   use view_directed_product            , only : product_graph, FIRST_FACTOR, SECOND_FACTOR
   use operation_scheme_stencil          , only : derived_constraints
-  use util_verbosity                    , only : verbosity
+  use util_verbosity                    , only : verbosity, set_verbosity
   use transform_partitioner             , only : linear_partitioner
   use operation_minimizer               , only : minimizer, coarse_space, iterate_observer
   use operation_minimization            , only : minimand, march_state, block_facts, discrete_minimizer, minimizer_of
@@ -140,17 +141,21 @@ module operation_discrete_minimand
 
    contains
 
-     ! The minimization: one estimate, or one on each part of a join; a
-     ! march stated again, a copy that continues as stated; then on the
-     ! points, at the design the pins fix. A type that finds a design
-     ! states the minimization on the points again.
+     ! The minimization, the one call: the solution, on one manifold or
+     ! on the manifold of each part of a join, from an estimate, with
+     ! its outcome. minimized and minimized_on_parts take a minimizer
+     ! as well (discrete_minimizer, minimize). On the points, the march
+     ! at the design the pins fix: a type that finds a design states
+     ! solved_on_points and solved_on_parts again.
      procedure, private :: minimize_field
      procedure, private :: minimize_fields
      generic :: minimize => minimize_field, minimize_fields
-     procedure, private, non_overridable :: joined_march
-     procedure, private :: restates_march
-     procedure :: minimize_on_points
-     procedure :: minimize_on_parts
+     procedure :: minimized          => minimand_minimized
+     procedure :: minimized_on_parts => minimand_minimized_on_parts
+     procedure :: solved_on_points   => minimand_solved_on_points
+     procedure :: solved_on_parts    => minimand_solved_on_parts
+     procedure, private, non_overridable :: objective_error
+     procedure, private, non_overridable :: zero_on
 
      ! What an iteration on the design, on the instants or on the
      ! families reads of the march: the marches at a design, the
@@ -337,50 +342,176 @@ contains
   end function num_represented
 
   !===================================================================!
-  ! Minimizes the discretization from one estimate: on the points of
-  ! its manifold, its march as stated (minimize_on_points), a discrete
-  ! residual at the design its pins fix and a discrete Lagrangian over
-  ! the design they leave free.
+  ! Minimizes the discretization: its zero where no design is free, and
+  ! the stationary point of the Lagrangian where one is, from an
+  ! estimate, the field zero where none is given. The minimizer is the
+  ! one the facts of the blocks choose. The solution has the states and
+  ! their jets, each multiplier under its name, the design, and its
+  ! outcome: whether the march and the design converged, the largest
+  ! residual reached, and the estimate of J - J_h, the sum of the
+  ! disagreement along time with the enrichment (objective_error). A
+  ! minimization that did not converge prints so and returns the
+  ! estimate it began from or the last design it accepted, its outcome
+  ! not converged.
   !
-  !      a join              the estimate restricted to each part, the
-  !                          fields minimized, the solutions assembled
-  !      continued differs   minimize a copy with continued set
-  !      otherwise           minimize_on_points
+  !      call L_h % minimize(solution)
+  !      call L_h % minimize(solution, from=estimate)
   !
-  ! Continued. Each block of the chain after the first starts Newton's
-  ! iteration from the solution at the last instant before it,
-  ! extrapolated to the block's last instant by the start stated
-  ! (extrapolated), at its instants and the stages of its steps, rather than
-  ! from the estimate, which then gives the first block alone, its
-  ! derivatives along time those of the estimate: the march of a
-  ! motion the estimate does not follow.
-  !
-  ! Without a design to find, converged present, a block whose Newton
-  ! iteration does not converge ends the march with converged false
-  ! (zero_at_design), so that a caller may march the same statement
-  ! again on finer instants.
+  ! On a join of the parts of a partition, one solution on the whole
+  ! they are cut from: the estimate restricted to each part, the join
+  ! solved and the parts' solutions assembled.
   !===================================================================!
 
-  recursive subroutine minimize_field(this, estimate, solution, checkpoint, snapshots, continued, by, converged, start, &
-       & start_of_space)
+  recursive subroutine minimize_field(this, solution, from)
 
-    class(discrete_minimand)  , intent(in)            :: this
-    type(discrete_field)      , intent(in)            :: estimate
-    type(discrete_field)      , intent(out)           :: solution
-    integer                   , intent(in) , optional :: checkpoint, snapshots
-    logical                   , intent(in) , optional :: continued
-    type(discrete_minimizer)  , intent(in) , optional :: by
-    logical                   , intent(out), optional :: converged
-    integer                   , intent(in) , optional :: start, start_of_space
+    class(discrete_minimand), intent(in)           :: this
+    type(discrete_field)    , intent(out)          :: solution
+    type(discrete_field)    , intent(in), optional :: from
+
+    if (present(from)) then
+       call this % minimized(solution, from)
+    else if (allocated(this % parts)) then
+       error stop 'operation_lagrangian: one solution of a join is on the whole its parts are cut from, which its &
+            &estimate states'
+    else
+       call this % minimized(solution, this % zero_on())
+    end if
+    if (solution % outcome % converged) solution % outcome % estimate = this % objective_error(solution)
+
+  end subroutine minimize_field
+
+  !===================================================================!
+  ! Minimizes on the manifolds of a join: the solutions, and the
+  ! estimates where given, one field on the points of each part's
+  ! manifold, in the order of the parts; on one manifold, the one field
+  ! of each
+  !
+  !      call L_h % minimize(solutions, from=estimates)
+  !                                        [q_T, q_B] on [T_h, B_h]
+  !===================================================================!
+
+  recursive subroutine minimize_fields(this, solutions, from)
+
+    class(discrete_minimand), intent(in)           :: this
+    type(discrete_field)    , intent(out)          :: solutions(:)
+    type(discrete_field)    , intent(in), optional :: from(:)
+
+    type(discrete_field), allocatable :: estimates(:)
+    integer                           :: p
+
+    if (present(from)) then
+       call this % minimized_on_parts(solutions, from)
+       return
+    end if
+    if (.not. allocated(this % parts)) then
+       estimates = [this % zero_on()]
+    else
+       allocate(estimates(size(this % parts)))
+       select type (parts => this % parts)
+       class is (discrete_minimand)
+          do p = 1, size(parts)
+             estimates(p) = parts(p) % zero_on()
+          end do
+       end select
+    end if
+    call this % minimized_on_parts(solutions, estimates)
+
+  end subroutine minimize_fields
+
+  !===================================================================!
+  ! Returns the field zero of the unknowns of a discretization on one
+  ! manifold, at its points
+  !===================================================================!
+
+  function zero_on(this) result(estimate)
+
+    class(discrete_minimand), intent(in) :: this
+    type(discrete_field)                 :: estimate
+
+    character(len=32), allocatable :: names(:)
+    real(dp)         , allocatable :: value(:,:)
+
+    allocate(names(this % manifold % num_unknowns))
+    names = this % manifold % unknown_name(1:size(names))
+    allocate(value(this % points % num_points(), size(names)), source=0.0_dp)
+    estimate = discrete_field(this % points, value, names)
+
+  end function zero_on
+
+  !===================================================================!
+  ! Returns the estimate of J - J_h of a solution, the sum of the
+  ! disagreement along time with the enrichment of its chain
+  ! (time_disagreement); the largest real where it is not formed: a
+  ! discretization without a chain, an objective or the multipliers, a
+  ! join, a union of smooth maxima, a solution that stores no stages, or
+  ! an enrichment a block of which reads history before the first
+  ! instant
+  !===================================================================!
+
+  recursive function objective_error(this, solution) result(error)
+
+    class(discrete_minimand), intent(in) :: this
+    type(discrete_field)    , intent(in) :: solution
+    real(dp)                             :: error
+
+    class(discrete_minimand), allocatable :: image
+    type(discrete_minimand)               :: plus
+    integer                               :: b, first, last, depth, count, printed
+
+    error = huge(1.0_dp)
+    if (allocated(this % parts) .or. .not. (this % with_chain .and. this % with_adjoint)) return
+    if (.not. allocated(this % objective) .or. allocated(solution % objective_value)) return
+    if (this % objective % unites_maxima() .or. .not. allocated(solution % jet)) return
+    allocate(image, source=this)
+    select type (on => solution % on)
+    type is (discrete_manifold)
+       image % points = on
+    end select
+    count = image % points % num_instants()
+    if (image % schemes % num_blocks() /= count .and. count /= this % points % num_instants()) then
+       image % schemes = image % schemes % extension(count)
+    end if
+    if (.not. image % schemes % has_enrichment()) return
+    plus = image
+    plus % schemes = image % chain_of_enrichment()
+    do b = 1, plus % schemes % num_blocks()
+       call plus % block_extent(b, first, last, depth)
+       if (first < 1) return
+    end do
+    printed = verbosity
+    call set_verbosity(0)
+    error = sum(image % time_disagreement(solution))
+    call set_verbosity(printed)
+
+  end function objective_error
+
+  !===================================================================!
+  ! Minimizes from an estimate by a minimizer stated, or by the one the
+  ! facts choose where absent.
+  !
+  !      a join          the estimate restricted to each part, the
+  !                      fields minimized, the solutions assembled
+  !      otherwise       on the points (solved_on_points)
+  !
+  ! The start of a block. Each block of the chain after the first starts
+  ! Newton's iteration from the estimate or from the solution at the
+  ! last instant before it, extrapolated to the block's last instant
+  ! (extrapolated), whichever leaves the smaller residual of its rows
+  ! (march_block_system), or from the one the minimizer states.
+  !===================================================================!
+
+  recursive subroutine minimand_minimized(this, solution, estimate, by)
+
+    class(discrete_minimand), intent(in)           :: this
+    type(discrete_field)    , intent(out)          :: solution
+    type(discrete_field)    , intent(in)           :: estimate
+    type(discrete_minimizer), intent(in), optional :: by
 
     class(discrete_minimand), allocatable :: iterate
     type(discrete_manifold) , allocatable :: images(:)
     type(discrete_field)    , allocatable :: part_estimates(:), part_solutions(:)
     integer                               :: p
 
-    ! a join of the parts of a partition of the manifold the estimate is
-    ! on: the estimate restricted to each part, the join solved, and the
-    ! parts' solutions assembled on the whole (joined_solution)
     if (allocated(this % parts)) then
        allocate(images(size(this % parts)), part_solutions(size(this % parts)))
        do p = 1, size(this % parts)
@@ -395,57 +526,101 @@ contains
           end select
        end do
        part_estimates = estimate % partition(images)
-       call this % minimize(part_estimates, part_solutions, checkpoint, snapshots, continued, by, converged, start, &
-            & start_of_space)
+       call this % minimized_on_parts(part_solutions, part_estimates, by)
        solution = this % joined_solution(part_solutions, estimate % on)
+       solution % outcome = part_solutions(1) % outcome
        return
     end if
     call this % validate()
-    if (present(converged)) converged = .true.
-
-    ! a march stated again: a copy of the same type, which continues as
-    ! stated
-    if (this % restates_march(continued, start, start_of_space)) then
+    if (states_start(by)) then
        allocate(iterate, source=this)
-       call iterate % continues(continued, start, start_of_space)
-       call iterate % minimize(estimate, solution, checkpoint, snapshots, by=by, converged=converged)
-       return
+       call iterate % continues(by % continued, by % start, by % start_of_space)
+       call iterate % solved_on_points(solution, estimate, by)
+    else
+       call this % solved_on_points(solution, estimate, by)
     end if
-    call this % minimize_on_points(estimate, solution, checkpoint, snapshots, by, converged)
+    if (.not. solution % outcome % converged) call report_unconverged(solution % outcome)
 
-  end subroutine minimize_field
+  end subroutine minimand_minimized
 
   !===================================================================!
-  ! Minimizes on the manifolds of a join: the estimates and the
-  ! solutions one field on the points of each part's manifold, in the
-  ! order of the parts; on one manifold, the one field of each
-  !
-  !      L_h % minimize(estimates, solutions)    [q_T, q_B] on [T_h, B_h]
+  ! Minimizes a join from an estimate on the manifold of each part: the
+  ! march of its blocks, block b the rows of every part's block b on
+  ! one set of unknowns, forward with the expansions along the design
+  ! and, the equations paired, in reverse for the multipliers, each
+  ! part's solution on the points of its own manifold. A join is solved
+  ! on any count of images, each image's part of a block the part its
+  ! exchange gives it (owners_of_unknowns), at the instants of its
+  ! parts, without a schedule of checkpoints or snapshots.
   !===================================================================!
 
-  recursive subroutine minimize_fields(this, estimates, solutions, checkpoint, snapshots, continued, by, converged, start, &
-       & start_of_space)
+  recursive subroutine minimand_minimized_on_parts(this, solutions, estimates, by)
 
-    class(discrete_minimand)  , intent(in)            :: this
-    type(discrete_field)      , intent(in)            :: estimates(:)
-    type(discrete_field)      , intent(out)           :: solutions(:)
-    integer                   , intent(in) , optional :: checkpoint, snapshots
-    logical                   , intent(in) , optional :: continued
-    type(discrete_minimizer)  , intent(in) , optional :: by
-    logical                   , intent(out), optional :: converged
-    integer                   , intent(in) , optional :: start, start_of_space
+    class(discrete_minimand), intent(in)           :: this
+    type(discrete_field)    , intent(out)          :: solutions(:)
+    type(discrete_field)    , intent(in)           :: estimates(:)
+    type(discrete_minimizer), intent(in), optional :: by
+
+    class(discrete_minimand), allocatable :: iterate
 
     if (.not. allocated(this % parts)) then
        if (size(estimates) /= 1 .or. size(solutions) /= 1) then
           error stop 'operation_lagrangian: a discretization on one manifold reads one estimate and forms one solution'
        end if
-       call this % minimize(estimates(1), solutions(1), checkpoint, snapshots, continued, by, converged, start, &
-            & start_of_space)
+       call this % minimized(solutions(1), estimates(1), by)
        return
     end if
-    call this % joined_march(estimates, solutions, checkpoint, snapshots, continued, by, converged, start, start_of_space)
+    call this % validate()
+    if (size(estimates) /= size(this % parts) .or. size(solutions) /= size(this % parts)) then
+       error stop 'operation_lagrangian: a join reads one estimate on the manifold of each of its parts, and forms one &
+            &solution on each'
+    end if
+    if (present(by)) then
+       if (by % checkpoint > 0 .or. by % snapshots > 0) then
+          error stop 'operation_lagrangian: a join is solved without a schedule of checkpoints or snapshots'
+       end if
+    end if
+    if (states_start(by)) then
+       allocate(iterate, source=this)
+       call iterate % continues(by % continued, by % start, by % start_of_space)
+       call iterate % solved_on_parts(solutions, estimates, by)
+    else
+       call this % solved_on_parts(solutions, estimates, by)
+    end if
+    if (.not. solutions(1) % outcome % converged) call report_unconverged(solutions(1) % outcome)
 
-  end subroutine minimize_fields
+  end subroutine minimand_minimized_on_parts
+
+  !===================================================================!
+  ! Returns whether a minimizer states where the blocks of a march
+  ! begin
+  !===================================================================!
+
+  logical function states_start(by)
+
+    type(discrete_minimizer), intent(in), optional :: by
+
+    states_start = .false.
+    if (.not. present(by)) return
+    states_start = allocated(by % continued) .or. allocated(by % start) .or. allocated(by % start_of_space)
+
+  end function states_start
+
+  !===================================================================!
+  ! Prints that a minimization did not converge, at any verbosity
+  !===================================================================!
+
+  subroutine report_unconverged(reached)
+
+    type(outcome), intent(in) :: reached
+
+    if (reached % stationarity < huge(1.0_dp)) then
+       write(error_unit, '(a,es10.3)') 'minimize did not converge: the residual reached is ', reached % stationarity
+    else
+       write(error_unit, '(a)') 'minimize did not converge: the rows of a block were not solved'
+    end if
+
+  end subroutine report_unconverged
 
   !===================================================================!
   ! States the march's continuation, each choice given: whether each
@@ -486,113 +661,53 @@ contains
   end subroutine continues
 
   !===================================================================!
-  ! Returns whether a choice given of the march's continuation differs
-  ! from the one this discretization states (continues)
+  ! Solves on the points of one manifold, the march as stated: the
+  ! zero at the design the pins fix (zero_at_design). A type that finds
+  ! a design states this again. A march that does not converge returns
+  ! the estimate. Invalid input: a design coordinate that no pin fixes,
+  ! or a law that constrains the design.
   !===================================================================!
 
-  logical function restates_march(this, continued, start, start_of_space) result(differs)
+  recursive subroutine minimand_solved_on_points(this, solution, estimate, by)
 
     class(discrete_minimand), intent(in)           :: this
-    logical                 , intent(in), optional :: continued
-    integer                 , intent(in), optional :: start, start_of_space
+    type(discrete_field)    , intent(out)          :: solution
+    type(discrete_field)    , intent(in)           :: estimate
+    type(discrete_minimizer), intent(in), optional :: by
 
-    differs = .false.
-    if (present(continued)) differs = differs .or. (continued .neqv. this % continued)
-    if (present(start)) differs = differs .or. start /= this % start
-    if (present(start_of_space)) differs = differs .or. start_of_space /= this % start_of_space
-
-  end function restates_march
-
-  !===================================================================!
-  ! Minimizes a join from an estimate on the manifold of each part: the
-  ! march of its blocks, block b the rows of every part's block b on
-  ! one set of unknowns, forward with the expansions along the design
-  ! and, the equations paired, in reverse for the multipliers, each
-  ! part's solution on the points of its own manifold. A join is solved
-  ! on any count of images, each image's part of a block the part its
-  ! exchange gives it (owners_of_unknowns), at the instants of its
-  ! parts, without a schedule of checkpoints or snapshots. A march
-  ! stated again is a copy's, each part continuing as stated; then on
-  ! the points of the parts (minimize_on_parts).
-  !===================================================================!
-
-  recursive subroutine joined_march(this, estimates, solutions, checkpoint, snapshots, continued, by, converged, start, &
-       & start_of_space)
-
-    class(discrete_minimand)  , intent(in)            :: this
-    type(discrete_field)      , intent(in)            :: estimates(:)
-    type(discrete_field)      , intent(out)           :: solutions(:)
-    integer                   , intent(in) , optional :: checkpoint, snapshots
-    logical                   , intent(in) , optional :: continued
-    type(discrete_minimizer)  , intent(in) , optional :: by
-    logical                   , intent(out), optional :: converged
-    integer                   , intent(in) , optional :: start, start_of_space
-
-    class(discrete_minimand), allocatable :: iterate
-
-    call this % validate()
-    if (size(estimates) /= size(this % parts) .or. size(solutions) /= size(this % parts)) then
-       error stop 'operation_lagrangian: a join reads one estimate on the manifold of each of its parts, and forms one &
-            &solution on each'
-    end if
-    if (present(checkpoint) .or. present(snapshots)) then
-       error stop 'operation_lagrangian: a join is solved without a schedule of checkpoints or snapshots'
-    end if
-
-    ! continued, each part continues its march
-    if (this % restates_march(continued, start, start_of_space)) then
-       allocate(iterate, source=this)
-       call iterate % continues(continued, start, start_of_space)
-       call iterate % joined_march(estimates, solutions, by=by, converged=converged)
-       return
-    end if
-    call this % minimize_on_parts(estimates, solutions, by, converged)
-
-  end subroutine joined_march
-
-  !===================================================================!
-  ! Minimizes on the points of one manifold, the march as stated: the
-  ! zero at the design the pins fix (zero_at_design). A type that finds
-  ! a design states this again. Invalid input: a design coordinate that
-  ! no pin fixes, or a law that constrains the design.
-  !===================================================================!
-
-  subroutine minimize_on_points(this, estimate, solution, checkpoint, snapshots, by, converged)
-
-    class(discrete_minimand)  , intent(in)            :: this
-    type(discrete_field)      , intent(in)            :: estimate
-    type(discrete_field)      , intent(out)           :: solution
-    integer                   , intent(in) , optional :: checkpoint, snapshots
-    type(discrete_minimizer)  , intent(in) , optional :: by
-    logical                   , intent(out), optional :: converged
+    logical :: met
 
     if (this % seeks_design()) then
        error stop 'operation_lagrangian: a design coordinate that no pin fixes is free, and is found where &
             &dJ/ds = 0, which requires an objective or a law on the design, and the equations paired with &
             &their multiplier'
     end if
-    call this % zero_at_design(estimate, solution, checkpoint, snapshots, converged=converged, by=by)
+    call this % zero_at_design(estimate, solution, converged=met, by=by)
+    if (met) return
+    solution = estimate
+    solution % outcome = outcome()
 
-  end subroutine minimize_on_points
+  end subroutine minimand_solved_on_points
 
   !===================================================================!
-  ! Minimizes a join on the points of its parts, the march as stated:
-  ! solved at the design the pins of its parts state. A type that finds
-  ! a design states this again. Invalid input: a design coordinate that
-  ! a pin of no part fixes, or a law of a part that constrains the
-  ! design.
+  ! Solves a join on the points of its parts, the march as stated, at
+  ! the design the pins of its parts state. A type that finds a design
+  ! states this again. Invalid input: a design coordinate that a pin of
+  ! no part fixes, or a law of a part that constrains the design.
   !===================================================================!
 
-  subroutine minimize_on_parts(this, estimates, solutions, by, converged)
+  recursive subroutine minimand_solved_on_parts(this, solutions, estimates, by)
 
-    class(discrete_minimand)  , intent(in)            :: this
-    type(discrete_field)      , intent(in)            :: estimates(:)
-    type(discrete_field)      , intent(out)           :: solutions(:)
-    type(discrete_minimizer)  , intent(in) , optional :: by
-    logical                   , intent(out), optional :: converged
+    class(discrete_minimand), intent(in)           :: this
+    type(discrete_field)    , intent(out)          :: solutions(:)
+    type(discrete_field)    , intent(in)           :: estimates(:)
+    type(discrete_minimizer), intent(in), optional :: by
 
-    type(discrete_minimizer) :: M_h
-    integer(8)               :: tick, tock, rate
+    type(discrete_minimizer)        :: M_h
+    class(march_state), allocatable :: state
+    logical                         :: met
+    integer                         :: p
+    integer(8)                      :: tick, tock, rate
 
     if (this % seeks_design()) then
        error stop 'operation_lagrangian: Lagrangians on one design have their equations paired with their &
@@ -602,15 +717,23 @@ contains
     call system_clock(tick, rate)
     M_h = this % minimizer_paired(by)
     if (verbosity >= 2) print '(a)', M_h % tree()
-    call M_h % minimize(this, estimates, solutions, converged)
-    if (present(converged)) then
-       if (.not. converged) return
+    call M_h % marched(this, estimates, solutions, met, state)
+    if (.not. met) then
+       do p = 1, size(solutions)
+          solutions(p) = estimates(p)
+          solutions(p) % outcome = outcome()
+       end do
+       return
     end if
+    do p = 1, size(solutions)
+       solutions(p) % outcome % converged    = .true.
+       solutions(p) % outcome % stationarity = state % stationarity
+    end do
     call system_clock(tock)
     if (verbosity >= 1) print '(a,f10.3,a,i0,a)', 'the march with its expansions and its adjoint took ', &
          & real(tock - tick, dp) / real(rate, dp), ' s; resident memory ', resident_kilobytes() / 1024, ' MB'
 
-  end subroutine minimize_on_parts
+  end subroutine minimand_solved_on_parts
 
   !===================================================================!
   ! Returns the error of each step from the curvature of J_h in the
@@ -966,13 +1089,11 @@ contains
   ! the program either way.
   !===================================================================!
 
-  recursive subroutine zero_at_design(this, estimate, solution, checkpoint, snapshots, kappa, functional_kappa, &
-       & converged, by)
+  recursive subroutine zero_at_design(this, estimate, solution, kappa, functional_kappa, converged, by)
 
     class(discrete_minimand)  , intent(in)            :: this
     type(discrete_field)      , intent(in)            :: estimate
     type(discrete_field)      , intent(out)           :: solution
-    integer                   , intent(in), optional  :: checkpoint, snapshots
     real(dp), allocatable     , intent(out), optional :: kappa(:,:), functional_kappa(:,:)
     logical                   , intent(out), optional :: converged
     type(discrete_minimizer)  , intent(in), optional  :: by
@@ -989,8 +1110,10 @@ contains
     if (present(converged)) converged = .true.
     segment = 0
     shots   = 0
-    if (present(checkpoint)) segment = checkpoint
-    if (present(snapshots))  shots   = snapshots
+    if (present(by)) then
+       segment = by % checkpoint
+       shots   = by % snapshots
+    end if
     if (segment < 0) error stop 'operation_lagrangian: checkpoint is a number of blocks, at least one'
     if (shots < 0)   error stop 'operation_lagrangian: snapshots is a number of stored states, at least one'
     if (segment > 0 .and. shots > 0) then
@@ -1023,7 +1146,7 @@ contains
     if (scheduled .and. num_images() == 2 .and. this % alone_in_time() .and. .not. this % overlapped) then
        halves = this
        halves % overlapped = .true.
-       call halves % zero_at_design(estimate, solution, checkpoint, snapshots, kappa, by=by)
+       call halves % zero_at_design(estimate, solution, kappa, by=by)
        return
     end if
     if (present(by)) then
@@ -1034,6 +1157,7 @@ contains
     end if
     if (scheduled) then
        call this % scheduled_march(estimate, segment, shots, solution, kappa, by=by)
+       solution % outcome % converged = .true.
        return
     end if
 
@@ -1051,7 +1175,7 @@ contains
     if (wavefront) then
        call this % wavefront_march(estimates, solutions, state, by=by)
     else
-       call M_h % minimize(this, estimates, solutions, converged, state)
+       call M_h % marched(this, estimates, solutions, converged, state)
        if (present(converged)) then
           if (.not. converged) return
        end if
@@ -1096,6 +1220,8 @@ contains
        end block separate
     end if
     solution = solutions(1)
+    solution % outcome % converged = .true.
+    if (.not. wavefront) solution % outcome % stationarity = state % stationarity
 
   end subroutine zero_at_design
 
@@ -1127,13 +1253,14 @@ contains
     class(march_state), allocatable :: state
     type(discrete_minimand)         :: alone
     logical           , allocatable :: of_state(:)
-    integer                         :: p, q, m, nc, counted
+    real(dp)          , allocatable :: part_kappa(:,:)
+    integer                         :: p, q, m, counted
     integer(8)                      :: tick, tock, rate
 
     call system_clock(tick, rate)
     M_h = this % minimizer_paired(by)
     if (verbosity >= 2) print '(a)', M_h % tree()
-    call M_h % minimize(this, estimates, solutions, state=state)
+    call M_h % marched(this, estimates, solutions, state=state)
     call system_clock(tock)
     if (verbosity >= 1) print '(a,f10.3,a,i0,a)', 'the march with its expansions and its adjoint took ', &
          & real(tock - tick, dp) / real(rate, dp), ' s; resident memory ', resident_kilobytes() / 1024, ' MB'
@@ -1149,10 +1276,9 @@ contains
              if (.not. allocated(state % part(p) % design_multiplier)) then
                 error stop 'operation_lagrangian: each part of a join on a design forms the multipliers of the design'
              end if
-             nc = size(state % part(p) % design_multiplier, 1)
-             if (allocated(part % instant_multiplier)) nc = nc - part % points % num_instants()
-             if (p == 1) allocate(kappa(nc, 0:ubound(state % part(p) % design_multiplier, 2), size(state % part)))
-             kappa(:, :, p) = state % part(p) % design_multiplier(1:nc, :)
+             call part % design_multipliers_of(state % part(p) % design_multiplier, part_kappa)
+             if (p == 1) allocate(kappa(size(part_kappa, 1), 0:ubound(part_kappa, 2), size(state % part)))
+             kappa(:, :, p) = part_kappa
           end select
        end do
     class default
@@ -1183,8 +1309,8 @@ contains
              select type (state)
              type is (joined_state)
                 do q = 1, size(state % part)
-                   functional_kappa(:, m, p) = functional_kappa(:, m, p) + &
-                        & state % part(q) % design_multiplier(1:size(kappa, 1), 0)
+                   call parts(q) % design_multipliers_of(state % part(q) % design_multiplier(:, 0:0), part_kappa)
+                   functional_kappa(:, m, p) = functional_kappa(:, m, p) + part_kappa(:, 0)
                 end do
              end select
           end do
@@ -1245,10 +1371,7 @@ contains
        solution % objective_value(k) % column  = objective_value(:, k)
     end do
     if (present(kappa) .and. allocated(design_multiplier)) then
-       nc = size(design_multiplier, 1)
-       if (allocated(this % instant_multiplier)) nc = nc - ninst
-       allocate(kappa(nc, 0:ubound(design_multiplier, 2)))
-       kappa = design_multiplier(1:nc, :)
+       call this % design_multipliers_of(design_multiplier, kappa)
     end if
 
   end subroutine scheduled_march

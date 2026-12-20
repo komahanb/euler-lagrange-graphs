@@ -77,7 +77,7 @@ module operation_lagrangian
   use operation_field                   , only : continuous_field, discrete_field, WHOLE, TIME_FACE
   use operation_field                   , only : restriction, prolongation
   use operation_field                   , only : operator(+)
-  use operation_manifold                , only : continuous_manifold, discrete_manifold, points
+  use operation_manifold                , only : continuous_manifold, discrete_manifold, points, placement_rule
   use operation_functional              , only : functional_sum
   use operation_pairing                 , only : residual_term, integrated_pairing
   use operation_pairing                 , only : stated_term, stated_laws, stated_pairs, united_terms
@@ -98,9 +98,24 @@ module operation_lagrangian
 
   private
   public :: continuous_residual, discrete_residual, continuous_lagrangian, discrete_lagrangian
-  public :: minimize_together, joined_lagrangian, joined_residual
+  public :: assembly, joined_lagrangian, joined_residual, restriction
   public :: instant_placement, equidistribution, fixed_steps, stability_limit, error_controller
   public :: error_measure, local_error, goal_error, design_error
+
+  !-------------------------------------------------------------------!
+  ! The restriction of a continuous object onto a discrete manifold,
+  ! one word for each: of a field its values at the points
+  ! (operation_field), of a residual and of a Lagrangian its laws with
+  ! the derivatives by the manifold's scheme and method, its instants
+  ! moved by the manifold's placement
+  !
+  !      L_h = restriction(L, onto=omega_h)
+  !-------------------------------------------------------------------!
+
+  interface restriction
+     module procedure residual_restricted
+     module procedure lagrangian_restricted
+  end interface restriction
 
   interface joined_residual
      module procedure joined_discrete
@@ -145,7 +160,6 @@ module operation_lagrangian
 
    contains
 
-     procedure :: discretize => residual_discretize
      procedure :: partition  => residual_partition
      procedure :: multiplier => residual_multiplier
      procedure :: unknowns   => residual_unknowns
@@ -205,7 +219,6 @@ module operation_lagrangian
 
    contains
 
-     procedure :: discretize => lagrangian_discretize
      procedure :: partition  => lagrangian_partition
      procedure :: unknowns   => lagrangian_unknowns
 
@@ -302,7 +315,7 @@ module operation_lagrangian
 
   integer, parameter, public :: REACH_STEP = 1, REACH_WINDOW = 2, REACH_HORIZON = 3
 
-  type, abstract :: instant_placement
+  type, abstract, extends(placement_rule) :: instant_placement
      class(error_measure), allocatable :: measure
      real(dp)                          :: tolerance = 0.0_dp
      logical                           :: absolute  = .false.
@@ -520,9 +533,30 @@ module operation_lagrangian
      procedure, private :: image_of
      ! The minimization over the instants the placement moves, the
      ! families of its pool and the design the pins leave free
-     procedure :: minimize_on_points => lagrangian_minimize_on_points
-     procedure :: minimize_on_parts  => lagrangian_minimize_on_parts
+     procedure :: solved_on_points => lagrangian_solved_on_points
+     procedure :: solved_on_parts  => lagrangian_solved_on_parts
   end type discrete_lagrangian
+
+  !-------------------------------------------------------------------!
+  ! Type that models the assembly of several Lagrangians on one design,
+  ! each on a discrete manifold with its own scheme, method and
+  ! placement: the scenarios of one design. Its minimization is the one
+  ! call, on one solution for each member (minimize).
+  !
+  !      A = assembly([L_1h, L_2h])
+  !      call A % minimize(solutions, from=estimates)
+  !-------------------------------------------------------------------!
+
+  type, extends(discrete_lagrangian) :: assembly
+     type(discrete_lagrangian), allocatable :: member(:)
+   contains
+     procedure :: minimized          => assembly_minimized
+     procedure :: minimized_on_parts => assembly_minimized_on_parts
+  end type assembly
+
+  interface assembly
+     module procedure assembly_of
+  end interface assembly
 
   ! The discrete Lagrangian of a finer tier, composing its coarser tier
   ! and the maps between them, as the discrete residual composes its
@@ -763,34 +797,32 @@ contains
   end function paired_term
 
   !===================================================================!
-  ! Returns the discrete residual: the residual discretized on the
-  ! points, the derivatives along time by a chain of families and
-  ! along space by a derivative approximation
+  ! Returns the restriction of a residual onto a discrete manifold, the
+  ! discrete residual: the derivatives along time by the manifold's
+  ! scheme and along space by its method
   !===================================================================!
 
-  recursive function residual_discretize(this, points, time, space) result(image)
+  recursive function residual_restricted(laws, onto) result(image)
 
-    class(continuous_residual)     , intent(in)           :: this
-    type(discrete_manifold)        , intent(in)           :: points
-    type(chain)                    , intent(in), optional :: time
-    class(derivative_approximation), intent(in), optional :: space
-    type(discrete_residual)                               :: image
+    class(continuous_residual), intent(in) :: laws
+    type(discrete_manifold)   , intent(in) :: onto
+    type(discrete_residual)                :: image
 
-    call discretized(image, stated_laws(this % term, time), points, space)
-    ! the coarser tier on the same instants and the same chain, and the
-    ! maps between the two
-    if (allocated(this % coarser)) then
-       select type (coarser => this % coarser)
+    call discretized(image, stated_laws(laws % term, onto % scheme), onto, onto % method)
+    ! the coarser tier on the same instants and the same scheme, and
+    ! the maps between the two
+    if (allocated(laws % coarser)) then
+       select type (coarser => laws % coarser)
        type is (continuous_residual)
-          allocate(image % coarser, source=coarser % discretize(instants_matched(coarser, points), time))
+          allocate(image % coarser, source=residual_restricted(coarser, instants_matched(coarser, onto)))
        class default
           error stop 'operation_lagrangian: the coarser tier of a continuous residual is a continuous residual'
        end select
-       image % restrictions  = this % restrictions
-       image % prolongations = this % prolongations
+       image % restrictions  = laws % restrictions
+       image % prolongations = laws % prolongations
     end if
 
-  end function residual_discretize
+  end function residual_restricted
 
   !===================================================================!
   ! Returns a residual composing its coarser tier: the laws of, with
@@ -851,7 +883,7 @@ contains
          error stop 'operation_lagrangian: a coarser tier of a region or a design is discretized by its own points; &
               &compose it at the discrete level'
       end if
-      image = whole % discretize(time=points(finer % num_instants()))
+      image = whole % discretize(time=points(finer % num_instants()), scheme=finer % scheme)
     end associate
     call image % set_instants(finer % instant)
 
@@ -1068,25 +1100,33 @@ contains
   end function residual_unknowns
 
   !===================================================================!
-  ! Returns the discrete Lagrangian: the Lagrangian discretized on the
-  ! points as a residual is, its objective with it, and with placement
-  ! its instants placed by the error of the objective (image_of)
+  ! Returns the restriction of a Lagrangian onto a discrete manifold,
+  ! the discrete Lagrangian: its laws and its objective with the
+  ! derivatives by the manifold's scheme and method, and with its
+  ! placement the instants placed by the error of the objective
+  ! (image_of)
   !===================================================================!
 
-  function lagrangian_discretize(this, points, time, space, placement) result(image)
+  function lagrangian_restricted(lagrangian, onto) result(image)
 
-    class(continuous_lagrangian)   , intent(in)           :: this
-    type(discrete_manifold)        , intent(in)           :: points
-    type(chain)                    , intent(in), optional :: time
-    class(derivative_approximation), intent(in), optional :: space
-    class(instant_placement)       , intent(in), optional :: placement
-    type(discrete_lagrangian)                             :: image
+    class(continuous_lagrangian), intent(in) :: lagrangian
+    type(discrete_manifold)     , intent(in) :: onto
+    type(discrete_lagrangian)                :: image
 
-    image % stated = stated_pairs(this % pair, time)
-    if (allocated(this % objective)) image % objective = this % objective
-    call image % image_of(points, space, placement)
+    image % stated = stated_pairs(lagrangian % pair, onto % scheme)
+    if (allocated(lagrangian % objective)) image % objective = lagrangian % objective
+    if (allocated(onto % placement)) then
+       select type (placement => onto % placement)
+       class is (instant_placement)
+          call image % image_of(onto, onto % method, placement)
+       class default
+          error stop 'operation_lagrangian: the instants of a manifold are moved by a placement of the instants'
+       end select
+    else
+       call image % image_of(onto, onto % method)
+    end if
 
-  end function lagrangian_discretize
+  end function lagrangian_restricted
 
   !===================================================================!
   ! Returns the sum of two discrete Lagrangians on one manifold: the
@@ -1160,20 +1200,18 @@ contains
 
   !===================================================================!
   ! Returns the join of the pieces of a Lagrangian on the parts of a
-  ! partition (lagrangian_partition), each discretized on the image of
-  ! its part (discrete_partition) by the chain and the method given:
+  ! partition (lagrangian_partition), each restricted onto the image of
+  ! its part (discrete_partition), which has the whole's scheme and method:
   ! the assembly of the parts, whose rows the join adds at each cut and
   ! whose objectives it sums
   !
-  !      L_h = [L_1,h, ..., L_P,h],   L_p,h = L_p % discretize(B_p,h)
+  !      L_h = [L_1,h, ..., L_P,h],   L_p,h = restriction(L_p, onto=B_p,h)
   !===================================================================!
 
-  function joined_lagrangian_pieces(pieces, images, time, space) result(this)
+  function joined_lagrangian_pieces(pieces, images) result(this)
 
     type(continuous_lagrangian)    , intent(in)           :: pieces(:)
     type(discrete_manifold)        , intent(in)           :: images(:)
-    type(chain)                    , intent(in), optional :: time
-    class(derivative_approximation), intent(in), optional :: space
     type(discrete_lagrangian)                             :: this
 
     type(discrete_lagrangian), allocatable :: parts(:)
@@ -1184,7 +1222,7 @@ contains
     end if
     allocate(parts(size(pieces)))
     do p = 1, size(pieces)
-       parts(p) = pieces(p) % discretize(images(p), time, space)
+       parts(p) = restriction(pieces(p), onto=images(p))
     end do
     this = joined_discrete_lagrangians(parts)
 
@@ -1215,19 +1253,17 @@ contains
 
   !===================================================================!
   ! Returns the join of the pieces of a residual on the parts of a
-  ! partition (residual_partition), each discretized on the image of
-  ! its part (discrete_partition) by the chain and the method given:
+  ! partition (residual_partition), each restricted onto the image of
+  ! its part (discrete_partition), which has the whole's scheme and method:
   ! the assembly of the parts, whose rows the join adds at each cut
   !
-  !      R_h = [R_1,h, ..., R_P,h],   R_p,h = R_p % discretize(B_p,h)
+  !      R_h = [R_1,h, ..., R_P,h],   R_p,h = restriction(R_p, onto=B_p,h)
   !===================================================================!
 
-  function joined_pieces(pieces, images, time, space) result(this)
+  function joined_pieces(pieces, images) result(this)
 
     type(continuous_residual)      , intent(in)           :: pieces(:)
     type(discrete_manifold)        , intent(in)           :: images(:)
-    type(chain)                    , intent(in), optional :: time
-    class(derivative_approximation), intent(in), optional :: space
     type(discrete_residual)                               :: this
 
     type(discrete_residual), allocatable :: parts(:)
@@ -1238,7 +1274,7 @@ contains
     end if
     allocate(parts(size(pieces)))
     do p = 1, size(pieces)
-       parts(p) = pieces(p) % discretize(images(p), time, space)
+       parts(p) = restriction(pieces(p), onto=images(p))
     end do
     this = joined_discrete(parts)
 
@@ -1436,17 +1472,17 @@ contains
   ! by states the tolerance of the design and the most iterates, 1e-10
   ! and 50 where by is absent or does not state them. An iteration that
   ! reaches the most iterates unconverged, or whose every trial from an
-  ! iterate is refused, stops the program, or, with converged present,
-  ! returns it false with the last design accepted: the solution is the
+  ! iterate is refused, prints so and returns an outcome not converged
+  ! with the last design accepted: the solution is the
   ! zero at that design, and the multipliers are those of that iterate.
   ! They are not the rates of J, which the multipliers are at a
   ! stationary point alone. The conditions reached are printed with the
   ! iteration.
   !
-  !      reached           converged present   converged absent
-  !      the tolerance     true                the solution
-  !      the most          false, the last     the program stops
-  !        iterates          design accepted
+  !      reached              outcome             solution
+  !      the tolerance        converged           at the zero
+  !      the most iterates    not converged       at the last design
+  !                                               accepted
   !
   ! The multipliers are returned under the law's name, those of the
   ! design returned. A free design requires an objective or a law on the
@@ -1485,14 +1521,12 @@ contains
   ! no step having led there.
   !===================================================================!
 
-  recursive subroutine lagrangian_minimize_on_points(this, estimate, solution, checkpoint, snapshots, by, converged)
+  recursive subroutine lagrangian_solved_on_points(this, solution, estimate, by)
 
-    class(discrete_lagrangian), intent(in)            :: this
-    type(discrete_field)      , intent(in)            :: estimate
-    type(discrete_field)      , intent(out)           :: solution
-    integer                   , intent(in) , optional :: checkpoint, snapshots
-    type(discrete_minimizer)  , intent(in) , optional :: by
-    logical                   , intent(out), optional :: converged
+    class(discrete_lagrangian), intent(in)           :: this
+    type(discrete_field)      , intent(out)          :: solution
+    type(discrete_field)      , intent(in)           :: estimate
+    type(discrete_minimizer)  , intent(in), optional :: by
 
     type(discrete_minimand)               :: iterate(1)
     type(discrete_field)                  :: estimates(1), solutions(1)
@@ -1500,13 +1534,14 @@ contains
     class(instant_placement), allocatable :: placement
     type(design_stationarity)             :: stationarity
 
-    if (present(converged)) converged = .true.
     ! the instants placed by the placement, which reads the Lagrangian
     ! on the instants as they stand
     if (allocated(this % placement)) then
-       if (present(checkpoint) .or. present(snapshots)) then
-          error stop 'operation_lagrangian: a placement of the instants reads the stages of every step, which a &
-               &checkpoint or snapshot schedule does not retain'
+       if (present(by)) then
+          if (by % checkpoint > 0 .or. by % snapshots > 0) then
+             error stop 'operation_lagrangian: a placement of the instants reads the stages of every step, which a &
+                  &checkpoint or snapshot schedule does not retain'
+          end if
        end if
        on_instants = this
        call move_alloc(on_instants % placement, placement)
@@ -1514,7 +1549,7 @@ contains
        return
     end if
     if (.not. this % seeks_design()) then
-       call this % zero_at_design(estimate, solution, checkpoint, snapshots, converged=converged, by=by)
+       call this % discrete_minimand % solved_on_points(solution, estimate, by)
        return
     end if
     if (.not. (this % with_adjoint .and. (allocated(this % objective) .or. this % constrained_design()))) then
@@ -1526,11 +1561,11 @@ contains
     ! the estimate in an array of its own: a constructor passed straight
     ! as an argument is a temporary the compiler in use mishandles
     estimates(1) = estimate
-    stationarity = design_stationarity(iterate, estimates, checkpoint, snapshots, by)
-    call stationarity % zero(solutions, converged)
+    stationarity = design_stationarity(iterate, estimates, by)
+    call stationarity % zero(solutions)
     solution = solutions(1)
 
-  end subroutine lagrangian_minimize_on_points
+  end subroutine lagrangian_solved_on_points
 
   !===================================================================!
   ! Minimizes a join of discrete Lagrangians on the points of its
@@ -1542,13 +1577,12 @@ contains
   ! a part with a placement, which would move its instants.
   !===================================================================!
 
-  recursive subroutine lagrangian_minimize_on_parts(this, estimates, solutions, by, converged)
+  recursive subroutine lagrangian_solved_on_parts(this, solutions, estimates, by)
 
     class(discrete_lagrangian), intent(in)            :: this
-    type(discrete_field)      , intent(in)            :: estimates(:)
     type(discrete_field)      , intent(out)           :: solutions(:)
+    type(discrete_field)      , intent(in)            :: estimates(:)
     type(discrete_minimizer)  , intent(in) , optional :: by
-    logical                   , intent(out), optional :: converged
 
     type(discrete_minimand)   :: iterates(1)
     type(design_stationarity) :: stationarity
@@ -1563,17 +1597,17 @@ contains
        end do
     end select
     if (.not. this % seeks_design()) then
-       call this % discrete_minimand % minimize_on_parts(estimates, solutions, by, converged)
+       call this % discrete_minimand % solved_on_parts(solutions, estimates, by)
        return
     end if
 
     ! a design coordinate that a pin of no part fixes, or a law on the
     ! design: the iteration on the design, each part a member of it
     iterates(1) = this % discrete_minimand
-    stationarity = design_stationarity(iterates, estimates, by=by)
-    call stationarity % zero(solutions, converged)
+    stationarity = design_stationarity(iterates, estimates, by)
+    call stationarity % zero(solutions)
 
-  end subroutine lagrangian_minimize_on_parts
+  end subroutine lagrangian_solved_on_parts
 
   !===================================================================!
   ! Returns the reach of each member of the placements: the whole
@@ -1982,7 +2016,7 @@ contains
        round  = round + 1
        rounds = rounds + 1
        count  = iterate % points % num_instants()
-       call iterate % minimize(start, trial, by=by)
+       call iterate % minimized(trial, start, by)
        solves = solves + iterate % schemes % work()
        call this % round_measured(iterate, trial, goal, uncertainty, scale, rounds, solves, by=by)
        measure = sum(goal)
@@ -2111,7 +2145,7 @@ contains
     call equal_steps(count, estimate)
     do
        rounds = rounds + 1
-       call iterate % minimize(start, trial, by=by)
+       call iterate % minimized(trial, start, by)
        solves = solves + iterate % schemes % work()
        solution = trial
        if (this % tolerance <= 0.0_dp) exit
@@ -2333,7 +2367,7 @@ contains
     ! the estimate's largest value; of the objective or the design, the
     ! image's instants solved and measured
     if (weighted) then
-       call iterate % minimize(estimate, trial, by=by)
+       call iterate % minimized(trial, estimate, by)
        solves = solves + iterate % schemes % work()
        local  = iterate % local_errors(trial, work=marched, by=by)
        solves = solves + marched
@@ -2672,7 +2706,7 @@ contains
     n = iterate % points % num_instants()
     if (iterate % schemes % num_blocks() /= n) iterate % schemes = iterate % schemes % extension(n)
     start = discrete_field(iterate % points, solution % value(:, 1:size(names)), names)
-    call iterate % minimize(start, found, by=by)
+    call iterate % minimized(found, start, by)
     work     = work + iterate % schemes % work()
     solution = found
 
@@ -3177,24 +3211,36 @@ contains
   end function values_at
 
   !===================================================================!
-  ! Minimizes several Lagrangians on one design, on manifolds of the
-  ! same design coordinates, each with its own estimate and solution:
-  ! the scenarios of one design. The
-  ! design is found where the sum of the Lagrangians is stationary in
-  ! it: the sum of their objectives, any of which may have none, least
-  ! under the inequalities of all, by the iteration of minimize, every
-  ! Lagrangian's forward and reverse sweeps at each iterate and its
-  ! multipliers returned with its solution. A coordinate a pin of any
-  ! of them fixes does not move. Where one Lagrangian pins it, the
-  ! pin's multiplier is the stationarity of the sum in the coordinate,
-  ! minus the rate of the least sum of the objectives along its value.
-  ! Where several pin it, each pin's multiplier is its own Lagrangian's
-  ! share, and their sum is that rate. The stop is minimize's, by the
-  ! discrete minimizer by, with converged as minimize returns it. A
-  ! Lagrangian may be a join: its parts are members of the design as
-  ! the Lagrangians on one manifold are, marched together, and the
-  ! estimates and the solutions are one on the manifold of each member,
-  ! each Lagrangian on one manifold and each part of a join in turn.
+  ! Creates the assembly of Lagrangians on one design, on manifolds of
+  ! the same design coordinates
+  !===================================================================!
+
+  function assembly_of(lagrangians) result(this)
+
+    type(discrete_lagrangian), intent(in) :: lagrangians(:)
+    type(assembly)                        :: this
+
+    if (size(lagrangians) == 0) error stop 'operation_lagrangian: an assembly has one member at least'
+    this % discrete_lagrangian = lagrangians(1)
+    this % member = lagrangians
+
+  end function assembly_of
+
+  !===================================================================!
+  ! Minimizes an assembly from one estimate for each member. The design
+  ! is found where the sum of the Lagrangians is stationary in it: the
+  ! sum of their objectives, any of which may have none, least under
+  ! the inequalities of all, every Lagrangian's forward and reverse
+  ! sweeps at each iterate and its multipliers returned with its
+  ! solution. A coordinate a pin of any of them fixes does not move.
+  ! Where one Lagrangian pins it, the pin's multiplier is the
+  ! stationarity of the sum in the coordinate, minus the rate of the
+  ! least sum of the objectives along its value. Where several pin it,
+  ! each pin's multiplier is its own Lagrangian's share, and their sum
+  ! is that rate. A member may be a join: its parts are members of the
+  ! design as the Lagrangians on one manifold are, marched together,
+  ! and the estimates and the solutions are one on the manifold of each
+  ! Lagrangian on one manifold and of each part of a join in turn.
   !
   !      L = L_1 + L_2 + ... on one design s,    dL/ds = 0
   !
@@ -3203,31 +3249,42 @@ contains
   ! objective (design_stationarity).
   !===================================================================!
 
-  subroutine minimize_together(lagrangians, estimates, solutions, checkpoint, snapshots, continued, by, converged, start, &
-       & start_of_space)
-    type(discrete_minimizer) , intent(in) , optional :: by
-    logical                  , intent(out), optional :: converged
+  recursive subroutine assembly_minimized_on_parts(this, solutions, estimates, by)
 
-    type(discrete_lagrangian), intent(in)            :: lagrangians(:)
-    type(discrete_field)     , intent(in)            :: estimates(:)
-    type(discrete_field)     , intent(out)           :: solutions(:)
-    integer                  , intent(in) , optional :: checkpoint, snapshots
-    logical                  , intent(in) , optional :: continued
-    integer                  , intent(in) , optional :: start, start_of_space
+    class(assembly)         , intent(in)           :: this
+    type(discrete_field)    , intent(out)          :: solutions(:)
+    type(discrete_field)    , intent(in)           :: estimates(:)
+    type(discrete_minimizer), intent(in), optional :: by
 
-    type(discrete_minimand)  , allocatable :: iterates(:)
-    type(design_stationarity)              :: stationarity
-    integer                                :: k
+    type(discrete_minimand), allocatable :: iterates(:)
+    type(design_stationarity)            :: stationarity
+    integer                              :: k
 
-    iterates = lagrangians % discrete_minimand
+    allocate(iterates(size(this % member)))
     do k = 1, size(iterates)
+       iterates(k) = this % member(k) % discrete_minimand
        call iterates(k) % validate()
-       call iterates(k) % continues(continued, start, start_of_space)
+       if (present(by)) call iterates(k) % continues(by % continued, by % start, by % start_of_space)
     end do
-    stationarity = design_stationarity(iterates, estimates, checkpoint, snapshots, by)
-    call stationarity % zero(solutions, converged)
+    stationarity = design_stationarity(iterates, estimates, by)
+    call stationarity % zero(solutions)
 
-  end subroutine minimize_together
+  end subroutine assembly_minimized_on_parts
+
+  !===================================================================!
+  ! Refuses one solution of an assembly, which has one for each member
+  !===================================================================!
+
+  recursive subroutine assembly_minimized(this, solution, estimate, by)
+
+    class(assembly)         , intent(in)           :: this
+    type(discrete_field)    , intent(out)          :: solution
+    type(discrete_field)    , intent(in)           :: estimate
+    type(discrete_minimizer), intent(in), optional :: by
+
+    error stop 'operation_lagrangian: an assembly is minimized to one solution for each of its members'
+
+  end subroutine assembly_minimized
 
   !===================================================================!
   ! Returns the scale of a tolerance on an integral over time, the sum

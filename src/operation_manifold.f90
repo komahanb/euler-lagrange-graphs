@@ -103,12 +103,14 @@ module operation_manifold
   use view_directed_product, only : product_graph, FIRST_FACTOR, SECOND_FACTOR
   use operation_expression , only : expression, constant, operator(+), operator(*)
   use operation_reference_element, only : quadrature_rule, CELL_SEGMENT
+  use operation_family               , only : chain
+  use operation_derivative_approximation, only : derivative_approximation
 
   implicit none
 
   private
 
-  public :: continuous_manifold, discrete_manifold
+  public :: continuous_manifold, discrete_manifold, placement_rule
   public :: interval, region, points, mesh, corners, nodes, control_points, parameter
 
   ! The longest name of an unknown or a design coordinate
@@ -290,9 +292,21 @@ module operation_manifold
   end interface continuous_manifold
 
   !-------------------------------------------------------------------!
+  ! Type that every rule which moves the instants of a discrete
+  ! manifold extends: the manifold stores its rule, and the
+  ! minimization of a Lagrangian restricted onto the manifold reads it
+  !-------------------------------------------------------------------!
+
+  type, abstract :: placement_rule
+  end type placement_rule
+
+  !-------------------------------------------------------------------!
   ! Type that models the discrete manifold: the instants, the cells and
-  ! their centres and volumes, and the expansion of the design the
-  ! support stores
+  ! their centres and volumes, the expansion of the design the support
+  ! stores, and the approximation of the derivatives on it: along time
+  ! the chain of families, along space the method, and the rule that
+  ! moves its instants. Every restriction onto it (restriction) inherits
+  ! the three.
   !-------------------------------------------------------------------!
 
   type, extends(discrete_support) :: discrete_manifold
@@ -312,6 +326,12 @@ module operation_manifold
      ! The points that discretize the region of an interval, where
      ! points discretize it, of the degree of their nodes
      type(points), allocatable :: spaced
+     ! The chain of families along time, the method along space and the
+     ! rule that moves the instants, each unallocated where none is
+     ! stated
+     type(chain)                    , allocatable :: scheme
+     class(derivative_approximation), allocatable :: method
+     class(placement_rule)          , allocatable :: placement
 
    contains
 
@@ -1571,17 +1591,29 @@ contains
   ! spaced or as listed, the cells of the mesh or of the points of an
   ! interval of space, and the expansion of an order along the design,
   ! along each design coordinate in turn when no direction is given.
-  ! A coordinate present without its points, or points given for a
+  ! The image stores the chain of families along time, the method along
+  ! space and the rule that moves the instants, which every restriction
+  ! onto it inherits.
+  !
+  !      omega_h = omega % discretize(time=points(n), space=mesh(...), &
+  !                                   scheme=chain(bdf(2)), method=finite_volume(2))
+  !      L_h     = restriction(L, onto=omega_h)
+  !
+  ! A coordinate present without its points, points given for a
+  ! coordinate absent, or a scheme, a method or a placement of a
   ! coordinate absent, stops the program.
   !===================================================================!
 
-  function manifold_discretize(this, time, space, design) result(image)
+  function manifold_discretize(this, time, space, design, scheme, method, placement) result(image)
 
-    class(continuous_manifold), intent(in)           :: this
-    type(points)              , intent(in), optional :: time
-    class(*)                  , intent(in), optional :: space
-    type(expansion)           , intent(in), optional :: design
-    type(discrete_manifold)                          :: image
+    class(continuous_manifold)     , intent(in)           :: this
+    type(points)                   , intent(in), optional :: time
+    class(*)                       , intent(in), optional :: space
+    type(expansion)                , intent(in), optional :: design
+    type(chain)                    , intent(in), optional :: scheme
+    class(derivative_approximation), intent(in), optional :: method
+    class(placement_rule)          , intent(in), optional :: placement
+    type(discrete_manifold)                               :: image
 
     integer :: k
 
@@ -1595,7 +1627,17 @@ contains
        error stop 'operation_manifold: the design coordinate is discretized by an expansion of an order, &
             &and only it'
     end if
+    if ((present(scheme) .or. present(placement)) .and. .not. this % with_time) then
+       error stop 'operation_manifold: a scheme approximates the derivatives along time, and a placement moves the &
+            &instants; the manifold has no time'
+    end if
+    if (present(method) .and. .not. this % with_space) then
+       error stop 'operation_manifold: a method approximates the derivatives along space; the manifold has no region'
+    end if
     image % identity = this % identity
+    if (present(scheme))    image % scheme = scheme
+    if (present(method))    allocate(image % method, source=method)
+    if (present(placement)) allocate(image % placement, source=placement)
     if (present(design)) then
        image % expansion = design
        image % expansion % at   = [(this % design_parameter(k) % value, k = 1, size(this % design_parameter))]
@@ -1688,8 +1730,8 @@ contains
 
   !===================================================================!
   ! Returns the images of the parts of a partition of this image's
-  ! manifold (manifold_partition): the instants and the expansion of
-  ! this image, and of the points that discretize its region those on
+  ! manifold (manifold_partition): the instants, the expansion, the
+  ! scheme, the method and the placement of this image, and of the points that discretize its region those on
   ! each part, the cuts among them, of the degree of their nodes, so
   ! that the parts' points are this image's, each cut a point of both
   ! parts it divides.
@@ -1703,10 +1745,12 @@ contains
     type(continuous_manifold), intent(in)  :: parts(:)
     type(discrete_manifold)  , allocatable :: images(:)
 
-    type(points)          :: spaced
-    real(dp), allocatable :: at(:)
-    real(dp)              :: tolerance
-    integer               :: p
+    type(points)                 :: spaced
+    type(points)   , allocatable :: time
+    type(expansion), allocatable :: design
+    real(dp)       , allocatable :: at(:)
+    real(dp)                     :: tolerance
+    integer                      :: p
 
     if (.not. allocated(this % spaced)) then
        error stop 'operation_manifold: a partition of an image cuts the points that discretize the region of an &
@@ -1729,16 +1773,13 @@ contains
        end associate
        spaced        = create_points_at(at)
        spaced % degree = this % spaced % degree
-       if (parts(p) % with_time .and. parts(p) % with_design) then
-          images(p) = parts(p) % discretize(time=create_points_at(this % instant), space=spaced, &
-               & design=this % expansion)
-       else if (parts(p) % with_time) then
-          images(p) = parts(p) % discretize(time=create_points_at(this % instant), space=spaced)
-       else if (parts(p) % with_design) then
-          images(p) = parts(p) % discretize(space=spaced, design=this % expansion)
-       else
-          images(p) = parts(p) % discretize(space=spaced)
-       end if
+       ! a coordinate the part does not have passes none
+       if (allocated(time)) deallocate(time)
+       if (allocated(design)) deallocate(design)
+       if (parts(p) % with_time) time = create_points_at(this % instant)
+       if (parts(p) % with_design) design = this % expansion
+       images(p) = parts(p) % discretize(time=time, space=spaced, design=design, scheme=this % scheme, &
+            & method=this % method, placement=this % placement)
     end do
 
   end function discrete_partition
