@@ -27,8 +27,10 @@
 ! 1.9438E-04; the gauge in place of one cell's equation gave 7.8165E-02,
 ! 7.7577E-02 and 9.5751E-03.
 !
-! THE MINIMIZER M_h, paired with R_h (operation_minimization), printed
-! before the solve by tree(M_h).
+! THE MINIMIZER is the one the rows of R_h choose by the cost of their
+! linear solves (operation_minimization, least_solve): the gauge's
+! reaction, a function of t alone, gives the rows tying rows, whose
+! elimination before a direct solve costs more than the iterations.
 ! Newton's method solves the rows.
 ! A Newton step solves its linear system by GMRES, restarted every 60
 ! iterations, to a relative residual of 1e-3.
@@ -49,11 +51,6 @@ program taylor_green_vortex_3d
   use operation_family           , only : dirk, chain
   use operation_finite_volume    , only : finite_volume
   use view_paraview_writer       , only : paraview
-  use operation_newton           , only : newton
-  use operation_gmres            , only : gmres
-  use operation_gauss_seidel     , only : gauss_seidel
-  use operation_minimization     , only : discrete_minimizer
-  use view_residual              , only : tree
 
   implicit none
 
@@ -67,7 +64,6 @@ program taylor_green_vortex_3d
   type(discrete_field)        :: estimate, solution, error, reaction
   type(continuous_residual)   :: r, g, residual
   type(discrete_residual)     :: R_h
-  type(discrete_minimizer)    :: M_h
   integer                     :: k
 
   ! Omega = [0, T] x B, B the box of box_3d.py; dOmega = {0} x B;
@@ -135,10 +131,7 @@ program taylor_green_vortex_3d
   ! by image 1
   estimate = restriction(exact, onto=omega_h)
   if (this_image() == 1) call set_verbosity(1)
-  ! THE MINIMIZER of every block's rows
-  M_h = discrete_minimizer(R_h, newton(gmres(gauss_seidel(4), restart=60, tolerance=1.0e-3_dp)))
-  if (this_image() == 1) print '(a)', tree(M_h)
-  call M_h % minimize(R_h, solution, from=estimate)
+  call R_h % minimize(solution, from=estimate)
 
   ! || (u, v, w, p)_h - (u*, v*, w*, p*)|Omega_h ||
   error = solution % fields(['u', 'v', 'w', 'p']) - restriction(flow, onto=omega_h)

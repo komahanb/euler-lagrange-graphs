@@ -44,8 +44,10 @@
 ! The discrete solution is the zero of R_h; the printed number is
 ! || (u, v, p)_h - (u*, v*, p*)|Omega_h ||.
 !
-! THE MINIMIZER M_h, paired with R_h (operation_minimization), printed
-! before the solve by tree(M_h).
+! THE MINIMIZER is the one the rows of R_h choose by the cost of their
+! linear solves (operation_minimization, least_solve): the gauge's
+! reaction, a function of t alone, gives the rows tying rows, whose
+! elimination before a direct solve costs more than the iterations.
 ! Newton's method solves the rows.
 ! A Newton step solves its linear system by GMRES, restarted every 60
 ! iterations, to a relative residual of 1e-3.
@@ -65,10 +67,6 @@ program taylor_green_vortex
   use view_paraview_writer       , only : paraview
   use util_verbosity             , only : set_verbosity
   use view_residual              , only : formula, tree
-  use operation_newton           , only : newton
-  use operation_gmres            , only : gmres
-  use operation_gauss_seidel     , only : gauss_seidel
-  use operation_minimization     , only : discrete_minimizer
 
   implicit none
 
@@ -83,7 +81,6 @@ program taylor_green_vortex
 
   type(continuous_residual)   :: r, g, residual
   type(discrete_residual)     :: R_h
-  type(discrete_minimizer)    :: M_h
   integer                     :: k
 
   ! Omega = [0, T] x B, B the region of box.geo; dOmega = {0} x B;
@@ -164,10 +161,9 @@ program taylor_green_vortex
   ! each split between the unknown and the multiplier, and the mean of
   ! p is the integral of its expansion, the basis's integrals. Degree 1
   ! gives 2.2098E-02, the norm over the nodes, at 2.1 s. Degree 2 gives
-  ! 2.9777E-03 at 10.8 s by the minimizer below, the one finite volumes
-  ! take, and the same digits at 906 s by the default minimizer, a
-  ! direct solve of each block's rows (call R_h % minimize(solution,
-  ! from=estimate) in place of the call below).
+  ! 2.9777E-03, its blocks iterated as those of finite volumes are, at
+  ! 10.8 s; a direct solve of each block's rows gives the same digits at
+  ! 906 s.
   !
   !   omega_h = omega % discretize(time=points(10), space=nodes(mesh('box.msh'), 2), &
   !        &                       scheme=chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), &
@@ -204,11 +200,7 @@ program taylor_green_vortex
      call set_verbosity(1)
   end if
 
-  ! THE MINIMIZER of every block's rows
-  M_h = discrete_minimizer(R_h, newton(gmres(gauss_seidel(4), restart=60, tolerance=1.0e-3_dp)))
-  if (this_image() == 1) print '(a)', tree(M_h)
-
-  call M_h % minimize(R_h, solution, from=estimate)
+  call R_h % minimize(solution, from=estimate)
 
   ! || (u, v, p)_h - (u*, v*, p*)|Omega_h ||
   error = solution % fields(['u', 'v', 'p']) - restriction(flow, onto=omega_h)
