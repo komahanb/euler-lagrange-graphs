@@ -185,6 +185,12 @@ module operation_execution_lagrangian
      ! optimises together. preparation remains separate.
      real(dp), allocatable :: per_vertex(:)
      character(len=32) :: per_vertex_unit = ''
+     ! Optional, per plan vertex v: the times one compute of v executes
+     ! its instruction, its compute cost the product of the two. An
+     ! iterative solve is one vertex: its instruction is one apply of the
+     ! operator and of the preconditioner, executed once an iteration.
+     ! Every other vertex executes its instruction once.
+     integer, allocatable :: iterations(:)
      ! per operand slot read (a leaf reads its input) and per output token
      real(dp) :: operand_read = 0.0_dp, output_write = 0.0_dp
      ! C_prep, in cost_unit, once per model (e.g. compilation), never
@@ -317,6 +323,12 @@ contains
        if (len_trim(costs % per_vertex_unit) == 0 .or. costs % per_vertex_unit /= costs % cost_unit) &
             error stop 'operation_execution_lagrangian: per-vertex costs name their unit, which is cost_unit'
     end if
+    if (allocated(costs % iterations)) then
+       if (size(costs % iterations) /= n) &
+            error stop 'operation_execution_lagrangian: iterations are given for every vertex of the graph'
+       if (any(costs % iterations < 1)) &
+            error stop 'operation_execution_lagrangian: a vertex executes its instruction at least once'
+    end if
     if (any(outputs < 1) .or. any(outputs > n)) &
          error stop 'operation_execution_lagrangian: each output names a vertex'
     do v = 1, n
@@ -397,6 +409,7 @@ contains
           else
              this % cost(i) = costs % instruction(nodes(v) % kind)
           end if
+          if (allocated(costs % iterations)) this % cost(i) = real(costs % iterations(v), dp) * this % cost(i)
           this % cost(i) = this % cost(i) + costs % operand_read * reads(nodes(v))
           this % memory(i) = costs % word
           this % scratch(i) = costs % scratch(nodes(v) % kind)
