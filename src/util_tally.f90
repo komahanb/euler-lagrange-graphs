@@ -465,12 +465,16 @@ contains
     character(len=512) :: line, group
     real(dp)           :: limit
     integer            :: unit, status, at
-    ! read once
-    real(dp), save     :: stated = -1.0_dp
+
+    ! the number, read once
+    real(dp), save :: stated = -1.0_dp
 
     bytes = stated
     if (stated >= 0.0_dp) return
+
     bytes = huge(1.0_dp)
+
+    ! the machine's physical memory, an equal share an image
     open(newunit=unit, file='/proc/meminfo', status='old', action='read', iostat=status)
     if (status == 0) then
        do
@@ -486,6 +490,7 @@ contains
 
     ! the control groups, from the process's own up to the root
     group = ''
+
     open(newunit=unit, file='/proc/self/cgroup', status='old', action='read', iostat=status)
     if (status == 0) then
        do
@@ -495,6 +500,7 @@ contains
        end do
        close(unit)
     end if
+
     do while (len_trim(group) > 1)
        open(newunit=unit, file='/sys/fs/cgroup' // trim(group) // '/memory.max', status='old', action='read', &
             & iostat=status)
@@ -506,6 +512,7 @@ contains
        group = group(:index(group, '/', back=.true.) - 1)
     end do
 
+    ! the limits on the process's own address space and data
     open(newunit=unit, file='/proc/self/limits', status='old', action='read', iostat=status)
     if (status == 0) then
        do
@@ -518,20 +525,31 @@ contains
        end do
        close(unit)
     end if
+
     stated = bytes
 
   contains
 
-    ! bytes at most the number the text begins with, a share of it; a
+    !-----------------------------------------------------------------!
+    ! Sets bytes at most a share of the number the text begins with; a
     ! text without a number, max or unlimited, states no limit
+    !-----------------------------------------------------------------!
+
     subroutine limited(text, shares)
+
       character(len=*), intent(in) :: text
       real(dp)        , intent(in) :: shares
+
       real(dp) :: most
+
       if (scan(adjustl(text), '0123456789') /= 1) return
+
       read(text, *, iostat=status) most
+
       if (status == 0) bytes = min(bytes, most / shares)
+
       status = 0
+
     end subroutine limited
 
   end function memory_of_an_image
@@ -549,8 +567,10 @@ contains
     character(len=300) :: message
 
     if (bytes <= memory_of_an_image()) return
+
     write(message, '(a, a, f0.1, a, f0.1, a)') solve, ' takes ', bytes / 1024.0_dp**3, ' GiB, and an image may take ', &
          & memory_of_an_image() / 1024.0_dp**3, ' GiB'
+
     error stop trim(message)
 
   end subroutine require_memory
