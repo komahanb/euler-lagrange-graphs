@@ -7,7 +7,8 @@
 
 MODULES  =
 PROGRAMS = dirk_coefficients taylor_green_study van_der_pol_continuous_adjoint pairing_and_stationarity march_estimates bdf_blend \
-           van_der_pol_study van_der_pol_design_audit euler_bernoulli_beam_grid heat_conduction_study
+           van_der_pol_study van_der_pol_design_audit euler_bernoulli_beam_grid heat_conduction_study continuous_minimize \
+           assembly_instants
 CLEAN_FILES = run *.vtu gmsh.log
 
 include ../../program.mk

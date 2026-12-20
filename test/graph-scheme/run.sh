@@ -73,6 +73,17 @@
 #                        and of triangles, and on the unit cube, of
 #                        hexahedra and of tetrahedra: the error in L2
 #                        over the manifold, of order 2
+#   continuous_minimize  a Lagrangian minimized in the polynomials of
+#                        time, against a closed form and against its
+#                        restriction onto instants: the Krylov steps
+#                        flat in the degree, the degree raised until the
+#                        stationarity is below the estimate, the design
+#                        by every family, and one design however the
+#                        stages are solved
+#   assembly_instants    two motions on one design whose instants follow
+#                        it, as an assembly and as a join: the design
+#                        found is stationary by central differences, the
+#                        share of the instants included
 #   run                  the same tableau on the expression and the
 #                        residual_operator directly
 #
@@ -139,5 +150,9 @@ echo "== heat_conduction_study"
 for m in square_q8.msh square_t8.msh cube_h4.msh cube_t4.msh; do
     ./heat_conduction_study $m
 done
+echo "== continuous_minimize"
+./continuous_minimize
+echo "== assembly_instants"
+./assembly_instants
 echo "== run"
 ./run
