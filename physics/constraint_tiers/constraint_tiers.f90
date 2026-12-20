@@ -40,9 +40,9 @@ program constraint_tiers
   use util_precision        , only : dp
   use util_verbosity        , only : set_verbosity
   use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points
-  use operation_field       , only : continuous_field, discrete_field, operator(+), operator(-), operator(*)
+  use operation_field       , only : continuous_field, discrete_field, restriction, operator(+), operator(-), operator(*)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, operator(+), &
-       &                             operator(*)
+       &                             operator(*), restriction
   use operation_family      , only : family, dirk, bdf, adams, chain, dirk_family
   use operation_newton      , only : newton
   use operation_elimination , only : elimination
@@ -199,17 +199,17 @@ contains
        families(k) = family_named(scheme)
        if (families(k) % history_depth(1) > k - 1) families(k) = dirk(4)
     end do
-    manifold_bar = manifold % discretize(time=points(instants))
-    L_bar    = L % discretize(manifold_bar, time=chain(families, from=[(k, k = 1, count)]))
+    manifold_bar = manifold % discretize(time=points(instants), scheme=chain(families, from=[(k, k = 1, count)]))
+    L_bar    = restriction(L, onto=manifold_bar)
     ! the estimate: the state released at rest, its tension g cos theta_0
     start = [sin(released), -cos(released), 0.0_dp, 0.0_dp, -sin(released) * gravity * cos(released), &
          &   -gravity + cos(released) * gravity * cos(released), gravity * cos(released)]
     if (with_mu) start = [start, 0.0_dp]
     if (with_nu) start = [start, 0.0_dp]
     rest     = continuous_field(manifold, start)
-    estimate = rest % discretize(manifold_bar)
-    M_bar    = discrete_minimizer(L_bar, newton(elimination(dense_direct()), tolerance=1.0e-20_dp))
-    call L_bar % minimize(estimate, solution, continued=.true., by=M_bar)
+    estimate = restriction(rest, onto=manifold_bar)
+    M_bar    = discrete_minimizer(L_bar, newton(elimination(dense_direct()), tolerance=1.0e-20_dp), continued=.true.)
+    call M_bar % minimize(L_bar, solution, from=estimate)
 
     at_T = [last(x, solution), last(y, solution), last(vx, solution), last(vy, solution), last(lam, solution), &
          &  last(c, solution), last(rate, solution), 0.0_dp, 0.0_dp]

@@ -77,10 +77,10 @@ program wake_share
   use util_precision             , only : dp
   use util_verbosity             , only : set_verbosity
   use operation_manifold         , only : continuous_manifold, discrete_manifold, interval, region, points
-  use operation_field            , only : continuous_field, discrete_field, integral, heaviside, &
+  use operation_field            , only : continuous_field, discrete_field, integral, heaviside, restriction, &
        &                                  sin, cos, exp, operator(+), operator(-), operator(*), operator(/)
   use operation_lagrangian       , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, &
-       &                                  joined_lagrangian, operator(+), operator(*)
+       &                                  joined_lagrangian, operator(+), operator(*), restriction
   use operation_family           , only : dirk, bdf, chain
   use operation_finite_element   , only : finite_element
   use operation_newton           , only : newton
@@ -115,15 +115,20 @@ program wake_share
   num_instants = 4 * steps + 1
 
   ! the span B and the wake W, of one time, each discretized at the
-  ! same instants
+  ! same instants by the same chain, with linear elements along r and
+  ! phi
   span   = continuous_manifold(time=interval(0.0_dp, T_final), space=region(interval(0.0_dp, 1.0_dp)))
   t      = span % coordinate('t')
   r      = span % coordinate('x')
-  span_h = span % discretize(time=points(num_instants), space=points(num_span))
+  span_h = span % discretize(time=points(num_instants), space=points(num_span), &
+       &                     scheme=chain([dirk(2), bdf(1), (bdf(2), j = 3, num_instants)], &
+       &                                   from=[(j, j = 1, num_instants)]), method=finite_element(degree=1))
   wake   = continuous_manifold(time=interval(0.0_dp, T_final), space=region(interval(0.0_dp, age)))
   tw     = wake % coordinate('t')
   phi    = wake % coordinate('x')
-  wake_h = wake % discretize(time=points(num_instants), space=points(num_age))
+  wake_h = wake % discretize(time=points(num_instants), space=points(num_age), &
+       &                     scheme=chain([dirk(2), bdf(1), (bdf(2), j = 3, num_instants)], &
+       &                                   from=[(j, j = 1, num_instants)]), method=finite_element(degree=1))
 
   ! the unknowns: on B, Gamma(t, r), gamma(t) and nu(t); on W the
   ! pullbacks of gamma and nu, then G(t, phi)
@@ -168,20 +173,18 @@ program wake_share
   end if
 
   ! each manifold's image, and their join
-  L_bh = L_b % discretize(span_h, time=chain([dirk(2), bdf(1), (bdf(2), j = 3, num_instants)], &
-       &                                    from=[(j, j = 1, num_instants)]), space=finite_element(degree=1))
-  L_wh = L_w % discretize(wake_h, time=chain([dirk(2), bdf(1), (bdf(2), j = 3, num_instants)], &
-       &                                    from=[(j, j = 1, num_instants)]), space=finite_element(degree=1))
+  L_bh = restriction(L_b, onto=span_h)
+  L_wh = restriction(L_w, onto=wake_h)
   L_h  = joined_lagrangian([L_bh, L_wh])
 
   ! the estimates, zero in the order declared on each manifold
   rest         = continuous_field(span, [0.0_dp, 0.0_dp, 0.0_dp])
-  estimates(1) = rest % discretize(span_h)
+  estimates(1) = restriction(rest, onto=span_h)
   rest         = continuous_field(wake, [0.0_dp, 0.0_dp, 0.0_dp])
-  estimates(2) = rest % discretize(wake_h)
+  estimates(2) = restriction(rest, onto=wake_h)
   if (this_image() == 1) call set_verbosity(1)
   M_h = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-12_dp))
-  call L_h % minimize(estimates, solutions, by=M_h)
+  call M_h % minimize(L_h, solutions, from=estimates)
 
   ! nu and gamma over the last revolution against the closed forms
   nu_h     = solutions(1) % fields(['nu'])

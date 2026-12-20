@@ -217,10 +217,10 @@ program cantilever_topology
   use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, region, points, &
        &                             control_points, parameter
   use operation_expansion   , only : expansion
-  use operation_field       , only : continuous_field, discrete_field, integral, heaviside, tanh, &
+  use operation_field       , only : continuous_field, discrete_field, integral, restriction, heaviside, tanh, &
        &                             operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, &
-       &                             operator(+), operator(*)
+       &                             operator(+), operator(*), restriction
   use operation_family      , only : dirk, chain
   use operation_spline      , only : knot_vector, spline_patch, field_in_basis
   use operation_isogeometric, only : isogeometric
@@ -242,7 +242,7 @@ program cantilever_topology
   type(downlink) :: link
   integer  :: spans_x, spans_y, material_x, material_y, most
   real(dp) :: fraction
-  logical  :: quasi, pinned, converged
+  logical  :: quasi, pinned
 
   type(knot_vector)           :: along_x, along_y, material_along_x, material_along_y
   type(spline_patch)          :: body
@@ -400,7 +400,8 @@ program cantilever_topology
         omega = continuous_manifold(time=interval(0.0_dp, 1.0_dp), space=region('cantilever'), &
              &                      design=[(parameter(trim(names(k)), start(k)), k = 1, nc)])
      end if
-     omega_h = omega % discretize(time=points(2), space=control_points(body), design=expansion(order=merge(0, 1, quasi)))
+     omega_h = omega % discretize(time=points(2), space=control_points(body), design=expansion(order=merge(0, 1, quasi)), &
+          &                       scheme=chain([dirk(2), dirk(2)], from=[1, 2]), method=isogeometric(body))
      x       = omega % coordinate('x')
      y       = omega % coordinate('y')
      clamped = omega % boundary(x, 0.0_dp)
@@ -502,9 +503,9 @@ program cantilever_topology
         Lagrangian = Lagrangian + pi_steepness*projection_pin
      end if
 
-     L_h      = Lagrangian % discretize(omega_h, time=chain([dirk(2), dirk(2)], from=[1, 2]), space=isogeometric(body))
+     L_h      = restriction(Lagrangian, onto=omega_h)
      rest     = continuous_field(omega, [0.0_dp, 0.0_dp])
-     estimate = rest % discretize(omega_h)
+     estimate = restriction(rest, onto=omega_h)
      ! a stage before the last ends at the stage's tolerance, the last at
      ! the minimizer's own
      if (stage < size(stages)) then
@@ -515,7 +516,7 @@ program cantilever_topology
              &                   design_iterations=most)
      end if
      if (this_image() == 1 .and. stage == 1) print '(a)', tree(M_h)
-     call L_h % minimize(estimate, solution, by=M_h, converged=converged)
+     call M_h % minimize(L_h, solution, from=estimate)
 
      ! the design found, the multiplier of the volume and the bounds' multipliers
      c_h     = solution % fields(names)
@@ -533,8 +534,8 @@ program cantilever_topology
      if (projected) then
         projection_h = solution % fields(['pi_projection'])
         if (this_image() == 1) print '(a, i0, a, f8.3, a, l1, a, es12.4, a, es12.4)', 'the projection, stage ', &
-             & stage, ': sharpness ', beta, ', stationary ', converged, ', -dJ/dbeta = ', projection_h % value(1, 1), &
-             & ', -dJ/deta = ', projection_h % value(1, 2)
+             & stage, ': sharpness ', beta, ', stationary ', solution % outcome % converged, ', -dJ/dbeta = ', &
+             & projection_h % value(1, 1), ', -dJ/deta = ', projection_h % value(1, 2)
      end if
   end do
 
@@ -614,7 +615,7 @@ program cantilever_topology
      call link % put('share', share)
      call link % put('Lambda', Lambda_found)
      if (pinned) call link % put('sum_pi', sum(rate))
-     call link % put('ended', trim(merge('stationary   ', 'most_iterates', converged)))
+     call link % put('ended', trim(merge('stationary   ', 'most_iterates', solution % outcome % converged)))
      call link % send()
      do i = 1, mx
         do j = 1, my

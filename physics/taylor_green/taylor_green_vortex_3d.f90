@@ -43,9 +43,9 @@ program taylor_green_vortex_3d
   use util_precision             , only : dp
   use util_verbosity             , only : set_verbosity
   use operation_manifold         , only : continuous_manifold, discrete_manifold, interval, region, points, mesh
-  use operation_field            , only : continuous_field, discrete_field, integral, sin, cos, exp, &
+  use operation_field            , only : continuous_field, discrete_field, integral, restriction, sin, cos, exp, &
        &                                  operator(+), operator(-), operator(*), operator(/), operator(**)
-  use operation_lagrangian       , only : continuous_residual, discrete_residual, operator(+)
+  use operation_lagrangian       , only : continuous_residual, discrete_residual, operator(+), restriction
   use operation_family           , only : dirk, chain
   use operation_finite_volume    , only : finite_volume
   use view_paraview_writer       , only : paraview
@@ -71,10 +71,15 @@ program taylor_green_vortex_3d
   integer                     :: k
 
   ! Omega = [0, T] x B, B the box of box_3d.py; dOmega = {0} x B;
-  ! Omega_h = {t_0..t_n} x C, C the cells of box_3d.msh
+  ! Omega_h = {t_0..t_n} x C, C the cells of box_3d.msh, with d/dt by
+  ! dirk(2), one block per instant, each block reading the instant
+  ! before it; d/dx, d/dy, d/dz and their second derivatives by finite
+  ! volumes of order 2
   omega   = continuous_manifold(time=interval(0.0_dp, T_final), space=region('box_3d.py'))
   domega  = omega % boundary(omega % coordinate('t'), 0.0_dp)
-  omega_h = omega % discretize(time=points(num_instants), space=mesh('box_3d.msh'))
+  omega_h = omega % discretize(time=points(num_instants), space=mesh('box_3d.msh'), &
+       &                       scheme=chain([(dirk(2), k = 1, num_instants)], from=[(k, k = 1, num_instants)]), &
+       &                       method=finite_volume(order=2))
 
   ! the coordinate functions t, x, y, z : Omega -> R
   t = omega % coordinate('t')
@@ -120,25 +125,23 @@ program taylor_green_vortex_3d
   g      = continuous_residual(domega, [u - u_exact, v - v_exact, w - w_exact])
   residual = r + g
 
-  ! R_h on Omega_h and dOmega_h: d/dt by dirk(2), one block per
-  ! instant, each block reading the instant before it; d/dx, d/dy,
-  ! d/dz and their second derivatives by finite volumes of order 2
-  R_h = residual % discretize(omega_h, time=chain([(dirk(2), k = 1, num_instants)], &
-       &                                          from=[(k, k = 1, num_instants)]), space=finite_volume(order=2))
+  ! R_h on Omega_h and dOmega_h: the restriction of the residual, its
+  ! derivatives by the scheme and the finite volumes of Omega_h
+  R_h = restriction(residual, onto=omega_h)
 
   ! (u, v, w, p, mu)_h = the zero of R_h, from the initial estimate
   ! (u*, v*, w*, p*, 0) restricted to Omega_h;
   ! the convergence of every Newton step and linear solve is printed
   ! by image 1
-  estimate = exact % discretize(omega_h)
+  estimate = restriction(exact, onto=omega_h)
   if (this_image() == 1) call set_verbosity(1)
   ! THE MINIMIZER of every block's rows
   M_h = discrete_minimizer(R_h, newton(gmres(gauss_seidel(4), restart=60, tolerance=1.0e-3_dp)))
   if (this_image() == 1) print '(a)', tree(M_h)
-  call R_h % minimize(estimate, solution, by=M_h)
+  call M_h % minimize(R_h, solution, from=estimate)
 
   ! || (u, v, w, p)_h - (u*, v*, w*, p*)|Omega_h ||
-  error = solution % fields(['u', 'v', 'w', 'p']) - flow % discretize(omega_h)
+  error = solution % fields(['u', 'v', 'w', 'p']) - restriction(flow, onto=omega_h)
   print '(a, es12.4)', 'error against the exact solution ', error % norm()
   ! || mu_h ||, the mean of the pressure equation's source on Omega_h
   reaction = solution % fields(['mu'])

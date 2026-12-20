@@ -162,8 +162,8 @@
 ! stiffly accurate tableaus alone; every error the program prints is
 ! restated on Alexander's two stages.
 !
-! THE MINIMIZER M_h of each case, paired with its L_h
-! (operation_minimization), printed before the solve by tree(M_h).
+! THE MINIMIZER of each case is the one the library chooses from the
+! facts of its rows (operation_minimization).
 ! Each block of instants is solved by Newton's method.
 ! A Newton step solves its linear system by GMRES, restarted every 60
 ! iterations, to a relative residual of 1e-3.
@@ -185,21 +185,15 @@ program euler_bernoulli_beam
   use util_precision             , only : dp
   use util_verbosity             , only : set_verbosity
   use operation_manifold         , only : continuous_manifold, discrete_manifold, interval, region, points
-  use operation_field            , only : continuous_field, discrete_field, integral, representation
+  use operation_field            , only : continuous_field, discrete_field, integral, representation, restriction
   use operation_field            , only : sin, cos, operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_lagrangian       , only : continuous_residual, discrete_residual, continuous_lagrangian, &
-       &                                  discrete_lagrangian, operator(+), operator(*)
+       &                                  discrete_lagrangian, operator(+), operator(*), restriction
   use operation_family           , only : dirk, bdf, adams, chain
   use operation_finite_difference, only : finite_difference
   use operation_finite_element   , only : finite_element
   use operation_segment_trapezoid, only : segment_trapezoid
-  use operation_newton           , only : newton
-  use operation_gmres            , only : gmres
-  use operation_gauss_seidel     , only : gauss_seidel
-  use operation_elimination      , only : elimination
-  use operation_dense_direct     , only : dense_direct
   use operation_minimization     , only : discrete_minimizer
-  use view_residual              , only : tree
 
   implicit none
 
@@ -243,13 +237,13 @@ contains
 
     type(continuous_manifold)   :: omega, initial, left, right
     type(discrete_manifold)     :: omega_h
+    type(chain)                 :: families
     type(continuous_field)      :: t, x, w, w_exact, exact, energy
     type(continuous_field)      :: adjoint, mu_t, mu_x, lambda, lambda_0, lambda_L
     type(discrete_field)        :: estimate, solution, error, functional, at_0, at_L, m_0, m_L
     type(continuous_residual)   :: r, r_t, r_x, ic, bc_0, bc_L
     type(continuous_lagrangian) :: Lagrangian
     type(discrete_lagrangian)   :: L_h
-    type(discrete_minimizer)    :: M_h
     real(dp) :: frequency, J(1), J_exact, ends(2)
     integer  :: k, p
 
@@ -260,7 +254,17 @@ contains
     initial = omega % boundary(t, 0.0_dp)
     left    = omega % boundary(x, 0.0_dp)
     right   = omega % boundary(x, L)
-    omega_h = omega % discretize(time=points(num_instants), space=points(num_points))
+
+    ! Omega_h: the chain along t, and the method along x of this case
+    families = chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), (adams(2), k = 8, num_instants)], &
+         &           from=[(k, k = 1, num_instants)])
+    if (open_line) then
+       omega_h = omega % discretize(time=points(num_instants), space=points(num_points), &
+            &                       scheme=families, method=segment_trapezoid())
+    else
+       omega_h = omega % discretize(time=points(num_instants), space=points(num_points), &
+            &                       scheme=families, method=finite_difference(order=6))
+    end if
 
     frequency = (pi / L)**2 * sqrt(EI_0 / rhoA_0)
     w_exact   = sin(pi / L * x) * cos(frequency * t)
@@ -286,25 +290,15 @@ contains
     lambda_L = bc_L % multiplier('lambda_L', [t])
     Lagrangian = energy + adjoint*r + mu_t*r_t + mu_x*r_x + lambda*ic + lambda_0*bc_0 + lambda_L*bc_L
 
-    if (open_line) then
-       L_h = Lagrangian % discretize(omega_h, &
-            & time=chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), (adams(2), k = 8, num_instants)], &
-            &            from=[(k, k = 1, num_instants)]), space=segment_trapezoid())
-    else
-       L_h = Lagrangian % discretize(omega_h, &
-            & time=chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), (adams(2), k = 8, num_instants)], &
-            &            from=[(k, k = 1, num_instants)]), space=finite_difference(order=6))
-    end if
+    L_h = restriction(Lagrangian, onto=omega_h)
 
     if (open_line) then
        if (this_image() == 1) print '(a)', 'simply supported, uniform EI and rhoA, the open line'
     else
        if (this_image() == 1) print '(a)', 'simply supported, uniform EI and rhoA'
     end if
-    estimate = exact % discretize(omega_h)
-    M_h = discrete_minimizer(L_h, newton(gmres(gauss_seidel(4), restart=60, tolerance=1.0e-3_dp)))
-    if (this_image() == 1) print '(a)', tree(M_h)
-    call L_h % minimize(estimate, solution, by=M_h)
+    estimate = restriction(exact, onto=omega_h)
+    call L_h % minimize(solution, from=estimate)
 
     error      = solution % fields(['w']) - estimate
     functional = energy % at(solution)
@@ -350,11 +344,11 @@ contains
 
     type(continuous_manifold)   :: omega, initial, left, right
     type(discrete_manifold)     :: omega_h
+    type(chain)                 :: families
     type(continuous_field)      :: t, x, w, w_exact, exact, EI, rhoA, damping, moment, moment_exact, load
     type(discrete_field)        :: estimate, solution, error
     type(continuous_residual)   :: r, ic, bc_0, bc_L, residual
     type(discrete_residual)     :: R_h
-    type(discrete_minimizer)    :: M_h
     real(dp) :: frequency
     integer  :: k
     logical  :: by_elements
@@ -367,7 +361,20 @@ contains
     initial = omega % boundary(t, 0.0_dp)
     left    = omega % boundary(x, 0.0_dp)
     right   = omega % boundary(x, L)
-    omega_h = omega % discretize(time=points(num_instants), space=points(num_points))
+
+    ! Omega_h: the chain along t, and the method along x of this case
+    families = chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), (adams(2), k = 8, num_instants)], &
+         &           from=[(k, k = 1, num_instants)])
+    if (open_line) then
+       omega_h = omega % discretize(time=points(num_instants), space=points(num_points), &
+            &                       scheme=families, method=segment_trapezoid())
+    else if (by_elements) then
+       omega_h = omega % discretize(time=points(num_instants), space=points(num_points), &
+            &                       scheme=families, method=finite_element(degree=3))
+    else
+       omega_h = omega % discretize(time=points(num_instants), space=points(num_points), &
+            &                       scheme=families, method=finite_difference(order=6))
+    end if
 
     ! the stiffness and the mass per length, fields on Omega as w is
     EI   = EI_0   * (1.0_dp + x / (2.0_dp * L))
@@ -397,19 +404,7 @@ contains
 
     residual = r + ic + bc_0 + bc_L
 
-    if (open_line) then
-       R_h = residual % discretize(omega_h, &
-            & time=chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), (adams(2), k = 8, num_instants)], &
-            &            from=[(k, k = 1, num_instants)]), space=segment_trapezoid())
-    else if (by_elements) then
-       R_h = residual % discretize(omega_h, &
-            & time=chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), (adams(2), k = 8, num_instants)], &
-            &            from=[(k, k = 1, num_instants)]), space=finite_element(degree=3))
-    else
-       R_h = residual % discretize(omega_h, &
-            & time=chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), (adams(2), k = 8, num_instants)], &
-            &            from=[(k, k = 1, num_instants)]), space=finite_difference(order=6))
-    end if
+    R_h = restriction(residual, onto=omega_h)
 
     if (open_line) then
        if (this_image() == 1) print '(a)', 'clamped, EI(x) and rhoA(x) varying, manufactured load, the open line'
@@ -423,10 +418,8 @@ contains
     else
        if (this_image() == 1) print '(a)', 'clamped, EI(x) and rhoA(x) varying, manufactured load'
     end if
-    estimate = exact % discretize(omega_h)
-    M_h = discrete_minimizer(R_h, newton(gmres(gauss_seidel(4), restart=60, tolerance=1.0e-3_dp)))
-    if (this_image() == 1) print '(a)', tree(M_h)
-    call R_h % minimize(estimate, solution, by=M_h)
+    estimate = restriction(exact, onto=omega_h)
+    call R_h % minimize(solution, from=estimate)
 
     error = solution % fields(['w']) - estimate
     if (this_image() == 1) print '(a, es12.4)', '   error against the exact solution  ', error % norm()
@@ -461,7 +454,9 @@ contains
     initial = omega % boundary(t, 0.0_dp)
     left    = omega % boundary(x, 0.0_dp)
     right   = omega % boundary(x, L)
-    omega_h = omega % discretize(time=points(num_instants), space=points(num_points))
+    omega_h = omega % discretize(time=points(num_instants), space=points(num_points), &
+         &                       scheme=chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), (adams(2), k = 8, num_instants)], &
+         &                                    from=[(k, k = 1, num_instants)]), method=finite_element(degree=3))
 
     EI   = EI_0   * (1.0_dp + x / (2.0_dp * L))
     rhoA = rhoA_0 * (1.0_dp + cos(pi / L * x) / 4.0_dp)
@@ -505,20 +500,18 @@ contains
 
     residual = r + ic + bc_0 + bc_L
 
-    R_h = residual % discretize(omega_h, &
-         & time=chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), (adams(2), k = 8, num_instants)], &
-         &            from=[(k, k = 1, num_instants)]), space=finite_element(degree=3))
+    R_h = restriction(residual, onto=omega_h)
 
     if (this_image() == 1) print '(a)', 'clamped, case 6 on a turning hub, the hub''s angle an unknown of time alone'
-    estimate = exact % discretize(omega_h)
-    M_h = discrete_minimizer(R_h, newton(elimination(dense_direct(equilibrated=.true.)), tolerance=1.0e-13_dp))
-    if (this_image() == 1) print '(a)', tree(M_h)
-    call R_h % minimize(estimate, solution, continued=.true., by=M_h)
+    ! each block after the first starts from its history extrapolated
+    estimate = restriction(exact, onto=omega_h)
+    M_h      = discrete_minimizer(R_h, continued=.true.)
+    call M_h % minimize(R_h, solution, from=estimate)
 
     w_only      = continuous_field(omega, [w_exact])
     theta_only  = continuous_field(omega, [theta_exact])
-    error_w     = solution % fields(['w']) - w_only % discretize(omega_h)
-    error_theta = solution % fields(['theta']) - theta_only % discretize(omega_h)
+    error_w     = solution % fields(['w']) - restriction(w_only, onto=omega_h)
+    error_theta = solution % fields(['theta']) - restriction(theta_only, onto=omega_h)
     if (this_image() == 1) print '(a, es12.4)', '   error against the exact solution  ', error_w % norm()
     if (this_image() == 1) print '(a, es12.4)', '   error of the hub''s angle          ', error_theta % norm()
 

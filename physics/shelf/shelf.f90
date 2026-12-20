@@ -65,8 +65,9 @@ module shelf
   ! tabulated section.
   !
   !      blade   = body_mesh('isogeometric', BODY_PLATE, lower_corner, upper_corner, 3, cells)
-  !      omega_h = omega % discretize(time=..., space=blade % points)
-  !      L_h     = L % discretize(omega_h, time=..., space=blade % shape_functions)
+  !      omega_h = omega % discretize(time=..., space=blade % points, &
+  !                                   scheme=..., method=blade % shape_functions)
+  !      L_h     = restriction(L, onto=omega_h)
   !-------------------------------------------------------------------!
 
   type :: body_mesh

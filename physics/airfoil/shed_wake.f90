@@ -94,10 +94,10 @@ program shed_wake
   use util_precision             , only : dp
   use util_verbosity             , only : set_verbosity
   use operation_manifold         , only : continuous_manifold, discrete_manifold, interval, region, points
-  use operation_field            , only : continuous_field, discrete_field, integral, &
+  use operation_field            , only : continuous_field, discrete_field, integral, restriction, &
        &                                  sin, operator(+), operator(-), operator(*), operator(/)
   use operation_lagrangian       , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, &
-       &                                  operator(+), operator(*)
+       &                                  operator(+), operator(*), restriction
   use operation_family           , only : dirk, bdf, chain
   use operation_finite_element   , only : finite_element
   use operation_newton           , only : newton
@@ -140,13 +140,17 @@ program shed_wake
 
   ! Omega = [0, T] x [0, A], A = wake_length, its face a = 0 at the
   ! trailing edge and its face t = 0; a is the coordinate of space,
-  ! named x by the manifold
+  ! named x by the manifold. Omega_h: one block an instant, the first
+  ! from the data, bdf(1) at the second and bdf(2) after; along a,
+  ! linear elements
   omega   = continuous_manifold(time=interval(0.0_dp, T_final), space=region(interval(0.0_dp, wake_length)))
   t       = omega % coordinate('t')
   a       = omega % coordinate('x')
   edge    = omega % boundary(a, 0.0_dp)
   initial = omega % boundary(t, 0.0_dp)
-  omega_h = omega % discretize(time=points(num_instants), space=points(num_points))
+  omega_h = omega % discretize(time=points(num_instants), space=points(num_points), &
+       &                       scheme=chain([dirk(2), bdf(1), (bdf(2), j = 3, num_instants)], &
+       &                                    from=[(j, j = 1, num_instants)]), method=finite_element(degree=1))
 
   ! the unknown functions G : Omega -> R, the wake's circulation, and
   ! Gamma : [0, T] -> R, the section's bound circulation
@@ -176,10 +180,8 @@ program shed_wake
      print '(a)', tree(L)
   end if
 
-  ! L_h on Omega_h: one block an instant, the first from the data,
-  ! bdf(1) at the second and bdf(2) after; along a, linear elements
-  L_h = L % discretize(omega_h, time=chain([dirk(2), bdf(1), (bdf(2), j = 3, num_instants)], &
-       &                                   from=[(j, j = 1, num_instants)]), space=finite_element(degree=1))
+  ! L_h on Omega_h, its chain and its elements those of Omega_h
+  L_h = restriction(L, onto=omega_h)
 
   ! the minimizer, Newton's method on each block, and the solve from
   ! the section at rest, each block's convergence reported
@@ -187,8 +189,8 @@ program shed_wake
   M_h = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-12_dp))
   if (this_image() == 1) print '(a)', tree(M_h)
   rest     = continuous_field(omega, [0.0_dp, 0.0_dp])
-  estimate = rest % discretize(omega_h)
-  call L_h % minimize(estimate, solution, by=M_h)
+  estimate = restriction(rest, onto=omega_h)
+  call M_h % minimize(L_h, solution, from=estimate)
 
   ! the circulation's oscillation over the last period and the one
   ! before, by the sums of the instants of a period, exact for its

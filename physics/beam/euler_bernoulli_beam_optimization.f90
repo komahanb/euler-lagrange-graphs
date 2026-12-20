@@ -88,11 +88,10 @@
 ! A third argument scenarios asks for the stiffness from two
 ! deflections, at the frequency and at twice it, two scenarios each
 ! with its own state on one design: the sum of their misfits least,
-! minimize_together over the two Lagrangians. On 21 x 17 the design
-! found is (0.5528930845, -0.3480843887) in six iterations, the
-! derivatives of the two misfits along the design by the expansion
-! summing to -4.8e-11 and -3.8e-11 against their own 3.7e-3 and
-! 2.7e-3.
+! one assembly of the two Lagrangians. On 21 x 17 the design found is
+! (0.5528930845, -0.3480843887) in six iterations, the derivatives of
+! the two misfits along the design by the expansion summing to -4.8e-11
+! and -3.8e-11 against their own 3.7e-3 and 2.7e-3.
 !
 ! A further argument bfgs discretizes the design by the expansion of
 ! order zero: the gradients are those of the reverse sweeps alone, J's
@@ -148,11 +147,10 @@ program euler_bernoulli_beam_optimization
   use util_verbosity             , only : set_verbosity
   use operation_manifold         , only : continuous_manifold, discrete_manifold, interval, region, points, parameter
   use operation_expansion        , only : expansion
-  use operation_field            , only : continuous_field, discrete_field, integral
+  use operation_field            , only : continuous_field, discrete_field, integral, restriction
   use operation_field            , only : sin, cos, operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_lagrangian       , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, &
-       &                                  operator(+), operator(*), &
-       &                                  minimize_together
+       &                                  operator(+), operator(*), restriction, assembly
   use operation_family           , only : dirk, bdf, adams, chain
   use operation_finite_element   , only : finite_element
   use operation_newton           , only : newton
@@ -169,12 +167,13 @@ program euler_bernoulli_beam_optimization
 
   integer  :: num_instants = 21, num_points = 17, most = 50
   real(dp) :: s1_max, misfit_max = 0.0_dp, s1_pin = 0.0_dp
-  logical  :: bounded = .false., scenarios = .false., quasi = .false., pinned = .false., converged
+  logical  :: bounded = .false., scenarios = .false., quasi = .false., pinned = .false.
   character(len=32) :: item
 
   type(continuous_field)    :: misfit, stiffness, misfits(2), stiffnesses(2)
   type(discrete_field)      :: estimate, solution, functional, s_h, mu_h, estimates(2), solutions(2)
-  type(discrete_lagrangian)   :: L_h, L_hs(2)
+  type(discrete_lagrangian) :: L_h, L_hs(2)
+  type(assembly)            :: A
   real(dp) :: values(3), total(3)
   type(discrete_minimizer) :: M_h
   integer  :: k
@@ -222,7 +221,8 @@ program euler_bernoulli_beam_optimization
      M_h = discrete_minimizer(L_hs(1), newton(gmres(gauss_seidel(4), restart=60, tolerance=1.0e-3_dp)), &
           &                   design_iterations=most)
      if (this_image() == 1) print '(a)', tree(M_h)
-     call minimize_together(L_hs, estimates, solutions, by=M_h, converged=converged)
+     A = assembly(L_hs)
+     call M_h % minimize(A, solutions, from=estimates)
      total = 0.0_dp
      do k = 1, 2
         functional = misfits(k) % at(solutions(k))
@@ -244,7 +244,7 @@ program euler_bernoulli_beam_optimization
   M_h = discrete_minimizer(L_h, newton(gmres(gauss_seidel(4), restart=60, tolerance=1.0e-3_dp)), &
        &                   design_iterations=most)
   if (this_image() == 1) print '(a)', tree(M_h)
-  call L_h % minimize(estimate, solution, by=M_h, converged=converged)
+  call M_h % minimize(L_h, solution, from=estimate)
 
   ! J at the design found, dJ/ds there by the expansion of the state,
   ! and the design
@@ -317,7 +317,9 @@ contains
     left    = omega % boundary(x, 0.0_dp)
     right   = omega % boundary(x, L)
     omega_h = omega % discretize(time=points(num_instants), space=points(num_points), &
-         &                       design=expansion(order=merge(0, 1, quasi)))
+         &                       design=expansion(order=merge(0, 1, quasi)), &
+         &                       scheme=chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), (adams(2), k = 8, num_instants)], &
+         &                                    from=[(k, k = 1, num_instants)]), method=finite_element(degree=3))
 
     ! the stiffness at the design, the true stiffness, the mass per length
     rhoA    = rhoA_0 + 0.0_dp * x
@@ -373,10 +375,8 @@ contains
        Lagrangian = Lagrangian + mu*bound
     end if
 
-    L_h = Lagrangian % discretize(omega_h, &
-         & time=chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), (adams(2), k = 8, num_instants)], &
-         &            from=[(k, k = 1, num_instants)]), space=finite_element(degree=3))
-    estimate = exact % discretize(omega_h)
+    L_h      = restriction(Lagrangian, onto=omega_h)
+    estimate = restriction(exact, onto=omega_h)
 
   end subroutine scenario
 

@@ -57,9 +57,9 @@ program taylor_green_vortex
 
   use util_precision             , only : dp
   use operation_manifold         , only : continuous_manifold, discrete_manifold, interval, region, points, mesh
-  use operation_field            , only : continuous_field, discrete_field, integral
+  use operation_field            , only : continuous_field, discrete_field, integral, restriction
   use operation_field            , only : sin, cos, exp, operator(+), operator(-), operator(*), operator(/), operator(**)
-  use operation_lagrangian       , only : continuous_residual, discrete_residual, operator(+)
+  use operation_lagrangian       , only : continuous_residual, discrete_residual, operator(+), restriction
   use operation_family           , only : dirk, bdf, adams, chain
   use operation_finite_volume    , only : finite_volume
   use view_paraview_writer       , only : paraview
@@ -87,10 +87,21 @@ program taylor_green_vortex
   integer                     :: k
 
   ! Omega = [0, T] x B, B the region of box.geo; dOmega = {0} x B;
-  ! Omega_h = {t_0..t_n} x C, C the cells of box.msh
+  ! Omega_h = {t_0..t_n} x C, C the cells of box.msh, with d/dt by a
+  ! chain of schemes over its instants, one block per instant -
+  ! dirk(2) at the first four, bdf(2) at the next three, adams(2) at
+  ! the last three, each block reading the instants before it - so
+  ! that Newton solves one instant at a time; d/dx, d/dy and their
+  ! second derivatives by finite volumes of order 2: the face values
+  ! interpolated between the cells, the face gradients fitted over
+  ! their neighbourhoods, integrated over the faces of each cell -
+  ! conservative, the fluxes of a face cancelling between its two
+  ! cells
   omega   = continuous_manifold(time=interval(0.0_dp, T_final), space=region('box.geo'))
   domega  = omega % boundary(omega % coordinate('t'), 0.0_dp)
-  omega_h = omega % discretize(time=points(10), space=mesh('box.msh'))
+  omega_h = omega % discretize(time=points(10), space=mesh('box.msh'), &
+       &                       scheme=chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), (adams(2), k = 8, 10)], &
+       &                                    from=[(k, k = 1, 10)]), method=finite_volume(order=2))
 
   ! the coordinate functions t, x, y : Omega -> R
   t = omega % coordinate('t')
@@ -129,17 +140,9 @@ program taylor_green_vortex
   g      = continuous_residual(domega, [u - u_exact, v - v_exact])
   residual = r + g
 
-  ! R_h on Omega_h and dOmega_h: d/dt by a chain of schemes over the
-  ! instants of Omega_h, one block per instant - dirk(2) at the first
-  ! four, bdf(2) at the next three, adams(2) at the last three, each
-  ! block reading the instants before it - so that Newton solves one
-  ! instant at a time; d/dx, d/dy and their second derivatives by
-  ! finite volumes of order 2: the face values interpolated between
-  ! the cells, the face gradients fitted over their neighbourhoods,
-  ! integrated over the faces of each cell - conservative, the fluxes
-  ! of a face cancelling between its two cells
-  R_h = residual % discretize(omega_h, time=chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), (adams(2), k = 8, 10)], &
-       &                                          from=[(k, k = 1, 10)]), space=finite_volume(order=2))
+  ! R_h on Omega_h and dOmega_h: the restriction of the residual, its
+  ! derivatives by the chain and the finite volumes of Omega_h
+  R_h = restriction(residual, onto=omega_h)
 
   ! THE SAME BY FINITE DIFFERENCES, the fit of degree p at each cell
   ! over its neighbourhood, of any order p from 2 (use
@@ -148,9 +151,10 @@ program taylor_green_vortex
   ! second order, the reaction 1.8308E-03; an order above 2 is what
   ! finite differences alone provide on values at the cell centres.
   !
-  !   R_h = residual % discretize(omega_h, time=chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), &
-  !        &                                          (adams(2), k = 8, 10)], from=[(k, k = 1, 10)]), &
-  !        &                         space=finite_difference(order=2))
+  !   omega_h = omega % discretize(time=points(10), space=mesh('box.msh'), &
+  !        &                       scheme=chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), &
+  !        &                                     (adams(2), k = 8, 10)], from=[(k, k = 1, 10)]), &
+  !        &                       method=finite_difference(order=2))
 
   ! THE SAME BY FINITE ELEMENTS, the values of degree p at the nodes of
   ! the box's cells, the law tested against their basis (use
@@ -162,12 +166,13 @@ program taylor_green_vortex
   ! gives 2.2098E-02, the norm over the nodes, at 2.1 s. Degree 2 gives
   ! 2.9777E-03 at 10.8 s by the minimizer below, the one finite volumes
   ! take, and the same digits at 906 s by the default minimizer, a
-  ! direct solve of each block's rows (by omitting by= below).
+  ! direct solve of each block's rows (call R_h % minimize(solution,
+  ! from=estimate) in place of the call below).
   !
-  !   omega_h = omega % discretize(time=points(10), space=nodes(mesh('box.msh'), 2))
-  !   R_h = residual % discretize(omega_h, time=chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), &
-  !        &                                          (adams(2), k = 8, 10)], from=[(k, k = 1, 10)]), &
-  !        &                         space=finite_element(degree=2))
+  !   omega_h = omega % discretize(time=points(10), space=nodes(mesh('box.msh'), 2), &
+  !        &                       scheme=chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), &
+  !        &                                     (adams(2), k = 8, 10)], from=[(k, k = 1, 10)]), &
+  !        &                       method=finite_element(degree=2))
 
   ! THE SAME FAMILIES IN THREE BLOCKS, dirk(2) from the first instant,
   ! bdf(2) from the fifth, adams(2) from the eighth, each block one
@@ -178,8 +183,9 @@ program taylor_green_vortex
   ! derivatives over the whole interval need; it is not the faster
   ! forward solve.
   !
-  !   R_h = residual % discretize(omega_h, time=chain([dirk(2), bdf(2), adams(2)], from=[1, 5, 8]), &
-  !        &                         space=finite_volume(order=2))
+  !   omega_h = omega % discretize(time=points(10), space=mesh('box.msh'), &
+  !        &                       scheme=chain([dirk(2), bdf(2), adams(2)], from=[1, 5, 8]), &
+  !        &                       method=finite_volume(order=2))
   !
   ! One solve per DIRK stage is not a chain: a block is bounded by
   ! instants, and the stages of a step are solved with it.
@@ -192,7 +198,7 @@ program taylor_green_vortex
   ! (u, v, p, mu)_h = the zero of R_h, from the initial estimate
   ! (u*, v*, p*, 0) restricted to Omega_h;
   ! the convergence of every Newton step and linear solve is printed
-  estimate = exact % discretize(omega_h)
+  estimate = restriction(exact, onto=omega_h)
 
   if (this_image() .eq. 1) then
      call set_verbosity(1)
@@ -202,10 +208,10 @@ program taylor_green_vortex
   M_h = discrete_minimizer(R_h, newton(gmres(gauss_seidel(4), restart=60, tolerance=1.0e-3_dp)))
   if (this_image() == 1) print '(a)', tree(M_h)
 
-  call R_h % minimize(estimate, solution, by=M_h)
+  call M_h % minimize(R_h, solution, from=estimate)
 
   ! || (u, v, p)_h - (u*, v*, p*)|Omega_h ||
-  error = solution % fields(['u', 'v', 'p']) - flow % discretize(omega_h)
+  error = solution % fields(['u', 'v', 'p']) - restriction(flow, onto=omega_h)
   print '(a, es12.4)', 'error against the exact solution ', error % norm()
   ! || mu_h ||, the mean of the pressure equation's source on Omega_h
   reaction = solution % fields(['mu'])

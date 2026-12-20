@@ -127,10 +127,10 @@ program flower_stem
   use util_verbosity        , only : set_verbosity
   use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, region, points, parameter
   use operation_expansion   , only : expansion
-  use operation_field       , only : continuous_field, discrete_field, integral, heaviside, sin, &
+  use operation_field       , only : continuous_field, discrete_field, integral, restriction, heaviside, sin, &
        &                             operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, &
-       &                             operator(+), operator(*)
+       &                             operator(+), operator(*), restriction
   use operation_family      , only : dirk, chain
   use operation_finite_element, only : finite_element
   use operation_newton      , only : newton
@@ -337,7 +337,8 @@ contains
     end do
     omega   = continuous_manifold(time=interval(0.0_dp, 1.0_dp), space=region(interval(0.0_dp, length)), &
          &                        design=[(parameter(trim(names(g)), start(g)), g = 1, groups)])
-    omega_h = omega % discretize(time=points(2), space=points(spans * elements + 1), design=expansion(order=0))
+    omega_h = omega % discretize(time=points(2), space=points(spans * elements + 1), design=expansion(order=0), &
+         &                       scheme=chain([dirk(2), dirk(2)], from=[1, 2]), method=finite_element(degree=1))
     t       = omega % coordinate('t')
     x       = omega % coordinate('x')
     foot    = omega % boundary(x, 0.0_dp)
@@ -374,7 +375,7 @@ contains
     ! second mode's where the design brings the first below s_f
     scale       = sqrt(2.0_dp / ((P + 0.5_dp * density * gravity * pi * (r_s * start(1))**2 * length) * length))
     start_field = continuous_field(omega, [scale * sin((pi / (2.0_dp * length)) * x), 0.0_dp * t])
-    estimate    = start_field % discretize(omega_h)
+    estimate    = restriction(start_field, onto=omega_h)
 
   end subroutine stem_laws
 
@@ -422,11 +423,12 @@ contains
     mu_k       = stress_law % multiplier('mu_k')
     Lagrangian = objective + psi*eigen + psi_0*clamp + mu_b*margin_law + mu_k*stress_law
 
-    L_h = Lagrangian % discretize(omega_h, time=chain([dirk(2), dirk(2)], from=[1, 2]), space=finite_element(degree=1))
+    L_h = restriction(Lagrangian, onto=omega_h)
     M_h = discrete_minimizer(L_h, newton(dense_direct(equilibrated=.true., block_triangular=.true.)), &
          &                   design_iterations=most)
     if (this_image() == 1) print '(a)', tree(M_h)
-    call L_h % minimize(estimate, solution, by=M_h, converged=converged)
+    call M_h % minimize(L_h, solution, from=estimate)
+    converged = solution % outcome % converged
 
     do g = 1, groups
        write(names(g), '(a, i2.2)') 'q_', g
@@ -478,10 +480,10 @@ contains
     pi_k       = pin   % multiplier('pi_k')
     Lagrangian = objective + psi*eigen + psi_0*clamp + pi_k*pin
 
-    L_h = Lagrangian % discretize(omega_h, time=chain([dirk(2), dirk(2)], from=[1, 2]), space=finite_element(degree=1))
+    L_h = restriction(Lagrangian, onto=omega_h)
     M_h = discrete_minimizer(L_h, newton(dense_direct(equilibrated=.true., block_triangular=.true.)))
     if (this_image() == 1) print '(a)', tree(M_h)
-    call L_h % minimize(estimate, solution, by=M_h)
+    call M_h % minimize(L_h, solution, from=estimate)
 
     field  = solution % fields(['lambda_b'])
     margin = field % value(1, 1)

@@ -293,8 +293,9 @@
 ! lambda_airfoil is the rate of J against the wall's velocity, not the
 ! air's traction on the wall.
 !
-!      omega_h = omega % discretize(time=points(n), space=control_points(patch))
-!      L_h     = L % discretize(omega_h, time=chain(dirk(3)), space=isogeometric(patch))
+!      omega_h = omega % discretize(time=points(n), space=control_points(patch), &
+!                                   scheme=chain(dirk(3)), method=isogeometric(patch))
+!      L_h     = restriction(L, onto=omega_h)
 !      M_h     = discrete_minimizer(L_h, newton(elimination(dense_direct(...))))
 !
 ! An unknown of time alone has a copy at every point, and rows tie the
@@ -346,7 +347,7 @@
 ! So the box is fixed (surface_rate).
 ! The method moves its points with the design:
 !
-!      L_h = L % discretize(omega_h, ..., space=isogeometric([patch], point_rate=rate))
+!      omega_h = omega % discretize(..., method=isogeometric([patch], point_rate=rate))
 !
 ! Each quantity is stated over omega. A quantity of time alone is the
 ! integral of its unknown times w = (1 - phi) (1 - H(t_w - t)) /
@@ -497,11 +498,11 @@ program pitching_plunging_airfoil
   use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, region, points, &
        &                             control_points, parameter
   use operation_expansion   , only : expansion
-  use operation_field       , only : continuous_field, discrete_field, integral
+  use operation_field       , only : continuous_field, discrete_field, integral, restriction
   use operation_field       , only : sin, cos, exp, heaviside, operator(+), operator(-), operator(*), &
        &                             operator(/), operator(**)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, &
-       &                             discrete_residual, operator(+), operator(*)
+       &                             discrete_residual, operator(+), operator(*), restriction
   use operation_family      , only : dirk, chain
   use operation_spline      , only : knot_vector, spline_patch, joined_points
   use operation_isogeometric, only : isogeometric
@@ -566,7 +567,7 @@ program pitching_plunging_airfoil
   real(dp) :: mach, p_inf, mass_ratio, x_alpha, r_alpha2, frequency_ratio, reduced_speed
   real(dp) :: zeta_h, zeta_alpha, h_0, t_w, amplitude(2), frequency(2)
   integer  :: num_instants, spans_around, spans_out, k, at, ip, n_surface, q, design_most
-  logical  :: shaped, drawn, enclosing, viscous, structural, pinned(2), designed, shape_pinned, converged
+  logical  :: shaped, drawn, enclosing, viscous, structural, pinned(2), designed, shape_pinned
   ! the parameters of the section that the design may take: each given,
   ! pinned at its value with the rate of J along it, or free
   character(len=15), parameter :: section_names(5) = [character(len=15) :: 'mass_ratio', 'frequency_ratio', &
@@ -591,6 +592,7 @@ program pitching_plunging_airfoil
 
   type(continuous_manifold)   :: omega, initial, omega_airfoil
   type(discrete_manifold)     :: omega_h
+  type(chain)                 :: families
   type(continuous_field)      :: t, x, y, r, theta, rho, u, v, p, h, alpha, lift, moment, region_area
   type(continuous_field)      :: a_c, a_s
   type(continuous_field)      :: ca, sa, c1, c2, q1, q2, e1, e2, du, dv, phi, zero, one
@@ -857,18 +859,29 @@ program pitching_plunging_airfoil
   coordinate_start = [spread(0.0_dp, 1, size(names)), pack(section_value, released)]
   if (shaped .and. any(released)) rate = reshape([rate, spread(0.0_dp, 1, 2 * size(rate, 2) * count(released))], &
        &                                         [2, size(rate, 2), size(coordinate_names)])
+  ! the discrete manifold: dirk(3) at every instant, and the splines of
+  ! the patch; with the shape the design, the method's points move with
+  ! it
+  families = chain([(dirk(3), k = 1, num_instants)], from=[(k, k = 1, num_instants)])
   if (designed) then
      omega = continuous_manifold(time=interval(0.0_dp, T_final), &
           &                      space=region('naca0012_in_box', parameters=['r    ', 'theta']), &
           &                      design=[(parameter(trim(coordinate_names(k)), coordinate_start(k)), &
           &                               k = 1, size(coordinate_names))])
-     omega_h = omega % discretize(time=points(num_instants), space=control_points(patch), &
-          &                       design=expansion(order=0))
+     if (shaped) then
+        omega_h = omega % discretize(time=points(num_instants), space=control_points(patch), &
+             &                       design=expansion(order=0), scheme=families, &
+             &                       method=isogeometric([patch], point_rate=rate))
+     else
+        omega_h = omega % discretize(time=points(num_instants), space=control_points(patch), &
+             &                       design=expansion(order=0), scheme=families, method=isogeometric(patch))
+     end if
      if (shaped) d = [(omega % coordinate(trim(names(k))), k = 1, size(names))]
   else
      omega   = continuous_manifold(time=interval(0.0_dp, T_final), &
           &                        space=region('naca0012_in_box', parameters=['r    ', 'theta']))
-     omega_h = omega % discretize(time=points(num_instants), space=control_points(patch))
+     omega_h = omega % discretize(time=points(num_instants), space=control_points(patch), &
+          &                       scheme=families, method=isogeometric(patch))
   end if
   if (shaped) then
      ! the wall's control points around the section, each with the
@@ -1141,15 +1154,8 @@ program pitching_plunging_airfoil
      end if
   end if
 
-  ! the discrete Lagrangian and its minimizer; with the shape the
-  ! design, the method's points move with it
-  if (shaped) then
-     L_h = Lagrangian % discretize(omega_h, time=chain([(dirk(3), k = 1, num_instants)], &
-          &                        from=[(k, k = 1, num_instants)]), space=isogeometric([patch], point_rate=rate))
-  else
-     L_h = Lagrangian % discretize(omega_h, time=chain([(dirk(3), k = 1, num_instants)], &
-          &                        from=[(k, k = 1, num_instants)]), space=isogeometric(patch))
-  end if
+  ! the discrete Lagrangian and its minimizer
+  L_h = restriction(Lagrangian, onto=omega_h)
   M_h = discrete_minimizer(L_h, newton(elimination(dense_direct(equilibrated=.true., block_triangular=.true.)), &
        &                               chord=.true.), design_iterations=design_most)
 
@@ -1160,9 +1166,9 @@ program pitching_plunging_airfoil
   if (viscous) start = [start, 0.0_dp, 0.0_dp]
   start = [start, spread(0.0_dp, 1, count(pinned))]
   rest     = continuous_field(omega, start)
-  estimate = rest % discretize(omega_h)
+  estimate = restriction(rest, onto=omega_h)
   if (this_image() == 1) call set_verbosity(1)
-  call L_h % minimize(estimate, solution, by=M_h, converged=converged)
+  call M_h % minimize(L_h, solution, from=estimate)
 
   ! with a design: J and the design found; with the shape the design,
   ! the patch moved to it for the drawing
@@ -1196,7 +1202,7 @@ program pitching_plunging_airfoil
         call link % put('J', values(1))
         call link % put('objective', trim(quantities(q)))
         call link % put('sense', setup % word('sense'))
-        call link % put('ended', trim(merge('stationary   ', 'most_iterates', converged)))
+        call link % put('ended', trim(merge('stationary   ', 'most_iterates', solution % outcome % converged)))
         call link % send()
         do k = 1, size(names)
            call link % begin('design')
@@ -1488,7 +1494,8 @@ contains
     ! wall
     omega_s   = continuous_manifold(time=interval(0.0_dp, 1.0_dp), &
          &                          space=region('section', parameters=['s    ', 'theta']))
-    omega_sh  = omega_s % discretize(time=points(2), space=control_points(solid))
+    omega_sh  = omega_s % discretize(time=points(2), space=control_points(solid), &
+         &                           scheme=chain([dirk(2), dirk(2)], from=[1, 2]), method=isogeometric(solid))
     t_s       = omega_s % coordinate('t')
     x_s       = omega_s % coordinate('x')
     y_s       = omega_s % coordinate('y')
@@ -1510,13 +1517,13 @@ contains
          & + continuous_residual(surface_s, [s_xx*n(1) + s_xy*n(2) + gauge*n(1), s_xy*n(1) + s_yy*n(2) + gauge*n(2)]) &
          & + continuous_residual(spar, [xi, eta])
     rest_s     = continuous_field(omega_s, [0.0_dp, 0.0_dp])
-    estimate_s = rest_s % discretize(omega_sh)
+    estimate_s = restriction(rest_s, onto=omega_sh)
     ! the rows solved directly, as the air's; the default minimizer,
     ! Newton over GMRES, prints the same lift, displacement and stress
     ! at 16 spans a side, its GMRES converging in 13 to 27 cycles a step
-    R_sh       = r_s % discretize(omega_sh, time=chain([dirk(2), dirk(2)], from=[1, 2]), space=isogeometric(solid))
+    R_sh       = restriction(r_s, onto=omega_sh)
     M_sh       = discrete_minimizer(R_sh, newton(dense_direct(equilibrated=.true., block_triangular=.true.)))
-    call R_sh % minimize(estimate_s, solution_s, by=M_sh)
+    call M_sh % minimize(R_sh, solution_s, from=estimate_s)
 
     ! the displacement of the tail, theta = 3/8, and of the nose,
     ! theta = 7/8, corners of the wall, whose points the spline takes
