@@ -56,7 +56,7 @@ module operation_minimizer
   use operation_traversal, only : traversal, TRAVERSAL_COLOURING
   use operation_stencil  , only : stencil
   use operation_exchange , only : exchange, replicated
-  use util_tally         , only : tally
+  use util_tally         , only : tally, memory_of_an_image
   use relation_correspondence, only : many_to_many, compose
   use view_directed_stored   , only : stored_directed_graph
   use operation_execution_lagrangian, only : execution_costs
@@ -90,19 +90,20 @@ module operation_minimizer
 
   !-------------------------------------------------------------------!
   ! Type that models a linear system as a solver states the cost of its
-  ! solve on it: its unknowns, which unknowns each reads (coupling, an edge
-  ! from the unknown read to the row that reads it), the rows a direct
-  ! solve may eliminate first (tying), the unknowns of a point (width),
-  ! the reactions of an integral over the region, and the iterations
-  ! an iterated solve takes on it
+  ! solve on it: its unknowns, which unknowns each reads (coupling, an
+  ! edge from the unknown read to the row that reads it), the rows a
+  ! direct solve may eliminate first (tying), the unknowns of a point
+  ! (width), zero where it has no points, the rows of the reactions of
+  ! an integral over the region, and the iterations an iterated solve
+  ! takes on it
   !-------------------------------------------------------------------!
 
   type, public :: linear_system
      integer                                  :: unknowns   = 0
      type(stored_directed_graph), allocatable :: coupling
      logical                    , allocatable :: tying(:)
-     integer                                  :: width      = 1
-     integer                                  :: reactions  = 0
+     integer                                  :: width      = 0
+     integer                    , allocatable :: reaction_rows(:)
      integer                                  :: iterations = 1
   end type linear_system
 
@@ -491,7 +492,8 @@ module operation_minimizer
 
      ! The cost of a solve on a linear system, as the vertices of its
      ! execution Lagrangian, one after the other
-     procedure :: cost => minimizer_cost
+     procedure :: cost    => minimizer_cost
+     procedure :: cheaper => minimizer_cheaper
 
      ! The operation interface: a solver is an operation, the one that
      ! solves its own stated action. apply solves from zero, so a solver
@@ -1927,5 +1929,31 @@ contains
     associate (unread => this, unread_system => system); end associate
 
   end function minimizer_cost
+
+  !===================================================================!
+  ! Returns the cheaper of this solve and the other on the system, by
+  ! the least cost of each within the memory of an image; this one
+  ! where the two cost the same
+  !===================================================================!
+
+  function minimizer_cheaper(this, other, system) result(cheaper)
+
+    class(minimizer)   , intent(in) :: this
+    class(minimizer)   , intent(in) :: other
+    type(linear_system), intent(in) :: system
+    class(minimizer), allocatable   :: cheaper
+
+    type(execution_costs) :: of_this, of_other
+
+    of_this  = this % cost(system)
+    of_other = other % cost(system)
+
+    if (of_other % least(within=memory_of_an_image()) < of_this % least(within=memory_of_an_image())) then
+       allocate(cheaper, source=other)
+    else
+       allocate(cheaper, source=this)
+    end if
+
+  end function minimizer_cheaper
 
 end module operation_minimizer

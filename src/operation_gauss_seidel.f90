@@ -59,6 +59,7 @@ module operation_gauss_seidel
   use iso_fortran_env    , only : int64
   use util_precision     , only : dp
   use operation_minimizer, only : minimizer, linear_system
+  use view_directed_stored, only : stored_directed_graph
   use operation_execution_lagrangian, only : execution_costs
   use operation_stencil  , only : stencil
   use relation_binary    , only : group_by_key
@@ -565,7 +566,9 @@ contains
   !                                   a sweep to each reaction with its
   !                                   product
   !
-  ! s the sweeps, z the entries the unknowns read, g the reactions
+  ! s the sweeps, z the entries the unknowns read, g the reactions. No
+  ! cost where the system has no points, or where the rows of a point
+  ! do not determine its unknowns (relaxed_by_points).
   !===================================================================!
 
   function gauss_seidel_cost(this, system) result(costs)
@@ -579,10 +582,17 @@ contains
     real(dp) :: n, w, z, g, points
     integer  :: k
 
+    ! no cost where the system has no points, or where the rows of a
+    ! point do not determine its unknowns
+    if (system % width < 1) return
+    if (.not. relaxed_by_points(system % coupling, system % width, system % tying, system % reaction_rows)) return
+
     n      = real(system % unknowns, dp)
     w      = real(system % width, dp)
-    g      = real(system % reactions, dp)
     points = real(system % unknowns / system % width, dp)
+
+    g = 0.0_dp
+    if (allocated(system % reaction_rows)) g = real(size(system % reaction_rows), dp)
 
     z = 0.0_dp
     if (allocated(system % coupling)) z = real(system % coupling % num_edges(), dp)
@@ -596,5 +606,80 @@ contains
     costs % reserved = 0.0_dp
 
   end function gauss_seidel_cost
+
+  !===================================================================!
+  ! Returns whether the rows of every point determine its unknowns, the
+  ! reactions left out, as a block of a sweep solves them: whether each
+  ! row of a point is paired with one of its unknowns that it reads,
+  ! no unknown with two rows. Where a point's is not, its block is
+  ! singular whatever the numbers: the row of a joint's reaction, that
+  ! reads the motion of another point alone.
+  !
+  !      rows of a point    reads            paired
+  !      1                  q1  q2           q2
+  !      2                  q1               q1      row 1 moved to q2
+  !===================================================================!
+
+  logical function relaxed_by_points(over, width, tying, reaction_rows) result(relaxed)
+
+    type(stored_directed_graph), intent(in)           :: over
+    integer                    , intent(in)           :: width
+    logical                    , intent(in), optional :: tying(:)
+    integer                    , intent(in), optional :: reaction_rows(:)
+
+    logical, allocatable :: reads(:,:,:), unrelaxed(:), tried(:)
+    integer, allocatable :: row_of(:)
+    integer :: k, p, r, head, tail
+
+    allocate(reads(width, width, over % num_vertices() / width), unrelaxed(over % num_vertices()), source=.false.)
+    if (present(reaction_rows)) unrelaxed(reaction_rows) = .true.
+    do k = 1, over % num_edges()
+       head = over % edge_head(k); tail = over % edge_tail(k)
+       if ((head - 1) / width /= (tail - 1) / width) cycle
+       reads(modulo(head - 1, width) + 1, modulo(tail - 1, width) + 1, (head - 1) / width + 1) = &
+            & .not. (unrelaxed(head) .or. unrelaxed(tail))
+    end do
+    ! a tying row has its own unknown on its diagonal, which the
+    ! coupling does not list
+    if (present(tying)) then
+       do k = 1, size(tying)
+          if (.not. tying(k) .or. unrelaxed(k)) cycle
+          r = modulo(k - 1, width) + 1
+          reads(r, r, (k - 1) / width + 1) = .true.
+       end do
+    end if
+
+    relaxed = .true.
+    allocate(row_of(width), tried(width))
+    do p = 1, size(reads, 3)
+       row_of = 0
+       do r = 1, width
+          if (unrelaxed((p - 1) * width + r)) cycle
+          tried   = .false.
+          relaxed = paired(r)
+          if (.not. relaxed) return
+       end do
+    end do
+
+  contains
+
+    ! whether row r is paired with an unknown, the row paired with it
+    ! before moved to another of its own
+    recursive logical function paired(r) result(found)
+      integer, intent(in) :: r
+      integer :: c
+      found = .false.
+      do c = 1, width
+         if (.not. reads(r, c, p) .or. tried(c)) cycle
+         tried(c) = .true.
+         found = row_of(c) == 0
+         if (.not. found) found = paired(row_of(c))
+         if (.not. found) cycle
+         row_of(c) = r
+         return
+      end do
+    end function paired
+
+  end function relaxed_by_points
 
 end module operation_gauss_seidel

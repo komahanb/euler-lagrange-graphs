@@ -137,7 +137,7 @@ module operation_execution_lagrangian
   use util_precision, only : dp
   use operation_execution, only : execution_plan, execution_vertex, execution_workspace, cpu_backend, cpu_values
   use operation_execution, only : EXEC_VERTEX_LEAF, EXEC_VERTEX_CONSTANT, EXEC_VERTEX_SUM, EXEC_VERTEX_QUOTIENT
-  use operation_execution, only : EXEC_VERTEX_DERIVATIVE, EXEC_ARGUMENT_MULTIPLIER
+  use operation_execution, only : EXEC_VERTEX_DERIVATIVE, EXEC_ARGUMENT_MULTIPLIER, EXEC_VERTEX_INTEGER_POWER
   use operation_expression, only : expression, unknown, design, operator(+), operator(-), operator(*)
   use util_derivative_terms, only : derivative_terms, coefficient
   use util_linear_program, only : linear_program, linear_program_solution, LINEAR_PROGRAM_OPTIMAL
@@ -210,6 +210,8 @@ module operation_execution_lagrangian
      real(dp) :: scratch(EXEC_VERTEX_DERIVATIVE) = 0.0_dp
      ! huge means unspecified; construction derives a finite nonbinding bound.
      real(dp) :: capacity = huge(1.0_dp), reserved = 0.0_dp
+   contains
+     procedure :: least => costs_least
   end type
 
   ! A serial schedule: at each event the items computed, then those
@@ -1545,5 +1547,57 @@ contains
     end do
     values = staged
   end subroutine
+
+  !===================================================================!
+  ! Returns the least cost of executing the vertices the costs state,
+  ! each after the one before it, every value they store retained
+  ! within the memory given; huge where none is stated, or where no
+  ! schedule meets the memory, whether counted or beyond the size the
+  ! time expansion is formed at
+  !===================================================================!
+
+  function costs_least(this, within) result(objective)
+
+    class(execution_costs), intent(in) :: this
+    real(dp)              , intent(in) :: within
+    real(dp)                           :: objective
+
+    type(execution_costs)               :: stated
+    type(execution_vertex), allocatable :: vertex(:)
+    type(execution_lagrangian)          :: execution
+    type(execution_optimum)             :: optimum
+    integer                             :: v
+
+    objective = huge(1.0_dp)
+    if (.not. allocated(this % per_vertex)) return
+
+    objective = 0.0_dp
+    if (size(this % per_vertex) == 0) return
+
+    ! the vertices, each reading the one before
+    allocate(vertex(size(this % per_vertex)))
+
+    do v = 1, size(vertex)
+       vertex(v) = execution_vertex(merge(EXEC_VERTEX_LEAF, EXEC_VERTEX_INTEGER_POWER, v == 1), v - 1, 0, &
+            &                       0, 0, 0, 0, 1.0_dp)
+    end do
+
+    ! their own costs, within the memory given
+    stated                   = this
+    stated % per_vertex_unit = stated % cost_unit
+    stated % capacity        = within
+
+    execution = execution_lagrangian(vertex, [size(vertex)], stated)
+    optimum   = execution % optimum()
+
+    objective = huge(1.0_dp)
+    if (optimum % status == EXEC_STATUS_INFEASIBLE .or. optimum % status == EXEC_STATUS_UNSUPPORTED) return
+
+    if (optimum % status /= EXEC_STATUS_OPTIMAL) error stop &
+         & 'operation_execution_lagrangian: the execution of the costs stated has no certified schedule'
+
+    objective = optimum % objective
+
+  end function costs_least
 
 end module operation_execution_lagrangian
