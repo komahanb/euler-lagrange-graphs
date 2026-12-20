@@ -171,7 +171,7 @@ module operation_reference_element
   public :: quadrature_rule, reference_element, element_table
   public :: CELL_SEGMENT, CELL_TRIANGLE, CELL_QUADRANGLE, CELL_TETRAHEDRON, CELL_HEXAHEDRON, CELL_PRISM, CELL_PYRAMID
   public :: numbered_cells, mapped_point, conormal, composed_jets, taylor_indices, taylor_product, taylor_pairs
-  public :: factorial_of
+  public :: factorial_of, binomial
   public :: triangle_jet_basis
 
   ! The kinds of a cell, numbered as a mesh file numbers them

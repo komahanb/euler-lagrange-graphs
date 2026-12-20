@@ -30,6 +30,7 @@
 module operation_discrete_minimand
 
   use util_precision                    , only : dp
+  use operation_reference_element       , only : binomial
   use graph_fractal                     , only : graph
   use view_directed_stored              , only : stored_directed_graph
   use field_calculus                    , only : field
@@ -3210,23 +3211,6 @@ contains
       end associate
 
     end subroutine placed
-
-    !-----------------------------------------------------------------!
-    ! Returns the binomial coefficient C(o, i)
-    !-----------------------------------------------------------------!
-
-    pure real(dp) function binomial(o, i)
-
-      integer, intent(in) :: o, i
-
-      integer :: l
-
-      binomial = 1.0_dp
-      do l = 1, i
-         binomial = binomial * real(o - i + l, dp) / real(l, dp)
-      end do
-
-    end function binomial
 
   end subroutine multipliers_assembled
 

@@ -43,9 +43,11 @@
 
 module operation_potential
 
-  use util_precision    , only : dp
-  use operation_manifold, only : continuous_manifold, parameter
-  use operation_field   , only : continuous_field, operator(+), operator(*), operator(/), operator(**)
+  use util_precision             , only : dp
+  use operation_manifold         , only : continuous_manifold, parameter
+  use operation_field            , only : continuous_field, operator(+), operator(*), operator(/), operator(**)
+  use operation_reference_element, only : binomial, factorial_of
+  use operation_basis            , only : polynomial_basis
 
   implicit none
 
@@ -259,45 +261,24 @@ contains
 
   !===================================================================!
   ! Returns the coefficient of z^n in the polynomial of Legendre of
-  ! degree i, entry (n, i), by their recurrence
-  !
-  !      (i + 1) P_(i+1) = (2 i + 1) z P_i - i P_(i-1)
+  ! degree i, entry (n, i): its n-th derivative at zero over n!, the
+  ! derivatives those of the basis of the manifold on [-1, 1]
   !===================================================================!
 
-  pure function monomials_of_legendre(degree) result(entry)
+  function monomials_of_legendre(degree) result(entry)
 
     integer, intent(in) :: degree
     real(dp)            :: entry(0:degree, 0:degree)
 
-    integer :: i
+    type(polynomial_basis) :: legendre
+    integer                :: n
 
-    entry       = 0.0_dp
-    entry(0, 0) = 1.0_dp
+    legendre = polynomial_basis(from=-1.0_dp, to=1.0_dp, degree=degree)
 
-    if (degree > 0) entry(1, 1) = 1.0_dp
-
-    do i = 1, degree - 1
-       entry(1:, i + 1) = real(2*i + 1, dp) * entry(:degree - 1, i)
-       entry(:, i + 1)  = (entry(:, i + 1) - real(i, dp) * entry(:, i - 1)) / real(i + 1, dp)
+    do n = 0, degree
+       entry(n, :) = legendre % values(0.0_dp, n) / factorial_of([n])
     end do
 
   end function monomials_of_legendre
-
-  !===================================================================!
-  ! Returns the binomial coefficient of n over j
-  !===================================================================!
-
-  pure real(dp) function binomial(n, j)
-
-    integer, intent(in) :: n, j
-
-    integer :: i
-
-    binomial = 1.0_dp
-    do i = 1, j
-       binomial = binomial * real(n - j + i, dp) / real(i, dp)
-    end do
-
-  end function binomial
 
 end module operation_potential

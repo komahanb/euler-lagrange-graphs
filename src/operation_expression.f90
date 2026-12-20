@@ -328,6 +328,8 @@ module operation_expression
      procedure :: renumbered
      procedure :: reads_beyond
      procedure :: polynomial_degree
+     procedure :: degree_in_unknowns
+     procedure, private :: degree_of_leaves
      procedure :: steps
 
      ! The queries of the leaves, the tuple and the domain
@@ -2151,26 +2153,85 @@ contains
     integer                       :: degree
 
     type(expression)     :: x
-    integer, allocatable :: of(:)
-    integer              :: k, a, b
+    integer, allocatable :: leaf(:)
+    integer              :: k
 
     ! the operators along the coordinate replaced by what they denote
     x = this
     if (any(this % kind == VERTEX_DERIVATIVE .and. this % along == along)) x = jet_form(this)
 
-    ! each vertex's degree from those of the vertices it reads
-    allocate(of(size(x % kind)))
+    ! a leaf of that coordinate of degree one; a field in a basis, of
+    ! its degree on each span, the spans joined at the knots steps
+    ! returns
+    allocate(leaf(size(x % kind)), source=0)
+
     do k = 1, size(x % kind)
+       if (x % kind(k) /= VERTEX_LEAF) cycle
+       if (x % position(k) == ARGUMENT_COORDINATE .and. x % field(k) == along) leaf(k) = 1
+       if (x % position(k) == ARGUMENT_DESIGN .and. x % field(k) < 0) leaf(k) = field_degree(-x % field(k), along)
+    end do
+
+    degree = x % degree_of_leaves(leaf)
+
+  end function polynomial_degree
+
+  !===================================================================!
+  ! Returns the degree of the expression as a polynomial of its
+  ! unknowns together, the states, their rates and the multipliers,
+  ! minus one where it is none, by the rules of polynomial_degree
+  !
+  !      w u**2 u_t        degree 3
+  !      cosh(u)           no polynomial: -1
+  !===================================================================!
+
+  function degree_in_unknowns(this) result(degree)
+
+    class(expression), intent(in) :: this
+    integer                       :: degree
+
+    integer, allocatable :: leaf(:)
+
+    ! an unknown of degree one, every other leaf of degree zero
+    allocate(leaf(size(this % kind)), source=0)
+
+    where (this % kind == VERTEX_LEAF .and. (this % position == ARGUMENT_STATE .or. &
+         &                                   this % position == ARGUMENT_MULTIPLIER)) leaf = 1
+
+    degree = this % degree_of_leaves(leaf)
+
+  end function degree_in_unknowns
+
+  !===================================================================!
+  ! Returns the degree of the expression as a polynomial, leaf(k) the
+  ! degree of the k-th vertex where it is a leaf: a sum the larger of
+  ! its operands' degrees, a product their sum, an integer power n
+  ! times its base's; a quotient, a real power and a function of the
+  ! degree of what they read where that is zero, a unit step of an
+  ! argument of degree one of degree zero, and no polynomial otherwise
+  !===================================================================!
+
+  function degree_of_leaves(this, leaf) result(degree)
+
+    class(expression), intent(in) :: this
+    integer          , intent(in) :: leaf(:)
+    integer                       :: degree
+
+    integer, allocatable :: of(:)
+    integer              :: k, a, b
+
+    ! each vertex's degree from those of the vertices it reads
+    allocate(of(size(this % kind)))
+
+    do k = 1, size(this % kind)
+
        a = 0
        b = 0
-       if (x % first(k) > 0) a = of(x % first(k))
-       if (x % second(k) > 0) b = of(x % second(k))
-       select case (x % kind(k))
+       if (this % first(k) > 0)  a = of(this % first(k))
+       if (this % second(k) > 0) b = of(this % second(k))
+
+       select case (this % kind(k))
        case (VERTEX_LEAF)
-          of(k) = merge(1, 0, x % position(k) == ARGUMENT_COORDINATE .and. x % field(k) == along)
-          ! a field in a basis, of its degree on each span, the spans
-          ! joined at the knots steps returns
-          if (x % position(k) == ARGUMENT_DESIGN .and. x % field(k) < 0) of(k) = field_degree(-x % field(k), along)
+          of(k) = leaf(k)
        case (VERTEX_CONSTANT)
           of(k) = 0
        case (VERTEX_SUM, VERTEX_DIFFERENCE)
@@ -2180,18 +2241,20 @@ contains
        case (VERTEX_QUOTIENT)
           of(k) = merge(a, -1, b == 0)
        case (VERTEX_INTEGER_POWER)
-          of(k) = merge(-1, a * nint(x % coefficient(k)), a < 0 .or. x % coefficient(k) < 0.0_dp)
+          of(k) = merge(-1, a * nint(this % coefficient(k)), a < 0 .or. this % coefficient(k) < 0.0_dp)
        case (VERTEX_DERIVATIVE)
           of(k) = a
        case (VERTEX_FUNCTION)
-          of(k) = merge(0, -1, a == 0 .or. (a == 1 .and. x % order(k) == UNIT_STEP))
+          of(k) = merge(0, -1, a == 0 .or. (a == 1 .and. this % order(k) == UNIT_STEP))
        case default
           of(k) = merge(0, -1, a == 0)
        end select
-    end do
-    degree = of(x % root())
 
-  end function polynomial_degree
+    end do
+
+    degree = of(this % root())
+
+  end function degree_of_leaves
 
   !===================================================================!
   ! Returns the values of the coordinate along at which the expression

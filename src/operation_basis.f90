@@ -34,9 +34,6 @@ module operation_basis
   use operation_action            , only : operation, binding, bound_real_vector
   use operation_reference_element , only : quadrature_rule, CELL_SEGMENT
   use operation_expression        , only : expression, expression_vertex, VERTEX_CONSTANT, FIRST_COORDINATE
-  use operation_expression        , only : VERTEX_LEAF, VERTEX_SUM, VERTEX_DIFFERENCE, VERTEX_PRODUCT, VERTEX_QUOTIENT
-  use operation_expression        , only : VERTEX_INTEGER_POWER, VERTEX_DERIVATIVE
-  use operation_expression        , only : ARGUMENT_STATE, ARGUMENT_MULTIPLIER
   use operation_expression        , only : unknown, jet_form, on_domain, partial_derivative, partial_in_design
   use operation_expression        , only : boundary_terms, constant
   use operation_expression        , only : operator(+), operator(-), operator(*), operator(/)
@@ -576,7 +573,7 @@ contains
 
       factors = 0
       degree  = this % term(m) % integrand % polynomial_degree(FIRST_COORDINATE)
-      highest = degree_in_unknowns(this % term(m) % integrand)
+      highest = this % term(m) % integrand % degree_in_unknowns()
 
       if (highest < 0) degree = -1
 
@@ -620,74 +617,6 @@ contains
     end do
 
   end function highest_field
-
-  !===================================================================!
-  ! Returns the degree of an expression as a polynomial of its unknowns
-  ! together, the states, their rates and the multipliers, minus one
-  ! where it is none
-  !
-  !      w u**2 u_t        degree 3
-  !      cosh(u)           no polynomial: -1
-  !===================================================================!
-
-  integer function degree_in_unknowns(x) result(degree)
-
-    type(expression), intent(in) :: x
-
-    type(expression_vertex), allocatable :: v(:)
-    integer                , allocatable :: of(:)
-    integer                              :: k, a, b
-
-    v = x % vertices()
-
-    allocate(of(size(v)))
-
-    ! each vertex's degree from those of its operands, which precede it
-    do k = 1, size(v)
-
-       a = 0
-       b = 0
-       if (v(k) % first  > 0) a = of(v(k) % first)
-       if (v(k) % second > 0) b = of(v(k) % second)
-
-       select case (v(k) % kind)
-
-       ! an unknown is of degree one; a coordinate or a design, zero
-       case (VERTEX_LEAF)
-          of(k) = merge(1, 0, v(k) % position == ARGUMENT_STATE .or. v(k) % position == ARGUMENT_MULTIPLIER)
-
-       case (VERTEX_CONSTANT)
-          of(k) = 0
-
-       case (VERTEX_SUM, VERTEX_DIFFERENCE)
-          of(k) = merge(-1, max(a, b), a < 0 .or. b < 0)
-
-       case (VERTEX_PRODUCT)
-          of(k) = merge(-1, a + b, a < 0 .or. b < 0)
-
-       ! a polynomial only over a divisor free of the unknowns
-       case (VERTEX_QUOTIENT)
-          of(k) = merge(a, -1, b == 0)
-
-       ! a polynomial only by a power that is not negative
-       case (VERTEX_INTEGER_POWER)
-          of(k) = merge(-1, a * nint(v(k) % coefficient), a < 0 .or. (a > 0 .and. v(k) % coefficient < 0.0_dp))
-
-       case (VERTEX_DERIVATIVE)
-          of(k) = a
-
-       ! any other function, a polynomial only of what is free of the
-       ! unknowns
-       case default
-          of(k) = merge(0, -1, a == 0 .and. b == 0)
-
-       end select
-
-    end do
-
-    degree = of(size(v))
-
-  end function degree_in_unknowns
 
   !===================================================================!
   ! Returns whether an expression is the constant zero
