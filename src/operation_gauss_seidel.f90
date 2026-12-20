@@ -58,10 +58,11 @@ module operation_gauss_seidel
 
   use iso_fortran_env    , only : int64
   use util_precision     , only : dp
-  use operation_minimizer, only : minimizer
+  use operation_minimizer, only : minimizer, linear_system
+  use operation_execution_lagrangian, only : execution_costs
   use operation_stencil  , only : stencil
   use relation_binary    , only : group_by_key
-  use util_factorisation , only : dense_factorisation
+  use util_factorisation , only : dense_factorisation, matrix_bytes, pivot_operations, pivot_bytes
   use util_tally         , only : linear_solves, factorisations, require_memory
   use operation_traversal, only : traversal, ordered_colours, TRAVERSAL_LEVEL
   use field_calculus     , only : field
@@ -108,6 +109,7 @@ module operation_gauss_seidel
      procedure :: colouring
      procedure :: storage_entries => gauss_seidel_storage_entries
      procedure :: solve
+     procedure :: cost            => gauss_seidel_cost
 
      procedure, private, non_overridable :: subtracted_columns
   end type gauss_seidel
@@ -260,9 +262,8 @@ contains
     if (formed) then
 
        ! the block of every position, and the factors of this image's
-       call require_memory('gauss_seidel: the diagonal blocks of the sweep', real(storage_size(1.0_dp) / 8, dp) &
-            & * real(w, dp)**2 * real(nb + merge(count([(this % distribution % is_owned((b - 1) * w + 1), b = 1, nb)]), 0, &
-            & w > 1), dp))
+       call require_memory('gauss_seidel: the diagonal blocks of the sweep', matrix_bytes(w) &
+            & * real(nb + merge(count([(this % distribution % is_owned((b - 1) * w + 1), b = 1, nb)]), 0, w > 1), dp))
        call this % block_diagonal(d)
 
        ! The unknowns the blocks relax: all but the reactions of an
@@ -551,5 +552,49 @@ contains
     type(gauss_seidel)  :: this
     this % max_iterations = sweeps
   end function gauss_seidel_of
+
+  !===================================================================!
+  ! Returns the cost of the sweeps on the system: pivot k of the
+  ! block of each of its n / w points, m = w - k rows after it, then
+  ! one application of the sweeps, the last vertex,
+  !
+  !      pivot k         operations   (n / w) (m + 2 m^2)
+  !                      stored       the blocks and their factors
+  !      application     operations   s (2 z + 2 w n + 4 n g)
+  !                      stored       the residual, and the response of
+  !                                   a sweep to each reaction with its
+  !                                   product
+  !
+  ! s the sweeps, z the entries the unknowns read, g the reactions
+  !===================================================================!
+
+  function gauss_seidel_cost(this, system) result(costs)
+
+    class(gauss_seidel), intent(in) :: this
+    type(linear_system), intent(in) :: system
+    type(execution_costs)           :: costs
+
+    real(dp), parameter :: word = real(storage_size(1.0_dp) / 8, dp)
+
+    real(dp) :: n, w, z, g, points
+    integer  :: k
+
+    n      = real(system % unknowns, dp)
+    w      = real(system % width, dp)
+    g      = real(system % reactions, dp)
+    points = real(system % unknowns / system % width, dp)
+
+    z = 0.0_dp
+    if (allocated(system % coupling)) z = real(system % coupling % num_edges(), dp)
+
+    costs % per_vertex = [[(points * pivot_operations(system % width - k), k = 1, system % width)], &
+         &                real(this % max_iterations, dp) * (2.0_dp * z + 2.0_dp * w * n + 4.0_dp * n * g)]
+
+    costs % stored = [[(2.0_dp * points * pivot_bytes(system % width - k), k = 1, system % width)], &
+         &            word * n * (1.0_dp + 2.0_dp * g)]
+
+    costs % reserved = 0.0_dp
+
+  end function gauss_seidel_cost
 
 end module operation_gauss_seidel

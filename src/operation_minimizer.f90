@@ -58,6 +58,8 @@ module operation_minimizer
   use operation_exchange , only : exchange, replicated
   use util_tally         , only : tally
   use relation_correspondence, only : many_to_many, compose
+  use view_directed_stored   , only : stored_directed_graph
+  use operation_execution_lagrangian, only : execution_costs
 
   implicit none
 
@@ -82,6 +84,27 @@ module operation_minimizer
   integer, parameter, public :: SOLVE_BREAKDOWN = 7, SOLVE_INNER_FAILED = 8
   integer, parameter, public :: SOLVE_EVALUATED = 9
   integer, parameter, public :: SOLVE_STORAGE_EXCEEDED = 10
+
+  ! One entry of a sparse system: a coefficient with its column index
+  integer, parameter, public :: entry_bytes = (storage_size(1.0_dp) + storage_size(1)) / 8
+
+  !-------------------------------------------------------------------!
+  ! Type that models a linear system as a solver states the cost of its
+  ! solve on it: its unknowns, which unknowns each reads (coupling, an edge
+  ! from the unknown read to the row that reads it), the rows a direct
+  ! solve may eliminate first (tying), the unknowns of a point (width),
+  ! the reactions of an integral over the region, and the iterations
+  ! an iterated solve takes on it
+  !-------------------------------------------------------------------!
+
+  type, public :: linear_system
+     integer                                  :: unknowns   = 0
+     type(stored_directed_graph), allocatable :: coupling
+     logical                    , allocatable :: tying(:)
+     integer                                  :: width      = 1
+     integer                                  :: reactions  = 0
+     integer                                  :: iterations = 1
+  end type linear_system
 
   !-------------------------------------------------------------------!
   ! Type that models the result of a solve: the residual it reached,
@@ -465,6 +488,10 @@ module operation_minimizer
      procedure :: sweep_order
      procedure :: block_diagonal
      procedure :: reaction_places
+
+     ! The cost of a solve on a linear system, as the vertices of its
+     ! execution Lagrangian, one after the other
+     procedure :: cost => minimizer_cost
 
      ! The operation interface: a solver is an operation, the one that
      ! solves its own stated action. apply solves from zero, so a solver
@@ -1883,5 +1910,22 @@ contains
     place = [(findloc(this % distribution % whole_index, this % unrelaxed(j), dim=1), j = 1, size(this % unrelaxed))]
 
   end function reaction_places
+
+  !===================================================================!
+  ! Returns the cost of a solve on the system, a vertex each part
+  ! of it, one after the other: the operations of each, the bytes it
+  ! stores, those reserved, and the times each executes. A minimizer
+  ! that does not state its cost returns none, and is no candidate.
+  !===================================================================!
+
+  function minimizer_cost(this, system) result(costs)
+
+    class(minimizer)   , intent(in) :: this
+    type(linear_system), intent(in) :: system
+    type(execution_costs)           :: costs
+
+    associate (unread => this, unread_system => system); end associate
+
+  end function minimizer_cost
 
 end module operation_minimizer

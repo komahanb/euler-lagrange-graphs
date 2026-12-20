@@ -88,6 +88,7 @@ module util_factorisation
   private
 
   public :: dense_factorisation
+  public :: pivot_operations, pivot_bytes, matrix_bytes
   ! The strongly connected components of a graph in compressed rows,
   ! which the levels of a sweep (operation_traversal) also read
 
@@ -1032,6 +1033,44 @@ contains
     n = this % n
 
   end function order
+
+  !===================================================================!
+  ! Returns the operations of a pivot of a dense factorisation with m
+  ! rows after it: the column scaled, and the rows below updated
+  !===================================================================!
+
+  pure real(dp) function pivot_operations(m) result(operations)
+
+    integer, intent(in) :: m
+
+    operations = real(m, dp) + 2.0_dp * real(m, dp)**2
+
+  end function pivot_operations
+
+  !===================================================================!
+  ! Returns the bytes of the row and the column of the factors that a
+  ! pivot with m rows after it writes
+  !===================================================================!
+
+  pure real(dp) function pivot_bytes(m) result(bytes)
+
+    integer, intent(in) :: m
+
+    bytes = real(storage_size(1.0_dp) / 8, dp) * (2.0_dp * real(m, dp) + 1.0_dp)
+
+  end function pivot_bytes
+
+  !===================================================================!
+  ! Returns the bytes of a dense matrix of m rows and m columns
+  !===================================================================!
+
+  pure real(dp) function matrix_bytes(m) result(bytes)
+
+    integer, intent(in) :: m
+
+    bytes = real(storage_size(1.0_dp) / 8, dp) * real(m, dp)**2
+
+  end function matrix_bytes
 
   !===================================================================!
   ! Returns whether the factorisation was left singular

@@ -46,8 +46,10 @@ module operation_dense_direct
   use util_precision     , only : dp, spacing_at_one
   use operation_stencil  , only : stencil, compile_matrix_from_action, compile_entries_from_action
   use operation_minimizer, only : minimizer, restrict, solve_result, SOLVE_SINGULAR, SOLVE_CONTINUE, SOLVE_EXHAUSTED
+  use operation_minimizer, only : linear_system
+  use operation_execution_lagrangian, only : execution_costs
   use iso_fortran_env    , only : int64
-  use util_factorisation , only : dense_factorisation
+  use util_factorisation , only : dense_factorisation, pivot_operations, pivot_bytes, matrix_bytes
   use util_tally         , only : linear_solves, factorisations, require_memory
 
   implicit none
@@ -99,6 +101,7 @@ module operation_dense_direct
      procedure :: restrict        => dense_direct_restrict
      procedure :: storage_entries => dense_direct_storage_entries
      procedure :: solve           => dense_direct_solve
+     procedure :: cost            => dense_direct_cost
 
   end type dense_direct
 
@@ -207,7 +210,8 @@ contains
     integer               :: n
     logical               :: factors_current, entries_stated
     type(solve_result)    :: outcome
-    type(stencil) :: compiled
+    type(stencil)         :: compiled
+    type(execution_costs) :: costs
     character(len=250)    :: message
 
     if (this % singular_tolerance <= 0.0_dp) then
@@ -259,7 +263,9 @@ contains
        this % retained_transposed = this % action % transpose_version()
     else if (.not. factors_current) then
        ! the matrix and its factors
-       call require_memory('dense_direct: the solve', 2.0_dp * real(storage_size(1.0_dp) / 8, dp) * real(n, dp)**2)
+       costs = this % cost(linear_system(unknowns=n))
+       call require_memory('dense_direct: the solve', costs % reserved + sum(costs % stored))
+
        call compile_matrix_from_action(this % action, this % graph, this % unknown_domain, &
             & this % num_unknowns, n, this % num_components, a, constant, stored=this % stored)
        call this % record_event(factorisations)
@@ -333,5 +339,32 @@ contains
     if (present(block_triangular)) this % block_triangular = block_triangular
     if (present(nested_dissection)) this % nested_dissection = nested_dissection
   end function dense_direct_of
+
+  !===================================================================!
+  ! Returns the cost of the solve on the system: pivot k of its n
+  ! unknowns, m = n - k rows after it, a vertex each,
+  !
+  !      operations   m + 2 m^2
+  !      stored       the row and the column of the factors it writes
+  !      reserved     the matrix, n^2 entries
+  !===================================================================!
+
+  function dense_direct_cost(this, system) result(costs)
+
+    class(dense_direct), intent(in) :: this
+    type(linear_system), intent(in) :: system
+    type(execution_costs)           :: costs
+
+    integer :: k, n
+
+    associate (unread => this); end associate
+
+    n = system % unknowns
+
+    costs % per_vertex = [(pivot_operations(n - k), k = 1, n)]
+    costs % stored     = [(pivot_bytes(n - k), k = 1, n)]
+    costs % reserved   = matrix_bytes(n)
+
+  end function dense_direct_cost
 
 end module operation_dense_direct

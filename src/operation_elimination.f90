@@ -77,7 +77,8 @@ module operation_elimination
   use operation_action    , only : operation, binding, bound_value, emit, contract
   use operation_minimizer , only : minimizer, state, restrict, saturated_sum
   use operation_minimizer , only : solve_result, SOLVE_INNER_FAILED, SOLVE_EXHAUSTED, SOLVE_CONTINUE
-  use operation_minimizer , only : SOLVE_STORAGE_EXCEEDED, coarse_space
+  use operation_minimizer , only : SOLVE_STORAGE_EXCEEDED, coarse_space, linear_system, entry_bytes
+  use operation_execution_lagrangian, only : execution_costs
   use util_tally          , only : tally
   use operation_stencil   , only : stencil
   use field_stored        , only : stored_field, typed_field_domain
@@ -89,9 +90,6 @@ module operation_elimination
   private
 
   public :: elimination, elimination_storage
-
-  ! One entry: a coefficient with its column index
-  integer, parameter, public :: entry_bytes = (storage_size(1.0_dp) + storage_size(1)) / 8
 
   !-------------------------------------------------------------------!
   ! Type that models the entries an elimination stores, by account, and
@@ -241,6 +239,7 @@ module operation_elimination
      procedure :: bind_account    => elimination_bind_account
      procedure :: storage_entries => elimination_storage_entries
      procedure :: solve           => elimination_solve
+     procedure :: cost            => elimination_cost
 
      procedure, private, non_overridable :: partitioned
      procedure, private, non_overridable :: stated_by_products
@@ -1438,5 +1437,62 @@ contains
     type(elimination)            :: this
     allocate(this % inner, source=inner)
   end function elimination_of
+
+  !===================================================================!
+  ! Returns the cost of the solve on the system: tying row i, which
+  ! reads r_i unknowns and is read by c_i rows, eliminated, a vertex
+  ! each, then the inner minimizer's solve of the n - e unknowns left,
+  !
+  !      tying row i   operations   2 r_i c_i
+  !                    stored       its own entries, as they are and
+  !                                 substituted, its diagonal, and
+  !                                 those of the rows that read it
+  !
+  ! An inner minimizer that does not state its cost leaves the solve
+  ! without one.
+  !===================================================================!
+
+  function elimination_cost(this, system) result(costs)
+
+    class(elimination) , intent(in) :: this
+    type(linear_system), intent(in) :: system
+    type(execution_costs)           :: costs
+
+    type(execution_costs) :: inner
+    integer, allocatable  :: reads(:), read_by(:)
+    logical, allocatable  :: tying(:)
+    integer               :: n, k, head, tail
+
+    n = system % unknowns
+
+    allocate(tying(n), source=.false.)
+    if (allocated(system % tying)) tying = system % tying
+
+    ! the unknowns each row reads and the rows that read each, itself
+    ! aside
+    allocate(reads(n), read_by(n), source=0)
+
+    if (allocated(system % coupling)) then
+       do k = 1, system % coupling % num_edges()
+          tail = system % coupling % edge_tail(k)
+          head = system % coupling % edge_head(k)
+          if (tail == head) cycle
+          reads(head)   = reads(head) + 1
+          read_by(tail) = read_by(tail) + 1
+       end do
+    end if
+
+    ! the solve of the unknowns left
+    inner = this % inner % cost(linear_system(unknowns=n - count(tying)))
+    if (.not. allocated(inner % per_vertex)) return
+
+    costs % per_vertex = [pack(2.0_dp * real(reads, dp) * real(read_by, dp), tying), inner % per_vertex]
+    costs % stored     = [pack(real(entry_bytes, dp) * (2.0_dp * real(reads, dp) + real(read_by, dp) + 1.0_dp), tying), &
+         &                inner % stored]
+    costs % reserved   = inner % reserved
+
+    if (allocated(inner % iterations)) costs % iterations = [(1, k = 1, count(tying)), inner % iterations]
+
+  end function elimination_cost
 
 end module operation_elimination

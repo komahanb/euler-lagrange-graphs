@@ -45,7 +45,8 @@ module operation_gmres
   use util_verbosity     , only : verbosity
   use util_precision     , only : dp
   use operation_minimizer, only : minimizer, state, restrict, solve_result, SOLVE_BREAKDOWN, SOLVE_INNER_FAILED, SOLVE_STAGNATED
-  use operation_minimizer, only : saturated_sum, coarse_space
+  use operation_minimizer, only : saturated_sum, coarse_space, linear_system, entry_bytes
+  use operation_execution_lagrangian, only : execution_costs
   use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
   use util_tally         , only : linear_solves, tally
   use view_directed      , only : directed_graph
@@ -79,6 +80,7 @@ module operation_gmres
      procedure :: bind_account    => gmres_bind_account
      procedure :: storage_entries => gmres_storage_entries
      procedure :: solve
+     procedure :: cost            => gmres_cost
 
      procedure, private, non_overridable :: preconditioned
   end type gmres
@@ -424,5 +426,76 @@ contains
     if (present(restart))   this % restart   = restart
     if (present(tolerance)) this % tolerance = tolerance
   end function gmres_of
+
+  !===================================================================!
+  ! Returns the cost of the iteration on the system: the
+  ! preconditioner's own vertices before its application, the
+  ! direction j of each cycle made orthogonal to those before it, and
+  ! the applies, one vertex executed as many times as the iterations,
+  !
+  !      the preconditioner   its vertices but its last
+  !      direction j          operations   4 n j
+  !                           stored       one vector, which the next
+  !                                        cycles overwrite
+  !      the applies          operations   2 z + the preconditioner's
+  !                                        application, its last vertex
+  !      reserved             the entries the unknowns read
+  !
+  ! z the entries the unknowns read. A preconditioner that does not
+  ! state its cost leaves the iteration without one.
+  !===================================================================!
+
+  function gmres_cost(this, system) result(costs)
+
+    class(gmres)       , intent(in) :: this
+    type(linear_system), intent(in) :: system
+    type(execution_costs)           :: costs
+
+    real(dp), parameter :: word = real(storage_size(1.0_dp) / 8, dp)
+
+    type(execution_costs) :: inner
+    real(dp), allocatable :: before(:), before_stored(:)
+    real(dp)              :: n, z, application, application_stored, reserved
+    integer               :: k, j, last
+
+    n = real(system % unknowns, dp)
+    k = system % iterations
+
+    z = 0.0_dp
+    if (allocated(system % coupling)) z = real(system % coupling % num_edges(), dp)
+
+    ! the preconditioner: its vertices before its application, and the
+    ! application, the last
+    allocate(before(0), before_stored(0))
+    application        = 0.0_dp
+    application_stored = word * n
+    reserved           = 0.0_dp
+
+    if (allocated(this % preconditioner)) then
+
+       inner = this % preconditioner % cost(system)
+       if (.not. allocated(inner % per_vertex)) return
+
+       last               = size(inner % per_vertex)
+       before             = inner % per_vertex(:last - 1)
+       before_stored      = inner % stored(:last - 1)
+       application        = inner % per_vertex(last)
+       application_stored = inner % stored(last)
+       reserved           = inner % reserved
+
+    end if
+
+    costs % per_vertex = [before, [(4.0_dp * n * real(modulo(j - 1, this % restart) + 1, dp), j = 1, k)], &
+         &                2.0_dp * z + application]
+
+    costs % stored = [before_stored, [(merge(word * n, 0.0_dp, j <= this % restart), j = 1, k)], &
+         &            application_stored]
+
+    costs % reserved = real(entry_bytes, dp) * z + reserved
+
+    ! the applies, as many times as the iterations
+    costs % iterations = [(1, j = 1, size(costs % per_vertex) - 1), k]
+
+  end function gmres_cost
 
 end module operation_gmres
