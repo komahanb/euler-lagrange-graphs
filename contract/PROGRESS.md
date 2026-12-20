@@ -25,9 +25,9 @@ One line per step: what was done, which mains build, which numbers match.
 9. Converted, syntax check alone: van_der_pol_neural, learner_continuous_adjoint, test/finite-element, test/graph-scheme, test/graph-network, test/graph-execution. No check and no expected number is edited.
 10. The optimised build of the branch is begun from the sources of step 9.
 11. Library: operation_basis, a Lagrangian's stationarity in functions of time, its terms the library's own expressions and its boundary momenta the multipliers of the conditions; operation_ladder, the rung, its preconditioner and the raise of the degree; call L % minimize(field, on=omega_h) on a continuous Lagrangian; field % fields and % value on a continuous field; prolongation(f_h, onto=omega); inner_product(a, b, over), one statement of an integral shared with integral(f, over).
-12. van_der_pol_locked builds with no change to it and gives its numbers (unoptimised library): (a) u(T) 0.28956442931107, max |lambda| 0; (b) J 3.1359469045650679, lambda_ic -1.3713603200631; (c) at 21 2 0 3: 1.2504570, -0.65675862, 1.5489940, 1.0203561; (d) nu 1.5272289792, J 2.9652827; the continuous nu 1.4837523843 at 11 instants and 1.4837523855 at 21, the degree each estimate asks for.
-13. Elimination by the cost model: the solve of a block with and without its tying rows as two execution Lagrangians, each pivot a vertex with the count of its operations; the cheaper is taken.
-14. test/graph-scheme/continuous_minimize holds the contract tests on the library, all checks pass: the closed form to 1e-15; nu at p = 8 to 24 as recorded; at most 6 Newton steps; Krylov steps 18 to 20 at 8 p and 13 to 15 at 16 p, flat; every family's design at 400 steps the one master's library gives, to 1e-12; dirk(2) with its stages retained, eliminated and projected one nu. The sketch and its tests are deleted, their recorded outputs stay.
+12. van_der_pol_locked builds with no change to it and gives its numbers (unoptimised library): (a) u(T) 0.28956442931107, max |lambda| 0; (b) J 3.1359469045650679, lambda_ic -1.3713603200631; (c) at 21 2 0 3: 1.2504570, -0.65675862, 1.5489940, 1.0203561; (d) nu 1.5272289792, J 2.9652827; the continuous nu 1.4837523843 at 11 instants (degree 10) and 1.4837523855 at 21 (degree 16), against 1.48375238552171 at degree 24 in the sketch: the estimate of the restriction, 1.1e-2 and 2.6e-3, ends the raise before degree 24.
+13. Elimination by the cost model: the solve of a block with and without its tying rows as two execution Lagrangians, each pivot a vertex with the count of its operations; the cheaper is taken. It decides the elimination alone: the minimizer inside it is the one the facts of the block chose.
+14. test/graph-scheme/continuous_minimize holds the contract tests on the library, all checks pass: the closed form to 1e-15; nu at p = 8 to 24 as recorded; 5 Newton steps at each degree, where the hand-off records 6; Krylov steps 19 to 31 at 4 p, 17 to 20 at 8 p and 13 to 15 at 16 p, against 23 to 28, 16 to 19 and 13 to 15 recorded; every family's design at 400 steps the one master's library gives, to 1e-12; dirk(2) with its stages retained, eliminated and projected one nu. The sketch and its tests are deleted, their recorded outputs stay.
 15. test/graph-scheme/assembly_instants confirms (dt/ds)^T pi by central differences, the one expected change of numbers: dJ/dnu at the design found is 5.7e-9 for an assembly of dirk(2) and bdf(2) and 1.2e-9 for a join, against -1.0e-2 and -1.3e-2 with the instants held.
 
 ## Decisions
@@ -44,6 +44,9 @@ One line per step: what was done, which mains build, which numbers match.
 - The rung's discrete system is L on the instants with each rate a row of the chain's family; a family of stages, or Newmark's, which read no instants alone, gives the trapezoidal row there. It is factorised directly, not iterated with the leading part.
 - The raise ends without convergence where two raises in succession do not lower the stationarity; without an estimate (no objective) that end is the one sought.
 - The default of a discrete block stays a direct solve. The leading part as a preconditioner is in newton for the minimizers that state it, since a default of it would change every main's numbers.
+- The ladder is a module of its own, operation_ladder, not private to operation_lagrangian, so that the test reads its counts.
+- The estimate the raise is compared with is the solution's outcome % estimate, J - J_h by the enrichment of the chain, the same for a free design, not the measures goal_error and design_error of a placement.
+- The thresholds of the Krylov steps in continuous_minimize, 20 at 8 p and 15 at 16 p, are set from these runs, not from the hand-off.
 - manifold_basis % integration_rule reads the count of factors and their degree, not an integrand, since the basis integrates products of its own functions.
 
 ## Open item 2: mains that pick their own minimizer
@@ -77,9 +80,14 @@ One line per step: what was done, which mains build, which numbers match.
 
 ## Reported
 
-- The rule for the instants of the rung (1.6, where the identity no longer falls) picks p + 1 to p + 4 points, since the least squares reach the arithmetic at once. There the Krylov steps grow with p, up to the count of unknowns, and at p + 1 GMRES stagnates and the step is solved directly. At 8 p and 16 p they are flat. No ratio is added, as the hand-off asks; the rule is open.
+- The rule for the instants of the rung (1.6, where the identity no longer falls) picks p + 1 to p + 4 points, since the least squares reach the arithmetic at once. There the Krylov steps grow with p, up to the count of unknowns, and at p + 1 GMRES stagnates and newton solves the step directly. In van_der_pol_locked this is so at every run, so that the Krylov solve preconditioned by the rung is not what solves it. At 8 p and 16 p they are flat. No ratio is added, as the hand-off asks; the rule is open.
 - The values of bdf(2) and adams(2) in Section 4, step 3 (1.32e-3, 1.04e-4) are the sketch's, with its own start. The library gives 3.02e-3 and 1.20e-3 at 50 steps on master and on the branch alike. The error of bdf(3) changes sign over these steps, so that its order is not read.
+
+## Not done
+
+- The bindings adjoint_begun, adjoint_right_side, adjoint_received, adjoint_placed and adjoint_solution of minimand (2.3) remain: the march solves the block triangular system in reverse for the multipliers. No interface prevents their removal. It rewrites the march, the join and the schedules of checkpoints, on which every main's multipliers rest, and was not attempted.
+- There is no member of instant_placement on the points of Chebyshev and Lobatto: the ladder forms those instants itself.
 
 ## Stopped
 
-- The bindings adjoint_begun, adjoint_right_side, adjoint_received, adjoint_placed and adjoint_solution of minimand (2.3) remain: the march solves the block triangular system in reverse for the multipliers. Their removal rewrites the march, the join and the schedules of checkpoints, and was not begun.
+None.
