@@ -24,6 +24,11 @@ One line per step: what was done, which mains build, which numbers match.
 8. Library: the estimate of a solution is not formed where a family of the chain has no enrichment (dirk(4), bdf(6), Newmark), in place of stopping the program.
 9. Converted, syntax check alone: van_der_pol_neural, learner_continuous_adjoint, test/finite-element, test/graph-scheme, test/graph-network, test/graph-execution. No check and no expected number is edited.
 10. The optimised build of the branch is begun from the sources of step 9.
+11. Library: operation_basis, a Lagrangian's stationarity in functions of time, its terms the library's own expressions and its boundary momenta the multipliers of the conditions; operation_ladder, the rung, its preconditioner and the raise of the degree; call L % minimize(field, on=omega_h) on a continuous Lagrangian; field % fields and % value on a continuous field; prolongation(f_h, onto=omega); inner_product(a, b, over), one statement of an integral shared with integral(f, over).
+12. van_der_pol_locked builds with no change to it and gives its numbers (unoptimised library): (a) u(T) 0.28956442931107, max |lambda| 0; (b) J 3.1359469045650679, lambda_ic -1.3713603200631; (c) at 21 2 0 3: 1.2504570, -0.65675862, 1.5489940, 1.0203561; (d) nu 1.5272289792, J 2.9652827; the continuous nu 1.4837523843 at 11 instants and 1.4837523855 at 21, the degree each estimate asks for.
+13. Elimination by the cost model: the solve of a block with and without its tying rows as two execution Lagrangians, each pivot a vertex with the count of its operations; the cheaper is taken.
+14. test/graph-scheme/continuous_minimize holds the contract tests on the library, all checks pass: the closed form to 1e-15; nu at p = 8 to 24 as recorded; at most 6 Newton steps; Krylov steps 18 to 20 at 8 p and 13 to 15 at 16 p, flat; every family's design at 400 steps the one master's library gives, to 1e-12; dirk(2) with its stages retained, eliminated and projected one nu. The sketch and its tests are deleted, their recorded outputs stay.
+15. test/graph-scheme/assembly_instants confirms (dt/ds)^T pi by central differences, the one expected change of numbers: dJ/dnu at the design found is 5.7e-9 for an assembly of dirk(2) and bdf(2) and 1.2e-9 for a join, against -1.0e-2 and -1.3e-2 with the instants held.
 
 ## Decisions
 
@@ -34,6 +39,12 @@ One line per step: what was done, which mains build, which numbers match.
 - In the tests a solve that does not converge still stops the program, stated after each call: their estimate is often the exact solution, so that a failed solve would have read as an error of zero.
 - partition_lagrangian: against= and quiet are stated on the Lagrangian; its solution is the type image_partition.
 - The worktree of the branch is ~/git/euler-lagrange-graphs-contract.
+- The flowchart of 2026-12-19 is the reference: Newton on L and on L_h, one system of second partials in (lambda, u, s) on each side, the Krylov solve of the continuous side preconditioned by the block solve of the discrete one, the degree raised by the decay of the coefficients.
+- The instants of the rung are those of omega_h where they determine the basis to the arithmetic, and the fewest points of Chebyshev and Lobatto that do where they do not. omega_h gives the chain, the start and the estimate.
+- The rung's discrete system is L on the instants with each rate a row of the chain's family; a family of stages, or Newmark's, which read no instants alone, gives the trapezoidal row there. It is factorised directly, not iterated with the leading part.
+- The raise ends without convergence where two raises in succession do not lower the stationarity; without an estimate (no objective) that end is the one sought.
+- The default of a discrete block stays a direct solve. The leading part as a preconditioner is in newton for the minimizers that state it, since a default of it would change every main's numbers.
+- manifold_basis % integration_rule reads the count of factors and their degree, not an integrand, since the basis integrates products of its own functions.
 
 ## Open item 2: mains that pick their own minimizer
 
@@ -64,4 +75,11 @@ One line per step: what was done, which mains build, which numbers match.
 - taylor_green_study, van_der_pol_study: checkpoint, snapshots
 - bdf_blend: continued=.false.; march_estimates: monitors, continued, one Newton step, predictors, a measure, gmres
 
+## Reported
+
+- The rule for the instants of the rung (1.6, where the identity no longer falls) picks p + 1 to p + 4 points, since the least squares reach the arithmetic at once. There the Krylov steps grow with p, up to the count of unknowns, and at p + 1 GMRES stagnates and the step is solved directly. At 8 p and 16 p they are flat. No ratio is added, as the hand-off asks; the rule is open.
+- The values of bdf(2) and adams(2) in Section 4, step 3 (1.32e-3, 1.04e-4) are the sketch's, with its own start. The library gives 3.02e-3 and 1.20e-3 at 50 steps on master and on the branch alike. The error of bdf(3) changes sign over these steps, so that its order is not read.
+
 ## Stopped
+
+- The bindings adjoint_begun, adjoint_right_side, adjoint_received, adjoint_placed and adjoint_solution of minimand (2.3) remain: the march solves the block triangular system in reverse for the multipliers. Their removal rewrites the march, the join and the schedules of checkpoints, and was not begun.
