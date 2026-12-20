@@ -57,7 +57,7 @@ The rung joins one continuous Lagrangian and its discrete image. It has one map 
 ```fortran
 type, abstract :: rung
    class(continuous_lagrangian), allocatable :: continuous
-   type(discrete_lagrangian)   , allocatable :: discrete    ! continuous % discretize(...)
+   type(discrete_lagrangian)   , allocatable :: discrete    ! restriction(continuous, onto=omega_h), 1.8
  contains
    procedure(map_of), deferred :: restriction            ! field: coefficients -> values at the instants (sampling)
    procedure(map_of), deferred :: prolongation           ! field: values -> coefficients (weighted least squares)
@@ -75,7 +75,7 @@ abstract interface
 end interface
 ```
 
-The prolongation is the least-squares fit onto the manifold's basis with trapezoid weights over the instants. The sketch's `basis_rung`, `restricted` and `prolonged` (sketch_galerkin.f90) are the reference implementation. The library's `restriction` and `prolongation` types (operation_field.f90, lines 340 and 366) map named fields between two statements by an expression; whether the rung's maps become members of those types or stay separate is open item 9.
+The prolongation is the least-squares fit onto the manifold's basis with trapezoid weights over the instants. The sketch's `basis_rung`, `restricted` and `prolonged` (sketch_galerkin.f90) are the reference implementation. The two field maps are the generics `restriction` and `prolongation` of 1.8, so the rung holds no maps of its own but the transpose for the residual. The library's `restriction` and `prolongation` types (operation_field.f90, lines 340 and 366) map named fields between two statements by an expression; whether the rung's maps become members of those types or stay separate is open item 9.
 
 ### 1.4 Continuous minimize in the manifold basis
 
@@ -168,6 +168,7 @@ The Lagrangian states facts; the minimizer is chosen from them; nothing in the c
 
 ```fortran
 call L     % minimize(field)            ! continuous_lagrangian: a continuous_field on the manifold
+call L     % minimize(field, on=omega_h) ! the same, preconditioned by restriction(L, onto=omega_h)
 call L_bar % minimize(values)           ! discrete_lagrangian, discrete_residual: a discrete_field
 call L_bar % minimize(values, from=start)
 A = assembly([L1, L2]);  call A % minimize(values_of_parts, from=starts)   ! several on one design
@@ -200,6 +201,78 @@ Removed from the public call, each with what decides it now:
 | `minimize_on_points`, `minimize_on_parts`, `minimize_together`, the generic `minimize_field` and `minimize_fields` | deleted: the one call, on a Lagrangian or an assembly |
 
 Three removed choices cannot be decided from L or memory alone; they are listed in Section 6 for Komahan.
+
+### 1.8 No discretize on a Lagrangian: restriction
+
+A Lagrangian has no discretize method. The discrete Lagrangian is the restriction of the continuous L onto a discrete manifold, and that restriction is the same concept as the rung's: one generic `restriction` for a Lagrangian, a residual and a field, beside the library's existing restriction of a predictor's fields. Its mirror is `prolongation`. The front end states only manifolds: the discrete manifold carries the points, the mesh, the design's expansion, the chain of time schemes, the space approximation and the placement of the instants.
+
+```fortran
+! operation_manifold: the discrete manifold carries the scheme and the method
+function manifold_discretize(this, time, space, design, scheme, method, placement) result(image)
+  class(continuous_manifold)     , intent(in)           :: this
+  type(points)                   , intent(in), optional :: time
+  class(*)                       , intent(in), optional :: space       ! mesh(...)
+  type(expansion)                , intent(in), optional :: design
+  type(chain)                    , intent(in), optional :: scheme      ! today L % discretize(time=...)
+  class(derivative_approximation), intent(in), optional :: method      ! today L % discretize(space=...)
+  class(instant_placement)       , intent(in), optional :: placement   ! today L % discretize(placement=...)
+  type(discrete_manifold)                               :: image
+end function manifold_discretize
+
+! one generic for every restriction (operation_field, extended in operation_lagrangian)
+interface restriction
+   module procedure restriction_of          ! existing: restriction(of=c, from=...), a predictor's field
+   module procedure lagrangian_restricted   ! restriction(L, onto=omega_h)  -> discrete_lagrangian
+   module procedure residual_restricted     ! restriction(R, onto=omega_h)  -> discrete_residual
+   module procedure field_restricted        ! restriction(f, onto=omega_h)  -> discrete_field, by sampling
+end interface restriction
+
+interface prolongation
+   module procedure prolongation_of         ! existing
+   module procedure field_prolonged         ! prolongation(f_h, onto=omega) -> continuous_field, least squares
+end interface prolongation
+```
+
+`lagrangian_discretize` and `residual_discretize` (operation_lagrangian.f90, near lines 771 and 1076) are renamed to `lagrangian_restricted` and `residual_restricted`, and read the chain, the method and the placement from the discrete manifold. `discretize` on a continuous field (today `rest % discretize(manifold_bar)`) becomes `field_restricted`. `discretize` on a manifold stays: making a mesh and placing points is a discretization of the manifold.
+
+The continuous minimize is preconditioned by `restriction(L, onto=omega_h)` on the discrete manifold the front end states with `on=`. Where none is stated, the type places the instants at the degree's Chebyshev–Lobatto points by the rung's identity test of 1.6; the instants alone do not say how a rate is formed at them, so a scheme is still needed there (Section 6, open item 3).
+
+Before and after, test/graph-scheme/taylor_green_study.f90 (lines 104, 143 to 158):
+
+```fortran
+! before
+omega_h = omega % discretize(time=points(num_instants), space=mesh(trim(mesh_file)))
+L_h     = L % discretize(omega_h, time=chain(schemes, from=from), space=finite_volume(order=order))
+R_h     = residual % discretize(omega_h, time=chain(schemes, from=from), space=finite_volume(order=order))
+estimate = exact % discretize(omega_h)
+
+! after
+omega_h = omega % discretize(time=points(num_instants), space=mesh(trim(mesh_file)), &
+                             scheme=chain(schemes, from=from), method=finite_volume(order=order))
+L_h     = restriction(L, onto=omega_h)
+R_h     = restriction(residual, onto=omega_h)
+estimate = restriction(exact, onto=omega_h)
+```
+
+The case of finite differences is the same with `method=finite_difference(order=order)`; the select on the method moves to the statement of `omega_h`.
+
+Before and after, physics/van_der_pol/van_der_pol.f90 (lines 503 to 505 and 854):
+
+```fortran
+! before
+manifold_bar = manifold % discretize(time=points(num_instants), design=expansion(order=order))
+estimate     = rest % discretize(manifold_bar)
+L_bar        = L % discretize(manifold_bar, time=chain([(dirk(2), k = 1, 3), (blended, k = 4, num_instants)], &
+                              from=[(k, k = 1, num_instants)]))
+
+! after
+manifold_bar = manifold % discretize(time=points(num_instants), design=expansion(order=order), &
+                  scheme=chain([(dirk(2), k = 1, 3), (blended, k = 4, num_instants)], from=[(k, k = 1, num_instants)]))
+estimate     = restriction(rest, onto=manifold_bar)
+L_bar        = restriction(L, onto=manifold_bar)
+```
+
+van_der_pol.f90 restricts L onto the same `manifold_bar` with several chains (lines 854, 886 and 907); after the change, it states one discrete manifold per chain.
 
 ## 2. What survives and what is deleted
 
@@ -274,23 +347,23 @@ Each replaces `associate (at => this % record % evaluation(this % slot_at(x)))`.
    | 40 | 28 | 19 | – | 83 |
 
    The stationarity residual of L is 1.6e-7 at p = 24 and 8e-10 at p = 32. The rung's identity is 2.7e-12 at 24 instants, 1.3e-14 at 32 and about 1e-15 from 40. The ν error falls from 2.9e-2 (bdf(1), n = 50) to the Galerkin value as p grows.
-5. Rewrite every minimize call site of `contract/MINIMIZE_CALL_SITES.md` to the one call, moving the facts the removed arguments carried onto the Lagrangians. Check: each front end builds, and the check of Section 5 holds.
+5. Rewrite every call site of `contract/CALL_SITES.md`: minimize to the one call, moving the facts the removed arguments carried onto the Lagrangians, and discretize on a Lagrangian, residual or field to restriction, moving the chain, method and placement onto the discrete manifold. Check: each front end builds, and the check of Section 5 holds.
 6. Run Taylor–Green (test/graph-scheme/taylor_green_study.f90) with `space=finite_difference(order)` and `space=finite_volume(order)` through the contract. Check: the numbers of the study on master, unchanged to round-off, with the integration rule supplied by each space discretization.
 
 ## 5. Front-end programs
 
-Front ends change in one place: every minimize call. The one call of 1.7 replaces 170 call sites in 53 files, each listed with its line, the call before and the call after in `contract/MINIMIZE_CALL_SITES.md`. Every other front-end call keeps its signature, and the rest of what is new (`inner_product`, `manifold_basis`, `leading_derivative`, `rung`) is internal or additive. The patch series itself changes no front end; the second series changes only application/module_graph_time_integrator.f90 and the execution propositions under test/graph-execution.
+Front ends change in two places: every minimize call (1.7), 170 sites in 53 files, and every discretize on a Lagrangian, a residual or a field, which becomes restriction (1.8), 191 sites in 51 files; the manifolds those restrict onto gain the chain, the method and the placement. Every site is listed with its line, the call before and the call after in `contract/CALL_SITES.md`. Every other front-end call keeps its signature, and the rest of what is new (`inner_product`, `manifold_basis`, `leading_derivative`, `rung`) is internal or additive. The patch series itself changes no front end; the second series changes only application/module_graph_time_integrator.f90 and the execution propositions under test/graph-execution.
 
-| Programs | Other calls they make | Change besides minimize |
+| Programs | Other calls they make | Change besides minimize and restriction |
 |---|---|---|
-| physics/van_der_pol (van_der_pol, _schemes, _studies, _placement, _stiff, _cost, _pendulum, coupled_, stochastic_) | `unknown`, `multiplier`, `parameter`, `integral(f, over=, from=, to=)`, `lambda*r`, `L % discretize(points, time=chain(...), placement=...)`, `discrete_minimizer(..., newton(...))`, `% minimize`, `eliminating=` | none |
+| physics/van_der_pol (van_der_pol, _schemes, _studies, _placement, _stiff, _cost, _pendulum, coupled_, stochastic_) | `unknown`, `multiplier`, `parameter`, `integral(f, over=, from=, to=)`, `lambda*r`, `discrete_minimizer(..., newton(...))`, `% minimize`, `eliminating=` | none |
 | physics/van_der_pol_neural | the same, with `minimize_together` and `field % stationarity` | none |
 | physics/forced_oscillator, mass_on_circle, pais_uhlenbeck, stem, constraint_tiers | the same set | none |
 | physics/beam, cantilever | the same set, with `minimize_together` | none |
 | physics/body/material_body | `material % integrate(of, along=, over=)`, `field % stationarity`, `integral` | none; `integrate` stays the exact integration the inner product calls |
 | physics/airfoil, flight-dynamics, rotorcraft-dynamics | the same set, with assemblies of several manifolds | source none; see the expected numeric change below |
 | physics/satellite-dynamics | the same set, with `predictor=`, `predictor_minimizer=` and `restriction(of=, from=)` | none; the library's `restriction` and `prolongation` types stay as they are |
-| physics/taylor_green, test/graph-scheme/taylor_green_study | `L % discretize(time=chain(...), space=finite_difference(order) or finite_volume(order))`, `integral(..., over=omega % space())` | none |
+| physics/taylor_green, test/graph-scheme/taylor_green_study | `omega % discretize(...)` with the chain and the space method moving onto it, `integral(..., over=omega % space())` | none |
 | physics/image_ranks | `% discretize`, `% minimize`, `minimize_together` | none |
 | test/finite-element (second_, fourth_, sixth_order, flow_elements) | `% discretize` with FEM spaces, `integral`, `% minimize` | none |
 | test/graph-scheme (march_estimates, pairing_and_stationarity, bdf_blend, van_der_pol_*, heat_conduction_study, euler_bernoulli_beam_grid) | the same set; march_estimates with `preconditioner=` and `predictor=`; pairing_and_stationarity with `pointwise_pairing` | none |
@@ -300,7 +373,7 @@ No front end extends `minimand`, `discretization` or `discrete_minimand`, and no
 
 One numeric change is expected, and only one. Where several manifolds are assembled, a design is free and the instants move with the design, master drops the term (dt/ds)ᵀπ of the design gradient; with the assembly calling `design_multipliers_of`, those gradients change because they were wrong. Every other number stays the same to round-off.
 
-Check (the last step, after step 6): every front end builds with no change to its source but the minimize call sites, and its output matches the baseline of step 1 to round-off. Any difference is listed with its program, and is accepted only where it is the term (dt/ds)ᵀπ above, confirmed against a finite-difference gradient.
+Check (the last step, after step 6): every front end builds with no change to its source but the call sites of `contract/CALL_SITES.md`, and its output matches the baseline of step 1 to round-off. Any difference is listed with its program, and is accepted only where it is the term (dt/ds)ᵀπ above, confirmed against a finite-difference gradient.
 
 ## 6. Decided, and what stays open
 
@@ -311,13 +384,13 @@ Decided:
 3. The preconditioner of gmres: stated once, by newton's `inner_stated`, on the leading rows; gmres re-states it on its own operator only where no operator was stated, so the leading part is never replaced by the exact jacobian.
 4. Dense systems: `dense_direct` takes the leading entries as a dense matrix, factorised once per version with LAPACK, and the stencil of n² entries is not built; the stencil stays the path of sparse systems.
 5. The rung's identity: prolongation after restriction on the coefficients, |P(R c) − c|. Restriction after prolongation on the instants is a projection, which equals the identity only for fields in the basis span, so it is no test of the maps.
-6. The rung's maps stay a pair on the rung. The library's `restriction` and `prolongation` types map named fields between two statements by an expression, which is a different map; joining them would add a member to both for one caller.
+6. One restriction: the rung's field maps, the restriction of a Lagrangian or residual and the library's restriction of a predictor's fields are specifics of one generic `restriction`, with `prolongation` as its mirror (1.8).
 7. Iteration counts: the count the library's gmres reports is the reference; the tables of Section 4 were matched to it after the sketch's offset of one was removed.
 
 Open, for Komahan to decide:
 
 1. Elimination of unknowns (no_elimination, linear_elimination, nonlinear_elimination). The answer is the same either way, so the choice is one of cost, which the block structure could decide; he wants to keep DIRK stages in some runs and eliminate them in others, so this choice may need a statement on L. Three call sites set it today (van_der_pol.f90, graph-minimization, graph-partition).
 2. Studies that compare members of the minimizer on purpose: `design_convexity`, `design_trust`, `design_splits` (van_der_pol_neural.f90, graph-network), `block_triangular`, `equilibrated` (cantilever, stem, airfoil, rotorcraft, beam, graph-dense-direct, graph-partition), `restart` (beam, rotorcraft, taylor_green, march_estimates and five tests). The proposal: one member chosen by the facts, and a study that compares members builds the minimizer through the library's internal interface, outside the public call.
-3. The discretization of the image that preconditions the continuous minimize. The proposal: the one the front end already states for that manifold, and where none is stated, bdf(1) in time with the lowest-order space operator, which the study used.
+3. The scheme of the preconditioning image where the front end states no discrete manifold for the continuous minimize. With `on=omega_h` the preconditioner is `restriction(L, onto=omega_h)` and nothing is to decide. Without it, the type places the instants by the identity test, but a time scheme (and, on a manifold with space, a space method) is still needed to form rates at those instants. The choices: require `on=` and have no default; or a default of bdf(1) in time and the lowest-order space method, which the study used. Collocation through the instants needs no scheme but makes the image as dense as the continuous system, which defeats the preconditioner.
 4. Analytic integration where the expression closes but is not a polynomial, for example an exponential. `manifold % integrate` is exact for polynomials and piecewise polynomials and refuses any other integrand; the inner product then falls to the support's rule.
 5. The paper's flowchart and the words restriction and prolongation, outside this hand-off.
