@@ -127,6 +127,10 @@ end type leading_derivative
 
 In `inner_stated` (operation_newton.f90, near line 1352), where the construction is a `leading_derivative`, the preconditioning rows come from `this % action % leading_jacobian(...)` and not from the jacobian of the first step. The preconditioner must keep the operator it was stated on: gmres called directly re-states its preconditioner on its own operator (open item 3).
 
+### 1.5a DIRK stages
+
+The stages of a DIRK step are always stated as unknowns of L, each with its multiplier. Keeping them or eliminating them within the step is the existing elimination axis, `newton(..., eliminating=...)` with `no_elimination`, `linear_elimination` (Schur complement) or `nonlinear_elimination` (variable projection), types in operation_newton.f90 and the minimizer `elimination` in operation_elimination.f90. It is the same choice as for the rates q̇: no DIRK flag exists, and nothing branches on the scheme.
+
 ### 1.6 The ladder: the outer Krylov loop between continuous and discrete, one call
 
 The whole two-level solve is one type with one call. Newton runs on the continuous L. Each linear step is a Krylov solve on the second partials of L in the manifold basis, preconditioned by the rung: restrict the residual, solve the discrete image with the leading part as its preconditioner (1.5), and prolong. The instants sit at the basis's Chebyshev–Lobatto points, with the number of instants set by the degree. The degree is raised where the stationarity residual of L says so.
@@ -221,7 +225,7 @@ Each replaces `associate (at => this % record % evaluation(this % slot_at(x)))`.
 
 1. Build with gfortran 15 after applying both series. Check: the library builds; the existing suites give their numbers from the unify-stationarity report (execution suite 1 failure against 12 on master; other suites as master; demos 5 of 5); `verify.sh` passes for the physics programs.
 2. Build contract/ against the library and run test_contract and test_basis. Check: the closed form reproduces `contract/test_output.txt` (continuous about 1e-15, discrete 2e-14, order 1); test_basis reproduces `test_basis_output.txt` (basis containing the solution: field 4e-15, variation 3.9e-13; by-parts against undone 2e-14; van der Pol ν = 1.48375238552171 with variation 1.6e-8 at p = 24).
-3. Run test_library_vdp (van der Pol (d) through `discretize` and `newton`). Check, against ν* = 1.48375238552171, n from 50 to 400 doubling: bdf(1) error 2.92e-2 to 3.31e-3, order 1; bdf(2) 1.32e-3 to 2.08e-5, order 2.00; adams(2) 1.04e-4 to 1.02e-6, order 2.4 falling to 2.08; bdf(3) with `START_BY_DIRK`, order 3 expected (the sketch's own start gave order 2); dirk(2) single; the chain `chain([dirk(2), bdf(2), adams(2)], from=[1, 3, 8])`, order 2 expected. Then the same problem with the placement's reach at the step and at the horizon: the same ν to the solver's tolerance.
+3. Run test_library_vdp (van der Pol (d) through `discretize` and `newton`). Check, against ν* = 1.48375238552171, n from 50 to 400 doubling: bdf(1) error 2.92e-2 to 3.31e-3, order 1; bdf(2) 1.32e-3 to 2.08e-5, order 2.00; adams(2) 1.04e-4 to 1.02e-6, order 2.4 falling to 2.08; bdf(3) with `START_BY_DIRK`, order 3 expected (the sketch's own start gave order 2); dirk(2) single; the chain `chain([dirk(2), bdf(2), adams(2)], from=[1, 3, 8])`, order 2 expected. Then the same problem with the placement's reach at the step and at the horizon: the same ν to the solver's tolerance. Then dirk(2) with its stages kept (`no_elimination`) and eliminated (`linear_elimination`, then `nonlinear_elimination`): the same ν to the solver's tolerance.
 4. Build 1.1 to 1.6 in the library, delete the duplicates of Section 2, and rerun steps 1 to 3. Then run the ladder on van der Pol (d). Check against `test_ratio_clustered_output.txt`: 6 Newton steps everywhere; Krylov iterations per Newton step at Chebyshev–Lobatto instants:
 
    | p | 4p | 8p | 16p | none |
@@ -238,13 +242,12 @@ Each replaces `associate (at => this % record % evaluation(this % slot_at(x)))`.
 
 ## 5. Open items
 
-1. DIRK stage unknowns: whether the stages are unknowns of L with their own multipliers or are eliminated within the step. The sketch's discrete rows read only BDF and Adams; the library's DIRK path is untouched.
-2. Analytic integration where the expression closes but is not a polynomial (for example an exponential). No exact integrator was found in the expression system; the exact Gauss rule of 1.1 covers the polynomial case only.
-3. The library's gmres re-states its preconditioner on its own operator when it is called directly, which made the leading part exact in the sketch's tests. Through newton's `inner_stated` the preconditioner is stated on its own rows; confirm that path keeps the leading operator.
-4. The dense stencil (n² entries) makes the library's direct path slow: the unpreconditioned n = 800 case did not finish in 15 minutes.
-5. The iteration count of the sketch's counted direct solve carried an offset of one; check the count reported by the library's gmres against the tables.
-6. Which identity the rung checks: R∘P on the coefficient space, or P∘R on the instants.
-7. The degree raise of the ladder: the rule that reads the stationarity residual of L, and where the raise is local.
-8. The number of instants per degree: 8p is the least ratio at which the count is flat in p; 16p gives the lowest count.
-9. Whether the rung's maps become members of the library's `restriction` and `prolongation` types or stay a separate pair.
-10. The paper's flowchart and the words restriction and prolongation (the paper page is not part of this hand-off).
+1. Analytic integration where the expression closes but is not a polynomial (for example an exponential). No exact integrator was found in the expression system; the exact Gauss rule of 1.1 covers the polynomial case only.
+2. The library's gmres re-states its preconditioner on its own operator when it is called directly, which made the leading part exact in the sketch's tests. Through newton's `inner_stated` the preconditioner is stated on its own rows; confirm that path keeps the leading operator.
+3. The dense stencil (n² entries) makes the library's direct path slow: the unpreconditioned n = 800 case did not finish in 15 minutes.
+4. The iteration count of the sketch's counted direct solve carried an offset of one; check the count reported by the library's gmres against the tables.
+5. Which identity the rung checks: R∘P on the coefficient space, or P∘R on the instants.
+6. The degree raise of the ladder: the rule that reads the stationarity residual of L, and where the raise is local.
+7. The number of instants per degree: 8p is the least ratio at which the count is flat in p; 16p gives the lowest count.
+8. Whether the rung's maps become members of the library's `restriction` and `prolongation` types or stay a separate pair.
+9. The paper's flowchart and the words restriction and prolongation (the paper page is not part of this hand-off).
