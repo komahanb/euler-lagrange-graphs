@@ -226,7 +226,7 @@ module operation_newton
   public :: approximation, linear_approximation, quadratic_approximation
   public :: operator_form, dense_form, sparse_form, matrix_free_form
   public :: step_control, line_search, trust_region, pseudo_time, step_merit
-  public :: derivative_construction, exact_derivative, frozen_derivative, secant_derivative
+  public :: derivative_construction, exact_derivative, frozen_derivative, secant_derivative, leading_derivative
   public :: unknown_elimination, no_elimination, linear_elimination, nonlinear_elimination
 
   ! The jacobians the chord method forms, numbered from one: a direct
@@ -251,6 +251,10 @@ module operation_newton
   !      secant    no               yes         A updated from the step
   !                                             and the change of F along
   !                                             it, by Broyden's update
+  !      leading   yes              no          A the leading part of
+  !                                             F'(z_k), the partials of
+  !                                             highest order, which a
+  !                                             preconditioner reads
   !-------------------------------------------------------------------!
 
   type, abstract :: derivative_construction
@@ -292,6 +296,13 @@ module operation_newton
      procedure :: updated_by_each_step   => secant_updated_by_step
      procedure :: name                   => secant_name
   end type secant_derivative
+
+  type, extends(derivative_construction) :: leading_derivative
+   contains
+     procedure :: formed_at_each_iterate => leading_formed
+     procedure :: updated_by_each_step   => leading_updated
+     procedure :: name                   => leading_name
+  end type leading_derivative
 
   !-------------------------------------------------------------------!
   ! Type that models the approximation: the local model of F about the
@@ -1315,6 +1326,7 @@ contains
       integer , allocatable :: s_rows(:), s_columns(:)
       real(dp), allocatable :: s_weights(:)
       real(dp)              :: mu
+      logical               :: leading_defined
       type(stencil)         :: preconditioning
 
       mu = control % shift
@@ -1355,6 +1367,12 @@ contains
          preconditioning_rows    = s_rows
          preconditioning_columns = s_columns
          preconditioning_weights = s_weights
+         select type (construction => this % preconditioner % construction)
+         type is (leading_derivative)
+            call this % action % leading_jacobian(this % graph, this % action % bind(inputs), 1, &
+                 & preconditioning_rows, preconditioning_columns, preconditioning_weights, leading_defined)
+            if (.not. leading_defined) error stop 'operation_newton: the action states no leading part of its jacobian'
+         end select
          jacobians_formed        = jacobians_formed + 1
          preconditioning_version = jacobians_formed
       end if
@@ -3045,6 +3063,34 @@ contains
     name = 'secant'
 
   end function secant_name
+
+  pure logical function leading_formed(this) result(formed)
+
+    class(leading_derivative), intent(in) :: this
+
+    associate (u1 => this); end associate
+    formed = .true.
+
+  end function leading_formed
+
+  pure logical function leading_updated(this) result(updated)
+
+    class(leading_derivative), intent(in) :: this
+
+    associate (u1 => this); end associate
+    updated = .false.
+
+  end function leading_updated
+
+  pure function leading_name(this) result(name)
+
+    class(leading_derivative), intent(in) :: this
+    character(len=:), allocatable       :: name
+
+    associate (u1 => this); end associate
+    name = 'leading'
+
+  end function leading_name
 
   !===================================================================!
   ! Returns the order of the linear approximation, one

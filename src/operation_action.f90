@@ -212,6 +212,7 @@ module operation_action
      procedure :: value_by_partial_action
      procedure :: adjoint_action    => operation_adjoint_action
      procedure :: explicit_jacobian => operation_explicit_jacobian
+     procedure :: leading_jacobian  => operation_leading_jacobian
 
      ! The arguments, the version and the bindings
      procedure :: declare_arguments
@@ -812,6 +813,28 @@ contains
     jacobian_defined = .false.
 
   end subroutine operation_explicit_jacobian
+
+  !===================================================================!
+  ! Returns the leading part of the explicit tangent: the entries of
+  ! the partials of highest order of each law in each unknown, which a
+  ! preconditioner reads in place of the whole. The default is the
+  ! whole tangent.
+  !===================================================================!
+
+  subroutine operation_leading_jacobian(this, input_graph, inputs, which, &
+       & rows, columns, weights, jacobian_defined)
+
+    class(operation)     , intent(in)  :: this
+    class(directed_graph), intent(in)  :: input_graph
+    type(binding)        , intent(in)  :: inputs(:)
+    integer              , intent(in)  :: which
+    integer , allocatable, intent(out) :: rows(:), columns(:)
+    real(dp), allocatable, intent(out) :: weights(:)
+    logical              , intent(out) :: jacobian_defined
+
+    call this % explicit_jacobian(input_graph, inputs, which, rows, columns, weights, jacobian_defined)
+
+  end subroutine operation_leading_jacobian
 
   !===================================================================!
   ! Applies the partial action. The default rejects every request,
