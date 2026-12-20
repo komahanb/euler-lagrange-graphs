@@ -54,7 +54,7 @@
 !
 ! The minimizer is chosen from the facts of L, its tolerance from the
 ! estimate of the discretization error, and the solution carries its
-! verdict: whether it converged, the stationarity residual of L, and
+! outcome: whether it converged, the stationarity residual of L, and
 ! the estimate it was held to, which is the disagreement of the
 ! program's (b).
 !
@@ -171,7 +171,7 @@ program van_der_pol_locked
   lambda_ic_bar    = solution % fields(['lambda_ic'])
   lambda_s_bar     = solution % fields(['lambda_s'])
   print '(a)', '(a) forward: L = lambda_omega . r_omega + lambda_ic . r_ic + lambda_s . r_s'
-  print '(a, l24)'   , 'converged               = ', solution % verdict % converged
+  print '(a, l24)'   , 'converged               = ', solution % outcome % converged
   print '(a, es24.16)', 'u(T)                    = ', u_bar % value(num_instants, 1)
   print '(a, es24.16)', 'max |lambda_omega|      = ', &
        & maxval([(abs(lambda_omega_bar % value(k, 1)), k = 1, num_instants)])
@@ -214,7 +214,7 @@ program van_der_pol_locked
   print '(a, es24.16)', 'lambda_ic = -dJ / du_t_0 = ', lambda_ic_bar % value(1, 2)
 
   ! (b) The estimate of J - J_bar the solve was held to.
-  print '(a, es24.16)', 'estimate of J - J_bar    = ', solution % verdict % estimate
+  print '(a, es24.16)', 'estimate of J - J_bar    = ', solution % outcome % estimate
 
   ! (c) Read the energy sensitivity from the design pin. Compare each
   ! state-expansion derivative of J with the derivative of order
@@ -247,20 +247,20 @@ program van_der_pol_locked
   nu_bar = solution % fields(['nu'])
   J_bar  = J % at(solution)
   print '(a)', '(d) optimization: L = J + lambda_omega . r_omega + lambda_ic . r_ic'
-  print '(a, l24)'   , 'converged               = ', solution % verdict % converged
+  print '(a, l24)'   , 'converged               = ', solution % outcome % converged
   print '(a, es24.16)', 'nu found                = ', nu_bar % value(1, 1)
   print '(a, es24.16)', 'J                       = ', J_bar % value(1, 1)
   if (order >= 1) print '(a, es24.16)', 'dJ / dnu                = ', J_bar % value(1, 2)
-  print '(a, es24.16)', 'estimate of J - J_bar   = ', solution % verdict % estimate
+  print '(a, es24.16)', 'estimate of J - J_bar   = ', solution % outcome % estimate
 
   ! (d) The same L minimized in the function space of the manifold,
   ! preconditioned by its restriction onto manifold_bar.
   call L % minimize(field, on=manifold_bar)
   print '(a)', '(d) optimization, continuous: the same L'
-  print '(a, l24)'   , 'converged               = ', field % verdict % converged
+  print '(a, l24)'   , 'converged               = ', field % outcome % converged
   nu_found = field % fields(['nu'])
   print '(a, es24.16)', 'nu found                = ', nu_found % value()
-  print '(a, es24.16)', 'stationarity of L       = ', field % verdict % stationarity
+  print '(a, es24.16)', 'stationarity of L       = ', field % outcome % stationarity
 
 contains
 

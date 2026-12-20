@@ -10,7 +10,7 @@ Every call of minimize, minimize_on_points, minimize_on_parts and minimize_toget
 
 | Line | Before | After | Dropped |
 |---|---|---|---|
-| 1165 | `call L_h % minimize(estimate, solution, by=M_h, converged=converged)` | `call L_h % minimize(solution, from=estimate)   ! converged -> solution % verdict % converged` | by, converged |
+| 1165 | `call L_h % minimize(estimate, solution, by=M_h, converged=converged)` | `call L_h % minimize(solution, from=estimate)   ! converged -> solution % outcome % converged` | by, converged |
 | 1519 | `call R_sh % minimize(estimate_s, solution_s, by=M_sh)` | `call R_sh % minimize(solution_s, from=estimate_s)` | by |
 
 ## physics/airfoil/shed_wake.f90 (1)
@@ -38,13 +38,13 @@ Every call of minimize, minimize_on_points, minimize_on_parts and minimize_toget
 | Line | Before | After | Dropped |
 |---|---|---|---|
 | 225 | `call minimize_together(L_hs, estimates, solutions, by=M_h, converged=converged)` | `A = assembly(L_hs); call A % minimize(solutions, from=estimates)` | by, converged |
-| 247 | `call L_h % minimize(estimate, solution, by=M_h, converged=converged)` | `call L_h % minimize(solution, from=estimate)   ! converged -> solution % verdict % converged` | by, converged |
+| 247 | `call L_h % minimize(estimate, solution, by=M_h, converged=converged)` | `call L_h % minimize(solution, from=estimate)   ! converged -> solution % outcome % converged` | by, converged |
 
 ## physics/cantilever/cantilever_topology.f90 (1)
 
 | Line | Before | After | Dropped |
 |---|---|---|---|
-| 518 | `call L_h % minimize(estimate, solution, by=M_h, converged=converged)` | `call L_h % minimize(solution, from=estimate)   ! converged -> solution % verdict % converged` | by, converged |
+| 518 | `call L_h % minimize(estimate, solution, by=M_h, converged=converged)` | `call L_h % minimize(solution, from=estimate)   ! converged -> solution % outcome % converged` | by, converged |
 
 ## physics/constraint_tiers/constraint_tiers.f90 (1)
 
@@ -56,7 +56,7 @@ Every call of minimize, minimize_on_points, minimize_on_parts and minimize_toget
 
 | Line | Before | After | Dropped |
 |---|---|---|---|
-| 407 | `call L_h % minimize(estimate, solution, by=M_h, converged=converged)` | `call L_h % minimize(solution, from=estimate)   ! converged -> solution % verdict % converged` | by, converged |
+| 407 | `call L_h % minimize(estimate, solution, by=M_h, converged=converged)` | `call L_h % minimize(solution, from=estimate)   ! converged -> solution % outcome % converged` | by, converged |
 | 516 | `call R_h % minimize(estimate, solution, continued=.true., by=M_h)` | `call R_h % minimize(solution, from=estimate)` | continued, by |
 
 ## physics/forced_oscillator/forced_oscillator.f90 (4)
@@ -135,7 +135,7 @@ Every call of minimize, minimize_on_points, minimize_on_parts and minimize_toget
 
 | Line | Before | After | Dropped |
 |---|---|---|---|
-| 275 | `call L_h % minimize(estimate, solution, by=M_h, converged=converged)` | `call L_h % minimize(solution, from=estimate)   ! converged -> solution % verdict % converged` | by, converged |
+| 275 | `call L_h % minimize(estimate, solution, by=M_h, converged=converged)` | `call L_h % minimize(solution, from=estimate)   ! converged -> solution % outcome % converged` | by, converged |
 
 ## physics/pais_uhlenbeck/pais_uhlenbeck.f90 (2)
 
@@ -187,15 +187,15 @@ Every call of minimize, minimize_on_points, minimize_on_parts and minimize_toget
 
 | Line | Before | After | Dropped |
 |---|---|---|---|
-| 676 | `call L_h % minimize(estimate, solution, by=M_h, converged=converged)` | `call L_h % minimize(solution, from=estimate)   ! converged -> solution % verdict % converged` | by, converged |
-| 797 | `call L_h % minimize(estimate, solution, continued=.true., by=M_h, converged=design_converged)` | `call L_h % minimize(solution, from=estimate)   ! converged -> solution % verdict % converged` | continued, by, converged |
-| 964 | `call R_h % minimize(estimate, solution, continued=.true., by=M_h, converged=converged)` | `call R_h % minimize(solution, from=estimate)   ! converged -> solution % verdict % converged` | continued, by, converged |
+| 676 | `call L_h % minimize(estimate, solution, by=M_h, converged=converged)` | `call L_h % minimize(solution, from=estimate)   ! converged -> solution % outcome % converged` | by, converged |
+| 797 | `call L_h % minimize(estimate, solution, continued=.true., by=M_h, converged=design_converged)` | `call L_h % minimize(solution, from=estimate)   ! converged -> solution % outcome % converged` | continued, by, converged |
+| 964 | `call R_h % minimize(estimate, solution, continued=.true., by=M_h, converged=converged)` | `call R_h % minimize(solution, from=estimate)   ! converged -> solution % outcome % converged` | continued, by, converged |
 
 ## physics/stem/flower_stem.f90 (2)
 
 | Line | Before | After | Dropped |
 |---|---|---|---|
-| 429 | `call L_h % minimize(estimate, solution, by=M_h, converged=converged)` | `call L_h % minimize(solution, from=estimate)   ! converged -> solution % verdict % converged` | by, converged |
+| 429 | `call L_h % minimize(estimate, solution, by=M_h, converged=converged)` | `call L_h % minimize(solution, from=estimate)   ! converged -> solution % outcome % converged` | by, converged |
 | 484 | `call L_h % minimize(estimate, solution, by=M_h)` | `call L_h % minimize(solution, from=estimate)` | by |
 
 ## physics/taylor_green/taylor_green_vortex.f90 (1)
@@ -278,7 +278,7 @@ Every call of minimize, minimize_on_points, minimize_on_parts and minimize_toget
 | Line | Before | After | Dropped |
 |---|---|---|---|
 | 524 | `call L_bar % minimize(estimate, solution, by=M_bar)` | `call L_bar % minimize(solution, from=estimate)` | by |
-| 677 | `call L_bar % minimize(estimate, solution, by=M_bar, converged=converged)` | `call L_bar % minimize(solution, from=estimate)   ! converged -> solution % verdict % converged` | by, converged |
+| 677 | `call L_bar % minimize(estimate, solution, by=M_bar, converged=converged)` | `call L_bar % minimize(solution, from=estimate)   ! converged -> solution % outcome % converged` | by, converged |
 
 ## physics/van_der_pol_neural/learner_continuous_adjoint.f90 (2)
 
@@ -293,13 +293,13 @@ Every call of minimize, minimize_on_points, minimize_on_parts and minimize_toget
 |---|---|---|---|
 | 363 | `call st % L_h % minimize(st % estimate, solution, by=M_h)` | `call st % L_h % minimize(solution, from=st % estimate)` | by |
 | 419 | `call st_d % L_h % minimize(st_d % estimate, solution, by=M_h)` | `call st_d % L_h % minimize(solution, from=st_d % estimate)` | by |
-| 447 | `call st % L_h % minimize(st % estimate, solution, by=M_h, converged=converged)` | `call st % L_h % minimize(solution, from=st % estimate)   ! converged -> solution % verdict % converged` | by, converged |
-| 592 | `call st % L_h % minimize(st % estimate, solution, by=M_h, converged=converged)` | `call st % L_h % minimize(solution, from=st % estimate)   ! converged -> solution % verdict % converged` | by, converged |
+| 447 | `call st % L_h % minimize(st % estimate, solution, by=M_h, converged=converged)` | `call st % L_h % minimize(solution, from=st % estimate)   ! converged -> solution % outcome % converged` | by, converged |
+| 592 | `call st % L_h % minimize(st % estimate, solution, by=M_h, converged=converged)` | `call st % L_h % minimize(solution, from=st % estimate)   ! converged -> solution % outcome % converged` | by, converged |
 | 819 | `call sts(i) % L_h % minimize(sts(i) % estimate, solutions(i), by=minimizer)` | `call sts(i) % L_h % minimize(solutions(i), from=sts(i) % estimate)` | by |
-| 1157 | `call L_hs(1) % minimize(estimates(1), solutions(1), by=minimizer, converged=converged)` | `call L_hs(1) % minimize(solutions(1), from=estimates(1))   ! converged -> solutions(1) % verdict % converged` | by, converged |
+| 1157 | `call L_hs(1) % minimize(estimates(1), solutions(1), by=minimizer, converged=converged)` | `call L_hs(1) % minimize(solutions(1), from=estimates(1))   ! converged -> solutions(1) % outcome % converged` | by, converged |
 | 1159 | `call minimize_together(L_hs(1:scenarios), estimates(1:scenarios), solutions(1:scenarios), by=minimizer, converged=converged)` | `A = assembly(L_hs(1:scenarios)); call A % minimize(solutions(1:scenarios), from=estimates(1:scenarios))` | by, converged |
-| 1252 | `call st_p % L_h % minimize(st_p % estimate, point_found, by=M_p, converged=found)` | `call st_p % L_h % minimize(point_found, from=st_p % estimate)   ! converged -> point_found % verdict % converged` | by, converged |
-| 1512 | `call st_s % L_h % minimize(st_s % estimate, found, by=M_s_h, converged=solved)` | `call st_s % L_h % minimize(found, from=st_s % estimate)   ! converged -> found % verdict % converged` | by, converged |
+| 1252 | `call st_p % L_h % minimize(st_p % estimate, point_found, by=M_p, converged=found)` | `call st_p % L_h % minimize(point_found, from=st_p % estimate)   ! converged -> point_found % outcome % converged` | by, converged |
+| 1512 | `call st_s % L_h % minimize(st_s % estimate, found, by=M_s_h, converged=solved)` | `call st_s % L_h % minimize(found, from=st_s % estimate)   ! converged -> found % outcome % converged` | by, converged |
 | 1520 | `call st_s % L_h % minimize(st_s % estimate, found, by=M_s_h)` | `call st_s % L_h % minimize(found, from=st_s % estimate)` | by |
 | 1606 | `call st_b % L_h % minimize(st_b % estimate, found, by=M_b)` | `call st_b % L_h % minimize(found, from=st_b % estimate)` | by |
 
@@ -346,14 +346,14 @@ Every call of minimize, minimize_on_points, minimize_on_parts and minimize_toget
 
 | Line | Before | After | Dropped |
 |---|---|---|---|
-| 393 | `call L_h % minimize(estimate, solution, by=M_h, converged=converged)` | `call L_h % minimize(solution, from=estimate)   ! converged -> solution % verdict % converged` | by, converged |
-| 536 | `call L_h % minimize(rest % discretize(omega_h), solution, by=M_h, converged=converged)` | `call L_h % minimize(solution, from=rest % discretize(omega_h))   ! converged -> solution % verdict % converged` | by, converged |
+| 393 | `call L_h % minimize(estimate, solution, by=M_h, converged=converged)` | `call L_h % minimize(solution, from=estimate)   ! converged -> solution % outcome % converged` | by, converged |
+| 536 | `call L_h % minimize(rest % discretize(omega_h), solution, by=M_h, converged=converged)` | `call L_h % minimize(solution, from=rest % discretize(omega_h))   ! converged -> solution % outcome % converged` | by, converged |
 
 ## test/graph-scheme/bdf_blend.f90 (1)
 
 | Line | Before | After | Dropped |
 |---|---|---|---|
-| 158 | `call R_h % minimize(estimate, solution, continued=.false., by=M_h, converged=converged)` | `call R_h % minimize(solution, from=estimate)   ! converged -> solution % verdict % converged` | continued, by, converged |
+| 158 | `call R_h % minimize(estimate, solution, continued=.false., by=M_h, converged=converged)` | `call R_h % minimize(solution, from=estimate)   ! converged -> solution % outcome % converged` | continued, by, converged |
 
 ## test/graph-scheme/dirk_coefficients.f90 (1)
 
@@ -378,27 +378,27 @@ Every call of minimize, minimize_on_points, minimize_on_parts and minimize_toget
 
 | Line | Before | After | Dropped |
 |---|---|---|---|
-| 203 | `call R_h % minimize(estimate, solution, continued=.true., by=M_h, converged=converged)` | `call R_h % minimize(solution, from=estimate)   ! converged -> solution % verdict % converged` | continued, by, converged |
-| 219 | `call R_h % minimize(estimate, solution, continued=.false., by=M_h, converged=converged)` | `call R_h % minimize(solution, from=estimate)   ! converged -> solution % verdict % converged` | continued, by, converged |
-| 222 | `call R_h % minimize(estimate, again, continued=.true., by=M_h, converged=converged)` | `call R_h % minimize(again, from=estimate)   ! converged -> again % verdict % converged` | continued, by, converged |
-| 232 | `call R_h % minimize(estimate, solution, continued=.false., by=M_h, converged=converged)` | `call R_h % minimize(solution, from=estimate)   ! converged -> solution % verdict % converged` | continued, by, converged |
-| 235 | `call R_h % minimize(estimate, again, continued=.false., by=M_one, converged=from_rest)` | `call R_h % minimize(again, from=estimate)   ! converged -> again % verdict % converged` | continued, by, converged |
-| 237 | `call R_h % minimize(estimate, again, continued=.false., by=M_one, converged=without)` | `call R_h % minimize(again, from=estimate)   ! converged -> again % verdict % converged` | continued, by, converged |
-| 239 | `call R_h % minimize(estimate, again, continued=.false., by=M_one, converged=with_nodes)` | `call R_h % minimize(again, from=estimate)   ! converged -> again % verdict % converged` | continued, by, converged |
-| 260 | `call R_h % minimize(estimate, solution, continued=.true., by=M_h, converged=converged)` | `call R_h % minimize(solution, from=estimate)   ! converged -> solution % verdict % converged` | continued, by, converged |
-| 262 | `call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=extrapolated)` | `call R_h % minimize(again, from=estimate)   ! converged -> again % verdict % converged` | continued, by, converged |
-| 265 | `call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=predicted)` | `call R_h % minimize(again, from=estimate)   ! converged -> again % verdict % converged` | continued, by, converged |
-| 328 | `call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=predicted)` | `call R_h % minimize(again, from=estimate)   ! converged -> again % verdict % converged` | continued, by, converged |
-| 343 | `call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=predicted)` | `call R_h % minimize(again, from=estimate)   ! converged -> again % verdict % converged` | continued, by, converged |
-| 357 | `call R_h % minimize(estimate, solution, continued=.true., by=M_h, converged=converged)` | `call R_h % minimize(solution, from=estimate)   ! converged -> solution % verdict % converged` | continued, by, converged |
-| 365 | `call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=measured)` | `call R_h % minimize(again, from=estimate)   ! converged -> again % verdict % converged` | continued, by, converged |
-| 370 | `call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=extrapolated)` | `call R_h % minimize(again, from=estimate)   ! converged -> again % verdict % converged` | continued, by, converged |
-| 374 | `call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=predicted)` | `call R_h % minimize(again, from=estimate)   ! converged -> again % verdict % converged` | continued, by, converged |
-| 382 | `call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=prolonged)` | `call R_h % minimize(again, from=estimate)   ! converged -> again % verdict % converged` | continued, by, converged |
-| 390 | `call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=relatively)` | `call R_h % minimize(again, from=estimate)   ! converged -> again % verdict % converged` | continued, by, converged |
-| 401 | `call R_h % minimize(estimate, centred, continued=.true., by=M_one, converged=begun_alike)` | `call R_h % minimize(centred, from=estimate)   ! converged -> centred % verdict % converged` | continued, by, converged |
-| 407 | `call tiered_h % minimize(estimate, again, continued=.true., by=M_one, converged=chained)` | `call tiered_h % minimize(again, from=estimate)   ! converged -> again % verdict % converged` | continued, by, converged |
-| 426 | `call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=corrected)` | `call R_h % minimize(again, from=estimate)   ! converged -> again % verdict % converged` | continued, by, converged |
+| 203 | `call R_h % minimize(estimate, solution, continued=.true., by=M_h, converged=converged)` | `call R_h % minimize(solution, from=estimate)   ! converged -> solution % outcome % converged` | continued, by, converged |
+| 219 | `call R_h % minimize(estimate, solution, continued=.false., by=M_h, converged=converged)` | `call R_h % minimize(solution, from=estimate)   ! converged -> solution % outcome % converged` | continued, by, converged |
+| 222 | `call R_h % minimize(estimate, again, continued=.true., by=M_h, converged=converged)` | `call R_h % minimize(again, from=estimate)   ! converged -> again % outcome % converged` | continued, by, converged |
+| 232 | `call R_h % minimize(estimate, solution, continued=.false., by=M_h, converged=converged)` | `call R_h % minimize(solution, from=estimate)   ! converged -> solution % outcome % converged` | continued, by, converged |
+| 235 | `call R_h % minimize(estimate, again, continued=.false., by=M_one, converged=from_rest)` | `call R_h % minimize(again, from=estimate)   ! converged -> again % outcome % converged` | continued, by, converged |
+| 237 | `call R_h % minimize(estimate, again, continued=.false., by=M_one, converged=without)` | `call R_h % minimize(again, from=estimate)   ! converged -> again % outcome % converged` | continued, by, converged |
+| 239 | `call R_h % minimize(estimate, again, continued=.false., by=M_one, converged=with_nodes)` | `call R_h % minimize(again, from=estimate)   ! converged -> again % outcome % converged` | continued, by, converged |
+| 260 | `call R_h % minimize(estimate, solution, continued=.true., by=M_h, converged=converged)` | `call R_h % minimize(solution, from=estimate)   ! converged -> solution % outcome % converged` | continued, by, converged |
+| 262 | `call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=extrapolated)` | `call R_h % minimize(again, from=estimate)   ! converged -> again % outcome % converged` | continued, by, converged |
+| 265 | `call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=predicted)` | `call R_h % minimize(again, from=estimate)   ! converged -> again % outcome % converged` | continued, by, converged |
+| 328 | `call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=predicted)` | `call R_h % minimize(again, from=estimate)   ! converged -> again % outcome % converged` | continued, by, converged |
+| 343 | `call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=predicted)` | `call R_h % minimize(again, from=estimate)   ! converged -> again % outcome % converged` | continued, by, converged |
+| 357 | `call R_h % minimize(estimate, solution, continued=.true., by=M_h, converged=converged)` | `call R_h % minimize(solution, from=estimate)   ! converged -> solution % outcome % converged` | continued, by, converged |
+| 365 | `call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=measured)` | `call R_h % minimize(again, from=estimate)   ! converged -> again % outcome % converged` | continued, by, converged |
+| 370 | `call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=extrapolated)` | `call R_h % minimize(again, from=estimate)   ! converged -> again % outcome % converged` | continued, by, converged |
+| 374 | `call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=predicted)` | `call R_h % minimize(again, from=estimate)   ! converged -> again % outcome % converged` | continued, by, converged |
+| 382 | `call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=prolonged)` | `call R_h % minimize(again, from=estimate)   ! converged -> again % outcome % converged` | continued, by, converged |
+| 390 | `call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=relatively)` | `call R_h % minimize(again, from=estimate)   ! converged -> again % outcome % converged` | continued, by, converged |
+| 401 | `call R_h % minimize(estimate, centred, continued=.true., by=M_one, converged=begun_alike)` | `call R_h % minimize(centred, from=estimate)   ! converged -> centred % outcome % converged` | continued, by, converged |
+| 407 | `call tiered_h % minimize(estimate, again, continued=.true., by=M_one, converged=chained)` | `call tiered_h % minimize(again, from=estimate)   ! converged -> again % outcome % converged` | continued, by, converged |
+| 426 | `call R_h % minimize(estimate, again, continued=.true., by=M_one, converged=corrected)` | `call R_h % minimize(again, from=estimate)   ! converged -> again % outcome % converged` | continued, by, converged |
 
 ## test/graph-scheme/pairing_and_stationarity.f90 (3)
 

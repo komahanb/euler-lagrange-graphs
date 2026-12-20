@@ -41,7 +41,7 @@ program test_krylov
   integer  :: degrees_b(6) = [2, 4, 6, 8, 10, 12], degrees_v(5) = [8, 12, 16, 20, 24], sizes(4) = [50, 100, 200, 400]
   character(len=8) :: shown(3)
   real(dp) :: nu_rk_saved, sv(3), undone
-  real(dp), allocatable :: kept(:)
+  real(dp), allocatable :: retained(:)
 
   integer :: m, nb, u, k, info, step_n, ip, iq, outer, outer_none, most, most_none, nn
   integer :: degrees_k(4) = [12, 16, 20, 24], sizes_k(4) = [50, 100, 200, 400]

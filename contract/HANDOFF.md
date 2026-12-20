@@ -164,7 +164,7 @@ Check: van der Pol (d), 6 Newton steps at every degree, and Krylov iterations pe
 
 ### 1.7 One minimize, mirrored on both sides
 
-The Lagrangian states facts; the minimizer is chosen from them; nothing in the call chooses it. A continuous and a discrete Lagrangian, a residual, and an assembly of several on one design take the same one call, and the two sides mirror: the continuous one returns a field on the manifold (function space), the discrete one a vector of values at the points (vector space). Each solution carries the states with their jets, every multiplier under its name, the design, and its verdict.
+The Lagrangian states facts; the minimizer is chosen from them; nothing in the call chooses it. A continuous and a discrete Lagrangian, a residual, and an assembly of several on one design take the same one call, and the two sides mirror: the continuous one returns a field on the manifold (function space), the discrete one a vector of values at the points (vector space). Each solution carries the states with their jets, every multiplier under its name, the design, and its outcome.
 
 ```fortran
 call L     % minimize(field, on=omega_h) ! continuous_lagrangian: a continuous_field on the manifold,
@@ -178,11 +178,11 @@ subroutine minimize(this, solution, from)        ! the same on each type
   type(<its field type>)        , intent(out)          :: solution
   type(<its field type>)        , intent(in), optional :: from   ! a start, and a march to continue
 
-type :: verdict                                  ! a component of continuous_field and discrete_field
+type :: outcome                                  ! a component of continuous_field and discrete_field
    logical  :: converged    = .false.
    real(dp) :: stationarity = huge(1.0_dp)       ! the stationarity residual of L at the solution
    real(dp) :: estimate     = huge(1.0_dp)       ! the discretization-error estimate it was held to
-end type verdict
+end type outcome
 ```
 
 Removed from the public call, each with what decides it now:
@@ -191,10 +191,10 @@ Removed from the public call, each with what decides it now:
 |---|---|
 | `by=` (the minimizer) | the facts of L: linearity (one factorisation, the chord), block forms (zero, dense, sparse, matrix-free) and size (direct or Krylov), the leading part (the preconditioner), and memory |
 | `tolerance` inside `by=` | the discretization-error estimate (`goal_error`, `design_error` where the design is free): the algebra is solved below it, and to round-off where the estimate is below round-off |
-| `design_iterations`, `design_tolerance` | the verdict: the design loop stops where its stationarity is below `design_error`, or where the merit no longer decreases at round-off, which the verdict reports as not converged |
+| `design_iterations`, `design_tolerance` | the outcome: the design loop stops where its stationarity is below `design_error`, or where the merit no longer decreases at round-off, which the outcome reports as not converged |
 | `checkpoint`, `snapshots` | memory: the number of stored instants is the largest that fits |
 | `continued`, `start`, `start_of_space` | the state carried in `from=`: a solution passed as the start continues its march where it ended |
-| `converged` | `solution % verdict % converged` |
+| `converged` | `solution % outcome % converged` |
 | `predictor`, `predictor_minimizer`, `restrictions`, `prolongations` | facts of the problem, stated on L: `minimand` already holds `coarser`, `restrictions` and `prolongations` |
 | `monitors`, `units`, `amplitudes` | facts of the problem, stated on L |
 | `against`, `cuts`, `shares`, `quiet` (partition Lagrangian) | data of that problem, stated on it |
@@ -235,7 +235,7 @@ end interface prolongation
 
 `lagrangian_discretize` and `residual_discretize` (operation_lagrangian.f90, near lines 771 and 1076) are renamed to `lagrangian_restricted` and `residual_restricted`, and read the chain, the method and the placement from the discrete manifold. `discretize` on a continuous field (today `rest % discretize(manifold_bar)`) becomes `field_restricted`. `discretize` on a manifold stays: making a mesh and placing points is a discretization of the manifold.
 
-Schemes live only on the discrete manifold, and every object restricted onto it inherits them. The continuous minimize is therefore preconditioned by `restriction(L, onto=omega_h)` on the discrete manifold the front end states with `on=`, which is required: no scheme default exists. The rung's identity test of 1.6 checks that the instants of `omega_h` suffice for the degree, and the verdict reports where they do not.
+Schemes live only on the discrete manifold, and every object restricted onto it inherits them. The continuous minimize is therefore preconditioned by `restriction(L, onto=omega_h)` on the discrete manifold the front end states with `on=`, which is required: no scheme default exists. The rung's identity test of 1.6 checks that the instants of `omega_h` suffice for the degree, and the outcome reports where they do not.
 
 Before and after, test/graph-scheme/taylor_green_study.f90 (lines 104, 143 to 158):
 
@@ -396,9 +396,9 @@ Before and after, the calls that change:
 | `L_bar = discrete_image(L)`, which called `L % discretize(manifold_bar, time=chain(...), placement=...)` | `L_bar = restriction(L, onto=manifold_bar)`; the function `discrete_image` is deleted |
 | `M_bar = discrete_minimizer(L_bar, newton(elimination(dense_direct()), tolerance=newton_tolerance))`, with a select on the elimination | deleted |
 | `call L_bar % minimize(estimate, solution, by=M_bar)` | `call L_bar % minimize(solution, from=estimate)` |
-| `eta = L_bar % disagreement(solution, by=M_bar)`; `sum(eta)` | `solution % verdict % estimate`; where the contributions per instant are needed, as in (e), `L_bar % disagreement(solution)` |
+| `eta = L_bar % disagreement(solution, by=M_bar)`; `sum(eta)` | `solution % outcome % estimate`; where the contributions per instant are needed, as in (e), `L_bar % disagreement(solution)` |
 | `print tree(M_bar)` | deleted, since no minimizer is stated |
-| none | `solution % verdict % converged` printed in (a) and (d) |
+| none | `solution % outcome % converged` printed in (a) and (d) |
 
 Numbers to reproduce, at the defaults (11 instants, u0 = 2, u̇0 = 0, order 1), recorded in the header of van_der_pol.f90; they could not be run here, since the interfaces are not yet built and the run needs gfortran 15:
 

@@ -60,7 +60,7 @@ program test_basis
   integer  :: degrees_b(6) = [2, 4, 6, 8, 10, 12], degrees_v(5) = [8, 12, 16, 20, 24], sizes(4) = [50, 100, 200, 400]
   character(len=8) :: shown(3)
   real(dp) :: nu_rk_saved, sv(3), undone
-  real(dp), allocatable :: kept(:)
+  real(dp), allocatable :: retained(:)
   type(basis_rung) :: R
 
   test = polynomial_basis(p=30, nodes=64, t0=0.0_dp, t1=T_end)
@@ -92,14 +92,14 @@ program test_basis
      ! the same L with the integration by parts undone
      select type (solution)
      type is (coefficient_fields)
-        kept = solution % c
+        retained = solution % c
      end select
      call template(L, 1.5_dp, polynomial_basis(p=p, nodes=3 * p + 6, t0=0.0_dp, t1=T_end), by_parts=.false.)
      start = L % zero_fields()
      call L % minimize(start, solution, by=by_basis)
      select type (solution)
      type is (coefficient_fields)
-        undone = maxval(abs(solution % c - kept))
+        undone = maxval(abs(solution % c - retained))
      end select
      print '(i6, es13.2, es18.2, es13.2, es16.2, i8, es10.2, es14.2)', p, err, residual, nint(sv(1)), sv(2) / sv(3), undone
   end do

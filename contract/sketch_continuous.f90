@@ -539,7 +539,7 @@ contains
     class(lagrangian_residual), allocatable :: r
     real(dp) :: vl(1,1), scale
     integer :: n, m, i, j, k, info, nr, nc
-    logical, allocatable :: kept(:)
+    logical, allocatable :: retained(:)
 
     select type (L)
     class is (closed_form_lagrangian)
@@ -634,13 +634,13 @@ contains
           end select
        end do
        scale = max(1.0_dp, maxval(abs(sensitivity)), maxval(abs(rows0)))
-       kept = [(any(abs(sensitivity(i, :)) > 1.0e-14_dp * scale) .or. abs(rows0(i)) > 1.0e-14_dp * scale, i = 1, size(rows0))]
-       nr = count(kept)
+       retained = [(any(abs(sensitivity(i, :)) > 1.0e-14_dp * scale) .or. abs(rows0(i)) > 1.0e-14_dp * scale, i = 1, size(rows0))]
+       nr = count(retained)
        nc = n + m
        if (nr /= nc) error stop 'sketch_continuous: the conditions at the ends and the numbers do not fix the fields'
-       sensitivity = sensitivity(pack([(i, i = 1, size(rows0))], kept), :)
+       sensitivity = sensitivity(pack([(i, i = 1, size(rows0))], retained), :)
        allocate(x(nc, 1))
-       x(:, 1) = -pack(rows0, kept)
+       x(:, 1) = -pack(rows0, retained)
        deallocate(pivot)
        allocate(pivot(nc))
        call dgesv(nc, 1, sensitivity, nc, pivot, x, nc, info)
