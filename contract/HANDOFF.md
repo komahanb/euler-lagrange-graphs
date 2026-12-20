@@ -35,7 +35,7 @@ function integration_rule(this, integrand) result(rule)
 end function integration_rule
 ```
 
-The rule is exact where the integrand is a polynomial in the coordinate: its degree is `polynomial_degree(FIRST_COORDINATE)` of the integrand's own coefficients plus the degree of the basis times the number of fields multiplied, and a Gauss rule of (degree)/2 + 1 points integrates it without error. Otherwise the support's own rule applies. The sketch's `rule_of` (lagrangian_contract.f90) is the reference implementation of this decision.
+The analytic integration already exists: `manifold % integrate(f, along, over)` (operation_manifold.f90, near line 1180) integrates a polynomial, or a polynomial on each piece such as a spline, by the Gauss rule of the fewest points exact for its degree, to the arithmetic. The inner product calls it where the integrand is polynomial in the coordinate, and the support's own rule otherwise. The sketch's `rule_of` repeats this decision and is deleted.
 
 Callers: `integrated_pairing` becomes `inner_product(lambda, r, over)`; `integral(f, over, from, to)` (operation_field.f90, line 833) becomes `inner_product(f, one, over)` with the window carried as today. Neither keeps an integration of its own.
 
@@ -174,9 +174,9 @@ Check: van der Pol (d), 6 Newton steps at every degree, and Krylov iterations pe
 
 | From the sketch | Goes to |
 |---|---|
-| `rule_of` (exact rule per term) | `integration_rule` of 1.1, on the support and the discretizations |
+| `rule_of` (exact rule per term) | deleted: `manifold % integrate` already decides it; the inner product calls it |
 | `leading()` (leading part per law and measure) | `leading_jacobian` override of 1.2 |
-| `variation`, weak form, momenta at the boundary | `lagrangian_stationarity` of 1.4, operation_lagrangian |
+| `variation`, weak form, momenta at the boundary | `lagrangian_stationarity` of 1.4, built on the library's `field % stationarity` (operation_field.f90, line 279) and `boundary_terms` (operation_expression.f90, near line 2440), which already give the Euler–Lagrange density and the momenta at each end; the sketch's own derivation is deleted |
 | `polynomial_basis` | an implementation of `manifold_basis`, beside spline_patch and isogeometric |
 | `basis_rung`, `restricted`, `prolonged`, `identity` | `rung` of 1.3 |
 | continuous Krylov of test_krylov and test_ratio | `ladder` and `rung_preconditioner` of 1.6 |
@@ -193,7 +193,7 @@ Check: van der Pol (d), 6 Newton steps at every degree, and Krylov iterations pe
 
 ### 2.3 Duplicates in the library
 
-- `integral` (operation_field.f90, line 833) and `integrated_pairing` (operation_pairing.f90, line 141) as integrations of their own: both become callers of `inner_product`.
+- `integral` (operation_field.f90, line 833) and `integrated_pairing` (operation_pairing.f90, line 141) as integrations of their own: both become callers of `inner_product`, with their signatures unchanged.
 - The deferred `adjoint_begun`, `adjoint_right_side`, `adjoint_received`, `adjoint_placed` and `adjoint_solution` of `minimand` (operation_minimization.f90, lines 179 to 246): a special path for the multiplier block. After `unify-stationarity.patch`, delete whatever of this path remains and solve the multipliers through the same stationarity as the states and the design.
 - `joined_zero_at_design` (operation_design_stationarity.f90) and `scheduled_march` and `scheduled_sweeps` (operation_discrete_minimand.f90), which on master drop the term (dt/ds)ᵀπ of the design gradient: the single-manifold path (`design_multipliers_of`, operation_discrete_minimand.f90) is correct, so the assembly must call it rather than keep its own read-out. Check first whether `unify-stationarity.patch` already removed these.
 
@@ -226,7 +226,7 @@ Each replaces `associate (at => this % record % evaluation(this % slot_at(x)))`.
 
 ## 4. Ordered steps, each with its check
 
-1. Build with gfortran 15 after applying both series. Check: the library builds; the existing suites give their numbers from the unify-stationarity report (execution suite 1 failure against 12 on master; other suites as master; demos 5 of 5); `verify.sh` passes for the physics programs.
+1. Before applying anything, build master with gfortran 15 and record the output of every front-end program and test suite listed in Section 5: this is the baseline. Then build with both series applied. Check: the library builds; the existing suites give their numbers from the unify-stationarity report (execution suite 1 failure against 12 on master; other suites as master; demos 5 of 5); `verify.sh` passes for the physics programs.
 2. Build contract/ against the library and run test_contract and test_basis. Check: the closed form reproduces `contract/test_output.txt` (continuous about 1e-15, discrete 2e-14, order 1); test_basis reproduces `test_basis_output.txt` (basis containing the solution: field 4e-15, variation 3.9e-13; by-parts against undone 2e-14; van der Pol ν = 1.48375238552171 with variation 1.6e-8 at p = 24).
 3. Run test_library_vdp (van der Pol (d) through `discretize` and `newton`). Check, against ν* = 1.48375238552171, n from 50 to 400 doubling: bdf(1) error 2.92e-2 to 3.31e-3, order 1; bdf(2) 1.32e-3 to 2.08e-5, order 2.00; adams(2) 1.04e-4 to 1.02e-6, order 2.4 falling to 2.08; bdf(3) with `START_BY_DIRK`, order 3 expected (the sketch's own start gave order 2); dirk(2) single; the chain `chain([dirk(2), bdf(2), adams(2)], from=[1, 3, 8])`, order 2 expected. Then the same problem with the placement's reach at the step and at the horizon: the same ν to the solver's tolerance. Then dirk(2) with its stages kept (`no_elimination`) and eliminated (`linear_elimination`, then `nonlinear_elimination`): the same ν to the solver's tolerance.
 4. Build 1.1 to 1.6 in the library, delete the duplicates of Section 2, and rerun steps 1 to 3. Then run the ladder on van der Pol (d). Check against `test_ratio_clustered_output.txt`: 6 Newton steps everywhere; Krylov iterations per Newton step at Chebyshev–Lobatto instants:
@@ -243,7 +243,32 @@ Each replaces `associate (at => this % record % evaluation(this % slot_at(x)))`.
    The stationarity residual of L is 1.6e-7 at p = 24 and 8e-10 at p = 32. The rung's identity is 2.7e-12 at 24 instants, 1.3e-14 at 32 and about 1e-15 from 40. The ν error falls from 2.9e-2 (bdf(1), n = 50) to the Galerkin value as p grows.
 5. Run Taylor–Green (test/graph-scheme/taylor_green_study.f90) with `space=finite_difference(order)` and `space=finite_volume(order)` through the contract. Check: the numbers of the study on master, unchanged to round-off, with the integration rule supplied by each space discretization.
 
-## 5. Decided, and what stays open
+## 5. Front-end programs
+
+Every front-end call stays source-compatible: no program under physics/, test/ or application/ changes, and everything new (`inner_product`, `manifold_basis`, the continuous `minimize`, `leading_derivative`, `rung`, `ladder`) is additive. The patch series itself changes no front end; the second series changes only application/module_graph_time_integrator.f90 and the execution propositions under test/graph-execution.
+
+| Programs | Calls they make | Change |
+|---|---|---|
+| physics/van_der_pol (van_der_pol, _schemes, _studies, _placement, _stiff, _cost, _pendulum, coupled_, stochastic_) | `unknown`, `multiplier`, `parameter`, `integral(f, over=, from=, to=)`, `lambda*r`, `L % discretize(points, time=chain(...), placement=...)`, `discrete_minimizer(..., newton(...))`, `% minimize`, `eliminating=` | none |
+| physics/van_der_pol_neural | the same, with `minimize_together` and `field % stationarity` | none |
+| physics/forced_oscillator, mass_on_circle, pais_uhlenbeck, stem, constraint_tiers | the same set | none |
+| physics/beam, cantilever | the same set, with `minimize_together` | none |
+| physics/body/material_body | `material % integrate(of, along=, over=)`, `field % stationarity`, `integral` | none; `integrate` stays the exact integration the inner product calls |
+| physics/airfoil, flight-dynamics, rotorcraft-dynamics | the same set, with assemblies of several manifolds | source none; see the expected numeric change below |
+| physics/satellite-dynamics | the same set, with `predictor=`, `predictor_minimizer=` and `restriction(of=, from=)` | none; the library's `restriction` and `prolongation` types stay as they are |
+| physics/taylor_green, test/graph-scheme/taylor_green_study | `L % discretize(time=chain(...), space=finite_difference(order) or finite_volume(order))`, `integral(..., over=omega % space())` | none |
+| physics/image_ranks | `% discretize`, `% minimize`, `minimize_together` | none |
+| test/finite-element (second_, fourth_, sixth_order, flow_elements) | `% discretize` with FEM spaces, `integral`, `% minimize` | none |
+| test/graph-scheme (march_estimates, pairing_and_stationarity, bdf_blend, van_der_pol_*, heat_conduction_study, euler_bernoulli_beam_grid) | the same set; march_estimates with `preconditioner=` and `predictor=`; pairing_and_stationarity with `pointwise_pairing` | none |
+| test/graph-minimization, graph-partition, graph-network | `newton(...)`, `eliminating=`, `unknown` | none |
+
+No front end extends `minimand`, `discretization` or `discrete_minimand`, and none calls `adjoint_begun`, `adjoint_right_side`, `adjoint_received`, `adjoint_placed`, `adjoint_solution`, `joined_zero_at_design`, `scheduled_march` or `scheduled_sweeps`, so the deletions of Section 2.3 are internal. The word adjoint in the front ends names local variables and checks, not library calls. No new public name clashes with a name declared in a front end.
+
+One numeric change is expected, and only one. Where several manifolds are assembled, a design is free and the instants move with the design, master drops the term (dt/ds)ᵀπ of the design gradient; with the assembly calling `design_multipliers_of`, those gradients change because they were wrong. Every other number stays the same to round-off.
+
+Check (the last step, after step 5): every front end builds without a change to its source, and its output matches the baseline of step 1 to round-off. Any difference is listed with its program, and is accepted only where it is the term (dt/ds)ᵀπ above, confirmed against a finite-difference gradient.
+
+## 6. Decided, and what stays open
 
 Decided:
 
@@ -257,5 +282,5 @@ Decided:
 
 Open:
 
-1. Analytic integration where the expression closes but is not a polynomial, for example an exponential. No exact integrator was found in the expression system; the exact Gauss rule covers the polynomial case only.
+1. Analytic integration where the expression closes but is not a polynomial, for example an exponential. `manifold % integrate` is exact for polynomials and piecewise polynomials and refuses any other integrand; the inner product then falls to the support's rule.
 2. The paper's flowchart and the words restriction and prolongation, outside this hand-off.
