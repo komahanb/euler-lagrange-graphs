@@ -1,0 +1,250 @@
+# Locked interfaces: hand-off for the integration
+
+This file is the instruction set for completing the integration of the contract sketch into euler-lagrange-graphs. It arrives as the last commit of the patch series `contract-sketch-series.patch`, which applies on master 44937037 ("Partial solve: the reduced derivative tested, several components and images") with `git am`. The series adds the folder `contract/` (the sketch, its tests and their outputs) and changes one file of `src/` (Section 3). Nothing is pushed, and nothing is to be merged into master without Komahan's review.
+
+A second series, `unify-stationarity.patch` (two commits, from the thread that unified the stationarity paths), removes the engine's seeded-multiplier path and fixes the factor bug on master. Apply that series first, then this one, and resolve any conflict in favour of the rule in Section 0. Whether the two series apply cleanly together was not checked here.
+
+## 0. The rule
+
+One Lagrangian, three blocks of unknowns (multipliers, states, design), stationarity in each alike, and no special path for any block. The code cannot know what an adjoint or a tangent is; it cannot know whether a time scheme is single, chained, heterogeneous or windowed; and it cannot know whether a decision has the reach of a step, a window or the horizon. The sketch owns no scheme and no discretization: every scheme, every space discretization and every solve is supplied by the existing modules. Vocabulary: stationarity (not derivative), assembly (not join), prolongation and restriction (not lifting or reconstruction), inner product, integration and quadrature as defined in Section 1.1. The design with the fewest lines of code wins every tie.
+
+## 1. Interfaces
+
+### 1.1 Inner product
+
+The inner product is the interface; integration is what it does; quadrature is only the numerical way of integrating. Two fields and a manifold go in, and a number comes out. The integration is analytic where the expression closes and numerical otherwise; the expression decides, and no flag exists. The manifold or its discretization supplies the rule: element Gauss rules for FEM and IGA, face sums for FVM, the chain's `step_quadrature` in time. FD supplies the rule of the instants it is placed on.
+
+```fortran
+! operation_pairing
+interface inner_product
+   module procedure inner_product_of
+end interface inner_product
+
+function inner_product_of(a, b, over) result(this)
+  type(continuous_field)   , intent(in) :: a, b
+  class(continuous_support), intent(in) :: over
+  type(continuous_field)                :: this     ! the integral of a*b over `over`, symbolic until evaluated
+end function inner_product_of
+
+! operation_manifold (continuous_support) and every discretization:
+! the rule of integration of one integrand
+function integration_rule(this, integrand) result(rule)
+  class(continuous_support), intent(in) :: this
+  type(continuous_field)   , intent(in) :: integrand
+  type(quadrature_rule)                 :: rule     ! operation_reference_element's type
+end function integration_rule
+```
+
+The rule is exact where the integrand is a polynomial in the coordinate: its degree is `polynomial_degree(FIRST_COORDINATE)` of the integrand's own coefficients plus the degree of the basis times the number of fields multiplied, and a Gauss rule of (degree)/2 + 1 points integrates it without error. Otherwise the support's own rule applies. The sketch's `rule_of` (lagrangian_contract.f90) is the reference implementation of this decision.
+
+Callers: `integrated_pairing` becomes `inner_product(lambda, r, over)`; `integral(f, over, from, to)` (operation_field.f90, line 833) becomes `inner_product(f, one, over)` with the window carried as today. Neither keeps an integration of its own.
+
+### 1.2 Lagrangian contract
+
+The Lagrangian goes in. The stationarity residual of L in all its unknowns taken alike comes out, together with the second partials of L, as entries or as their action. The contract carries no knowledge of adjoint or tangent, of single, chained or windowed schemes, or of step, window or horizon. The contract is the library's `operation` (operation_action.f90): `apply` is the stationarity residual ∂L/∂z, `partial_action` is the action of the second partials ∂²L/∂z², and `explicit_jacobian` gives their entries. One addition carries the leading part:
+
+```fortran
+! operation_action (type operation)
+procedure :: leading_jacobian => operation_explicit_jacobian   ! default: the whole second partial
+```
+
+A Lagrangian's operation overrides `leading_jacobian` with the leading part of each law in each measure, read from the expression: the highest-order partial of each law in each unknown, as decided by the sketch's `leading()` (lagrangian_contract.f90). The discrete side already provides `apply` and the entries through `discrete_minimand`; the continuous side adds them through 1.4.
+
+### 1.3 Rung
+
+The rung joins one continuous Lagrangian and its discrete image. It has one map up and two maps down, because a field and a residual are restricted differently.
+
+```fortran
+type, abstract :: rung
+   class(continuous_lagrangian), allocatable :: continuous
+   type(discrete_lagrangian)   , allocatable :: discrete    ! continuous % discretize(...)
+ contains
+   procedure(map_of), deferred :: restriction            ! field: coefficients -> values at the instants (sampling)
+   procedure(map_of), deferred :: prolongation           ! field: values -> coefficients (weighted least squares)
+   procedure(map_of), deferred :: residual_restriction   ! residual: the transpose of the prolongation
+   procedure, non_overridable  :: identity               ! |R(P(R z)) - R z|, checked once
+end type rung
+
+abstract interface
+   function map_of(this, x) result(y)
+     import :: rung, dp
+     class(rung), intent(in) :: this
+     real(dp)   , intent(in) :: x(:)
+     real(dp), allocatable   :: y(:)
+   end function map_of
+end interface
+```
+
+The prolongation is the least-squares fit onto the manifold's basis with trapezoid weights over the instants. The sketch's `basis_rung`, `restricted` and `prolonged` (sketch_galerkin.f90) are the reference implementation. The library's `restriction` and `prolongation` types (operation_field.f90, lines 340 and 366) map named fields between two statements by an expression; whether the rung's maps become members of those types or stay separate is open item 9.
+
+### 1.4 Continuous minimize in the manifold basis
+
+The manifold supplies the basis; the Lagrangian never chooses it. The continuous minimize decomposes the fields in that basis, multipliers at the manifold's full degree, laws in weak form (integrated by parts, so that the condition multipliers are the momenta of L at the boundary), and returns one type: a continuous field on the manifold. Its exactness is the stationarity residual of L evaluated on that field; no flag says exact or projected.
+
+```fortran
+type, abstract :: manifold_basis
+ contains
+   procedure(count_of) , deferred :: count            ! number of functions
+   procedure(values_of), deferred :: values           ! values(t, r): every function's r-th rate at t
+   procedure(field_of) , deferred :: field            ! field(c, manifold): the continuous field of coefficients c
+end type manifold_basis
+! implementations: Legendre polynomials (sketch's polynomial_basis); the library's
+! spline_patch and isogeometric bases
+
+! operation_lagrangian (type continuous_lagrangian)
+procedure :: stationarity => lagrangian_stationarity   ! the operation of 1.2 on a basis
+procedure :: minimize     => lagrangian_minimize
+
+function lagrangian_stationarity(this, basis) result(g)
+  class(continuous_lagrangian), intent(in) :: this
+  class(manifold_basis)       , intent(in) :: basis
+  class(operation), allocatable            :: g
+end function lagrangian_stationarity
+
+subroutine lagrangian_minimize(this, basis, estimate, solution, by)
+  class(continuous_lagrangian), intent(in)  :: this
+  class(manifold_basis)       , intent(in)  :: basis
+  real(dp)                    , intent(in)  :: estimate(:)    ! coefficients
+  real(dp)                    , intent(out) :: solution(:)
+  type(newton)                , intent(in)  :: by             ! the library's newton
+end subroutine lagrangian_minimize
+```
+
+The variation of L on any field (the sketch's `variation`) is the check of a solution: it is the stationarity residual of L against every function of a test basis.
+
+### 1.5 Continuous leading part as the preconditioner of the discrete minimize
+
+The discrete minimize stays as it is: `discrete_minimizer(L_bar, newton(gmres(preconditioner=dense_direct()), tolerance=..., preconditioner=linear_approximation(leading_derivative())))`. One type is new in operation_newton:
+
+```fortran
+type, extends(derivative_construction) :: leading_derivative
+ contains
+   procedure :: formed_at_each_iterate => leading_formed    ! .true.
+   procedure :: updated_by_each_step   => leading_updated   ! .false.
+   procedure :: name                   => leading_name      ! 'leading'
+end type leading_derivative
+```
+
+In `inner_stated` (operation_newton.f90, near line 1352), where the construction is a `leading_derivative`, the preconditioning rows come from `this % action % leading_jacobian(...)` and not from the jacobian of the first step. The preconditioner must keep the operator it was stated on: gmres called directly re-states its preconditioner on its own operator (open item 3).
+
+### 1.6 The ladder: the outer Krylov loop between continuous and discrete, one call
+
+The whole two-level solve is one type with one call. Newton runs on the continuous L. Each linear step is a Krylov solve on the second partials of L in the manifold basis, preconditioned by the rung: restrict the residual, solve the discrete image with the leading part as its preconditioner (1.5), and prolong. The instants sit at the basis's Chebyshev–Lobatto points, with the number of instants set by the degree. The degree is raised where the stationarity residual of L says so.
+
+```fortran
+type :: ladder
+   class(rung), allocatable :: rung
+   type(newton)             :: outer          ! inner = gmres(preconditioner=rung_preconditioner(rung))
+ contains
+   procedure :: minimize => ladder_minimize
+end type ladder
+
+subroutine ladder_minimize(this, estimate, solution, converged)
+  class(ladder), intent(inout) :: this
+  real(dp)     , intent(in)    :: estimate(:)   ! coefficients
+  real(dp)     , intent(out)   :: solution(:)
+  logical      , intent(out)   :: converged
+end subroutine ladder_minimize
+
+! the rung as a preconditioner: x = P( K_h^{-1} ( P^T rhs ) )
+type, extends(minimizer) :: rung_preconditioner
+   class(rung), allocatable :: rung
+ contains
+   procedure :: solve => rung_solve
+   procedure :: state => rung_state
+end type rung_preconditioner
+```
+
+Already present: the rung (commit 911b612e; sketch_galerkin.f90 `basis_rung`), the continuous Krylov solve preconditioned by restrict, discrete solve and prolong (test_krylov.f90, commit 8e54dd53), and the instants at Chebyshev–Lobatto points (test_ratio.f90 with the argument `clustered`, commit 655ab7ee). The tests use a local LAPACK GMRES and a Newton loop of their own.
+
+To build: the `ladder` and `rung_preconditioner` types above on the library's newton and gmres; a Chebyshev–Lobatto member of `instant_placement` (reach of the horizon) so that `discretize` places the instants at 8p points or more; and the raising of the degree, which is not built or tested anywhere yet.
+
+Check: van der Pol (d), 6 Newton steps at every degree, and 13 to 15 Krylov iterations per Newton step at 16p instants for p from 12 to 32 (Section 4, step 4).
+
+## 2. What survives and what is deleted
+
+### 2.1 Survives, and where it goes
+
+| From the sketch | Goes to |
+|---|---|
+| `rule_of` (exact rule per term) | `integration_rule` of 1.1, on the support and the discretizations |
+| `leading()` (leading part per law and measure) | `leading_jacobian` override of 1.2 |
+| `variation`, weak form, momenta at the boundary | `lagrangian_stationarity` of 1.4, operation_lagrangian |
+| `polynomial_basis` | an implementation of `manifold_basis`, beside spline_patch and isogeometric |
+| `basis_rung`, `restricted`, `prolonged`, `identity` | `rung` of 1.3 |
+| continuous Krylov of test_krylov and test_ratio | `ladder` and `rung_preconditioner` of 1.6 |
+| tests (closed form, basis, rung, families, library vdP) | ported to the library's API under test/ |
+
+### 2.2 Deleted from the sketch
+
+- `sketch_discrete.f90` entirely: `scheme_lagrangian`, `scheme_row`, `placed`, `block_minimizer`, `counted_direct`, `solved`. The library's discretize, families and solvers replace it.
+- `sketch_spectral.f90` entirely (a rejected design).
+- `sketch_continuous.f90`: kept only as the fixture of the closed-form test, or deleted once that test is written on the library's API.
+- In `lagrangian_contract.f90`: the expression machinery of the abstract `lagrangian` (`declare`, `add`, `assemble`, `partial`, `second_partial`, `vanishes`, `constant_in_unknowns`), which the library's expressions and pairings already provide; the sketch's `quadrature_rule` (the library's in operation_reference_element is the one); the `minimizer`, `continuous_minimizer` and `discrete_minimizer` types with their Newton loop and halving (`newton_step`); the flags `FORM_*`, `SOLVE_*` and `PRECONDITION_*`; the sketch's `discrete_lagrangian` (points, grouping, `scheme_family`, rule, `forms`, `block_entries`, `preconditioner_entries`, `extent`, `nonzeros`).
+- In `sketch_galerkin.f90`: `galerkin_minimizer` (dgesv) and `basis_lagrangian`'s own term loops (`laid_out`, `system_coefficients`), which read the sketch's terms and are rewritten on the library's expressions in 1.4.
+- The local GMRES copies in test_ratio.f90 and test_krylov.f90.
+
+### 2.3 Duplicates in the library
+
+- `integral` (operation_field.f90, line 833) and `integrated_pairing` (operation_pairing.f90, line 141) as integrations of their own: both become callers of `inner_product`.
+- The deferred `adjoint_begun`, `adjoint_right_side`, `adjoint_received`, `adjoint_placed` and `adjoint_solution` of `minimand` (operation_minimization.f90, lines 179 to 246): a special path for the multiplier block. After `unify-stationarity.patch`, delete whatever of this path remains and solve the multipliers through the same stationarity as the states and the design.
+- `joined_zero_at_design` (operation_design_stationarity.f90) and `scheduled_march` and `scheduled_sweeps` (operation_discrete_minimand.f90), which on master drop the term (dt/ds)ᵀπ of the design gradient: the single-manifold path (`design_multipliers_of`, operation_discrete_minimand.f90) is correct, so the assembly must call it rather than keep its own read-out. Check first whether `unify-stationarity.patch` already removed these.
+
+## 3. The gfortran fix in operation_design_stationarity
+
+gfortran 14 does not resolve the function call inside the selector of an `associate`, so the library did not build with it. The fix reads the slot first. It is the only change to `src/` in the series, and it is harmless under gfortran 15.
+
+```fortran
+  ! merit_measured
+    class(design_merit), intent(in)  :: this
+    real(dp)           , intent(in)  :: x(:)
+    real(dp)           , intent(out) :: f, h
+    integer :: slot
+
+    ! the slot read first: gfortran 14 does not resolve the function
+    ! inside the selector of an associate
+    slot = this % slot_at(x)
+    associate (at => this % record % evaluation(slot))
+
+  ! merit_foretold
+    class(design_merit), intent(in) :: this
+    real(dp)           , intent(in) :: x(:), p(:)
+    integer :: slot
+
+    slot = this % slot_at(x)
+    associate (at => this % record % evaluation(slot))
+```
+
+Each replaces `associate (at => this % record % evaluation(this % slot_at(x)))`. gfortran 14 builds the library with it but crashes at run time inside the default initialization of `discrete_lagrangian` and inside `discretize`, as does physics/van_der_pol; gfortran 15 is therefore required for every run below.
+
+## 4. Ordered steps, each with its check
+
+1. Build with gfortran 15 after applying both series. Check: the library builds; the existing suites give their numbers from the unify-stationarity report (execution suite 1 failure against 12 on master; other suites as master; demos 5 of 5); `verify.sh` passes for the physics programs.
+2. Build contract/ against the library and run test_contract and test_basis. Check: the closed form reproduces `contract/test_output.txt` (continuous about 1e-15, discrete 2e-14, order 1); test_basis reproduces `test_basis_output.txt` (basis containing the solution: field 4e-15, variation 3.9e-13; by-parts against undone 2e-14; van der Pol ν = 1.48375238552171 with variation 1.6e-8 at p = 24).
+3. Run test_library_vdp (van der Pol (d) through `discretize` and `newton`). Check, against ν* = 1.48375238552171, n from 50 to 400 doubling: bdf(1) error 2.92e-2 to 3.31e-3, order 1; bdf(2) 1.32e-3 to 2.08e-5, order 2.00; adams(2) 1.04e-4 to 1.02e-6, order 2.4 falling to 2.08; bdf(3) with `START_BY_DIRK`, order 3 expected (the sketch's own start gave order 2); dirk(2) single; the chain `chain([dirk(2), bdf(2), adams(2)], from=[1, 3, 8])`, order 2 expected. Then the same problem with the placement's reach at the step and at the horizon: the same ν to the solver's tolerance.
+4. Build 1.1 to 1.6 in the library, delete the duplicates of Section 2, and rerun steps 1 to 3. Then run the ladder on van der Pol (d). Check against `test_ratio_clustered_output.txt`: 6 Newton steps everywhere; Krylov iterations per Newton step at Chebyshev–Lobatto instants:
+
+   | p | 4p | 8p | 16p | none |
+   |---|---|---|---|---|
+   | 12 | 23 | 16 | 13 | 27 |
+   | 16 | 23 | 17 | 14 | 35 |
+   | 20 | 24 | 18 | 14 | 43 |
+   | 24 | 25 | 18 | 14 | 51 |
+   | 32 | 27 | 19 | 15 | 67 |
+   | 40 | 28 | 19 | – | 83 |
+
+   The stationarity residual of L is 1.6e-7 at p = 24 and 8e-10 at p = 32. The rung's identity is 2.7e-12 at 24 instants, 1.3e-14 at 32 and about 1e-15 from 40. The ν error falls from 2.9e-2 (bdf(1), n = 50) to the Galerkin value as p grows.
+5. Run Taylor–Green (test/graph-scheme/taylor_green_study.f90) with `space=finite_difference(order)` and `space=finite_volume(order)` through the contract. Check: the numbers of the study on master, unchanged to round-off, with the integration rule supplied by each space discretization.
+
+## 5. Open items
+
+1. DIRK stage unknowns: whether the stages are unknowns of L with their own multipliers or are eliminated within the step. The sketch's discrete rows read only BDF and Adams; the library's DIRK path is untouched.
+2. Analytic integration where the expression closes but is not a polynomial (for example an exponential). No exact integrator was found in the expression system; the exact Gauss rule of 1.1 covers the polynomial case only.
+3. The library's gmres re-states its preconditioner on its own operator when it is called directly, which made the leading part exact in the sketch's tests. Through newton's `inner_stated` the preconditioner is stated on its own rows; confirm that path keeps the leading operator.
+4. The dense stencil (n² entries) makes the library's direct path slow: the unpreconditioned n = 800 case did not finish in 15 minutes.
+5. The iteration count of the sketch's counted direct solve carried an offset of one; check the count reported by the library's gmres against the tables.
+6. Which identity the rung checks: R∘P on the coefficient space, or P∘R on the instants.
+7. The degree raise of the ladder: the rule that reads the stationarity residual of L, and where the raise is local.
+8. The number of instants per degree: 8p is the least ratio at which the count is flat in p; 16p gives the lowest count.
+9. Whether the rung's maps become members of the library's `restriction` and `prolongation` types or stay a separate pair.
+10. The paper's flowchart and the words restriction and prolongation (the paper page is not part of this hand-off).
