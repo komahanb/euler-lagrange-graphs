@@ -70,6 +70,9 @@ module operation_minimization
 
   use util_precision             , only : dp
   use util_verbosity             , only : verbosity, set_verbosity
+  use operation_execution        , only : execution_vertex, EXEC_VERTEX_LEAF, EXEC_VERTEX_INTEGER_POWER
+  use operation_execution_lagrangian, only : execution_costs, execution_lagrangian, execution_optimum, &
+       &                                  EXEC_STATUS_OPTIMAL
   use operation_minimizer        , only : minimizer, solve_result, coarse_space, iterate_observer, balanced
   use operation_newton           , only : newton, unknown_elimination
   use operation_split_law        , only : split_law
@@ -1633,7 +1636,8 @@ contains
   !                                    otherwise
   !
   ! Without space: Newton over a direct solve. Where the rows have tying
-  ! rows, the elimination removes them first. Newton converges
+  ! rows, the elimination removes them first if the execution of the
+  ! solve costs less so (cheaper_eliminated). Newton converges
   ! quadratically to round-off. The sensitivities read the converged
   ! state, so the tolerance is 1e-13.
   !
@@ -1681,6 +1685,7 @@ contains
     joined = .false.
     if (present(rows)) then
        own % tying = allocated(rows % tying)
+       if (own % tying) own % tying = cheaper_eliminated(rows)
        joined      = rows % is_join()
     end if
     if (own % with_space) then
@@ -1704,6 +1709,82 @@ contains
     if (present(rows)) call paired_with(M_b, rows, own)
 
   end subroutine default_minimizer
+
+  !===================================================================!
+  ! Returns whether the solve of a block costs less with its tying rows
+  ! eliminated: the objectives of two execution Lagrangians compared,
+  ! the pivots of each solve the vertices of its graph, one after the
+  ! other, each with the count of its operations,
+  !
+  !      retained      pivot k of n               m + 2 m^2 , m = n - k
+  !      eliminated    tying row i, read r_i,     2 r_i c_i
+  !                    read by c_i rows
+  !                    pivot k of the n - e left  m + 2 m^2 , m = n - e - k
+  !
+  ! The counts are of a direct solve without fill left out, the same on
+  ! both sides. Blocks of as many rows and tying rows share one
+  ! comparison, formed once for a run of them.
+  !===================================================================!
+
+  logical function cheaper_eliminated(rows) result(cheaper)
+
+    type(residual_operator), intent(in) :: rows
+
+    integer, save         :: compared(2) = -1
+    logical, save         :: lower      = .true.
+    integer , allocatable :: reads(:), read_by(:)
+    integer               :: n, e, i, k
+
+    n = rows % num_unknowns()
+    e = count(rows % tying)
+    if (any(compared /= [n, e])) then
+       allocate(reads(n), read_by(n), source=0)
+       associate (over => rows % coupling(by_rules=.true.))
+         do k = 1, over % num_edges()
+            if (over % edge_tail(k) == over % edge_head(k)) cycle
+            reads(over % edge_head(k))   = reads(over % edge_head(k)) + 1
+            read_by(over % edge_tail(k)) = read_by(over % edge_tail(k)) + 1
+         end do
+       end associate
+       lower = executed([pack(2.0_dp * real(reads, dp) * real(read_by, dp), rows % tying), &
+            & [(pivot(n - e - i), i = 1, n - e)]]) < executed([(pivot(n - i), i = 1, n)])
+       compared = [n, e]
+    end if
+    cheaper = lower
+
+  contains
+
+    pure real(dp) function pivot(m)
+      integer, intent(in) :: m
+      pivot = real(m, dp) + 2.0_dp * real(m, dp)**2
+    end function pivot
+
+    ! the least cost of executing the vertices, each after the one
+    ! before it
+    real(dp) function executed(operations)
+      real(dp), intent(in) :: operations(:)
+      type(execution_vertex)     :: vertex(size(operations))
+      type(execution_costs)      :: costs
+      type(execution_lagrangian) :: execution
+      type(execution_optimum)    :: least
+      integer :: v
+      executed = 0.0_dp
+      if (size(operations) == 0) return
+      do v = 1, size(operations)
+         vertex(v) = execution_vertex(merge(EXEC_VERTEX_LEAF, EXEC_VERTEX_INTEGER_POWER, v == 1), v - 1, 0, &
+              & 0, 0, 0, 0, 1.0_dp)
+      end do
+      costs % cost_unit       = 'operation'
+      costs % per_vertex_unit = 'operation'
+      costs % per_vertex      = operations
+      execution = execution_lagrangian(vertex, [size(operations)], costs)
+      least     = execution % optimum()
+      if (least % status /= EXEC_STATUS_OPTIMAL) error stop &
+           & 'operation_minimization: the execution of a block''s solve has no certified schedule'
+      executed = least % objective
+    end function executed
+
+  end function cheaper_eliminated
 
   !===================================================================!
   ! Solves a system by its minimizer M_b, from q, on the part of the
