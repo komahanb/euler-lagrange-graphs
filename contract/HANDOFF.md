@@ -127,7 +127,7 @@ The stages of a DIRK step are always stated as unknowns of L, each with its mult
 
 ### 1.6 The ladder: the outer Krylov loop between continuous and discrete, one call
 
-The whole two-level solve is the continuous `minimize` of 1.7 itself: `call L % minimize(field)` on a continuous Lagrangian runs it, and there is no separate entry point. The `ladder` type below is internal to that call. Newton runs on the continuous L. Each linear step is a Krylov solve on the second partials of L in the manifold basis, preconditioned by the rung: restrict the residual, solve the discrete image with the leading part as its preconditioner (1.5), and prolong. The ladder has no tunable constant; two rules decide what a ratio or an increment would otherwise fix.
+The whole two-level solve is the continuous `minimize` of 1.7 itself: `call L % minimize(field, on=omega_h)` on a continuous Lagrangian runs it, and there is no separate entry point. The `ladder` type below is internal to that call. Newton runs on the continuous L. Each linear step is a Krylov solve on the second partials of L in the manifold basis, preconditioned by the rung: restrict the residual, solve the discrete image with the leading part as its preconditioner (1.5), and prolong. The ladder has no tunable constant; two rules decide what a ratio or an increment would otherwise fix.
 
 - Instants. The instants are the fewest Chebyshev–Lobatto points of the degree p at which the rung is an identity: prolongation after restriction returns every coefficient vector to round-off, |P(R c) − c| at the level of the arithmetic, which the type finds by stopping where adding points no longer lowers it. The type runs this test each time the degree changes. (At p = 24 the identity was 2.7e-12 at 24 instants, 1.3e-14 at 32 and about 1e-15 from 40.)
 - Degree. After each converged solve, the stationarity residual of L is evaluated on the prolonged field and compared with the discretization-error estimate the library already has: `goal_error` (operation_lagrangian.f90), the local error of each step weighted by its influence on the objective through the multipliers, or `design_error` where the design is free. The degree is raised only where the residual exceeds the estimate, and the ladder stops where it is below. The size of the raise follows from the residual: the residual's coefficients in the basis decay at an observed ratio ρ between successive degrees, and the new degree is the least one at which the tail ρ^Δp times the residual falls below the estimate. With one basis over the horizon the raise is global; with a spline basis it is per patch.
@@ -167,8 +167,8 @@ Check: van der Pol (d), 6 Newton steps at every degree, and Krylov iterations pe
 The Lagrangian states facts; the minimizer is chosen from them; nothing in the call chooses it. A continuous and a discrete Lagrangian, a residual, and an assembly of several on one design take the same one call, and the two sides mirror: the continuous one returns a field on the manifold (function space), the discrete one a vector of values at the points (vector space). Each solution carries the states with their jets, every multiplier under its name, the design, and its verdict.
 
 ```fortran
-call L     % minimize(field)            ! continuous_lagrangian: a continuous_field on the manifold
-call L     % minimize(field, on=omega_h) ! the same, preconditioned by restriction(L, onto=omega_h)
+call L     % minimize(field, on=omega_h) ! continuous_lagrangian: a continuous_field on the manifold,
+                                        ! preconditioned by restriction(L, onto=omega_h); on= is required
 call L_bar % minimize(values)           ! discrete_lagrangian, discrete_residual: a discrete_field
 call L_bar % minimize(values, from=start)
 A = assembly([L1, L2]);  call A % minimize(values_of_parts, from=starts)   ! several on one design
@@ -200,7 +200,7 @@ Removed from the public call, each with what decides it now:
 | `against`, `cuts`, `shares`, `quiet` (partition Lagrangian) | data of that problem, stated on it |
 | `minimize_on_points`, `minimize_on_parts`, `minimize_together`, the generic `minimize_field` and `minimize_fields` | deleted: the one call, on a Lagrangian or an assembly |
 
-Three removed choices cannot be decided from L or memory alone; they are listed in Section 6 for Komahan.
+Two removed choices cannot be decided from L or memory alone; they are listed in Section 6 for Komahan.
 
 ### 1.8 No discretize on a Lagrangian: restriction
 
@@ -235,7 +235,7 @@ end interface prolongation
 
 `lagrangian_discretize` and `residual_discretize` (operation_lagrangian.f90, near lines 771 and 1076) are renamed to `lagrangian_restricted` and `residual_restricted`, and read the chain, the method and the placement from the discrete manifold. `discretize` on a continuous field (today `rest % discretize(manifold_bar)`) becomes `field_restricted`. `discretize` on a manifold stays: making a mesh and placing points is a discretization of the manifold.
 
-The continuous minimize is preconditioned by `restriction(L, onto=omega_h)` on the discrete manifold the front end states with `on=`. Where none is stated, the type places the instants at the degree's Chebyshev–Lobatto points by the rung's identity test of 1.6; the instants alone do not say how a rate is formed at them, so a scheme is still needed there (Section 6, open item 3).
+Schemes live only on the discrete manifold, and every object restricted onto it inherits them. The continuous minimize is therefore preconditioned by `restriction(L, onto=omega_h)` on the discrete manifold the front end states with `on=`, which is required: no scheme default exists. The rung's identity test of 1.6 checks that the instants of `omega_h` suffice for the degree, and the verdict reports where they do not.
 
 Before and after, test/graph-scheme/taylor_green_study.f90 (lines 104, 143 to 158):
 
@@ -381,16 +381,16 @@ Decided:
 
 1. DIRK stages: always unknowns of L, kept or eliminated by the elimination axis (1.5a).
 2. Degree raise and instants per degree: the two rules of 1.6, with no tunable constant.
-3. The preconditioner of gmres: stated once, by newton's `inner_stated`, on the leading rows; gmres re-states it on its own operator only where no operator was stated, so the leading part is never replaced by the exact jacobian.
-4. Dense systems: `dense_direct` takes the leading entries as a dense matrix, factorised once per version with LAPACK, and the stencil of n² entries is not built; the stencil stays the path of sparse systems.
-5. The rung's identity: prolongation after restriction on the coefficients, |P(R c) − c|. Restriction after prolongation on the instants is a projection, which equals the identity only for fields in the basis span, so it is no test of the maps.
-6. One restriction: the rung's field maps, the restriction of a Lagrangian or residual and the library's restriction of a predictor's fields are specifics of one generic `restriction`, with `prolongation` as its mirror (1.8).
-7. Iteration counts: the count the library's gmres reports is the reference; the tables of Section 4 were matched to it after the sketch's offset of one was removed.
+3. Schemes: only on the discrete manifold, inherited by every object restricted onto it; `on=` is required on the continuous minimize, with no scheme default.
+4. The preconditioner of gmres: stated once, by newton's `inner_stated`, on the leading rows; gmres re-states it on its own operator only where no operator was stated, so the leading part is never replaced by the exact jacobian.
+5. Dense systems: `dense_direct` takes the leading entries as a dense matrix, factorised once per version with LAPACK, and the stencil of n² entries is not built; the stencil stays the path of sparse systems.
+6. The rung's identity: prolongation after restriction on the coefficients, |P(R c) − c|. Restriction after prolongation on the instants is a projection, which equals the identity only for fields in the basis span, so it is no test of the maps.
+7. One restriction: the rung's field maps, the restriction of a Lagrangian or residual and the library's restriction of a predictor's fields are specifics of one generic `restriction`, with `prolongation` as its mirror (1.8).
+8. Iteration counts: the count the library's gmres reports is the reference; the tables of Section 4 were matched to it after the sketch's offset of one was removed.
 
 Open, for Komahan to decide:
 
 1. Elimination of unknowns (no_elimination, linear_elimination, nonlinear_elimination). The answer is the same either way, so the choice is one of cost, which the block structure could decide; he wants to keep DIRK stages in some runs and eliminate them in others, so this choice may need a statement on L. Three call sites set it today (van_der_pol.f90, graph-minimization, graph-partition).
 2. Studies that compare members of the minimizer on purpose: `design_convexity`, `design_trust`, `design_splits` (van_der_pol_neural.f90, graph-network), `block_triangular`, `equilibrated` (cantilever, stem, airfoil, rotorcraft, beam, graph-dense-direct, graph-partition), `restart` (beam, rotorcraft, taylor_green, march_estimates and five tests). The proposal: one member chosen by the facts, and a study that compares members builds the minimizer through the library's internal interface, outside the public call.
-3. The scheme of the preconditioning image where the front end states no discrete manifold for the continuous minimize. With `on=omega_h` the preconditioner is `restriction(L, onto=omega_h)` and nothing is to decide. Without it, the type places the instants by the identity test, but a time scheme (and, on a manifold with space, a space method) is still needed to form rates at those instants. The choices: require `on=` and have no default; or a default of bdf(1) in time and the lowest-order space method, which the study used. Collocation through the instants needs no scheme but makes the image as dense as the continuous system, which defeats the preconditioner.
-4. Analytic integration where the expression closes but is not a polynomial, for example an exponential. `manifold % integrate` is exact for polynomials and piecewise polynomials and refuses any other integrand; the inner product then falls to the support's rule.
-5. The paper's flowchart and the words restriction and prolongation, outside this hand-off.
+3. Analytic integration where the expression closes but is not a polynomial, for example an exponential. `manifold % integrate` is exact for polynomials and piecewise polynomials and refuses any other integrand; the inner product then falls to the support's rule.
+4. The paper's flowchart and the words restriction and prolongation, outside this hand-off.
