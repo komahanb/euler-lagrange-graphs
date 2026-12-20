@@ -29,6 +29,7 @@ One line per step: what was done, which mains build, which numbers match.
 13. Elimination by the cost model: the solve of a block with and without its tying rows as two execution Lagrangians, each pivot a vertex with the count of its operations; the cheaper is taken. It decides the elimination alone: the minimizer inside it is the one the facts of the block chose.
 14. test/graph-scheme/continuous_minimize holds the contract tests on the library, all checks pass: the closed form to 1e-15; nu at p = 8 to 24 as recorded; 5 Newton steps at each degree, where the hand-off records 6; Krylov steps 19 to 31 at 4 p, 17 to 20 at 8 p and 13 to 15 at 16 p, against 23 to 28, 16 to 19 and 13 to 15 recorded; every family's design at 400 steps the one master's library gives, to 1e-12; dirk(2) with its stages retained, eliminated and projected one nu. The sketch and its tests are deleted, their recorded outputs stay.
 15. test/graph-scheme/assembly_instants confirms (dt/ds)^T pi by central differences, the one expected change of numbers: dJ/dnu at the design found is 5.7e-9 for an assembly of dirk(2) and bdf(2) and 1.2e-9 for a join, against -1.0e-2 and -1.3e-2 with the instants held.
+16. engineering/whirl_tower, in neither CALL_SITES.md nor step 6, found by a search for the old calls over the whole repository and converted; its pick is logged under open item 2.
 
 ## Decisions
 
@@ -55,6 +56,7 @@ One line per step: what was done, which mains build, which numbers match.
 
 - triple_pendulum, triple_pendulum_sensitivity: elimination, 1e-13, chord, continued
 - blade_on_hub: elimination, equilibrated for the beam, 1e-13, chord, continued
+- whirl_tower (engineering): elimination, equilibrated, 1e-13, chord, continued
 - rotor_wake_inflow: elimination, 1e-10
 - rotorcraft_dynamics: from the setup file, with continued, start and start_of_space
 - planet_gravity: elimination, 1e-12, continued

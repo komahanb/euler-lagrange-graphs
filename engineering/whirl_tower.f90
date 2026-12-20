@@ -71,8 +71,8 @@ program whirl_tower
   use util_precision          , only : dp
   use util_verbosity          , only : set_verbosity
   use operation_manifold      , only : continuous_manifold, discrete_manifold, interval, region, points
-  use operation_field         , only : continuous_field, discrete_field, operator(/)
-  use operation_lagrangian    , only : continuous_residual, discrete_residual, operator(+)
+  use operation_field         , only : continuous_field, discrete_field, restriction, operator(/)
+  use operation_lagrangian    , only : continuous_residual, discrete_residual, restriction, operator(+)
   use operation_family        , only : dirk, bdf, chain
   use operation_finite_element, only : finite_element
   use operation_newton        , only : newton
@@ -165,16 +165,17 @@ program whirl_tower
   ! blades' roots fixed to the hub
   residual = continuous_residual(tower % lagrangian()) + continuous_residual(initial, tower % initial) &
        &   + continuous_residual(left, tower % root)
-  omega_h  = omega % discretize(time=points(num_instants), space=points(span_points))
-  R_h      = residual % discretize(omega_h, time=chain([dirk(2), bdf(1), (bdf(2), k = 3, num_instants)], &
-       &                                              from=[(k, k = 1, num_instants)]), space=finite_element(degree=3))
+  omega_h  = omega % discretize(time=points(num_instants), space=points(span_points), &
+       &                        scheme=chain([dirk(2), bdf(1), (bdf(2), k = 3, num_instants)], &
+       &                                     from=[(k, k = 1, num_instants)]), method=finite_element(degree=3))
+  R_h      = restriction(residual, onto=omega_h)
 
   ! the run
   motion   = tower % estimate(omega)
-  estimate = motion % discretize(omega_h)
+  estimate = restriction(motion, onto=omega_h)
   M_h = discrete_minimizer(R_h, newton(elimination(dense_direct(equilibrated=.true.)), tolerance=1.0e-13_dp, &
-       &                              chord=.true.))
-  call R_h % minimize(estimate, solution, continued=.true., by=M_h)
+       &                              chord=.true.), continued=.true.)
+  call M_h % minimize(R_h, solution, from=estimate)
 
   ! the monitors, against the tower's ratings
   watched(1) % quantity = measured('shaft torque', 'N m', 'driving positive', tower % rate_of_work('stand') / speed)
