@@ -1740,21 +1740,25 @@ contains
   !                    pivot k of the n - e left  m + 2 m^2 , m = n - e - k
   !
   ! The counts are of a direct solve without fill left out, the same on
-  ! both sides. The comparison reads n, e and the sum of r_i c_i alone,
-  ! and is formed again where one of them changes. It decides whether the
-  ! elimination is taken, not the minimizer inside it.
+  ! both sides. The comparison is a function of n, e and the sum of
+  ! r_i c_i alone, so that each is formed once and then read by those
+  ! three: the blocks of two chains, the solution's and that of its
+  ! estimate, alternate between a few. It decides whether the elimination
+  ! is taken, not the minimizer inside it.
   !===================================================================!
 
   logical function cheaper_eliminated(rows) result(cheaper)
 
     type(residual_operator), intent(in) :: rows
 
-    real(dp), save        :: compared(3) = -1.0_dp
-    logical , save        :: lower       = .true.
+    ! the comparisons formed, a column of the three numbers each, and
+    ! what each found
+    real(dp), allocatable, save :: compared(:,:)
+    logical , allocatable, save :: lower(:)
     integer , allocatable :: reads(:), read_by(:)
     real(dp), allocatable :: eliminated(:)
     real(dp)              :: facts(3)
-    integer               :: n, e, i, k
+    integer               :: n, e, i, k, at
 
     n = rows % num_unknowns()
     e = count(rows % tying)
@@ -1768,11 +1772,15 @@ contains
     end associate
     eliminated = pack(2.0_dp * real(reads, dp) * real(read_by, dp), rows % tying)
     facts      = [real(n, dp), real(e, dp), sum(eliminated)]
-    if (any(facts /= compared)) then
-       lower    = executed([eliminated, [(pivot(n - e - i), i = 1, n - e)]]) < executed([(pivot(n - i), i = 1, n)])
-       compared = facts
-    end if
-    cheaper = lower
+    if (.not. allocated(lower)) allocate(compared(3, 0), lower(0))
+    do at = 1, size(lower)
+       if (any(facts /= compared(:, at))) cycle
+       cheaper = lower(at)
+       return
+    end do
+    cheaper  = executed([eliminated, [(pivot(n - e - i), i = 1, n - e)]]) < executed([(pivot(n - i), i = 1, n)])
+    lower    = [lower, cheaper]
+    compared = reshape([compared, facts], [3, size(lower)])
 
   contains
 
