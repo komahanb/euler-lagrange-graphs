@@ -86,6 +86,8 @@ module operation_lagrangian
   use operation_family                  , only : family, chain, refinement
   use operation_family_pool             , only : family_pool, curvature_expansion
   use operation_discretization          , only : discretized
+  use operation_basis                   , only : basis_stationarity, polynomial_basis, manifold_basis
+  use operation_ladder                  , only : ladder, rung, highest_supported
   use operation_discrete_minimand       , only : discrete_minimand, step_choice
   use operation_derivative_approximation, only : derivative_approximation
   use util_verbosity                    , only : verbosity, set_verbosity
@@ -98,7 +100,7 @@ module operation_lagrangian
 
   private
   public :: continuous_residual, discrete_residual, continuous_lagrangian, discrete_lagrangian
-  public :: assembly, joined_lagrangian, joined_residual, restriction
+  public :: assembly, joined_lagrangian, joined_residual, restriction, prolongation
   public :: instant_placement, equidistribution, fixed_steps, stability_limit, error_controller
   public :: error_measure, local_error, goal_error, design_error
 
@@ -116,6 +118,14 @@ module operation_lagrangian
      module procedure residual_restricted
      module procedure lagrangian_restricted
   end interface restriction
+
+  ! The mirror: the prolongation of a discrete field onto a continuous
+  ! manifold of time, the polynomials its instants determine nearest it
+  !
+  !      f = prolongation(f_h, onto=omega)
+  interface prolongation
+     module procedure field_prolonged
+  end interface prolongation
 
   interface joined_residual
      module procedure joined_discrete
@@ -221,6 +231,7 @@ module operation_lagrangian
 
      procedure :: partition  => lagrangian_partition
      procedure :: unknowns   => lagrangian_unknowns
+     procedure :: minimize   => lagrangian_minimized
 
   end type continuous_lagrangian
 
@@ -1127,6 +1138,107 @@ contains
     end if
 
   end function lagrangian_restricted
+
+  !===================================================================!
+  ! Returns the prolongation of a discrete field onto a continuous
+  ! manifold of time: each component the polynomial of the highest
+  ! degree the instants determine, by least squares in their
+  ! trapezoidal weights (rung)
+  !===================================================================!
+
+  function field_prolonged(of, onto) result(prolonged)
+
+    type(discrete_field)     , intent(in) :: of
+    type(continuous_manifold), intent(in) :: onto
+    type(continuous_field)                :: prolonged
+
+    class(manifold_basis) , allocatable :: basis
+    type(continuous_field), allocatable :: part(:)
+    type(rung)                          :: step
+    integer                             :: k
+
+    if (onto % with_space .or. .not. onto % with_time) error stop &
+         &'operation_lagrangian: a field is prolonged onto a manifold of time'
+    select type (points => of % on)
+    type is (discrete_manifold)
+       basis = highest_supported(polynomial_basis(from=onto % span % a, to=onto % span % b, degree=1), points % instant)
+       step  = rung(basis, points % instant)
+    class default
+       error stop 'operation_lagrangian: a field is prolonged from the instants of a manifold'
+    end select
+    allocate(part(size(of % value, 2)))
+    do k = 1, size(part)
+       part(k) = basis % field(step % prolongation(of % value(:, k)), onto)
+    end do
+    prolonged                  = continuous_field(onto, part)
+    prolonged % component_name = of % name
+
+  end function field_prolonged
+
+  !===================================================================!
+  ! Minimizes a Lagrangian in the functions of time on its manifold:
+  ! its restriction onto the discrete manifold is minimized, and its
+  ! solution, prolonged to the polynomials its instants determine,
+  ! begins Newton's method on the stationarity of L in them, whose
+  ! linear steps the restriction preconditions. The degree is raised
+  ! while the stationarity exceeds the estimate of the error of the
+  ! restriction (operation_ladder).
+  !
+  !      call L % minimize(field, on=omega_h)
+  !      u = field % fields(['u'])
+  !===================================================================!
+
+  subroutine lagrangian_minimized(this, solution, on)
+
+    class(continuous_lagrangian), intent(in)  :: this
+    type(continuous_field)      , intent(out) :: solution
+    type(discrete_manifold)     , intent(in)  :: on
+
+    type(discrete_lagrangian) :: restricted
+    type(discrete_field)      :: values, one
+    type(ladder)              :: climb
+    type(rung)                :: step
+    real(dp), allocatable     :: z(:)
+    logical                   :: converged
+    integer                   :: f, n, k, m
+
+    if (.not. allocated(on % scheme)) error stop 'operation_lagrangian: a Lagrangian is minimized on a discrete &
+         &manifold with a chain'
+    restricted = restriction(this, onto=on)
+    call restricted % minimize(values)
+    climb % scheme = on % scheme
+    climb % on     = on % instant
+    if (allocated(this % objective)) then
+       climb % continuous = basis_stationarity(stated_pairs(this % pair), &
+            & highest_supported(polynomial_basis(from=on % instant(1), to=on % instant(size(on % instant)), &
+            & degree=1), on % instant), this % objective)
+    else
+       climb % continuous = basis_stationarity(stated_pairs(this % pair), &
+            & highest_supported(polynomial_basis(from=on % instant(1), to=on % instant(size(on % instant)), &
+            & degree=1), on % instant))
+    end if
+    associate (g => climb % continuous)
+      n    = g % basis % count()
+      step = rung(g % basis, on % instant)
+      allocate(z(g % num_unknowns()), source=0.0_dp)
+      do f = 1, size(g % names)
+         one = values % fields([g % names(f)])
+         k   = count(g % names(:f) == g % names(f))
+         m   = g % first(f)
+         if (f <= g % num_expanded()) then
+            z(m:m + n - 1) = step % prolongation(one % value(:, k))
+         else
+            z(m) = one % value(1, k)
+         end if
+      end do
+    end associate
+    call climb % minimize(z, values % outcome % estimate, converged)
+    solution = climb % continuous % solution(z)
+    solution % outcome % converged    = converged
+    solution % outcome % stationarity = climb % stationarity
+    solution % outcome % estimate     = values % outcome % estimate
+
+  end subroutine lagrangian_minimized
 
   !===================================================================!
   ! Returns the sum of two discrete Lagrangians on one manifold: the
