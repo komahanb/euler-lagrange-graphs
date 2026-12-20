@@ -143,11 +143,13 @@
 ! multiplier is a sensitivity per unit time along t and per unit
 ! probability along y.
 !
-! One discrete minimizer M_h solves every problem below. M_h applies
-! Newton's method to each block of instants with tolerance 1e-13, by
-! elimination and a dense solve, as in van_der_pol.f90. A block holds
-! every coefficient of its instants. Every discrete manifold below
-! keeps the instants and the chain, so every one has the same blocks.
+! One call, minimize, solves every problem below. The library chooses
+! its minimizer from the facts of the laws: Newton's method on each
+! block of instants with tolerance 1e-13, by elimination and a dense
+! solve, as in van_der_pol.f90. A block holds every coefficient of its
+! instants. Every discrete manifold below states the same instants and
+! the same chain, so every one has the same blocks, and a Lagrangian
+! restricted onto it inherits the chain.
 ! The initial estimate is u = u_0 at every instant and every y.
 !
 ! (a) STATISTICS. Begin with the motion at the given design. The
@@ -206,8 +208,8 @@
 ! lambda_ic = (-1.3713603200629496, -0.10396244132847343). A pairing
 ! by the wrong measure along y would scale them. A pairing that
 ! integrated the pin over t, in place of taking its mean, would divide
-! lambda_s by T. Before the solve, the
-! program prints L as formulas and as a tree, and then the tree of M_h.
+! lambda_s by T. Before the solve, the program prints L as formulas and
+! as a tree.
 !
 ! (d) SENSITIVITY OF A ROBUST ENERGY. Add K S[J] to the objective of
 ! (c). J_K = E[J] + K S[J] is the energy K standard deviations above
@@ -243,16 +245,12 @@ program stochastic_van_der_pol
   use operation_manifold    , only : continuous_manifold, discrete_manifold, coordinate, interval, points, &
        &                             basis_set, TAYLOR
   use operation_distribution, only : normal
-  use operation_field       , only : continuous_field, discrete_field, integral, expectation, sqrt, &
+  use operation_field       , only : continuous_field, discrete_field, integral, expectation, restriction, sqrt, &
        &                             operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, &
-       &                             operator(+), operator(*)
+       &                             operator(+), operator(*), restriction
   use operation_family      , only : chain, dirk, bdf, adams
   use view_residual         , only : formula, tree
-  use operation_newton      , only : newton
-  use operation_elimination , only : elimination
-  use operation_dense_direct, only : dense_direct
-  use operation_minimization, only : discrete_minimizer
 
   implicit none
 
@@ -268,7 +266,6 @@ program stochastic_van_der_pol
   type(continuous_lagrangian) :: L
   type(chain)                 :: march
   type(discrete_lagrangian)   :: L_h
-  type(discrete_minimizer)    :: M_h
   type(discrete_field)        :: estimate, solution, E_u_h, S_u_h, E_J_h, S_J_h, J_K_h, &
        &                         E_lambda_ic_h, lambda_s_h, nu_h
 
@@ -317,14 +314,14 @@ program stochastic_van_der_pol
 
   ! Give t its nodes, nu its Taylor basis and y its orthonormal basis.
   ! Place the chain of van_der_pol.f90 on the nodes of t.
-  omega_h = omega % discretize([points(t, num_instants), basis_set(nu, degree=order, basis=TAYLOR), &
-       &                        basis_set(y, degree=degree)])
   march   = chain(t, [(dirk(2), k = 1, 3), (bdf(2), k = 4, 7), (adams(2), k = 8, num_instants)], &
        &          from=[(k, k = 1, num_instants)])
+  omega_h = omega % discretize([points(t, num_instants), basis_set(nu, degree=order, basis=TAYLOR), &
+       &                        basis_set(y, degree=degree)], scheme=march)
 
   ! Start every problem from u = u_0 at every instant and every y.
   rest     = continuous_field(omega, [u_0])
-  estimate = rest % discretize(omega_h)
+  estimate = restriction(rest, onto=omega_h)
 
   ! Let image 1 report convergence so we can follow each solve.
   if (this_image() == 1) call set_verbosity(1)
@@ -335,12 +332,8 @@ program stochastic_van_der_pol
   !===================================================================!
 
   L   = lambda_omega*r_omega + lambda_ic*r_ic + lambda_s*r_s
-  L_h = L % discretize(omega_h, march)
-
-  ! Use Newton with elimination and a dense solve for every block.
-  ! Retain this M_h for the problems that follow.
-  M_h = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
-  call L_h % minimize(estimate, solution, by=M_h)
+  L_h = restriction(L, onto=omega_h)
+  call L_h % minimize(solution, from=estimate)
 
   E_u_h = E_u % at(solution)
   S_u_h = S_u % at(solution)
@@ -377,17 +370,15 @@ program stochastic_van_der_pol
   !===================================================================!
 
   L   = E_J + lambda_omega*r_omega + lambda_ic*r_ic + lambda_s*r_s
-  L_h = L % discretize(omega_h, march)
+  L_h = restriction(L, onto=omega_h)
 
   ! Show the objective and its paired laws before solving them, first
-  ! as formulas and then as a tree. Show how M_h solves each block.
+  ! as formulas and then as a tree.
   print '(a)', 'the Lagrangian of (c):'
   print '(a)', formula(L)
   print '(a)', tree(L)
-  print '(a)', 'the minimizer of (c):'
-  print '(a)', tree(M_h)
 
-  call L_h % minimize(estimate, solution, by=M_h)
+  call L_h % minimize(solution, from=estimate)
 
   E_J_h         = E_J % at(solution)
   E_lambda_ic_h = E_lambda_ic % at(solution)
@@ -413,8 +404,8 @@ program stochastic_van_der_pol
      !================================================================!
 
      L   = J_K + lambda_omega*r_omega + lambda_ic*r_ic + lambda_s*r_s
-     L_h = L % discretize(omega_h, march)
-     call L_h % minimize(estimate, solution, by=M_h)
+     L_h = restriction(L, onto=omega_h)
+     call L_h % minimize(solution, from=estimate)
 
      J_K_h      = J_K % at(solution)
      lambda_s_h = solution % fields(['lambda_s'])
@@ -433,8 +424,8 @@ program stochastic_van_der_pol
      !================================================================!
 
      L   = J_K + lambda_omega*r_omega + lambda_ic*r_ic
-     L_h = L % discretize(omega_h, march)
-     call L_h % minimize(estimate, solution, by=M_h)
+     L_h = restriction(L, onto=omega_h)
+     call L_h % minimize(solution, from=estimate)
 
      nu_h  = solution % fields(['nu'])
      E_J_h = E_J % at(solution)
@@ -459,10 +450,11 @@ contains
     type(discrete_manifold)   :: omega_y
     type(discrete_lagrangian) :: L_h
     type(discrete_field)      :: estimate_y, solution, E_J_h
-    omega_y    = omega % discretize([points(t, num_instants), basis_set(nu, degree=order, basis=TAYLOR), y_h])
-    estimate_y = rest % discretize(omega_y)
-    L_h        = L % discretize(omega_y, march)
-    call L_h % minimize(estimate_y, solution, by=M_h)
+    omega_y    = omega % discretize([points(t, num_instants), basis_set(nu, degree=order, basis=TAYLOR), y_h], &
+         &                          scheme=march)
+    estimate_y = restriction(rest, onto=omega_y)
+    L_h        = restriction(L, onto=omega_y)
+    call L_h % minimize(solution, from=estimate_y)
     E_J_h = E_J % at(solution)
     expected_energy = E_J_h % value(1, 1)
   end function expected_energy

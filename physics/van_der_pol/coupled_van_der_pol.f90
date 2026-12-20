@@ -32,9 +32,10 @@
 !      L2 = lambda_2 r_2 + lambda_ic2 . r_ic2             oscillator 2
 !      Lc = J + lambda_c r_c + lambda_s . r_s             the spring
 !
-! Each is discretized along time by a chain of its own, and the
-! discrete Lagrangian is the sum of the three images,
-! L_h = L1_h + L2_h + Lc_h. L1 alone states the law of u1 and reads f;
+! Each is marched along time by a chain of its own: the one set of
+! instants has a discrete manifold for each chain, and each Lagrangian
+! is restricted onto the manifold of its chain. The discrete Lagrangian
+! is the sum of the three images, L_h = L1_h + L2_h + Lc_h. L1 alone states the law of u1 and reads f;
 ! the sum states a law for each unknown in the order summed, r_1 in
 ! the row of u1, r_2 of u2 and r_c of f, the order in which the
 ! manifold declares them.
@@ -53,7 +54,8 @@
 ! interpolant through three instants. Families 3 is families 2 with
 ! adams(2) on oscillator 1, and families 4 families 2 with dirk(3) on
 ! oscillator 2 and the spring, of orders 2 and 3. Each is solved by
-! Newton with elimination and a dense direct solve at tolerance
+! one minimize, whose minimizer the library chooses for laws of time
+! alone: Newton with elimination and a dense direct solve at tolerance
 ! 1e-13. Along k_s the discrete image is the expansion of the
 ! requested order at k_s_0.
 !
@@ -105,16 +107,12 @@ program coupled_van_der_pol
   use util_verbosity        , only : set_verbosity
   use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points, parameter
   use operation_expansion   , only : expansion
-  use operation_field       , only : continuous_field, discrete_field, integral, &
+  use operation_field       , only : continuous_field, discrete_field, integral, restriction, &
        &                             operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, operator(+), &
-       &                             operator(*)
+       &                             operator(*), restriction
   use operation_family      , only : family, dirk, bdf, adams, chain
   use view_residual         , only : formula, tree
-  use operation_newton      , only : newton
-  use operation_elimination , only : elimination
-  use operation_dense_direct, only : dense_direct
-  use operation_minimization, only : discrete_minimizer
 
   implicit none
 
@@ -123,7 +121,7 @@ program coupled_van_der_pol
   integer  :: num_instants, order, families
 
   type(continuous_manifold)   :: free, alone, manifold
-  type(discrete_manifold)     :: free_bar, alone_bar, manifold_bar
+  type(discrete_manifold)     :: free_bar, alone_bar, manifold_bar, first_bar, second_bar, spring_bar
   type(continuous_lagrangian) :: L, L1, L2, Lc
   type(continuous_field)      :: J, rest
   type(discrete_lagrangian)   :: L_bar
@@ -147,19 +145,20 @@ program coupled_van_der_pol
 
   free = continuous_manifold(time=interval(0.0_dp, T_final), design=parameter('k_s', 0.0_dp))
   call oscillators(free, 0.0_dp, L1, L2, Lc, J)
-  free_bar = free % discretize(time=points(num_instants), design=expansion(order=order))
+  free_bar = free % discretize(time=points(num_instants), design=expansion(order=order), scheme=march(0))
   rest     = continuous_field(free, [u1_0, u2_0, 0.0_dp])
-  estimate = rest % discretize(free_bar)
-  call solve(L1 % discretize(free_bar, time=march(0)) + L2 % discretize(free_bar, time=march(0)) &
-       &     + Lc % discretize(free_bar, time=march(0)), estimate, solution)
+  estimate = restriction(rest, onto=free_bar)
+  L_bar    = restriction(L1, onto=free_bar) + restriction(L2, onto=free_bar) + restriction(Lc, onto=free_bar)
+  call L_bar % minimize(solution, from=estimate)
   u1_bar = solution % fields(['u1'])
 
   alone = continuous_manifold(time=interval(0.0_dp, T_final), design=parameter('k_s', 0.0_dp))
   call oscillator(alone, L)
-  alone_bar = alone % discretize(time=points(num_instants), design=expansion(order=order))
+  alone_bar = alone % discretize(time=points(num_instants), design=expansion(order=order), scheme=march(0))
   rest      = continuous_field(alone, [u1_0])
-  estimate  = rest % discretize(alone_bar)
-  call solve(L % discretize(alone_bar, time=march(0)), estimate, single)
+  estimate  = restriction(rest, onto=alone_bar)
+  L_bar     = restriction(L, onto=alone_bar)
+  call L_bar % minimize(single, from=estimate)
   u_bar = single % fields(['u'])
 
   print '(a)', '(a) decoupling: k_s = 0, against the single oscillator with the data of u1'
@@ -174,9 +173,8 @@ program coupled_van_der_pol
 
   manifold = continuous_manifold(time=interval(0.0_dp, T_final), design=parameter('k_s', k_s_0))
   call oscillators(manifold, k_s_0, L1, L2, Lc, J)
-  manifold_bar = manifold % discretize(time=points(num_instants), design=expansion(order=order))
-  Lc           = J + Lc
-  L            = L1 + L2 + Lc
+  Lc = J + Lc
+  L  = L1 + L2 + Lc
 
   ! Show the energy and the paired laws, first as formulas and then
   ! as a tree.
@@ -184,10 +182,14 @@ program coupled_van_der_pol
   print '(a)', formula(L)
   print '(a)', tree(L)
 
-  rest     = continuous_field(manifold, [u1_0, u2_0, 0.0_dp])
-  estimate = rest % discretize(manifold_bar)
-  call solve(L1 % discretize(manifold_bar, time=march(1)) + L2 % discretize(manifold_bar, time=march(2)) &
-       &     + Lc % discretize(manifold_bar, time=march(3)), estimate, solution)
+  ! One set of instants, a discrete manifold for the chain of each law.
+  first_bar  = manifold % discretize(time=points(num_instants), design=expansion(order=order), scheme=march(1))
+  second_bar = manifold % discretize(time=points(num_instants), design=expansion(order=order), scheme=march(2))
+  spring_bar = manifold % discretize(time=points(num_instants), design=expansion(order=order), scheme=march(3))
+  rest       = continuous_field(manifold, [u1_0, u2_0, 0.0_dp])
+  estimate   = restriction(rest, onto=first_bar)
+  L_bar      = restriction(L1, onto=first_bar) + restriction(L2, onto=second_bar) + restriction(Lc, onto=spring_bar)
+  call L_bar % minimize(solution, from=estimate)
 
   u1_bar           = solution % fields(['u1'])
   u2_bar           = solution % fields(['u2'])
@@ -199,7 +201,7 @@ program coupled_van_der_pol
   print '(a, i0)', '(b) coupling: L_h = L1_h + L2_h + Lc_h, families ', families
   do k = 1, num_instants
      if (mod(k - 1, max(1, (num_instants - 1) / 10)) == 0) then
-        print '(a, f8.4, a, es16.8, a, es16.8, a, es16.8, a, es16.8)', 't = ', manifold_bar % instant(k), &
+        print '(a, f8.4, a, es16.8, a, es16.8, a, es16.8, a, es16.8)', 't = ', first_bar % instant(k), &
              & '   u1 = ', u1_bar % value(k, 1), '   u2 = ', u2_bar % value(k, 1), '   f = ', f_bar % value(k, 1), &
              & '   lambda_c = ', lambda_c_bar % value(k, 1)
      end if
@@ -221,7 +223,9 @@ program coupled_van_der_pol
 
   ! (d) The image of the sum against the sum of the images.
   if (families == 0) then
-     call solve(L % discretize(manifold_bar, time=march(0)), estimate, whole)
+     manifold_bar = manifold % discretize(time=points(num_instants), design=expansion(order=order), scheme=march(0))
+     L_bar        = restriction(L, onto=manifold_bar)
+     call L_bar % minimize(whole, from=estimate)
      J_whole = J % at(whole)
      print '(a)', '(d) the sum: (L1 + L2 + Lc)_h against L1_h + L2_h + Lc_h'
      print '(a, 4es12.4)', 'max |difference| of u1, u2, f and J = ', difference('u1'), difference('u2'), &
@@ -299,18 +303,6 @@ contains
     if (families == 4 .and. law /= 1) later = dirk(3)
     families_of = chain([(dirk(2), k = 1, 3), (later, k = 4, num_instants)], from=[(k, k = 1, num_instants)])
   end function march
-
-  ! Solve a discrete Lagrangian by Newton with elimination and a dense
-  ! solve, from the estimate given.
-  subroutine solve(L_h, estimate, solution)
-    type(discrete_lagrangian), intent(in)  :: L_h
-    type(discrete_field)     , intent(in)  :: estimate
-    type(discrete_field)     , intent(out) :: solution
-    type(discrete_minimizer) :: M_bar
-    L_bar = L_h
-    M_bar = discrete_minimizer(L_bar, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
-    call L_bar % minimize(estimate, solution, by=M_bar)
-  end subroutine solve
 
   ! The largest difference over the instants of the field of a name
   ! between the two solutions of (d).

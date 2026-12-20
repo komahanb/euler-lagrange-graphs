@@ -142,10 +142,10 @@ program van_der_pol_studies
   use util_verbosity        , only : set_verbosity
   use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points, parameter
   use operation_expansion   , only : expansion
-  use operation_field       , only : continuous_field, discrete_field, integral, maximum, heaviside, &
+  use operation_field       , only : continuous_field, discrete_field, integral, maximum, heaviside, restriction, &
        &                             operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, operator(+), &
-       &                             operator(*)
+       &                             operator(*), restriction
   use operation_family      , only : family, dirk, chain, FAMILY_NAMES
   use operation_newton      , only : newton
   use operation_elimination , only : elimination
@@ -509,19 +509,21 @@ contains
     L            = F + lambda_omega*r_omega + lambda_ic*r_ic + lambda_s*r_s
     if (what == 'design') L = F + lambda_omega*r_omega + lambda_ic*r_ic
 
-    ! the instants of the windows and the expansion along nu
+    ! the instants of the windows, their chain and the expansion along nu
     if (num_windows == 1) then
-       manifold_bar = manifold % discretize(time=points(n), design=expansion(order=order))
+       manifold_bar = manifold % discretize(time=points(n), design=expansion(order=order), scheme=marched_chain())
     else
-       manifold_bar = manifold % discretize(time=points(position), design=expansion(order=order))
+       manifold_bar = manifold % discretize(time=points(position), design=expansion(order=order), scheme=marched_chain())
     end if
-    L_bar    = L % discretize(manifold_bar, time=marched_chain())
+    L_bar    = restriction(L, onto=manifold_bar)
     rest     = continuous_field(manifold, [q_0])
-    estimate = rest % discretize(manifold_bar)
+    estimate = restriction(rest, onto=manifold_bar)
 
-    ! Newton in each block, the tying rows eliminated, the rest by LU
+    ! Newton in each block, the tying rows eliminated, the rest by LU,
+    ! at the setup's tolerance, for which the program states its own
+    ! minimizer
     M_bar = discrete_minimizer(L_bar, newton(elimination(dense_direct()), tolerance=tolerance))
-    call L_bar % minimize(estimate, solution, by=M_bar)
+    call M_bar % minimize(L_bar, solution, from=estimate)
 
     ! F and its derivatives by the expansion of the state
     F_bar = F % at(solution)
@@ -591,7 +593,7 @@ contains
     character(len=8), allocatable :: names(:)
     real(dp), allocatable :: position(:), start_of(:), w_found(:), gradient(:), mu_found(:), rates(:)
     real(dp) :: T_end, span, mu_floor_found
-    logical  :: converged, is_free
+    logical  :: is_free
     integer  :: k, n, N_c
 
     N_c   = control_intervals
@@ -664,17 +666,18 @@ contains
     position     = instant_positions()
     n            = size(position)
     manifold_bar = manifold % discretize(time=points(n), design=expansion(order=merge(1, 0, is_free .and. &
-         &                                                                 trim(hessian_law) == 'exact')))
-    L_bar        = L % discretize(manifold_bar, time=marched_chain())
+         &                                                                 trim(hessian_law) == 'exact')), &
+         &                               scheme=marched_chain())
+    L_bar        = restriction(L, onto=manifold_bar)
     rest         = continuous_field(manifold, [q_0])
-    estimate     = rest % discretize(manifold_bar)
+    estimate     = restriction(rest, onto=manifold_bar)
     if (is_free) then
        M_bar = discrete_minimizer(L_bar, newton(elimination(dense_direct()), tolerance=tolerance), &
             &                     design_iterations=design_iterations, design_tolerance=design_tolerance)
     else
        M_bar = discrete_minimizer(L_bar, newton(elimination(dense_direct()), tolerance=tolerance))
     end if
-    call L_bar % minimize(estimate, solution, by=M_bar, converged=converged)
+    call M_bar % minimize(L_bar, solution, from=estimate)
 
     ! J, the control found or marched and, pinned, every dJ/dw_k
     J_bar   = J % at(solution)
@@ -698,7 +701,8 @@ contains
        gradient = -found % value(1, 1:N_c)
     end if
     print '(a, i0, a, a, a, es24.16, a, l1)', 'control of ', N_c, ' intervals, ', trim(control_law), &
-         & ': J = ', J_bar % value(1, 1), '   converged ', converged
+         & ': J = ', J_bar % value(1, 1), '   converged ', &
+         & solution % outcome % converged
     print '(a)', '   w, interval by interval'
     print '(5es24.16)', w_found
     if (.not. is_free) then
@@ -716,7 +720,8 @@ contains
     call link % put('J', J_bar % value(1, 1))
     call link % put('least_rate', minval(rates))
     if (is_free) then
-       call link % put('ended', trim(merge('tolerance    ', 'most_iterates', converged)))
+       call link % put('ended', trim(merge('tolerance    ', 'most_iterates', &
+            &                              solution % outcome % converged)))
        call link % put('mu_least', mu_found(1:N_c))
        call link % put('mu_most', mu_found(N_c + 1:2 * N_c))
        if (trim(floor_law) == 'at_least') call link % put('mu_floor', mu_floor_found)

@@ -57,14 +57,11 @@ program van_der_pol_pendulum
   use util_precision        , only : dp
   use util_verbosity        , only : set_verbosity
   use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points
-  use operation_field       , only : continuous_field, discrete_field, sqrt, operator(+), operator(-), operator(*), &
-       &                             operator(/)
+  use operation_field       , only : continuous_field, discrete_field, restriction, sqrt, operator(+), operator(-), &
+       &                             operator(*), operator(/)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, operator(+), &
-       &                             operator(*)
+       &                             operator(*), restriction
   use operation_family      , only : family, dirk, bdf, chain
-  use operation_newton      , only : newton
-  use operation_elimination , only : elimination
-  use operation_dense_direct, only : dense_direct
   use operation_minimization, only : discrete_minimizer
 
   implicit none
@@ -147,15 +144,17 @@ program van_der_pol_pendulum
   do k = 3, n
      families(k) = bdf(2)
   end do
-  manifold_bar = manifold % discretize(time=points(n))
-  L_bar        = L % discretize(manifold_bar, time=chain(families, from=[(k, k = 1, n)]))
+  manifold_bar = manifold % discretize(time=points(n), scheme=chain(families, from=[(k, k = 1, n)]))
+  L_bar        = restriction(L, onto=manifold_bar)
   rest         = continuous_field(manifold, [sin(released), -cos(released), 0.0_dp, 0.0_dp, &
        &                                     -sin(released) * gravity * cos(released), &
        &                                     -gravity + cos(released) * gravity * cos(released), &
        &                                     gravity * cos(released), 0.0_dp, 0.0_dp, 0.0_dp])
-  estimate     = rest % discretize(manifold_bar)
-  M_bar        = discrete_minimizer(L_bar, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
-  call L_bar % minimize(estimate, solution, continued=.true., by=M_bar)
+  estimate     = restriction(rest, onto=manifold_bar)
+  ! each block begins from the history behind it, which the program
+  ! states; the minimizer of a block is the library's own choice
+  M_bar        = discrete_minimizer(L_bar, continued=.true.)
+  call M_bar % minimize(L_bar, solution, from=estimate)
 
   ! the readings at every instant
   tension  = vx * vx + vy * vy - gravity * y - kappa * x

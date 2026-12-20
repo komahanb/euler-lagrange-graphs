@@ -15,8 +15,10 @@
 !    tangent   the design expanded to order one along each c_j: the
 !              state, the multipliers and the m columns of the state,
 !
-! and writes the wall time of each, the best of three, with the largest
-! relative difference between the two gradients, to cost.csv.
+! and writes the wall time of each, the least of three, with the largest
+! relative difference between the two gradients, to cost.csv. The time
+! is of the one minimize, which solves and then estimates the error of
+! J.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -27,15 +29,11 @@ program van_der_pol_cost
   use util_verbosity        , only : set_verbosity
   use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points, parameter
   use operation_expansion   , only : expansion
-  use operation_field       , only : continuous_field, discrete_field, integral, sin, &
+  use operation_field       , only : continuous_field, discrete_field, integral, restriction, sin, &
        &                             operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, operator(+), &
-       &                             operator(*)
+       &                             operator(*), restriction
   use operation_family      , only : family, dirk, bdf, adams, chain
-  use operation_newton      , only : newton
-  use operation_elimination , only : elimination
-  use operation_dense_direct, only : dense_direct
-  use operation_minimization, only : discrete_minimizer
 
   implicit none
 
@@ -81,7 +79,6 @@ contains
     type(continuous_lagrangian) :: L
     type(discrete_manifold)     :: manifold_bar
     type(discrete_lagrangian)   :: L_bar
-    type(discrete_minimizer)    :: M_bar
     type(discrete_field)        :: estimate, solution, J_bar, lambda_s_bar
     type(family), allocatable   :: families(:)
     character(len=8) :: names(m)
@@ -112,14 +109,14 @@ contains
     L        = J + lambda_omega*r_omega + lambda_ic*r_ic + lambda_s*r_s
 
     families = [(dirk(2), k = 1, 3), (bdf(2), k = 4, 7), (adams(2), k = 8, n)]
-    manifold_bar = manifold % discretize(time=points(n), design=expansion(order=order))
-    L_bar    = L % discretize(manifold_bar, time=chain(families, from=[(k, k = 1, n)]))
+    manifold_bar = manifold % discretize(time=points(n), design=expansion(order=order), &
+         &                               scheme=chain(families, from=[(k, k = 1, n)]))
+    L_bar    = restriction(L, onto=manifold_bar)
     rest     = continuous_field(manifold, [u_0])
-    estimate = rest % discretize(manifold_bar)
-    M_bar    = discrete_minimizer(L_bar, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
+    estimate = restriction(rest, onto=manifold_bar)
 
     call system_clock(start, rate)
-    call L_bar % minimize(estimate, solution, by=M_bar)
+    call L_bar % minimize(solution, from=estimate)
     call system_clock(finish)
     elapsed = real(finish - start, dp) / real(rate, dp)
 

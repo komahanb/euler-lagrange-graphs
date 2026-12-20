@@ -26,10 +26,10 @@ program van_der_pol_stiff
   use util_verbosity        , only : set_verbosity
   use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points, parameter
   use operation_expansion   , only : expansion
-  use operation_field       , only : continuous_field, discrete_field, integral, &
+  use operation_field       , only : continuous_field, discrete_field, integral, restriction, &
        &                             operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, operator(+), &
-       &                             operator(*), equidistribution
+       &                             operator(*), equidistribution, restriction
   use operation_family      , only : family, dirk, bdf, adams, chain
   use operation_newton      , only : newton
   use operation_elimination , only : elimination
@@ -77,7 +77,8 @@ program van_der_pol_stiff
   lambda_s     = r_s % multiplier('lambda_s')
   L            = J + lambda_omega*r_omega + lambda_ic*r_ic + lambda_s*r_s
 
-  manifold_bar = manifold % discretize(time=points(n), design=expansion(order=1))
+  ! the family of the uniform march, which begins the adaptive one, then
+  ! the instants marched by its chain and, where adaptive, placed
   select case (trim(which))
   case ('dirk4')
      families = [(dirk(4), k = 1, n)]
@@ -96,14 +97,19 @@ program van_der_pol_stiff
         sigma = z*(u*u - 1.0_dp)
         placed % stiffness = sigma
      end if
-     L_bar = L % discretize(manifold_bar, time=chain(families, from=[(k, k = 1, n)]), placement=placed)
+     manifold_bar = manifold % discretize(time=points(n), design=expansion(order=1), &
+          &                               scheme=chain(families, from=[(k, k = 1, n)]), placement=placed)
   else
-     L_bar = L % discretize(manifold_bar, time=chain(families, from=[(k, k = 1, n)]))
+     manifold_bar = manifold % discretize(time=points(n), design=expansion(order=1), &
+          &                               scheme=chain(families, from=[(k, k = 1, n)]))
   end if
+  L_bar    = restriction(L, onto=manifold_bar)
   rest     = continuous_field(manifold, [u_0])
-  estimate = rest % discretize(manifold_bar)
+  estimate = restriction(rest, onto=manifold_bar)
+  ! Newton's tolerance is the command line's, so the program states its
+  ! own minimizer
   M_bar    = discrete_minimizer(L_bar, newton(elimination(dense_direct()), tolerance=newton_tolerance))
-  call L_bar % minimize(estimate, solution, by=M_bar)
+  call M_bar % minimize(L_bar, solution, from=estimate)
 
   J_bar        = J % at(solution)
   lambda_s_bar = solution % fields(['lambda_s'])

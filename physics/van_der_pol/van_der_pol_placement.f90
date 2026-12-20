@@ -71,17 +71,13 @@ program van_der_pol_placement
   use util_verbosity        , only : set_verbosity
   use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points, parameter
   use operation_expansion   , only : expansion
-  use operation_field       , only : continuous_field, discrete_field, integral, exp, &
+  use operation_field       , only : continuous_field, discrete_field, integral, restriction, exp, &
        &                             operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, operator(+), &
        &                             operator(*), instant_placement, equidistribution, fixed_steps, &
        &                             stability_limit, error_controller, error_measure, local_error, goal_error, &
-       &                             design_error, REACH_STEP
+       &                             design_error, REACH_STEP, restriction
   use operation_family      , only : dirk, bdf, adams, chain
-  use operation_newton      , only : newton
-  use operation_elimination , only : elimination
-  use operation_dense_direct, only : dense_direct
-  use operation_minimization, only : discrete_minimizer
 
   implicit none
 
@@ -102,10 +98,8 @@ program van_der_pol_placement
   type(continuous_lagrangian) :: L
   type(discrete_lagrangian)   :: L_bar
   type(discrete_field)        :: estimate, solution, value_bar
-  type(discrete_minimizer)    :: M_bar
   type(stability_limit)       :: same_steps
   real(dp)                    :: tolerance, reference, references(2), halved(2), plain, h
-  real(dp), allocatable       :: eta(:)
   integer                     :: num_instants, fine_count, goals, goal, member, measure, k
 
   num_instants = nint(argument(1, 21.0_dp))
@@ -132,9 +126,15 @@ program van_der_pol_placement
   lambda_omega = r_omega % multiplier('lambda_omega', [t, nu])
   lambda_ic    = r_ic % multiplier('lambda_ic', [nu])
   lambda_s     = r_s % multiplier('lambda_s')
-  manifold_bar = manifold % discretize(time=points(num_instants), design=expansion(order=1))
+
+  ! The image the placements begin from, its equal instants marched by
+  ! the chain of (b): dirk(2) over three instants, bdf(2) over the next
+  ! four and adams(2) to the end, one block per instant.
+  manifold_bar = manifold % discretize(time=points(num_instants), design=expansion(order=1), &
+       &                               scheme=chain([(dirk(2), k = 1, 3), (bdf(2), k = 4, 7), &
+       &                                             (adams(2), k = 8, num_instants)], from=[(k, k = 1, num_instants)]))
   rest         = continuous_field(manifold, [u_0])
-  estimate     = rest % discretize(manifold_bar)
+  estimate     = restriction(rest, onto=manifold_bar)
   call set_verbosity(0)
 
   ! The references: the chain of order three at the fine count and at
@@ -157,18 +157,16 @@ program van_der_pol_placement
      end if
      reference = references(goal)
      L     = objective + lambda_omega*r_omega + lambda_ic*r_ic + lambda_s*r_s
-     L_bar = discrete_image(L)
-     M_bar = discrete_minimizer(L_bar, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
+     L_bar = restriction(L, onto=manifold_bar)
 
-     ! the checks: the disagreement on the image's instants against
-     ! the error, and the march stepped at the image's equal steps
+     ! the checks: the estimate of the error on the image's instants, the
+     ! sum of the disagreement along time, against the error, and the march stepped at the image's equal steps
      ! against the march at once
-     call L_bar % minimize(estimate, solution, by=M_bar)
+     call L_bar % minimize(solution, from=estimate)
      value_bar = objective % at(solution)
      plain     = value_bar % value(1, 1)
-     eta       = L_bar % disagreement(solution, by=M_bar)
      print '(a, i0, a, es12.4, a, es12.4)', '  at ', num_instants, ' equal instants: J - J_h = ', reference - plain, &
-          & '   its estimate, the sum of eta = ', sum(eta)
+          & '   its estimate, the sum of eta = ', solution % outcome % estimate
      h = manifold_bar % instant(2) - manifold_bar % instant(1)
      same_steps % longest = h
      call placed_by(same_steps, solution, k)
@@ -192,17 +190,6 @@ program van_der_pol_placement
 
 contains
 
-  ! Return the discrete image of a Lagrangian on the image's points,
-  ! the chain of (b): dirk(2) over three instants, bdf(2) over the next
-  ! four and adams(2) to the end, one block per instant.
-  function discrete_image(L) result(L_bar)
-    type(continuous_lagrangian), intent(in) :: L
-    type(discrete_lagrangian)               :: L_bar
-    integer :: k
-    L_bar = L % discretize(manifold_bar, time=chain([(dirk(2), k = 1, 3), (bdf(2), k = 4, 7), &
-         &                                           (adams(2), k = 8, num_instants)], from=[(k, k = 1, num_instants)]))
-  end function discrete_image
-
   ! Solve the reference at n equal instants by the chain of order three
   ! and return J and J_late on it.
   subroutine reference_solved(n, values)
@@ -210,15 +197,14 @@ contains
     real(dp), intent(out) :: values(2)
     type(discrete_manifold)   :: fine
     type(discrete_lagrangian) :: L_fine
-    type(discrete_minimizer)  :: M_fine
     type(discrete_field)      :: start, fine_solution, value_fine
     integer :: k
-    fine   = manifold % discretize(time=points(n), design=expansion(order=1))
-    start  = rest % discretize(fine)
-    L_fine = L % discretize(fine, time=chain([(dirk(3), k = 1, 3), (bdf(3), k = 4, 7), (adams(3), k = 8, n)], &
-         &                                    from=[(k, k = 1, n)]))
-    M_fine = discrete_minimizer(L_fine, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
-    call L_fine % minimize(start, fine_solution, by=M_fine)
+    fine   = manifold % discretize(time=points(n), design=expansion(order=1), &
+         &                         scheme=chain([(dirk(3), k = 1, 3), (bdf(3), k = 4, 7), (adams(3), k = 8, n)], &
+         &                                      from=[(k, k = 1, n)]))
+    start  = restriction(rest, onto=fine)
+    L_fine = restriction(L, onto=fine)
+    call L_fine % minimize(fine_solution, from=start)
     value_fine = J % at(fine_solution)
     values(1)  = value_fine % value(1, 1)
     values(2)  = 0.0_dp
@@ -233,7 +219,7 @@ contains
     class(instant_placement), intent(in)  :: placement
     type(discrete_field)    , intent(out) :: solution
     integer                 , intent(out) :: work
-    call placement % placed(L_bar, estimate, solution, work=work, by=M_bar)
+    call placement % placed(L_bar, estimate, solution, work=work)
   end subroutine placed_by
 
   ! Run one member under one measure to the tolerance, and print its

@@ -48,8 +48,9 @@
 ! numerically. Along t we use equally spaced instants and a chain:
 ! dirk(2) over the first three instants, bdf(2) over the next four,
 ! and adams(2) to the end. Along nu we use an expansion at
-! nu_0 of the requested order. These choices form manifold_bar and
-! the discrete image L_bar without changing the continuous statement.
+! nu_0 of the requested order. These choices form manifold_bar, and
+! the discrete image L_bar is the restriction of L onto it, which
+! inherits the chain without changing the continuous statement.
 ! The initial estimate is u = u_0 at every instant for every problem.
 !
 ! The forward solve determines u_bar and, through the same expansion,
@@ -64,9 +65,12 @@
 ! instants with tolerance 1e-13. A Newton step first eliminates rows
 ! that fix an unknown from earlier unknowns through the history, the
 ! time scheme or the data; these are the tying rows. A dense LU solve
-! determines the remaining unknowns. We retain M_bar as the questions
-! grow: it solves every problem below, the placement rounds and the
-! enrichment used to estimate error.
+! determines the remaining unknowns. The command line sets that
+! tolerance and the elimination, so the program states M_bar itself. We
+! retain it as the questions grow: it solves every problem below but the
+! join of (k), the placement rounds and the enrichment used to estimate
+! error. The join is solved by the minimizer the library chooses, that
+! of the command line's defaults.
 !
 ! (b) The motion now lets us evaluate J. To determine its response to
 ! changes in the motion equation and initial data, add J to L of (a).
@@ -162,8 +166,8 @@
 ! instants whilst keeping their count. L of (d) remains, J +
 ! lambda_omega . r_omega + lambda_ic . r_ic, with the same motion and
 ! initial data. The new freedom belongs to the numerical
-! representation: the instants of manifold_bar are placed by
-! equidistribution in the discrete image of L. They are not
+! representation: the discrete manifold states equidistribution as the
+! placement of its instants, and the image of L inherits it. They are not
 ! coordinates of L's physical design factor; see
 ! doc/unified-residuals.md, section 16. Their own design problem will
 ! become explicit in (g).
@@ -409,10 +413,10 @@ program van_der_pol
   use util_verbosity        , only : set_verbosity
   use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points, parameter
   use operation_expansion   , only : expansion
-  use operation_field       , only : continuous_field, discrete_field, integral, united, union_at, &
+  use operation_field       , only : continuous_field, discrete_field, integral, united, union_at, restriction, &
        &                             operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, operator(+), &
-       &                             operator(*), equidistribution, joined_lagrangian
+       &                             operator(*), equidistribution, joined_lagrangian, restriction
   use operation_family      , only : family, dirk, bdf, adams, chain, blend, DISSIPATION
   use view_residual         , only : formula, tree
   use operation_newton      , only : newton, no_elimination, linear_elimination, nonlinear_elimination
@@ -427,11 +431,13 @@ program van_der_pol
   integer  :: num_instants, order
 
   type(continuous_manifold)   :: manifold
-  type(discrete_manifold)     :: manifold_bar
+  type(discrete_manifold)     :: manifold_bar, blended_bar, placed_bar
   type(continuous_field)      :: t, nu, u, J, lambda_omega, lambda_ic, lambda_s, rest
   type(continuous_residual)   :: r_omega, r_ic, r_s
   type(continuous_lagrangian) :: L
   type(discrete_lagrangian)   :: L_bar
+  type(chain)                 :: march, blended_march
+  type(family)                :: blended
   type(family), allocatable   :: pool(:)
   type(discrete_field)        :: estimate, solution, u_bar, lambda_omega_bar, lambda_ic_bar, lambda_s_bar, &
        &                         J_bar, nu_bar
@@ -452,7 +458,6 @@ program van_der_pol
   type(continuous_lagrangian) :: L_2
   type(discrete_lagrangian)   :: L_join
   type(discrete_field)        :: estimates(2), solutions(2), window_bar_2, union_bar
-  type(discrete_minimizer)    :: M_join
   type(continuous_field)      :: windowed
   type(discrete_field)        :: windowed_bar, unwindowed_bar
   real(dp)                    :: a, b, edges(2, 4), halves(2)
@@ -498,11 +503,17 @@ program van_der_pol
   lambda_ic    = r_ic % multiplier('lambda_ic', [nu])
   lambda_s     = r_s % multiplier('lambda_s')
 
-  ! Represent time by instants and dependence on nu by an expansion.
-  ! Start every problem from the constant estimate u = u_0.
-  manifold_bar = manifold % discretize(time=points(num_instants), design=expansion(order=order))
+  ! Represent time by instants marched by a chain, and dependence on nu
+  ! by an expansion, along which the law derivatives are exact. The
+  ! chain dirk(2), bdf(2), adams(2) has one block per instant and uses
+  ! earlier instants as history. Both belong to the discrete manifold,
+  ! and every restriction onto it inherits them. Start every problem
+  ! from the constant estimate u = u_0.
+  march        = chain([(dirk(2), k = 1, 3), (bdf(2), k = 4, 7), (adams(2), k = 8, num_instants)], &
+       &               from=[(k, k = 1, num_instants)])
+  manifold_bar = manifold % discretize(time=points(num_instants), design=expansion(order=order), scheme=march)
   rest         = continuous_field(manifold, [u_0])
-  estimate     = rest % discretize(manifold_bar)
+  estimate     = restriction(rest, onto=manifold_bar)
 
   ! Let image 1 report convergence so we can follow each solve.
   if (this_image() == 1) call set_verbosity(1)
@@ -513,7 +524,7 @@ program van_der_pol
   !===================================================================!
 
   L     = lambda_omega*r_omega + lambda_ic*r_ic + lambda_s*r_s
-  L_bar = discrete_image(L)
+  L_bar = restriction(L, onto=manifold_bar)
 
   ! Use Newton with elimination and a dense solve for every block.
   ! Retain this M_bar for the questions that follow.
@@ -530,7 +541,7 @@ program van_der_pol
   case default
      error stop 'van_der_pol: the elimination is tying, none, linear or nonlinear'
   end select
-  call L_bar % minimize(estimate, solution, by=M_bar)
+  call M_bar % minimize(L_bar, solution, from=estimate)
 
   u_bar            = solution % fields(['u'])
   lambda_omega_bar = solution % fields(['lambda_omega'])
@@ -549,7 +560,7 @@ program van_der_pol
   !===================================================================!
 
   L     = J + L
-  L_bar = discrete_image(L)
+  L_bar = restriction(L, onto=manifold_bar)
 
   ! Show the objective and its paired relations before solving them,
   ! first as formulas and then as a tree.
@@ -561,7 +572,7 @@ program van_der_pol
   print '(a)', 'the minimizer of (b) and (c):'
   print '(a)', tree(M_bar)
 
-  call L_bar % minimize(estimate, solution, by=M_bar)
+  call M_bar % minimize(L_bar, solution, from=estimate)
 
   ! (b) Sample the motion and its adjoint across tenths of the interval.
   ! Report the initial-data multipliers as energy sensitivities.
@@ -610,8 +621,8 @@ program van_der_pol
   !===================================================================!
 
   L     = J + lambda_omega*r_omega + lambda_ic*r_ic
-  L_bar = discrete_image(L)
-  call L_bar % minimize(estimate, solution, by=M_bar)
+  L_bar = restriction(L, onto=manifold_bar)
+  call M_bar % minimize(L_bar, solution, from=estimate)
 
   nu_bar = solution % fields(['nu'])
   J_bar  = J % at(solution)
@@ -628,8 +639,10 @@ program van_der_pol
   ! equal contributions across the steps.
   !===================================================================!
 
-  L_bar = discrete_image(L, placement=equidistribution())
-  call L_bar % minimize(estimate, solution, by=M_bar)
+  placed_bar = manifold % discretize(time=points(num_instants), design=expansion(order=order), scheme=march, &
+       &                             placement=equidistribution())
+  L_bar      = restriction(L, onto=placed_bar)
+  call M_bar % minimize(L_bar, solution, from=estimate)
 
   ! Report nu and J after placement. Sample the placed instants and
   ! their contributions to the estimate of J - J_bar across tenths.
@@ -652,8 +665,10 @@ program van_der_pol
   ! the count needed for an estimated error within 1e-3 of the design.
   !===================================================================!
 
-  L_bar = discrete_image(L, placement=equidistribution(tolerance=1.0e-3_dp))
-  call L_bar % minimize(estimate, solution, by=M_bar)
+  placed_bar = manifold % discretize(time=points(num_instants), design=expansion(order=order), scheme=march, &
+       &                             placement=equidistribution(tolerance=1.0e-3_dp))
+  L_bar      = restriction(L, onto=placed_bar)
+  call M_bar % minimize(L_bar, solution, from=estimate)
 
   nu_bar = solution % fields(['nu'])
   J_bar  = J % at(solution)
@@ -670,8 +685,10 @@ program van_der_pol
 
   L     = J + lambda_omega*r_omega + lambda_ic*r_ic + lambda_s*r_s
   pool  = [dirk(2), dirk(3), dirk(4), adams(2), adams(3), adams(4), bdf(2), bdf(3)]
-  L_bar = discrete_image(L, placement=equidistribution(tolerance=1.0e-6_dp, pool=pool, ranking=ranking))
-  call L_bar % minimize(estimate, solution, by=M_bar)
+  placed_bar = manifold % discretize(time=points(num_instants), design=expansion(order=order), scheme=march, &
+       &                             placement=equidistribution(tolerance=1.0e-6_dp, pool=pool, ranking=ranking))
+  L_bar      = restriction(L, onto=placed_bar)
+  call M_bar % minimize(L_bar, solution, from=estimate)
 
   J_bar = J % at(solution)
   print '(a)', '(g) J to a tolerance, each step''s family from a pool: &
@@ -692,8 +709,10 @@ program van_der_pol
   ! 55 solves, and seek the least estimated energy error within it.
   !===================================================================!
 
-  L_bar = discrete_image(L, placement=equidistribution(work=55, pool=pool, ranking=ranking))
-  call L_bar % minimize(estimate, solution, by=M_bar)
+  placed_bar = manifold % discretize(time=points(num_instants), design=expansion(order=order), scheme=march, &
+       &                             placement=equidistribution(work=55, pool=pool, ranking=ranking))
+  L_bar      = restriction(L, onto=placed_bar)
+  call M_bar % minimize(L_bar, solution, from=estimate)
 
   J_bar = J % at(solution)
   print '(a)', '(h) J at a work of 55 solves, each step''s family from the pool of (g): L of (g)'
@@ -708,9 +727,12 @@ program van_der_pol
   ! central differences of J on the manifolds of nu_0 +- delta.
   !===================================================================!
 
+  blended       = blend(of=[bdf(2), bdf(3)], cancelling=DISSIPATION)
+  blended_march = chain([(dirk(2), k = 1, 3), (blended, k = 4, num_instants)], from=[(k, k = 1, num_instants)])
+  blended_bar   = manifold % discretize(time=points(num_instants), design=expansion(order=order), scheme=blended_march)
   L     = J + lambda_omega*r_omega + lambda_ic*r_ic + lambda_s*r_s
-  L_bar = blended_image(L)
-  call L_bar % minimize(estimate, solution, by=M_bar)
+  L_bar = restriction(L, onto=blended_bar)
+  call M_bar % minimize(L_bar, solution, from=estimate)
 
   J_bar        = J % at(solution)
   lambda_s_bar = solution % fields(['lambda_s'])
@@ -743,8 +765,8 @@ program van_der_pol
   r_trim      = continuous_residual(manifold % design(), [integral(u, over=manifold) / T_final - trim_target])
   lambda_trim = r_trim % multiplier('lambda_trim')
   L     = lambda_omega*r_omega + lambda_ic*r_ic + lambda_trim*r_trim
-  L_bar = discrete_image(L)
-  call L_bar % minimize(estimate, solution, by=M_bar)
+  L_bar = restriction(L, onto=manifold_bar)
+  call M_bar % minimize(L_bar, solution, from=estimate)
 
   nu_bar          = solution % fields(['nu'])
   window_bar      = window_sum % at(solution)
@@ -789,12 +811,11 @@ program van_der_pol
 
   L   = lambda_omega*r_omega + lambda_ic*r_ic + lambda_union*r_union
   L_2 = lambda_omega_2*r_omega_2 + lambda_ic_2*r_ic_2 + lambda_union_2*r_union_2
-  second_bar = second % discretize(time=points(num_instants), design=expansion(order=order))
-  L_join     = joined_lagrangian([discrete_image(L), discrete_image(L_2, on=second_bar)])
-  rest          = continuous_field(second, [u_0])
-  estimates     = [estimate, rest % discretize(second_bar)]
-  M_join = discrete_minimizer(L_join, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
-  call L_join % minimize(estimates, solutions, by=M_join)
+  second_bar = second % discretize(time=points(num_instants), design=expansion(order=order), scheme=march)
+  L_join     = joined_lagrangian([restriction(L, onto=manifold_bar), restriction(L_2, onto=second_bar)])
+  rest       = continuous_field(second, [u_0])
+  estimates  = [estimate, restriction(rest, onto=second_bar)]
+  call L_join % minimize(solutions, from=estimates)
 
   window_sum_2 = integral(u_2, over=second % time())
   nu_bar       = solutions(1) % fields(['nu'])
@@ -842,21 +863,8 @@ program van_der_pol
 
 contains
 
-  ! Represent L on manifold_bar by dirk(2) over three instants and the
-  ! blend of bdf(2) and bdf(3) cancelling the leading term of their
-  ! dissipation to the end, one block per instant.
-  function blended_image(L) result(L_bar)
-    type(continuous_lagrangian), intent(in) :: L
-    type(discrete_lagrangian) :: L_bar
-    type(family) :: blended
-    integer :: k
-    blended = blend(of=[bdf(2), bdf(3)], cancelling=DISSIPATION)
-    L_bar = L % discretize(manifold_bar, time=chain([(dirk(2), k = 1, 3), (blended, k = 4, num_instants)], &
-         &                                          from=[(k, k = 1, num_instants)]))
-  end function blended_image
-
   ! J of L of (c), stated on the manifold of nu = value and marched by
-  ! the blend of blended_image, for the central differences of (i).
+  ! the chain of blended_bar, for the central differences of (i).
   real(dp) function energy_at(value)
     real(dp), intent(in) :: value
     type(continuous_manifold)   :: moved
@@ -866,8 +874,6 @@ contains
     type(continuous_lagrangian) :: L_m
     type(discrete_lagrangian)   :: L_m_bar
     type(discrete_field)        :: guess, found, J_found
-    type(family)                :: blended
-    integer :: k
     moved   = continuous_manifold(time=interval(0.0_dp, T_final), design=parameter('nu', value))
     t_m     = moved % coordinate('t')
     nu_m    = moved % coordinate('nu')
@@ -879,35 +885,14 @@ contains
     J_m     = integral((u_m*u_m + u_m % derivative([t_m])**2)/2.0_dp, over=moved % time())
     L_m     = J_m + omega_m % multiplier('lambda_omega', [t_m, nu_m])*omega_m + ic_m % multiplier('lambda_ic', [nu_m])*ic_m &
          &        + s_m % multiplier('lambda_s')*s_m
-    moved_bar = moved % discretize(time=points(num_instants), design=expansion(order=order))
+    moved_bar = moved % discretize(time=points(num_instants), design=expansion(order=order), scheme=blended_march)
     rest_m    = continuous_field(moved, [u_0])
-    guess     = rest_m % discretize(moved_bar)
-    blended   = blend(of=[bdf(2), bdf(3)], cancelling=DISSIPATION)
-    L_m_bar   = L_m % discretize(moved_bar, time=chain([(dirk(2), k = 1, 3), (blended, k = 4, num_instants)], &
-         &                                             from=[(k, k = 1, num_instants)]))
-    call L_m_bar % minimize(guess, found, by=M_bar)
+    guess     = restriction(rest_m, onto=moved_bar)
+    L_m_bar   = restriction(L_m, onto=moved_bar)
+    call M_bar % minimize(L_m_bar, found, from=guess)
     J_found   = J_m % at(found)
     energy_at = J_found % value(1, 1)
   end function energy_at
-
-  ! Represent L on manifold_bar, or on the manifold given, without
-  ! changing its statement.
-  ! The chain dirk(2), bdf(2), adams(2) has one block per instant and
-  ! uses earlier instants as history. Along nu the law derivatives
-  ! are exact. If supplied, placement determines the instants.
-  function discrete_image(L, placement, on) result(L_bar)
-    type(continuous_lagrangian), intent(in) :: L
-    type(equidistribution)   , intent(in), optional :: placement
-    type(discrete_manifold)  , intent(in), optional :: on
-    type(discrete_lagrangian) :: L_bar
-    type(discrete_manifold) :: image
-    integer :: k
-    image = manifold_bar
-    if (present(on)) image = on
-    L_bar = L % discretize(image, time=chain([(dirk(2), k = 1, 3), (bdf(2), k = 4, 7), &
-         &                                           (adams(2), k = 8, num_instants)], from=[(k, k = 1, num_instants)]), &
-         &                 placement=placement)
-  end function discrete_image
 
   ! Read the k-th command-line value, retaining its default if absent.
   real(dp) function argument(k, default)

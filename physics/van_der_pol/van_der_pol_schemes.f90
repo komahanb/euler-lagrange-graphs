@@ -36,15 +36,11 @@ program van_der_pol_schemes
   use util_verbosity        , only : set_verbosity
   use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points, parameter
   use operation_expansion   , only : expansion
-  use operation_field       , only : continuous_field, discrete_field, integral, &
+  use operation_field       , only : continuous_field, discrete_field, integral, restriction, &
        &                             operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, operator(+), &
-       &                             operator(*), equidistribution
+       &                             operator(*), equidistribution, restriction
   use operation_family      , only : family, dirk, bdf, adams, chain, blend, DISSIPATION
-  use operation_newton      , only : newton
-  use operation_elimination , only : elimination
-  use operation_dense_direct, only : dense_direct
-  use operation_minimization, only : discrete_minimizer
 
   implicit none
 
@@ -137,13 +133,13 @@ contains
     type(continuous_lagrangian) :: L
     type(discrete_manifold)   :: manifold_bar
     type(discrete_lagrangian) :: L_bar
-    type(discrete_minimizer)  :: M_bar
     type(discrete_field)      :: estimate, solution, u_bar, lambda_bar, J_bar, lambda_s_bar, rate_bar, accel_bar, &
          &                       u_nu, rate_nu, accel_nu, check
     type(family), allocatable :: families(:), pool(:)
     integer     , allocatable :: firsts(:)
     real(dp)    , allocatable :: position(:)
     type(family) :: blended
+    type(chain)  :: composite
     integer :: k, m, unit, p
     character(len=16) :: kind
 
@@ -175,12 +171,15 @@ contains
        L       = J + lambda_omega*r_omega + lambda_ic*r_ic + lambda_s*r_s
     end if
 
+    ! the scheme named: the family of each block, the first instant of
+    ! each, one block an instant but in blocks, and the instants where
+    ! they are not equally spaced
+    m = n
     select case (name)
     case ('windowed')
        position = [(0.025_dp * k, k = 0, 20), (0.5_dp + 0.025_dp * k, k = 1, 30), (1.25_dp + 0.0125_dp * k, k = 1, 60)]
        m = size(position)
        families = [(dirk(4), k = 1, 21), (bdf(4), k = 22, 51), (adams(4), k = 52, m)]
-       manifold_bar = manifold % discretize(time=points(position), design=expansion(order=order))
     case ('frozen')
        ! the instants and the family of each step that the adaptive
        ! march placed at nu = 1, read from frozen.txt and held fixed,
@@ -200,58 +199,56 @@ contains
           end select
        end do
        close(unit)
-       manifold_bar = manifold % discretize(time=points(position), design=expansion(order=order))
+    case ('blocks')
+       ! the chained families, their instants solved together in
+       ! windows: DIRK(2) over the first three instants, BDF(2) over
+       ! the next four, AM(2) in windows of ten instants to the end
+       firsts   = [1, 4, (8 + 10 * k, k = 0, (m - 8) / 10)]
+       families = [dirk(2), bdf(2), (adams(2), k = 3, size(firsts))]
+    case ('dirk2', 'dirk3', 'dirk4', 'bdf2', 'bdf3', 'bdf4', 'adams2', 'adams3', 'adams4')
+       ! the family named, the steps before which fewer instants
+       ! stand than it reads by the DIRK of its order
+       read(name(len_trim(name):), *) p
+       allocate(families(m))
+       families(1) = dirk(p)
+       do k = 2, m
+          select case (name(1:1))
+          case ('d')
+             families(k) = dirk(p)
+          case ('b')
+             families(k) = bdf(p)
+          case default
+             families(k) = adams(p)
+          end select
+          if (families(k) % history_depth(1) > k - 1) families(k) = dirk(p)
+       end do
+    case ('blended')
+       blended  = blend(of=[bdf(2), bdf(3)], cancelling=DISSIPATION)
+       families = [(dirk(2), k = 1, 3), (blended, k = 4, m)]
     case default
-       m = n
-       manifold_bar = manifold % discretize(time=points(m), design=expansion(order=order))
-       select case (name)
-       case ('blocks')
-          ! the chained families, their instants solved together in
-          ! windows: DIRK(2) over the first three instants, BDF(2) over
-          ! the next four, AM(2) in windows of ten instants to the end
-          firsts   = [1, 4, (8 + 10 * k, k = 0, (m - 8) / 10)]
-          families = [dirk(2), bdf(2), (adams(2), k = 3, size(firsts))]
-       case ('dirk2', 'dirk3', 'dirk4', 'bdf2', 'bdf3', 'bdf4', 'adams2', 'adams3', 'adams4')
-          ! the family named, the steps before which fewer instants
-          ! stand than it reads by the DIRK of its order
-          read(name(len_trim(name):), *) p
-          allocate(families(m))
-          families(1) = dirk(p)
-          do k = 2, m
-             select case (name(1:1))
-             case ('d')
-                families(k) = dirk(p)
-             case ('b')
-                families(k) = bdf(p)
-             case default
-                families(k) = adams(p)
-             end select
-             if (families(k) % history_depth(1) > k - 1) families(k) = dirk(p)
-          end do
-       case ('blended')
-          blended  = blend(of=[bdf(2), bdf(3)], cancelling=DISSIPATION)
-          families = [(dirk(2), k = 1, 3), (blended, k = 4, m)]
-       case default
-          families = [(dirk(2), k = 1, 3), (bdf(2), k = 4, 7), (adams(2), k = 8, m)]
-       end select
+       families = [(dirk(2), k = 1, 3), (bdf(2), k = 4, 7), (adams(2), k = 8, m)]
     end select
+    if (.not. allocated(firsts)) firsts = [(k, k = 1, m)]
+    composite = chain(families, from=firsts)
 
-    if (name == 'adaptive') then
-       pool  = [dirk(2), dirk(3), dirk(4), adams(2), adams(3), adams(4), bdf(2), bdf(3)]
-       L_bar = L % discretize(manifold_bar, time=chain(families, from=[(k, k = 1, m)]), &
-            &                 placement=equidistribution(tolerance=1.0e-6_dp, pool=pool))
-    else if (name == 'blocks') then
-       L_bar = L % discretize(manifold_bar, time=chain(families, from=firsts))
+    ! the discrete manifold: the instants, the expansion along nu, the
+    ! scheme and, where adaptive, the placement of the instants
+    if (allocated(position)) then
+       manifold_bar = manifold % discretize(time=points(position), design=expansion(order=order), scheme=composite)
+    else if (name == 'adaptive') then
+       pool         = [dirk(2), dirk(3), dirk(4), adams(2), adams(3), adams(4), bdf(2), bdf(3)]
+       manifold_bar = manifold % discretize(time=points(m), design=expansion(order=order), scheme=composite, &
+            &                               placement=equidistribution(tolerance=1.0e-6_dp, pool=pool))
     else
-       L_bar = L % discretize(manifold_bar, time=chain(families, from=[(k, k = 1, m)]))
+       manifold_bar = manifold % discretize(time=points(m), design=expansion(order=order), scheme=composite)
     end if
+    L_bar    = restriction(L, onto=manifold_bar)
     rest     = continuous_field(manifold, [u_0])
     if (rates) rest = continuous_field(manifold, [u_0, u_t_0, 0.0_dp])
-    estimate = rest % discretize(manifold_bar)
-    M_bar    = discrete_minimizer(L_bar, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
+    estimate = restriction(rest, onto=manifold_bar)
     ! the adaptive march at nu = 1 prints the instants and families it places
     if (name == 'adaptive' .and. recorded) call set_verbosity(1)
-    call L_bar % minimize(estimate, solution, by=M_bar)
+    call L_bar % minimize(solution, from=estimate)
     call set_verbosity(0)
     instants = solution % num_points()
 
