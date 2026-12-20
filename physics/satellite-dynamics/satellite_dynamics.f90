@@ -139,7 +139,7 @@
 ! the part's offset, each wheel's attitude the bus's times its
 ! relative attitude). The parts' residual composes the lumped
 ! spacecraft's, its coarser tier, through its constructor, so that one
-! discretization forms both on the same instants and chain, and the
+! restriction forms both on the same instants and chain, and the
 ! minimizer is stated no predictor. The tolerance of a predicted block is relative
 ! to the residual of the start its history would have given, and the
 ! lumped spacecraft is solved to 1e-6 of its own first residual. Over
@@ -249,7 +249,8 @@ program satellite_dynamics
   use operation_expansion   , only : expansion
   use operation_field       , only : continuous_field, discrete_field, restriction, prolongation, sqrt, exp, sin, &
        &                             cos, heaviside, max, integral, operator(+), operator(-), operator(*), operator(/)
-  use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, operator(+), operator(*)
+  use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_residual, discrete_lagrangian, &
+       &                             restriction, operator(+), operator(*)
   use operation_family      , only : chain, family, dirk, FAMILY_NAMES
   use multibody_dynamics    , only : rigid_body, mechanism, central_gravity, revolute
   use rigid_vehicle         , only : body_load, control_pulse, incident_schedule, energy_supply, time_march, &
@@ -278,6 +279,8 @@ program satellite_dynamics
   type(discrete_field)        :: estimate, solution, f_h
   type(continuous_residual)   :: residual
   type(continuous_lagrangian) :: L
+  type(discrete_lagrangian)   :: L_h
+  type(discrete_residual)     :: R_h
   type(discrete_minimizer)    :: M_h
   type(chain)                 :: families
   type(mechanism)             :: flight
@@ -295,7 +298,6 @@ program satellite_dynamics
   type(continuous_field)      :: designs(3), pitching(3), objective, pi_trim, torques(3)
   type(continuous_residual)   :: trimming
   logical :: predicted
-  logical :: converged
   ! the burn's study: its design the burn's thrust over the thrust's
   ! limit and its start and length over the duration, the fractions,
   ! each a coordinate of the design of a manifold of the whole flight
@@ -313,7 +315,7 @@ program satellite_dynamics
   real(dp) :: impulse_scale = 0.0_dp, energy_scale = 0.0_dp, impulse_found = 0.0_dp, work_found = 0.0_dp
   real(dp) :: energy_multiplier = 0.0_dp, bound_multipliers(6) = 0.0_dp, work_expanded(4) = 0.0_dp
   real(dp) :: work_reversed(3) = 0.0_dp
-  logical  :: burn_designed = .false., burn_studied = .false., design_converged = .false.
+  logical  :: burn_designed = .false., burn_studied = .false.
   ! the march of the burn's study: the instants and the chain, uniform
   ! or of the windows, and its stage solves
   type(points) :: marched_instants
@@ -643,7 +645,7 @@ program satellite_dynamics
              &                      design=[(parameter(trim(design_names(k)), 0.0_dp), k = 1, 3)])
      end if
      domega  = omega % boundary(omega % coordinate('t'), 0.0_dp)
-     omega_h = omega % discretize(time=points(3), design=expansion(order=0))
+     omega_h = omega % discretize(time=points(3), design=expansion(order=0), scheme=families % extension(3))
      t       = omega % coordinate('t')
      ta      = 0.0_dp
      if (setup % word('trim') == 'torquers') then
@@ -668,15 +670,15 @@ program satellite_dynamics
           &                                              k = 1, 3)])
      pi_trim   = trimming % multiplier('pi_trim')
      L         = objective + L + pi_trim * trimming
-     associate (L_h => L % discretize(omega_h, time=families % extension(3)))
-       estimate = motion_estimate(omega, t)
-       M_h = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-12_dp, chord=.true.), &
-            &                   design_iterations=50)
-       call set_verbosity(1)
-       call L_h % minimize(estimate, solution, by=M_h, converged=converged)
-       call set_verbosity(0)
-     end associate
-     if (.not. converged) error stop 'satellite_dynamics: the trim found no start at which nothing accelerates'
+     L_h      = restriction(L, onto=omega_h)
+     estimate = motion_estimate(omega, t)
+     M_h = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-12_dp, chord=.true.), &
+          &                   design_iterations=50)
+     call set_verbosity(1)
+     call M_h % minimize(L_h, solution, from=estimate)
+     call set_verbosity(0)
+     if (.not. solution % outcome % converged) error stop 'satellite_dynamics: the trim found no start at which nothing &
+          &accelerates'
      f_h = solution % fields(['pi_trim'])
      prices = [(f_h % value(1, k), k = 1, 3)]
      if (setup % word('trim') == 'torquers') then
@@ -760,7 +762,7 @@ program satellite_dynamics
         else
            L = worked + L + kappa * pins
         end if
-        omega_h = omega % discretize(time=marched_instants, design=expansion(order=1))
+        omega_h = omega % discretize(time=marched_instants, design=expansion(order=1), scheme=marched)
      else
         burn_lengths  = reshape(setup % points('burn_lengths'), [2])
         impulse_scale = 0.5_dp * rows(1, 1) * rows(3, 1)
@@ -785,18 +787,17 @@ program satellite_dynamics
         mu_bounds = within % multiplier('mu_bounds')
         L         = integral(designed_burn(t, burns) / impulse_scale, over=omega) + L + mu_energy * shortfall &
              &      + mu_bounds * within
-        omega_h   = omega % discretize(time=marched_instants, design=expansion(order=0))
+        omega_h   = omega % discretize(time=marched_instants, design=expansion(order=0), scheme=marched)
      end if
-     associate (L_h => L % discretize(omega_h, time=marched))
-       estimate = motion_estimate(omega, t)
-       M_h = discrete_minimizer(L_h, newton(elimination(dense_direct()), &
-            &                   tolerance=setup % number('newton_tolerance'), chord=.true.), &
-            &                   design_iterations=setup % whole('design_iterations'), &
-            &                   design_tolerance=setup % number('design_tolerance'))
-       if (setup % word('study') == 'burn') call set_verbosity(1)
-       call L_h % minimize(estimate, solution, continued=.true., by=M_h, converged=design_converged)
-       call set_verbosity(0)
-     end associate
+     L_h      = restriction(L, onto=omega_h)
+     estimate = motion_estimate(omega, t)
+     M_h = discrete_minimizer(L_h, newton(elimination(dense_direct()), &
+          &                   tolerance=setup % number('newton_tolerance'), chord=.true.), &
+          &                   design_iterations=setup % whole('design_iterations'), &
+          &                   design_tolerance=setup % number('design_tolerance'), continued=.true.)
+     if (setup % word('study') == 'burn') call set_verbosity(1)
+     call M_h % minimize(L_h, solution, from=estimate)
+     call set_verbosity(0)
      print '(a, i0, a, i0, a)', 'march: ', solution % num_points(), ' instants, ', marched_solves, ' stage solves'
      f_h = worked % at(solution)
      work_found = f_h % value(1, 1)
@@ -851,8 +852,8 @@ program satellite_dynamics
         print '(a, es24.16)', 'burn: the middle of the arc (s)', burn_found(2) + 0.5_dp * burn_found(3)
         print '(a, es24.16)', 'burn: the multiplier of the energy''s law', energy_multiplier
         print '(a, 6es12.4)', 'burn: the multipliers of the bounds', bound_multipliers
-        if (.not. design_converged) print '(a)', 'burn: the design iteration ended at its most iterates short of &
-             &its tolerance; the burn flown is the last it accepted'
+        if (.not. solution % outcome % converged) print '(a)', 'burn: the design iteration ended at its most &
+             &iterates short of its tolerance; the burn flown is the last it accepted'
         burn_designed = .true.
      end if
      burn_studied = .true.
@@ -899,7 +900,7 @@ program satellite_dynamics
      predicted = size(craft % wheels) > 0 .and. craft % bodies == RIGID_PARTS .and. &
           &      setup % word('prediction') == 'lumped'
      ! the parts' residual composing the lumped spacecraft's, its coarser
-     ! tier, through its constructor: discretized with it on its instants
+     ! tier, through its constructor: restricted with it onto its instants
      ! and chain, and each block begun from the lumped spacecraft's
      ! solution there
      if (predicted) residual = composing_lumped_spacecraft(of=residual)
@@ -948,22 +949,23 @@ program satellite_dynamics
      refine = 1
      do
         mf = refine * (m - 1) + 1
-        omega_h = omega % discretize(time=points(mf))
-        associate (R_h => residual % discretize(omega_h, time=families % extension(mf)))
-          estimate = motion_estimate(omega, t)
-          if (predicted) then
-             ! the lumped spacecraft to 1e-6 of its first residual: the
-             ! start it gives the parts is as near at 1e-6 as at 1e-12
-             ! (their first residual 7.4e-2 against 7.2e-2), and in three
-             ! steps a block rather than seven
-             M_h = discrete_minimizer(R_h, newton(elimination(dense_direct()), tolerance=1.0e-12_dp, chord=.true.), &
-                  & predictor_minimizer=newton(elimination(dense_direct()), tolerance=1.0e-6_dp, chord=.true.))
-          else
-             M_h = discrete_minimizer(R_h, newton(elimination(dense_direct()), tolerance=1.0e-12_dp, chord=.true.))
-          end if
-          call R_h % minimize(estimate, solution, continued=.true., by=M_h, converged=converged)
-        end associate
-        if (converged) exit
+        omega_h = omega % discretize(time=points(mf), scheme=families % extension(mf))
+        R_h      = restriction(residual, onto=omega_h)
+        estimate = motion_estimate(omega, t)
+        if (predicted) then
+           ! the lumped spacecraft to 1e-6 of its first residual: the
+           ! start it gives the parts is as near at 1e-6 as at 1e-12
+           ! (their first residual 7.4e-2 against 7.2e-2), and in three
+           ! steps a block rather than seven
+           M_h = discrete_minimizer(R_h, newton(elimination(dense_direct()), tolerance=1.0e-12_dp, chord=.true.), &
+                & predictor_minimizer=newton(elimination(dense_direct()), tolerance=1.0e-6_dp, chord=.true.), &
+                &                   continued=.true.)
+        else
+           M_h = discrete_minimizer(R_h, newton(elimination(dense_direct()), tolerance=1.0e-12_dp, chord=.true.), &
+                &                   continued=.true.)
+        end if
+        call M_h % minimize(R_h, solution, from=estimate)
+        if (solution % outcome % converged) exit
         if (refine == 8) then
            print '(a, i0, a, f10.2, a, f10.2, a, es10.3, a)', 'phase ', j, ' from ', ta, ' to ', tb, &
                 & ' s: a block of the march did not converge at the step ', step / refine, ' s, an eighth of the stated'
@@ -2245,7 +2247,7 @@ contains
        call link % put('energy_scale', energy_scale)
        call link % put('mu_energy', energy_multiplier)
        call link % put('mu_bounds', bound_multipliers)
-       call link % put('ended', trim(merge('tolerance    ', 'most_iterates', design_converged)))
+       call link % put('ended', trim(merge('tolerance    ', 'most_iterates', solution % outcome % converged)))
     end if
     call link % send()
   end subroutine put_burn_study
@@ -2275,7 +2277,7 @@ contains
     end do
     fields(13) = 0.0_dp * t + supply % before
     motion = continuous_field(omega, [flight % guess, fields])
-    guess  = motion % discretize(omega_h)
+    guess  = restriction(motion, onto=omega_h)
   end function motion_estimate
 
   ! the spacecraft's mass properties and its panels, in the record begun

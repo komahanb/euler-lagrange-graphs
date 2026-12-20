@@ -44,14 +44,13 @@ program mass_on_circle
   use util_verbosity        , only : set_verbosity
   use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points, parameter
   use operation_expansion   , only : expansion
-  use operation_field       , only : continuous_field, discrete_field, integral, &
+  use operation_field       , only : continuous_field, discrete_field, restriction, integral, &
        &                             operator(+), operator(-), operator(*), operator(/)
-  use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, operator(+), &
-       &                             operator(*)
+  use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, restriction, &
+       &                             operator(+), operator(*)
   use operation_family      , only : dirk, chain
   use operation_newton      , only : newton, matrix_free_form
   use operation_elimination , only : elimination
-  use operation_dense_direct, only : dense_direct
   use operation_gmres       , only : gmres
   use operation_minimization, only : discrete_minimizer
 
@@ -249,7 +248,7 @@ contains
     type(continuous_field)      :: rest, along(2)
     type(discrete_field)        :: estimate, solution, value, slope
     real(dp)                    :: begun(3), columns(3)
-    logical                     :: closure, declared, by_products, converged
+    logical                     :: closure, declared, by_products
     integer                     :: i, k
 
     closure = .false.
@@ -260,20 +259,22 @@ contains
     if (present(matrix_free)) by_products = matrix_free
     call mechanism(at, objectives, omega, L, closure, declared)
     omega_h = omega % discretize(time=points(instants), design=expansion(1, along=reshape([1.0_dp, 0.0_dp, 0.0_dp, 1.0_dp], &
-         &                       [2, 2])))
-    L_h     = L % discretize(omega_h, time=chain([(dirk(4), k = 1, instants)], from=[(k, k = 1, instants)]))
+         &                       [2, 2])), scheme=chain([(dirk(4), k = 1, instants)], from=[(k, k = 1, instants)]))
+    L_h     = restriction(L, onto=omega_h)
     begun   = [at(2)*sin(theta_0), -at(2)*cos(theta_0), at(1)*cos(theta_0)/at(2)]
     if (declared) begun = cshift(begun, -1)
     rest     = continuous_field(omega, begun)
-    estimate = rest % discretize(omega_h)
+    estimate = restriction(rest, onto=omega_h)
+    ! by products of the tangent alone, the program's own minimizer;
+    ! by entries, the one the facts of L_h choose
     if (by_products) then
        M_h = discrete_minimizer(L_h, newton(elimination(gmres(tolerance=1.0e-14_dp)), tolerance=1.0e-13_dp, &
             &                       form=matrix_free_form()))
+       call M_h % minimize(L_h, solution, from=estimate)
     else
-       M_h = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
+       call L_h % minimize(solution, from=estimate)
     end if
-    call L_h % minimize(estimate, solution, by=M_h, converged=converged)
-    if (.not. converged) error stop 'mass_on_circle: the motion did not converge'
+    if (.not. solution % outcome % converged) error stop 'mass_on_circle: the motion did not converge'
 
     ! the objective, and its derivatives by the state
     value            = L % objective % at(solution)

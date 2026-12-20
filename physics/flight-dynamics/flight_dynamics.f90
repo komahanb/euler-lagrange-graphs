@@ -159,9 +159,10 @@ program flight_dynamics
   use telemetry_link        , only : command, downlink
   use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points, parameter
   use operation_expansion   , only : expansion
-  use operation_field       , only : continuous_field, discrete_field, sin, cos, heaviside, sqrt, integral, &
+  use operation_field       , only : continuous_field, discrete_field, restriction, sin, cos, heaviside, sqrt, integral, &
        &                             operator(+), operator(-), operator(*), operator(/)
-  use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, operator(+), operator(*)
+  use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_residual, discrete_lagrangian, &
+       &                             restriction, operator(+), operator(*)
   use operation_family      , only : chain
   use multibody_dynamics    , only : rigid_body, mechanism, revolute, hinge_driver
   use rigid_vehicle         , only : body_load, control_pulse, incident_schedule, energy_supply, time_march, &
@@ -186,6 +187,8 @@ program flight_dynamics
   type(discrete_field)        :: estimate, solution, f_h
   type(continuous_residual)   :: residual, trimming, bounds
   type(continuous_lagrangian) :: L
+  type(discrete_lagrangian)   :: L_h
+  type(discrete_residual)     :: R_h
   type(discrete_minimizer)    :: M_h
   type(chain)                 :: families
   type(mechanism)             :: flight
@@ -211,7 +214,6 @@ program flight_dynamics
   type(time_march)      :: march
   real(dp) :: scheme_mean, scheme_largest
   real(dp) :: duration, work, scale, step, start(3), found(3), rates(3), trimmed(3)
-  logical  :: converged
   character(len=*), parameter :: design_names(3) = [character(len=13) :: 'pitch', 'elevator_trim', 'thrust']
   integer  :: n, k, i
   character(len=*), parameter :: coordinates(4) = [character(len=8) :: 'x', 'y', 'z', 'weight']
@@ -382,7 +384,7 @@ program flight_dynamics
   omega    = continuous_manifold(time=interval(0.0_dp, 2.0_dp * step), &
        &                         design=[(parameter(trim(design_names(k)), start(k)), k = 1, 3)])
   domega   = omega % boundary(omega % coordinate('t'), 0.0_dp)
-  omega_h  = omega % discretize(time=points(3), design=expansion(order=0))
+  omega_h  = omega % discretize(time=points(3), design=expansion(order=0), scheme=families % extension(3))
   t        = omega % coordinate('t')
   designs  = [(omega % coordinate(trim(design_names(k))), k = 1, 3)]
   call state(omega, domega, designs(1), designs(2), designs(3), flight, b, airspeed, L)
@@ -396,17 +398,16 @@ program flight_dynamics
   pi_trim   = trimming % multiplier('pi_trim')
   mu_bounds = bounds % multiplier('mu_bounds')
   L         = objective + L + pi_trim * trimming + mu_bounds * bounds
-  associate (L_h => L % discretize(omega_h, time=families % extension(3)))
-    speed    = continuous_field(omega, [flight % guess, 0.0_dp * t + setup % number('speed'), (0.0_dp * t, i = 2, 12), &
+  L_h      = restriction(L, onto=omega_h)
+  speed    = continuous_field(omega, [flight % guess, 0.0_dp * t + setup % number('speed'), (0.0_dp * t, i = 2, 12), &
        &                       0.0_dp * t + supply % before])
-    estimate = speed % discretize(omega_h)
-    M_h = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-10_dp, chord=.true.), &
-         &                   design_iterations=50)
-    ! the design iterates printed, and the conditions it stopped at
-    call set_verbosity(1)
-    call L_h % minimize(estimate, solution, by=M_h, converged=converged)
-    call set_verbosity(0)
-  end associate
+  estimate = restriction(speed, onto=omega_h)
+  M_h = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-10_dp, chord=.true.), &
+       &                   design_iterations=50)
+  ! the design iterates printed, and the conditions it stopped at
+  call set_verbosity(1)
+  call M_h % minimize(L_h, solution, from=estimate)
+  call set_verbosity(0)
   f_h = solution % fields(design_names)
   found = [(f_h % value(1, k), k = 1, 3)]
   f_h = solution % fields(['pi_trim'])
@@ -461,7 +462,10 @@ program flight_dynamics
 
      omega   = continuous_manifold(time=interval(ta, tb))
      domega  = omega % boundary(omega % coordinate('t'), ta)
-     omega_h = omega % discretize(time=points(m))
+     ! the families of the phase: dirk(2), the start, then the scheme,
+     ! stated once and fitted to its instants, cut short for a phase of
+     ! one step
+     omega_h = omega % discretize(time=points(m), scheme=families % extension(m))
      t       = omega % coordinate('t')
      if (j == 1) then
         call state(omega, domega, 0.0_dp * t + trimmed(1), 0.0_dp * t + trimmed(2), 0.0_dp * t + trimmed(3), &
@@ -493,7 +497,7 @@ program flight_dynamics
         call link % put('elevator', trimmed(2))
         call link % put('thrust', trimmed(3))
         call link % put('multipliers', rates)
-        call link % put('converged', merge(1, 0, converged))
+        call link % put('converged', merge(1, 0, solution % outcome % converged))
         call link % send()
         print '(a, f9.2, a, 3f8.3, a)', 'the aircraft: ', plane % mass(), ' kg, centre of mass', plane % centre(), ' m'
         print '(a, 3f9.3)', 'wing, tailplane, fin areas (m^2):', [(plane % surfaces(k) % area(), k = 1, 3)]
@@ -503,18 +507,15 @@ program flight_dynamics
      end if
 
      ! the march
-     ! the families of the phase: dirk(2), the start, then the scheme,
-     ! stated once and fitted to its instants, cut short for a phase of
-     ! one step
-     associate (R_h => residual % discretize(omega_h, time=families % extension(m)))
-       ! the estimate: the body continuing its initial motion, the airspeed
-       ! the initial speed along x, the rest zero, in the order declared
-       speed    = continuous_field(omega, [flight % guess, 0.0_dp * t + setup % number('speed'), (0.0_dp * t, i = 2, 12), &
-       &                       0.0_dp * t + supply % before])
-       estimate = speed % discretize(omega_h)
-       M_h = discrete_minimizer(R_h, newton(elimination(dense_direct()), tolerance=1.0e-10_dp, chord=.true.))
-       call R_h % minimize(estimate, solution, continued=.true., by=M_h)
-     end associate
+     R_h      = restriction(residual, onto=omega_h)
+     ! the estimate: the body continuing its initial motion, the airspeed
+     ! the initial speed along x, the rest zero, in the order declared
+     speed    = continuous_field(omega, [flight % guess, 0.0_dp * t + setup % number('speed'), (0.0_dp * t, i = 2, 12), &
+          &                       0.0_dp * t + supply % before])
+     estimate = restriction(speed, onto=omega_h)
+     M_h = discrete_minimizer(R_h, newton(elimination(dense_direct()), tolerance=1.0e-10_dp, chord=.true.), &
+          &                   continued=.true.)
+     call M_h % minimize(R_h, solution, from=estimate)
 
      ! the place, the attitude, the speed, the angle of attack, the energy
      ! and the power at every instant of the phase

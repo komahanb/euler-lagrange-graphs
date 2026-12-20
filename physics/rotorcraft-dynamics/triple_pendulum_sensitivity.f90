@@ -42,10 +42,10 @@ program triple_pendulum_sensitivity
   use util_verbosity     , only : set_verbosity
   use operation_manifold , only : continuous_manifold, discrete_manifold, interval, points, parameter
   use operation_expansion, only : expansion
-  use operation_field    , only : continuous_field, discrete_field, integral, cos, &
+  use operation_field    , only : continuous_field, discrete_field, restriction, integral, cos, &
        &                          operator(+), operator(-), operator(*), operator(/), operator(**)
-  use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, operator(+), &
-       &                             operator(*)
+  use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, restriction, &
+       &                             operator(+), operator(*)
   use operation_family      , only : dirk, bdf, chain
   use multibody_dynamics    , only : rigid_body, mechanism, joint_conditions, spherical, revolute
   use operation_newton      , only : newton
@@ -88,7 +88,8 @@ program triple_pendulum_sensitivity
   omega   = continuous_manifold(time=interval(0.0_dp, T_final), &
        &                        design=[parameter('s1', s1_value), parameter('s2', s2_value)])
   domega  = omega % boundary(omega % coordinate('t'), 0.0_dp)
-  omega_h = omega % discretize(time=points(num_instants), design=expansion(order=order))
+  omega_h = omega % discretize(time=points(num_instants), design=expansion(order=order), &
+       &                       scheme=chain([dirk(2), bdf(1), (bdf(2), k = 3, num_instants)], from=[(k, k = 1, num_instants)]))
   t  = omega % coordinate('t')
   s1 = omega % coordinate('s1')
   s2 = omega % coordinate('s2')
@@ -117,17 +118,17 @@ program triple_pendulum_sensitivity
   lambda = g % multiplier('lambda')
   kappa  = d % multiplier('kappa')
   L = objective + pendulum % lagrangian() + pendulum % action(omega, mass_term) + lambda * g + kappa * d
-  L_h = L % discretize(omega_h, time=chain([dirk(2), bdf(1), (bdf(2), k = 3, num_instants)], &
-       &                                   from=[(k, k = 1, num_instants)]))
+  L_h = restriction(L, onto=omega_h)
 
   ! the motion from the estimate, the convergence of every solve
   ! printed by image 1
   motion   = pendulum % estimate(omega)
-  estimate = motion % discretize(omega_h)
+  estimate = restriction(motion, onto=omega_h)
   if (this_image() == 1) call set_verbosity(1)
-  M_h = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp, chord=.true.))
+  M_h = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp, chord=.true.), &
+       &                   continued=.true.)
   if (this_image() == 1) print '(a)', tree(M_h)
-  call L_h % minimize(estimate, solution, continued=.true., by=M_h)
+  call M_h % minimize(L_h, solution, from=estimate)
 
   kappa_h = solution % fields(['kappa'])
   functional = objective % at(solution)

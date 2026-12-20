@@ -76,10 +76,10 @@ program dynamic_balance
 
   use util_precision          , only : dp
   use operation_manifold      , only : continuous_manifold, discrete_manifold, interval, points
-  use operation_field         , only : continuous_field, discrete_field
+  use operation_field         , only : continuous_field, discrete_field, restriction
   use operation_field         , only : operator(+), operator(-), operator(*), operator(/)
   use operation_lagrangian    , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, &
-       &                               operator(+), operator(*)
+       &                               restriction, operator(+), operator(*)
   use operation_family        , only : bdf, chain
   use distribution_program    , only : program_demand, beam_plate_solid
   use distribution_machine    , only : machine_supply
@@ -142,11 +142,12 @@ program dynamic_balance
   lambda   = r_law % multiplier('lambda', [t])
   lambda_0 = ic    % multiplier('lambda_0')
   L        = lambda * r_law + lambda_0 * ic
-  omega_h  = omega % discretize(time=points(last_instant + 1))
-  L_h      = L % discretize(omega_h, time=chain([(bdf(1), k = 1, last_instant)], from=[(k, k = 1, last_instant)]))
+  omega_h  = omega % discretize(time=points(last_instant + 1), &
+       &                        scheme=chain([(bdf(1), k = 1, last_instant)], from=[(k, k = 1, last_instant)]))
+  L_h      = restriction(L, onto=omega_h)
   start    = continuous_field(omega, [(real(r, dp) * N / real(P, dp), r = 1, P - 1)])
-  estimate = start % discretize(omega_h)
-  call L_h % minimize(estimate, solution)
+  estimate = restriction(start, onto=omega_h)
+  call L_h % minimize(solution, from=estimate)
 
   ! the cuts and the capacities at the instants
   do r = 1, P - 1
@@ -154,7 +155,7 @@ program dynamic_balance
      s_h(r) = solution % fields([name])
   end do
   capacity_fields = continuous_field(omega, c)
-  capacity_h      = capacity_fields % discretize(omega_h)
+  capacity_h      = restriction(capacity_fields, onto=omega_h)
 
   ! the loads, the ideal loads and the images' times at each instant
   write(*,'(a)') '   t   c_3      load 0    load 1    load 2    load 3' // &

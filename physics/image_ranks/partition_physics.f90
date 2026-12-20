@@ -43,10 +43,10 @@ program partition_physics
 
   use util_precision             , only : dp
   use operation_manifold         , only : continuous_manifold, discrete_manifold, interval, region, points
-  use operation_field            , only : continuous_field, discrete_field, representation
+  use operation_field            , only : continuous_field, discrete_field, restriction, representation
   use operation_field            , only : sin, cos, operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_lagrangian       , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, &
-       &                                  operator(+), operator(*)
+       &                                  restriction, operator(+), operator(*)
   use operation_family           , only : dirk, chain
   use operation_segment_trapezoid, only : segment_trapezoid
   use distribution_program       , only : program_demand
@@ -54,7 +54,7 @@ program partition_physics
   use distribution_catalogue     , only : any_design, any_objective, incidence_share, edge_exposure
   use distribution_inputs        , only : physics_lagrangian, hardware_lagrangian
   use distribution_physics       , only : demand_of_lagrangian
-  use distribution_lagrangian    , only : partition_lagrangian
+  use distribution_lagrangian    , only : partition_lagrangian, image_partition
 
   implicit none
 
@@ -62,6 +62,7 @@ program partition_physics
   type(discrete_field)       :: estimate
   type(program_demand)       :: demand
   type(partition_lagrangian) :: L_rho
+  type(image_partition)      :: partition
   real(dp)                   :: N
   integer                    :: k
 
@@ -77,19 +78,22 @@ program partition_physics
   ! on a uniform machine of four images, the incidence, without and
   ! with the exposure of the beam's edges
   L_rho = partition_lagrangian('beam, uniform', physics_lagrangian(demand), hardware_lagrangian(uniform_machine(4)), &
-       &                       partition=any_design(incidence_share()))
-  call L_rho % minimize(against=[(real(k, dp) * N / 4.0_dp, k = 1, 3)])
+       &                       partition=any_design(incidence_share()), &
+       &                       closed_form=[(real(k, dp) * N / 4.0_dp, k = 1, 3)])
+  call L_rho % minimize(partition)
 
   L_rho = partition_lagrangian('beam, exposed', &
        &                       physics_lagrangian(demand, objectives=[any_objective(edge_exposure(weight=N * N / 8.0_dp))]), &
-       &                       hardware_lagrangian(uniform_machine(4)), partition=any_design(incidence_share()))
-  call L_rho % minimize(against=[(real(k, dp) * N / 4.0_dp, k = 1, 3)])
+       &                       hardware_lagrangian(uniform_machine(4)), partition=any_design(incidence_share()), &
+       &                       closed_form=[(real(k, dp) * N / 4.0_dp, k = 1, 3)])
+  call L_rho % minimize(partition)
 
   ! on the speeds 1, 2, 1, 1
   L_rho = partition_lagrangian('beam, speeds', physics_lagrangian(demand), &
        &                       hardware_lagrangian(machine_supply(speed=[1.0_dp, 2.0_dp, 1.0_dp, 1.0_dp])), &
-       &                       partition=any_design(incidence_share()))
-  call L_rho % minimize(against=N * [1.0_dp, 3.0_dp, 4.0_dp] / 5.0_dp)
+       &                       partition=any_design(incidence_share()), &
+       &                       closed_form=N * [1.0_dp, 3.0_dp, 4.0_dp] / 5.0_dp)
+  call L_rho % minimize(partition)
 
 contains
 
@@ -121,7 +125,9 @@ contains
     left    = omega % boundary(x, 0.0_dp)
     right   = omega % boundary(x, L)
     omega_h = omega % discretize(time=points(num_instants), &
-         &                       space=points([(L * i / (num_points - 1.0_dp), i = 0, num_points - 1)]))
+         &                       space=points([(L * i / (num_points - 1.0_dp), i = 0, num_points - 1)]), &
+         &                       scheme=chain([(dirk(2), k = 1, num_instants - 1)], from=[(k, k = 1, num_instants - 1)]), &
+         &                       method=segment_trapezoid())
 
     ! a chosen solution, clamped at both ends, and the load it needs
     w_exact = sin(pi * (x / L)**2)**2 * cos(t)
@@ -142,10 +148,9 @@ contains
     lambda_L = bc_L % multiplier('lambda_L', [t])
     Lagrangian = adjoint*r + mu_x*r_x + lambda*ic + lambda_0*bc_0 + lambda_L*bc_L
 
-    ! its discretization, and the estimate
-    L_h      = Lagrangian % discretize(omega_h, time=chain([(dirk(2), k = 1, num_instants - 1)], &
-         &                             from=[(k, k = 1, num_instants - 1)]), space=segment_trapezoid())
-    estimate = exact % discretize(omega_h)
+    ! its restriction onto the points, and the estimate's
+    L_h      = restriction(Lagrangian, onto=omega_h)
+    estimate = restriction(exact, onto=omega_h)
 
   end subroutine beam_lagrangian
 

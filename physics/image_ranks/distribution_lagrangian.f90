@@ -13,6 +13,13 @@
 ! incidence of the points and the images where partition is
 ! incidence_share; the design states the cuts and the shares on each
 ! image, and the cuts it returns are their view, the cumulative loads.
+!
+! What the minimization is compared with is data of the problem, stated
+! on the Lagrangian: the cuts of a closed form, and whether it prints.
+! The one call returns the partition (image_partition):
+!
+!      L_rho = partition_lagrangian('speeds', physics, hardware, closed_form=[144.0_dp, 432.0_dp, 576.0_dp])
+!      call L_rho % minimize(partition)
 !=====================================================================!
 
 module distribution_lagrangian
@@ -20,10 +27,10 @@ module distribution_lagrangian
   use util_precision          , only : dp
   use operation_manifold      , only : continuous_manifold, discrete_manifold, interval, region, points, nodes, &
        &                               parameter
-  use operation_field         , only : continuous_field, discrete_field, integral
+  use operation_field         , only : continuous_field, discrete_field, restriction, integral, outcome
   use operation_field         , only : operator(+), operator(-), operator(*), operator(/)
   use operation_lagrangian    , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, &
-       &                               operator(+), operator(*), minimize_together
+       &                               operator(+), operator(*), assembly, restriction
   use operation_expansion     , only : expansion
   use operation_family        , only : dirk, chain
   use operation_finite_element, only : finite_element
@@ -38,12 +45,14 @@ module distribution_lagrangian
   implicit none
 
   private
-  public :: partition_lagrangian
+  public :: partition_lagrangian, image_partition
 
   !-------------------------------------------------------------------!
   ! The partition Lagrangian: the physics, the hardware and the solver
   ! it couples, and the design variables, the objectives and the
-  ! constraints of the coupling, added to the uniform distribution's
+  ! constraints of the coupling, added to the uniform distribution's.
+  ! Where a closed form gives the cuts, they are stated here and the
+  ! distance from them is printed; quiet, nothing is printed
   !-------------------------------------------------------------------!
 
   type :: partition_lagrangian
@@ -55,35 +64,45 @@ module distribution_lagrangian
      type(any_objective) , allocatable :: objectives(:)
      type(any_design)    , allocatable :: partition      ! the cuts, unless it is given
      type(any_constraint), allocatable :: constraints(:)
+     real(dp)            , allocatable :: closed_form(:) ! the cuts of the closed form
+     logical                           :: quiet = .false.
    contains
      procedure :: minimize
      procedure :: cuts_after_migration
      procedure :: cuts_by_capacity_share
   end type partition_lagrangian
 
+  !-------------------------------------------------------------------!
+  ! The partition of the degrees of freedom over the images, the
+  ! stationary point of a partition Lagrangian: its cuts, the degrees
+  ! of freedom each image owns, the shares f_kr of point k on image r
+  ! where the incidence is the design, and whether the minimization
+  ! converged
+  !-------------------------------------------------------------------!
+
+  type :: image_partition
+     real(dp), allocatable :: cuts(:)
+     real(dp), allocatable :: owned(:)
+     real(dp), allocatable :: shares(:, :)
+     type(outcome)         :: outcome
+  end type image_partition
+
 contains
 
   !===================================================================!
   ! Minimizes the partition Lagrangian, the library's contract: states
   ! the Lagrangian of each image for the program on its machine, finds
-  ! the stationary point of their sum over the cuts, returns the cuts,
-  ! the degrees of freedom owned, the convergence and, where the
-  ! incidence is the design, its shares, where asked, and
-  ! prints, unless quiet, the cuts, their distance from the closed form
-  ! they are minimized against, the loads, the time of each image, the
-  ! multipliers, the values each entry states and the degrees of
+  ! the stationary point of their sum over the cuts, returns the
+  ! partition there and prints, unless quiet, the cuts, their distance
+  ! from the closed form where one is stated, the loads, the time of
+  ! each image, the multipliers, the values each entry states and the degrees of
   ! freedom each image owns
   !===================================================================!
 
-  subroutine minimize(L_rho, cuts, owned, converged, against, quiet, shares)
+  subroutine minimize(L_rho, partition)
 
-    class(partition_lagrangian), intent(in)            :: L_rho
-    real(dp)                   , intent(out), optional :: cuts(:)      ! the cuts found
-    real(dp)                   , intent(out), optional :: owned(:)     ! the degrees of freedom each image owns
-    logical                    , intent(out), optional :: converged    ! the stop of the design iteration met
-    real(dp)                   , intent(in) , optional :: against(:)   ! the closed form, the distance printed
-    logical                    , intent(in) , optional :: quiet        ! print nothing
-    real(dp), allocatable      , intent(out), optional :: shares(:, :) ! the incidence found, f_kr, where it is the design
+    class(partition_lagrangian), intent(in)  :: L_rho
+    type(image_partition)      , intent(out) :: partition
 
     type(continuous_manifold)   , allocatable :: omega(:)
     type(discrete_manifold)     , allocatable :: omega_h(:)
@@ -96,6 +115,7 @@ contains
     type(continuous_field)      :: integrand, rest
     type(continuous_residual)   :: c
     type(ranked_image)          :: image
+    type(assembly)              :: A
     type(discrete_minimizer)    :: M_h
     type(discrete_field)        :: chosen
     character(len=16)           , allocatable :: coordinates(:), more(:)
@@ -107,12 +127,11 @@ contains
     character(len=16)           :: label
     real(dp)                    :: N
     integer                     :: P, owner, r, k, j, b, m, partition_count
-    logical                     :: met, first, printing, balanced
+    logical                     :: first, printing, balanced
 
     ! the machine's images and the program's degrees of freedom, and
     ! whether image 1 prints
-    printing = this_image() == 1
-    if (present(quiet)) printing = printing .and. .not. quiet
+    printing = this_image() == 1 .and. .not. L_rho % quiet
     P = L_rho % hardware % supply % image_count()
     N = L_rho % physics % demand % degrees_of_freedom()
     allocate(names(P - 1), start(P - 1), found(P - 1), cut(0:P), share(P), mu(P), time(P))
@@ -167,7 +186,8 @@ contains
             &                           design=[(parameter(trim(coordinates(k)), starts(k)), k = 1, size(starts))])
        omega_h(r) = omega(r) % discretize(time=points(2), &
             &                             space=nodes(points([real(r - 1, dp), r - 0.5_dp, real(r, dp)]), 1), &
-            &                             design=expansion(order=designs(1) % entry % expansion_order()))
+            &                             design=expansion(order=designs(1) % entry % expansion_order()), &
+            &                             scheme=chain([dirk(2), dirk(2)], from=[1, 2]), method=finite_element(degree=1))
 
        ! the image: its density, declared on its manifold first, then
        ! the program and the machine it pairs, its manifold, its cuts and
@@ -204,19 +224,20 @@ contains
        L(r) = integral(integrand, over=omega(r)) + L(r)
 
        ! the discrete counterparts, the estimate the load at the start
-       L_h(r) = L(r) % discretize(omega_h(r), time=chain([dirk(2), dirk(2)], from=[1, 2]), &
-            &                     space=finite_element(degree=1))
+       L_h(r) = restriction(L(r), onto=omega_h(r))
        cut(0) = 0.0_dp
        cut(P) = N
        cut(1:P - 1) = start
        rest = continuous_field(omega(r), [(cut(r) - cut(r - 1)) + 0.0_dp * omega(r) % coordinate('x')])
-       estimates(r) = rest % discretize(omega_h(r))
+       estimates(r) = restriction(rest, onto=omega_h(r))
 
     end do
 
     ! the stationary point of the sum over the images
+    A   = assembly(L_h)
     M_h = discrete_minimizer(L_h(1), newton(dense_direct()), design_iterations=100)
-    call minimize_together(L_h, estimates, solutions, by=M_h, converged=met)
+    call M_h % minimize(A, solutions, from=estimates)
+    partition % outcome = solutions(1) % outcome
 
     ! the cuts, the loads, the memory, the time of each image and the
     ! multipliers of its laws
@@ -247,7 +268,8 @@ contains
 
     ! image 1 prints them
     if (printing) then
-       write(*,'(a,a,a,i0,a,l1)') ' ', trim(L_rho % name), ', P = ', P, ', converged ', met
+       write(*,'(a,a,a,i0,a,l1)') ' ', trim(L_rho % name), ', P = ', P, ', converged ', &
+            &                         partition % outcome % converged
        do m = 1, size(designs)
           if (m == 1 .and. .not. allocated(L_rho % partition)) cycle
           write(*,'(a,a,a,a,a)') '   design variable           ', designs(m) % entry % description(), ' (', &
@@ -262,7 +284,8 @@ contains
                & constraints(m) % entry % description(L_rho % physics % demand, L_rho % hardware % supply)
        end do
        write(*,'(a,*(f10.4))')  '   cuts                      ', found
-       if (present(against)) write(*,'(a,es10.3)') '   |cuts - closed form|      ', maxval(abs(found - against))
+       if (allocated(L_rho % closed_form)) write(*,'(a,es10.3)') '   |cuts - closed form|      ', &
+            &                                                          maxval(abs(found - L_rho % closed_form))
        write(*,'(a,*(f10.4))')  '   loads                     ', share
        if (balanced) then
           write(*,'(a,*(es10.3))') '   time, -lambda             ', time
@@ -313,10 +336,9 @@ contains
     end associate
     if (allocated(L_rho % partition)) share = [cut(1), cut(2:P - 1) - cut(1:P - 2), N - cut(P - 1)]
     if (printing) write(*,'(a,*(f10.4))') '   degrees of freedom owned  ', share
-    if (present(cuts))      cuts      = found
-    if (present(converged)) converged = met
-    if (present(owned))     owned     = share
-    if (present(shares) .and. allocated(L_rho % partition)) shares = shares_of(partition_values)
+    partition % cuts  = found
+    partition % owned = share
+    if (allocated(L_rho % partition)) partition % shares = shares_of(partition_values)
 
   contains
 

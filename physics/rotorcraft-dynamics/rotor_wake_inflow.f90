@@ -57,10 +57,10 @@ program rotor_wake_inflow
   use util_precision          , only : dp
   use util_verbosity          , only : set_verbosity
   use operation_manifold      , only : continuous_manifold, discrete_manifold, interval, region, points
-  use operation_field         , only : continuous_field, discrete_field, cos, &
+  use operation_field         , only : continuous_field, discrete_field, restriction, cos, &
        &                               operator(+), operator(-), operator(*), operator(/)
   use operation_lagrangian    , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, &
-       &                               joined_lagrangian, operator(+), operator(*)
+       &                               joined_lagrangian, restriction, operator(+), operator(*)
   use operation_family        , only : dirk, bdf, chain
   use operation_finite_element, only : finite_element
   use operation_newton        , only : newton
@@ -114,13 +114,17 @@ program rotor_wake_inflow
   if (this_image() == 1) print '(a, f9.6, a, f9.6, a, f8.4, a)', 'lambda_0 = ', wake % lambda_0, '   mu_z = ', &
        & wake % mu_z, '   skew = ', wake % skew * 180.0_dp / pi, ' degrees'
 
+  ! the march, of every blade and of the sheet
+  march = chain([dirk(2), bdf(1), (bdf(2), j = 3, num_instants)], from=[(j, j = 1, num_instants)])
+
   ! the blades: the bound circulation, then the wake's unknowns
   do k = 1, 4
      omegas(k) = continuous_manifold(time=interval(0.0_dp, final_time), space=region(interval(cut, tip)))
      t = omegas(k) % coordinate('t')
      bound(k) = omegas(k) % unknown('blade_' // trim(azimuth(k)) // '_bound')
      call wake % declare_on(omegas(k), k, 'blade_' // trim(azimuth(k)))
-     omegas_h(k) = omegas(k) % discretize(time=points(num_instants), space=points(num_span))
+     omegas_h(k) = omegas(k) % discretize(time=points(num_instants), space=points(num_span), scheme=march, &
+          &                                  method=finite_element(degree=1))
   end do
 
   ! the sheet and its unknowns, then its faces
@@ -128,7 +132,8 @@ program rotor_wake_inflow
        &                    1.0_dp))), ['blade_0  ', 'blade_90 ', 'blade_180', 'blade_270'])
   tw  = wake % sheet % coordinate('t')
   phi = wake % sheet % coordinate('x')
-  sheet_h = wake % sheet % discretize(time=points(num_instants), space=points(num_age))
+  sheet_h = wake % sheet % discretize(time=points(num_instants), space=points(num_age), scheme=march, &
+       &                                method=finite_element(degree=1))
   edge    = wake % sheet % boundary(phi, 0.0_dp)
   initial = wake % sheet % boundary(tw, 0.0_dp)
 
@@ -159,18 +164,17 @@ program rotor_wake_inflow
   end if
 
   ! the images and their join
-  march = chain([dirk(2), bdf(1), (bdf(2), j = 3, num_instants)], from=[(j, j = 1, num_instants)])
   do k = 1, 4
-     L_h(k) = L_blade(k) % discretize(omegas_h(k), time=march, space=finite_element(degree=1))
+     L_h(k) = restriction(L_blade(k), onto=omegas_h(k))
   end do
-  L_h(5)   = L_sheet % discretize(sheet_h, time=march, space=finite_element(degree=1))
+  L_h(5)   = restriction(L_sheet, onto=sheet_h)
   L_joined = joined_lagrangian(L_h)
   call system_clock(count_0)
   seconds(2) = real(count_0 - count_1, dp) / rate
 
   ! the kernel at the sheet's points against its statement in numbers
   kernel   = wake % trailed_kernel(2, 1, 1, panels, tw, wake % age_of(phi))
-  kernel_h = kernel % discretize(sheet_h)
+  kernel_h = restriction(kernel, onto=sheet_h)
   kernel_error = 0.0_dp
   scale = 0.0_dp
   do at = 1, sheet_h % num_points(), max(1, sheet_h % num_points() / 997)
@@ -186,15 +190,15 @@ program rotor_wake_inflow
   do k = 1, 4
      allocate(zeros(1 + 2 * panels), source=0.0_dp)
      rest = continuous_field(omegas(k), zeros)
-     estimates(k) = rest % discretize(omegas_h(k))
+     estimates(k) = restriction(rest, onto=omegas_h(k))
      deallocate(zeros)
   end do
   allocate(zeros(12 * panels), source=0.0_dp)
   rest = continuous_field(wake % sheet, zeros)
-  estimates(5) = rest % discretize(sheet_h)
+  estimates(5) = restriction(rest, onto=sheet_h)
   if (this_image() == 1) call set_verbosity(1)
   M_h = discrete_minimizer(L_joined, newton(elimination(dense_direct()), tolerance=1.0e-10_dp))
-  call L_joined % minimize(estimates, solutions, by=M_h)
+  call M_h % minimize(L_joined, solutions, from=estimates)
   call system_clock(count_1)
   seconds(3) = real(count_1 - count_0, dp) / rate
 

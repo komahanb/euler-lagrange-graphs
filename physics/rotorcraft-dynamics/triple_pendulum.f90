@@ -41,8 +41,8 @@ program triple_pendulum
   use util_precision        , only : dp
   use util_verbosity        , only : set_verbosity
   use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points
-  use operation_field       , only : continuous_field, discrete_field, operator(+), operator(-)
-  use operation_lagrangian  , only : continuous_residual, discrete_residual, operator(+)
+  use operation_field       , only : continuous_field, discrete_field, restriction, operator(+), operator(-)
+  use operation_lagrangian  , only : continuous_residual, discrete_residual, restriction, operator(+)
   use operation_family      , only : dirk, bdf, chain
   use multibody_dynamics    , only : rigid_body, mechanism, joint_conditions, spherical, revolute
   use operation_newton      , only : newton
@@ -77,7 +77,8 @@ program triple_pendulum
 
   omega   = continuous_manifold(time=interval(0.0_dp, T_final))
   domega  = omega % boundary(omega % coordinate('t'), 0.0_dp)
-  omega_h = omega % discretize(time=points(num_instants))
+  omega_h = omega % discretize(time=points(num_instants), &
+       &                       scheme=chain([dirk(2), bdf(1), (bdf(2), k = 3, num_instants)], from=[(k, k = 1, num_instants)]))
   t       = omega % coordinate('t')
 
   ! the bars, turning about the vertical through the origin
@@ -99,17 +100,17 @@ program triple_pendulum
   r = continuous_residual(pendulum % lagrangian())
   g = continuous_residual(domega, pendulum % initial)
   residual = r + g
-  R_h = residual % discretize(omega_h, time=chain([dirk(2), bdf(1), (bdf(2), k = 3, num_instants)], &
-       &                                          from=[(k, k = 1, num_instants)]))
+  R_h = restriction(residual, onto=omega_h)
 
   ! the motion from the estimate, the convergence of every solve
   ! printed by image 1
   motion   = pendulum % estimate(omega)
-  estimate = motion % discretize(omega_h)
+  estimate = restriction(motion, onto=omega_h)
   if (this_image() == 1) call set_verbosity(1)
-  M_h = discrete_minimizer(R_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp, chord=.true.))
+  M_h = discrete_minimizer(R_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp, chord=.true.), &
+       &                   continued=.true.)
   if (this_image() == 1) print '(a)', tree(M_h)
-  call R_h % minimize(estimate, solution, continued=.true., by=M_h)
+  call M_h % minimize(R_h, solution, from=estimate)
 
   ! the energy at every instant, and the conditions of the joints
   energy = a % kinetic_energy() + b % kinetic_energy() + c % kinetic_energy() &

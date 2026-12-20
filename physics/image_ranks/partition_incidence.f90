@@ -130,15 +130,16 @@ program partition_incidence
        &                               exchange_volume, migration_cost, memory_capacity, phase_energy, undivided_body, &
        &                               edge_exposure, pinned_cut, share_support
   use distribution_inputs     , only : physics_lagrangian, solver_lagrangian, hardware_lagrangian
-  use distribution_lagrangian , only : partition_lagrangian
+  use distribution_lagrangian , only : partition_lagrangian, image_partition
 
   implicit none
 
   type(physics_lagrangian)   :: physics
   type(partition_lagrangian) :: L_rho
+  type(image_partition)      :: partition
   real(dp)                   :: N, ends(2), alpha_e
   integer                    :: P, k
-  real(dp), allocatable      :: plan(:, :), cuts(:), cuts_before(:)
+  real(dp), allocatable      :: plan(:, :), cuts_before(:)
   integer                    :: step
 
   ! the physics: a beam, a plate and a solid
@@ -149,29 +150,31 @@ program partition_incidence
 
   ! the physics on uniform machines of two, three and four images
   do P = 2, 4
-     L_rho = partition_lagrangian('uniform', physics, hardware_lagrangian(uniform_machine(P)), partition=incidence())
-     if (chosen(L_rho % name)) call L_rho % minimize(against=[(real(k, dp) * N / real(P, dp), k = 1, P - 1)])
+     L_rho = partition_lagrangian('uniform', physics, hardware_lagrangian(uniform_machine(P)), partition=incidence(), &
+          &                       closed_form=[(real(k, dp) * N / real(P, dp), k = 1, P - 1)])
+     if (chosen(L_rho % name)) call L_rho % minimize(partition)
   end do
 
   ! the machine's speeds
   L_rho = partition_lagrangian('speeds', physics, &
        &                       hardware_lagrangian(machine_supply(speed=[1.0_dp, 2.0_dp, 1.0_dp, 1.0_dp])), &
-       &                       partition=incidence())
-  if (chosen(L_rho % name)) call L_rho % minimize(against=[144.0_dp, 432.0_dp, 576.0_dp])
+       &                       partition=incidence(), closed_form=[144.0_dp, 432.0_dp, 576.0_dp])
+  if (chosen(L_rho % name)) call L_rho % minimize(partition)
 
   ! an image the machine reports without capacity
   L_rho = partition_lagrangian('an absent image', physics, &
        &                       hardware_lagrangian(machine_supply(speed=[(1.0_dp, k = 1, 4)], &
        &                                                          absent=[.false., .true., .false., .false.]), &
        &                                           constraints=[any_constraint(absent_image())]), &
-       &                       partition=incidence())
-  if (chosen(L_rho % name)) call L_rho % minimize(against=[240.0_dp, 240.0_dp, 480.0_dp])
+       &                       partition=incidence(), closed_form=[240.0_dp, 240.0_dp, 480.0_dp])
+  if (chosen(L_rho % name)) call L_rho % minimize(partition)
 
   ! the synchronized solver's makespan
   L_rho = partition_lagrangian('makespan', physics, &
        &                       hardware_lagrangian(machine_supply(speed=[1.0_dp, 2.0_dp, 1.0_dp, 1.0_dp])), &
-       &                       solver=synchronized(), partition=incidence())
-  if (chosen(L_rho % name)) call L_rho % minimize(against=[144.0_dp, 432.0_dp, 576.0_dp])
+       &                       solver=synchronized(), partition=incidence(), &
+       &                       closed_form=[144.0_dp, 432.0_dp, 576.0_dp])
+  if (chosen(L_rho % name)) call L_rho % minimize(partition)
 
   ! the hardware's frequencies under its power cap of 32, k = 1
   L_rho = partition_lagrangian('power', physics, &
@@ -179,14 +182,15 @@ program partition_incidence
        &                                                          power_cap=32.0_dp), &
        &                                           designs=[any_design(image_frequency())], &
        &                                           constraints=[any_constraint(power_cap())]), &
-       &                       partition=incidence())
-  if (chosen(L_rho % name)) call L_rho % minimize(against=[180.0_dp, 360.0_dp, 540.0_dp])
+       &                       partition=incidence(), closed_form=[180.0_dp, 360.0_dp, 540.0_dp])
+  if (chosen(L_rho % name)) call L_rho % minimize(partition)
 
   ! the values a cut exposes against the hardware's time of one value
   L_rho = partition_lagrangian('communication', physics, &
        &                       hardware_lagrangian(machine_supply(speed=[(1.0_dp, k = 1, 4)], exchange_time=20.0_dp)), &
-       &                       objectives=[any_objective(exchange_volume())], partition=incidence())
-  if (chosen(L_rho % name)) call L_rho % minimize(against=[150.0_dp, 320.0_dp, 510.0_dp])
+       &                       objectives=[any_objective(exchange_volume())], partition=incidence(), &
+       &                       closed_form=[150.0_dp, 320.0_dp, 510.0_dp])
+  if (chosen(L_rho % name)) call L_rho % minimize(partition)
 
   ! the partition's previous cuts against the hardware's time of a
   ! degree of freedom moved
@@ -194,65 +198,74 @@ program partition_incidence
        &                       hardware_lagrangian(machine_supply(speed=[(1.0_dp, k = 1, 4)], move_time=1.0_dp)), &
        &                       objectives=[any_objective(migration_cost(before=[100.0_dp, 300.0_dp, 500.0_dp]))], &
        &                       partition=incidence())
-  if (chosen(L_rho % name)) call L_rho % minimize(against=L_rho % cuts_after_migration([100.0_dp, 300.0_dp, 500.0_dp]))
+  L_rho % closed_form = L_rho % cuts_after_migration([100.0_dp, 300.0_dp, 500.0_dp])
+  if (chosen(L_rho % name)) call L_rho % minimize(partition)
 
   ! the physics' memory against the hardware's memory of each image,
   ! against the relaxed closed form
   L_rho = partition_lagrangian('memory', physics, &
        &                       hardware_lagrangian(machine_supply(speed=[(1.0_dp, k = 1, 4)], memory=[(650.0_dp, k = 1, 4)])), &
-       &                       constraints=[any_constraint(memory_capacity())], partition=incidence())
-  if (chosen(L_rho % name)) call L_rho % minimize(against=[180.0_dp, 360.0_dp, 540.0_dp])
+       &                       constraints=[any_constraint(memory_capacity())], partition=incidence(), &
+       &                       closed_form=[180.0_dp, 360.0_dp, 540.0_dp])
+  if (chosen(L_rho % name)) call L_rho % minimize(partition)
 
   ! the solver's second phase, against the relaxed closed form
   L_rho = partition_lagrangian('a second phase', physics, hardware_lagrangian(uniform_machine(4)), &
-       &                       solver=two_phases(), partition=incidence())
-  if (chosen(L_rho % name)) call L_rho % minimize(against=[180.0_dp, 360.0_dp, 540.0_dp])
+       &                       solver=two_phases(), partition=incidence(), closed_form=[180.0_dp, 360.0_dp, 540.0_dp])
+  if (chosen(L_rho % name)) call L_rho % minimize(partition)
 
   ! the physics' plate whole on image 2, against the relaxed closed form
   L_rho = partition_lagrangian('a body undivided', &
        &                       physics_lagrangian(physics % demand, constraints=[any_constraint(undivided_body(body=2, image=2))]), &
-       &                       hardware_lagrangian(uniform_machine(4)), partition=incidence())
-  if (chosen(L_rho % name)) call L_rho % minimize(against=[180.0_dp, 360.0_dp, 540.0_dp])
+       &                       hardware_lagrangian(uniform_machine(4)), partition=incidence(), &
+       &                       closed_form=[180.0_dp, 360.0_dp, 540.0_dp])
+  if (chosen(L_rho % name)) call L_rho % minimize(partition)
 
   ! the physics' preference: the first cut at the plate's end
   L_rho = partition_lagrangian('preference', &
        &                       physics_lagrangian(physics % demand, constraints=[any_constraint(pinned_cut(cut=1, at=ends(2)))]), &
-       &                       hardware_lagrangian(uniform_machine(4)), partition=incidence())
-  if (chosen(L_rho % name)) call L_rho % minimize(against=[240.0_dp, 400.0_dp, 560.0_dp])
+       &                       hardware_lagrangian(uniform_machine(4)), partition=incidence(), &
+       &                       closed_form=[240.0_dp, 400.0_dp, 560.0_dp])
+  if (chosen(L_rho % name)) call L_rho % minimize(partition)
 
   ! the same three with the exposure of the physics' edges, alpha_e =
   ! N^2 / (2 P), against the rank form's ordered closed forms
   L_rho = partition_lagrangian('memory, exposed', &
        &                       physics_lagrangian(physics % demand, objectives=[any_objective(edge_exposure(weight=alpha_e))]), &
        &                       hardware_lagrangian(machine_supply(speed=[(1.0_dp, k = 1, 4)], memory=[(650.0_dp, k = 1, 4)])), &
-       &                       constraints=[any_constraint(memory_capacity())], partition=incidence())
-  if (chosen(L_rho % name)) call L_rho % minimize(against=[225.0_dp, 395.0_dp, 557.5_dp])
+       &                       constraints=[any_constraint(memory_capacity())], partition=incidence(), &
+       &                       closed_form=[225.0_dp, 395.0_dp, 557.5_dp])
+  if (chosen(L_rho % name)) call L_rho % minimize(partition)
 
   L_rho = partition_lagrangian('a second phase, exposed', &
        &                       physics_lagrangian(physics % demand, objectives=[any_objective(edge_exposure(weight=alpha_e))]), &
-       &                       hardware_lagrangian(uniform_machine(4)), solver=two_phases(), partition=incidence())
-  if (chosen(L_rho % name)) call L_rho % minimize(against=[135.0_dp, 330.0_dp, 525.0_dp])
+       &                       hardware_lagrangian(uniform_machine(4)), solver=two_phases(), partition=incidence(), &
+       &                       closed_form=[135.0_dp, 330.0_dp, 525.0_dp])
+  if (chosen(L_rho % name)) call L_rho % minimize(partition)
 
   L_rho = partition_lagrangian('undivided, exposed', &
        &                       physics_lagrangian(physics % demand, objectives=[any_objective(edge_exposure(weight=alpha_e))], &
        &                                          constraints=[any_constraint(undivided_body(body=2, image=2))]), &
-       &                       hardware_lagrangian(uniform_machine(4)), partition=incidence())
-  if (chosen(L_rho % name)) call L_rho % minimize(against=[60.0_dp, 280.0_dp, 500.0_dp])
+       &                       hardware_lagrangian(uniform_machine(4)), partition=incidence(), &
+       &                       closed_form=[60.0_dp, 280.0_dp, 500.0_dp])
+  if (chosen(L_rho % name)) call L_rho % minimize(partition)
 
   ! the support of the incidence, each point shared only within one
   ! step of the starting plan, the locality a massively parallel solve
   ! needs: on equal images the optimum is the starting plan, which the
   ! support binds nowhere
   L_rho = partition_lagrangian('uniform, supported', physics, hardware_lagrangian(uniform_machine(4)), &
-       &                       constraints=[any_constraint(share_support())], partition=incidence())
-  if (chosen(L_rho % name)) call L_rho % minimize(against=[180.0_dp, 360.0_dp, 540.0_dp])
+       &                       constraints=[any_constraint(share_support())], partition=incidence(), &
+       &                       closed_form=[180.0_dp, 360.0_dp, 540.0_dp])
+  if (chosen(L_rho % name)) call L_rho % minimize(partition)
 
   ! on the speeds 1, 2, 1, 1 the optimum lies beyond one step: one
   ! solve gives the nearest reachable plan, the march the optimum
   L_rho = partition_lagrangian('speeds, supported', physics, &
        &                       hardware_lagrangian(machine_supply(speed=[1.0_dp, 2.0_dp, 1.0_dp, 1.0_dp])), &
-       &                       constraints=[any_constraint(share_support())], partition=incidence())
-  if (chosen(L_rho % name)) call L_rho % minimize(against=[144.0_dp, 432.0_dp, 576.0_dp])
+       &                       constraints=[any_constraint(share_support())], partition=incidence(), &
+       &                       closed_form=[144.0_dp, 432.0_dp, 576.0_dp])
+  if (chosen(L_rho % name)) call L_rho % minimize(partition)
 
   ! the march on the supported incidence: each step's plan the next
   ! step's start and the centre of its support, so that work moves one
@@ -260,24 +273,24 @@ program partition_incidence
   ! steps; on the speeds 1, 2, 1, 1, from 165, 384, 552 after the first
   ! step to 144, 432, 576
   if (chosen('speeds, marched')) then
-     allocate(cuts(3), cuts_before(3))
      cuts_before = [180.0_dp, 360.0_dp, 540.0_dp]
      do step = 1, 12
         if (allocated(plan)) then
            L_rho = partition_lagrangian('speeds, marched', physics, &
                 &                       hardware_lagrangian(machine_supply(speed=[1.0_dp, 2.0_dp, 1.0_dp, 1.0_dp])), &
                 &                       constraints=[any_constraint(share_support(before=plan))], &
-                &                       partition=any_design(incidence_share(before=plan)))
+                &                       partition=any_design(incidence_share(before=plan)), quiet=.true.)
         else
            L_rho = partition_lagrangian('speeds, marched', physics, &
                 &                       hardware_lagrangian(machine_supply(speed=[1.0_dp, 2.0_dp, 1.0_dp, 1.0_dp])), &
-                &                       constraints=[any_constraint(share_support())], partition=incidence())
+                &                       constraints=[any_constraint(share_support())], partition=incidence(), quiet=.true.)
         end if
-        call L_rho % minimize(cuts=cuts, shares=plan, quiet=.true.)
-        write(*,'(a,i3,a,3f10.4,a,es10.3)') ' speeds, marched, step', step, ', cuts ', cuts, &
-             & ', |cuts - closed form| ', maxval(abs(cuts - [144.0_dp, 432.0_dp, 576.0_dp]))
-        if (maxval(abs(cuts - cuts_before)) < 1.0e-9_dp * N) exit
-        cuts_before = cuts
+        call L_rho % minimize(partition)
+        plan = partition % shares
+        write(*,'(a,i3,a,3f10.4,a,es10.3)') ' speeds, marched, step', step, ', cuts ', partition % cuts, &
+             & ', |cuts - closed form| ', maxval(abs(partition % cuts - [144.0_dp, 432.0_dp, 576.0_dp]))
+        if (maxval(abs(partition % cuts - cuts_before)) < 1.0e-9_dp * N) exit
+        cuts_before = partition % cuts
      end do
   end if
 

@@ -32,10 +32,10 @@ program forced_oscillator
   use operation_expansion   , only : expansion
   use operation_expression  , only : expression, partial_in_coordinate
   use util_derivative_terms , only : derivative_terms, symmetric_terms, coefficient
-  use operation_field       , only : continuous_field, discrete_field, integral, sin, max, &
+  use operation_field       , only : continuous_field, discrete_field, restriction, integral, sin, max, &
        &                             operator(+), operator(-), operator(*), operator(/)
-  use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, operator(+), &
-       &                             operator(*), equidistribution
+  use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, restriction, &
+       &                             operator(+), operator(*), equidistribution
   use operation_family      , only : family, dirk, bdf, chain
   use operation_newton      , only : newton
   use operation_elimination , only : elimination
@@ -220,16 +220,16 @@ contains
     call oscillator(objective, manifold, L, G)
     if (present(seeds)) then
        manifold_bar = manifold % discretize(time=points(t), design=expansion(1, &
-            & spread(spread(0.0_dp, 1, 1), 2, size(seeds, 2)), seeds))
+            & spread(spread(0.0_dp, 1, 1), 2, size(seeds, 2)), seeds), scheme=families_of(kind, size(t)))
     else
-       manifold_bar = manifold % discretize(time=points(t), design=expansion(order=0))
+       manifold_bar = manifold % discretize(time=points(t), design=expansion(order=0), scheme=families_of(kind, size(t)))
     end if
-    L_bar = L % discretize(manifold_bar, time=families_of(kind, size(t)))
+    L_bar = restriction(L, onto=manifold_bar)
     if (present(adjoint)) L_bar % instant_multiplier = 'pin of the instants'
     rest     = continuous_field(manifold, [0.0_dp])
-    estimate = rest % discretize(manifold_bar)
+    estimate = restriction(rest, onto=manifold_bar)
     M_bar    = discrete_minimizer(L_bar, newton(elimination(dense_direct()), tolerance=1.0e-14_dp))
-    call L_bar % minimize(estimate, solution, by=M_bar)
+    call M_bar % minimize(L_bar, solution, from=estimate)
 
     G_bar   = G % at(solution)
     G_value = G_bar % value(1, 1)
@@ -312,14 +312,14 @@ contains
     type(discrete_field)        :: estimate, solution, G_bar
 
     call oscillator(objective, manifold, L, G)
-    manifold_bar = manifold % discretize(time=points(11), design=expansion(order=0))
-    L_bar = L % discretize(manifold_bar, time=families_of('dirk', 11), &
-         &                 placement=equidistribution(tolerance=1.0e-8_dp, pool=[dirk(4)]))
+    manifold_bar = manifold % discretize(time=points(11), design=expansion(order=0), scheme=families_of('dirk', 11), &
+         &                               placement=equidistribution(tolerance=1.0e-8_dp, pool=[dirk(4)]))
+    L_bar    = restriction(L, onto=manifold_bar)
     rest     = continuous_field(manifold, [0.0_dp])
-    estimate = rest % discretize(manifold_bar)
+    estimate = restriction(rest, onto=manifold_bar)
     M_bar    = discrete_minimizer(L_bar, newton(elimination(dense_direct()), tolerance=1.0e-14_dp))
     call set_verbosity(1)
-    call L_bar % minimize(estimate, solution, by=M_bar)
+    call M_bar % minimize(L_bar, solution, from=estimate)
     call set_verbosity(0)
     G_bar = G % at(solution)
     print '(a, a7, a, es24.16, a, es24.16, a, es10.2)', 'adaptive: ', objective, '  G ', G_bar % value(1, 1), &
@@ -411,12 +411,13 @@ contains
     do j = 0, 5
        m = 12 * 2**j
        times = [(T_final * real(k, dp) / real(m, dp), k = 0, m)]
-       manifold_bar = manifold % discretize(time=points(times), design=expansion(order=0))
-       L_bar    = L % discretize(manifold_bar, time=families_of('dirk', size(times)))
+       manifold_bar = manifold % discretize(time=points(times), design=expansion(order=0), &
+            &                               scheme=families_of('dirk', size(times)))
+       L_bar    = restriction(L, onto=manifold_bar)
        rest     = continuous_field(manifold, [sin(1.0_dp), -cos(1.0_dp), 0.0_dp])
-       estimate = rest % discretize(manifold_bar)
+       estimate = restriction(rest, onto=manifold_bar)
        M_bar    = discrete_minimizer(L_bar, newton(elimination(dense_direct()), tolerance=1.0e-14_dp))
-       call L_bar % minimize(estimate, solution, by=M_bar)
+       call M_bar % minimize(L_bar, solution, from=estimate)
        G_bar     = G_field % at(solution)
        values(j) = G_bar % value(1, 1)
        if (j < 2) then
@@ -509,8 +510,9 @@ contains
     do j = 0, 5
        m = 12 * 2**j
        times = [(T_final * real(k, dp) / real(m, dp), k = 0, m)]
-       manifold_bar = manifold % discretize(time=points(times), design=expansion(order=0))
-       L_bar    = L % discretize(manifold_bar, time=families_of('dirk', size(times)))
+       manifold_bar = manifold % discretize(time=points(times), design=expansion(order=0), &
+            &                               scheme=families_of('dirk', size(times)))
+       L_bar    = restriction(L, onto=manifold_bar)
        if (all_levels) then
           rest  = continuous_field(manifold, [sin(1.0_dp), -cos(1.0_dp), 0.0_dp, 0.0_dp, 0.0_dp, -1.0_dp, &
                &                              0.5_dp * cos(1.0_dp), 0.0_dp, 0.0_dp])
@@ -518,9 +520,9 @@ contains
           rest  = continuous_field(manifold, [sin(1.0_dp), -cos(1.0_dp), 0.0_dp, 0.0_dp, 0.0_dp, -1.0_dp, &
                &                              0.5_dp * cos(1.0_dp)])
        end if
-       estimate = rest % discretize(manifold_bar)
+       estimate = restriction(rest, onto=manifold_bar)
        M_bar    = discrete_minimizer(L_bar, newton(elimination(dense_direct()), tolerance=1.0e-14_dp))
-       call L_bar % minimize(estimate, solution, by=M_bar)
+       call M_bar % minimize(L_bar, solution, from=estimate)
        G_bar     = G_field % at(solution)
        values(j) = G_bar % value(1, 1)
        if (j < 2) then

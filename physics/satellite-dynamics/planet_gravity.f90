@@ -59,8 +59,8 @@ program planet_gravity
 
   use util_precision        , only : dp
   use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points
-  use operation_field       , only : continuous_field, discrete_field, operator(+)
-  use operation_lagrangian  , only : continuous_residual, discrete_residual, operator(+)
+  use operation_field       , only : continuous_field, discrete_field, restriction, operator(+)
+  use operation_lagrangian  , only : continuous_residual, discrete_residual, restriction, operator(+)
   use operation_family      , only : dirk, chain
   use multibody_dynamics    , only : rigid_body, mechanism, central_gravity
   use operation_newton      , only : newton
@@ -189,17 +189,17 @@ contains
     integer :: k
     omega   = continuous_manifold(time=interval(0.0_dp, duration))
     domega  = omega % boundary(omega % coordinate('t'), 0.0_dp)
-    omega_h = omega % discretize(time=points(n))
+    families = chain([dirk(2), dirk(4)], from=[1, 2])
+    omega_h = omega % discretize(time=points(n), scheme=families % extension(n))
     orbit   = mechanism(omega % coordinate('t'), planet=planet)
     call orbit % body(omega, b, 'body', [1.0_dp, 0.0_dp, 0.0_dp], 1.0_dp, inertia, velocity=velocity, &
          & angular_velocity=angular_velocity)
     residual = continuous_residual(orbit % lagrangian()) + continuous_residual(domega, orbit % initial)
-    families = chain([dirk(2), dirk(4)], from=[1, 2])
-    R_h      = residual % discretize(omega_h, time=families % extension(n))
+    R_h      = restriction(residual, onto=omega_h)
     motion   = orbit % estimate(omega)
-    estimate = motion % discretize(omega_h)
-    M_h = discrete_minimizer(R_h, newton(elimination(dense_direct()), tolerance=1.0e-12_dp))
-    call R_h % minimize(estimate, solution, continued=.true., by=M_h)
+    estimate = restriction(motion, onto=omega_h)
+    M_h = discrete_minimizer(R_h, newton(elimination(dense_direct()), tolerance=1.0e-12_dp), continued=.true.)
+    call M_h % minimize(R_h, solution, from=estimate)
     t = [(omega_h % instant(k), k = 1, n)]
     allocate(x(n, 3), v(n, 3), eta(n), eps(n))
     do k = 1, 3

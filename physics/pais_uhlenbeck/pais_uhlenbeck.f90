@@ -26,15 +26,11 @@ program pais_uhlenbeck
   use util_verbosity        , only : set_verbosity
   use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points, parameter
   use operation_expansion   , only : expansion
-  use operation_field       , only : continuous_field, discrete_field, integral, &
+  use operation_field       , only : continuous_field, discrete_field, restriction, integral, &
        &                             operator(+), operator(-), operator(*), operator(/), operator(**)
-  use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, operator(+), &
-       &                             operator(*)
+  use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, restriction, &
+       &                             operator(+), operator(*)
   use operation_family      , only : family, dirk, bdf, chain
-  use operation_newton      , only : newton
-  use operation_elimination , only : elimination
-  use operation_dense_direct, only : dense_direct
-  use operation_minimization, only : discrete_minimizer
 
   implicit none
 
@@ -89,7 +85,6 @@ contains
     type(continuous_lagrangian) :: L
     type(discrete_manifold)     :: manifold_bar
     type(discrete_lagrangian)   :: L_bar
-    type(discrete_minimizer)    :: M_bar
     type(discrete_field)        :: estimate, solution, J_bar, lambda_s_bar
     type(family), allocatable   :: families(:)
     integer :: k
@@ -119,12 +114,12 @@ contains
        families(k) = bdf(p)
        if (families(k) % history_depth(1) > k - 1) families(k) = dirk(p)
     end do
-    manifold_bar = manifold % discretize(time=points(n), design=expansion(order=1))
-    L_bar    = L % discretize(manifold_bar, time=chain(families, from=[(k, k = 1, n)]))
+    manifold_bar = manifold % discretize(time=points(n), design=expansion(order=1), &
+         &                               scheme=chain(families, from=[(k, k = 1, n)]))
+    L_bar    = restriction(L, onto=manifold_bar)
     rest     = continuous_field(manifold, [1.0_dp])
-    estimate = rest % discretize(manifold_bar)
-    M_bar    = discrete_minimizer(L_bar, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
-    call L_bar % minimize(estimate, solution, by=M_bar)
+    estimate = restriction(rest, onto=manifold_bar)
+    call L_bar % minimize(solution, from=estimate)
 
     J_bar        = J % at(solution)
     tangent      = J_bar % value(1, 1:3)
@@ -143,7 +138,6 @@ contains
     type(continuous_lagrangian) :: L
     type(discrete_manifold)     :: manifold_bar
     type(discrete_lagrangian)   :: L_bar
-    type(discrete_minimizer)    :: M_bar
     type(discrete_field)        :: estimate, solution, J_bar, lambda_s_bar, react
     type(continuous_field)      :: w
     type(family), allocatable   :: families(:)
@@ -174,12 +168,14 @@ contains
        families(k) = bdf(p)
        if (families(k) % history_depth(1) > k - 1) families(k) = dirk(p)
     end do
-    manifold_bar = manifold % discretize(time=points(n), design=expansion(order=2, along=reshape([1.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 1.0_dp, 1.0_dp], [2, 3])))
-    L_bar    = L % discretize(manifold_bar, time=chain(families, from=[(k, k = 1, n)]))
+    manifold_bar = manifold % discretize(time=points(n), &
+         &                               design=expansion(order=2, along=reshape([1.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 1.0_dp, &
+         &                                                                        1.0_dp], [2, 3])), &
+         &                               scheme=chain(families, from=[(k, k = 1, n)]))
+    L_bar    = restriction(L, onto=manifold_bar)
     rest     = continuous_field(manifold, [1.0_dp])
-    estimate = rest % discretize(manifold_bar)
-    M_bar    = discrete_minimizer(L_bar, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
-    call L_bar % minimize(estimate, solution, by=M_bar)
+    estimate = restriction(rest, onto=manifold_bar)
+    call L_bar % minimize(solution, from=estimate)
 
     J_bar        = J % at(solution)
     seeded       = J_bar % value(1, 1:7)

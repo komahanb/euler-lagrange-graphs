@@ -63,8 +63,8 @@ program blade_on_hub
   use util_precision          , only : dp
   use util_verbosity          , only : set_verbosity
   use operation_manifold      , only : continuous_manifold, discrete_manifold, interval, region, points
-  use operation_field         , only : continuous_field, discrete_field
-  use operation_lagrangian    , only : continuous_residual, discrete_residual, operator(+)
+  use operation_field         , only : continuous_field, discrete_field, restriction
+  use operation_lagrangian    , only : continuous_residual, discrete_residual, restriction, operator(+)
   use operation_family        , only : dirk, bdf, chain
   use operation_finite_element, only : finite_element
   use operation_elasticity    , only : elastic_body, elastic_beam
@@ -93,6 +93,7 @@ program blade_on_hub
   type(continuous_field)      :: t, x, motion
   type(discrete_field)        :: estimate, solution, reactions, tip_h
   type(continuous_residual)   :: residual
+  type(chain)                 :: march
   type(discrete_residual)     :: R_h
   type(discrete_minimizer)    :: M_h
   type(mechanism)             :: spinner
@@ -154,26 +155,25 @@ program blade_on_hub
   ! the laws of the spinner's Lagrangian, the initial data, and for the
   ! beam its root fixed to the hub: one residual
   residual = continuous_residual(spinner % lagrangian()) + continuous_residual(initial, spinner % initial)
+  march    = chain([dirk(2), (bdf(1), k = 2, num_instants)], from=[(k, k = 1, num_instants)])
   if (trim(model) == 'beam') then
      residual = residual + continuous_residual(left, spinner % root)
-     omega_h  = omega % discretize(time=points(num_instants), space=points(span_points))
-     R_h = residual % discretize(omega_h, time=chain([dirk(2), (bdf(1), k = 2, num_instants)], &
-          &                                          from=[(k, k = 1, num_instants)]), space=finite_element(degree=3))
+     omega_h  = omega % discretize(time=points(num_instants), space=points(span_points), scheme=march, &
+          &                        method=finite_element(degree=3))
   else
-     omega_h = omega % discretize(time=points(num_instants))
-     R_h = residual % discretize(omega_h, time=chain([dirk(2), (bdf(1), k = 2, num_instants)], &
-          &                                          from=[(k, k = 1, num_instants)]))
+     omega_h  = omega % discretize(time=points(num_instants), scheme=march)
   end if
+  R_h = restriction(residual, onto=omega_h)
 
   ! the motion from the estimate, the convergence of every solve
   ! printed by image 1
   motion   = spinner % estimate(omega)
-  estimate = motion % discretize(omega_h)
+  estimate = restriction(motion, onto=omega_h)
   if (this_image() == 1) call set_verbosity(1)
   M_h = discrete_minimizer(R_h, newton(elimination(dense_direct(equilibrated=trim(model) == 'beam')), &
-       &                              tolerance=1.0e-13_dp, chord=.true.))
+       &                              tolerance=1.0e-13_dp, chord=.true.), continued=.true.)
   if (this_image() == 1) print '(a)', tree(M_h)
-  call R_h % minimize(estimate, solution, continued=.true., by=M_h)
+  call M_h % minimize(R_h, solution, from=estimate)
 
   names = [character(len=32) :: 'driver_4', 'driver_5', 'driver_6']
   reactions = solution % fields(names)

@@ -70,7 +70,7 @@
 ! their multipliers. The initial data and the flexible blades' root
 ! conditions complete the problem. Each manifold is discretized on its
 ! own points, along the same instants and by the same march, and the
-! statement solved is the join of the discretizations (joined_residual
+! statement solved is the join of the restrictions (joined_residual
 ! and joined_lagrangian): each part's own unknowns are numbered after
 ! those of the parts before it, and at the first point of each moment
 ! a pullback is the unknown it pulls back, its row added into that
@@ -132,7 +132,7 @@
 ! of the revolutions. Several scenarios retain one set of design
 ! coordinates: each scenario has its own motion and stress bounds,
 ! while the first states mass and the inequalities on thickness alone
-! (minimize_together, the scenarios' joins iterated together).
+! (assembly, the scenarios' joins iterated together).
 !
 ! THE AIR. With aerodynamics = blade_element each flexible beam bears
 ! the loads of the blade element with the inflow of hover's momentum
@@ -744,10 +744,10 @@ program rotorcraft_dynamics
   use operation_manifold, only : continuous_manifold, discrete_manifold, interval, region, points, parameter
   use operation_expansion, only : expansion
   use operation_expression, only : expression, jet_form, FIRST_COORDINATE
-  use operation_field   , only : continuous_field, discrete_field, integral, maximum, heaviside, united, union_at, &
+  use operation_field   , only : continuous_field, discrete_field, restriction, integral, maximum, heaviside, united, union_at, &
        &                         operator(+), operator(-), operator(*), operator(/), exp, sqrt, sin, cos, max
   use operation_lagrangian, only : continuous_residual, discrete_residual, continuous_lagrangian, &
-       &                           discrete_lagrangian, operator(+), operator(*), minimize_together, &
+       &                           discrete_lagrangian, operator(+), operator(*), assembly, restriction, &
        &                           joined_lagrangian, joined_residual
   use operation_discretization, only : START_HISTORY, START_TAYLOR, START_TAYLOR_TOP, START_COPY
   use operation_family  , only : family, dirk, chain, FAMILY_NAMES
@@ -880,7 +880,7 @@ program rotorcraft_dynamics
   ! radius and its twist in degrees, the slope of the lift, the drag
   ! polar; to optimize, the least thrust of each flexible beam, the
   ! rate of the power in the objective and the tolerance of the design
-  logical  :: blade_element, pitch_of_cap, design_converged = .true.
+  logical  :: blade_element, pitch_of_cap
   real(dp) :: pitch, twist, lift_slope, drag_polar(3), thrust_required, power_rate, design_tolerance
   ! the trim: the setting's pitch and cyclic pitch are the design, and the
   ! airframe's thrust and its moments about x and y meet their targets,
@@ -951,6 +951,7 @@ program rotorcraft_dynamics
   logical :: optimizing, continued, scene_sent = .false.
   integer :: extrapolation, extrapolation_of_space
   type(discrete_minimizer) :: M_h
+  type(assembly)           :: L_scenarios
   type(newton)             :: block_minimizer
   type(dense_direct)       :: direct
   logical                  :: lagrangian_stated
@@ -1768,9 +1769,9 @@ program rotorcraft_dynamics
         scene_sent = .true.
         if (this_image() == 1) print '(a, a, a, a, a)', 'the march of the rotor, ', models, ' blades, ', &
              & trim(scenario(j)), ', the initial design'
-        M_h = discrete_minimizer(R_h(j), block_minimizer)
-        call R_h(j) % minimize(estimates(:, j), solutions(:, j), continued=continued, &
-             & start=extrapolation, start_of_space=extrapolation_of_space, by=M_h)
+        M_h = discrete_minimizer(R_h(j), block_minimizer, continued=continued, start=extrapolation, &
+             &                   start_of_space=extrapolation_of_space)
+        call M_h % minimize(R_h(j), solutions(:, j), from=estimates(:, j))
         call reported(scenario(j), ns == 1, rotors(j), masses(:, j), kss(:, j), thrusts(:, j), powers(:, j), &
              & loads(:, j), sections(:, j), rises(:, j), solutions(:, j), 'initial')
      end do
@@ -1781,14 +1782,17 @@ program rotorcraft_dynamics
   end do
   if (.not. scene_sent) call scene_record(rotors(1))
 
-  ! the minimizer of every block: the march over the blocks, and the
-  ! minimizer of a block, of the Lagrangian or of the residual stated
+  ! the minimizer of every block: the march over the blocks, where each
+  ! begins, and the minimizer of a block, of the Lagrangian or of the
+  ! residual stated
   if (lagrangian_stated) then
      M_h = discrete_minimizer(L_h(1), block_minimizer, design_iterations=design_iterations, &
-          &                   design_tolerance=design_tolerance)
+          &                   design_tolerance=design_tolerance, continued=continued, start=extrapolation, &
+          &                   start_of_space=extrapolation_of_space)
   else
      M_h = discrete_minimizer(R_h(1), block_minimizer, design_iterations=design_iterations, &
-          &                   design_tolerance=design_tolerance)
+          &                   design_tolerance=design_tolerance, continued=continued, start=extrapolation, &
+          &                   start_of_space=extrapolation_of_space)
   end if
   if (this_image() == 1) print '(a)', tree(M_h)
 
@@ -1803,10 +1807,10 @@ program rotorcraft_dynamics
      do j = 1, ns
         scenario_estimates((j - 1) * k + 1:j * k) = estimates(:, j)
      end do
-     call minimize_together(L_h(1:ns), scenario_estimates, scenario_solutions, continued=continued, &
-          & start=extrapolation, start_of_space=extrapolation_of_space, by=M_h, converged=design_converged)
-     if (this_image() == 1 .and. .not. design_converged) print '(a)', 'the design iteration ended at its most &
-          &iterates short of its tolerance; the design reported is the last it accepted'
+     L_scenarios = assembly(L_h(1:ns))
+     call M_h % minimize(L_scenarios, scenario_solutions, from=scenario_estimates)
+     if (this_image() == 1 .and. .not. scenario_solutions(1) % outcome % converged) print '(a)', 'the design iteration &
+          &ended at its most iterates short of its tolerance; the design reported is the last it accepted'
      do j = 1, ns
         solutions(:, j) = scenario_solutions((j - 1) * k + 1:j * k)
      end do
@@ -1819,11 +1823,9 @@ program rotorcraft_dynamics
         if (this_image() == 1) print '(a, a, a, a)', 'the march of the rotor, ', models, ' blades, ', &
              & trim(scenario(j))
         if (lagrangian_stated) then
-           call L_h(j) % minimize(estimates(:, j), solutions(:, j), continued=continued, &
-                & start=extrapolation, start_of_space=extrapolation_of_space, by=M_h)
+           call M_h % minimize(L_h(j), solutions(:, j), from=estimates(:, j))
         else
-           call R_h(j) % minimize(estimates(:, j), solutions(:, j), continued=continued, &
-                & start=extrapolation, start_of_space=extrapolation_of_space, by=M_h)
+           call M_h % minimize(R_h(j), solutions(:, j), from=estimates(:, j))
         end if
      end do
      do j = 1, ns
@@ -1915,8 +1917,8 @@ contains
   ! flexible blade, which bears that blade alone and reads its cap by
   ! the pullbacks of the cap's unknowns; the push rods' amplitudes of
   ! the scenario, the functions, the statement of each manifold
-  ! discretized by the method of its blade, the join of the
-  ! discretizations, and the estimate on each manifold. The statement
+  ! restricted onto its points, by the method of its blade, the join of
+  ! the restrictions, and the estimate on each manifold. The statement
   ! is a Lagrangian, L_h, where the laws are paired with their
   ! multipliers, for the sensitivities or the optimization of strips
   ! of beams and plates, and a residual, R_h, otherwise;
@@ -2071,11 +2073,15 @@ contains
     else
        along_design = expansion(order=0)
     end if
+    ! the march, of every manifold: the first instant bears the initial
+    ! data; each step after it the scheme of its interval, near t = 0 at
+    ! the start the setup chooses; each step a block, or each revolution
+    march     = marched_chain()
     omegas(0) = over_time()
     if (size(designs) > 0) then
-       omegas_h(0) = omegas(0) % discretize(time=instants, design=along_design)
+       omegas_h(0) = omegas(0) % discretize(time=instants, design=along_design, scheme=march)
     else
-       omegas_h(0) = omegas(0) % discretize(time=instants)
+       omegas_h(0) = omegas(0) % discretize(time=instants, scheme=march)
     end if
     time_h      = omegas_h(0)
     root_corner = [0.0_dp, -chord / 2.0_dp, -thickness(1) / 2.0_dp]
@@ -2103,9 +2109,11 @@ contains
        end if
        omegas(s) = over_time(area)
        if (size(designs) > 0) then
-          omegas_h(s) = omegas(s) % discretize(time=instants, space=blade_mesh(s) % points, design=along_design)
+          omegas_h(s) = omegas(s) % discretize(time=instants, space=blade_mesh(s) % points, design=along_design, &
+               &                                  scheme=march, method=blade_mesh(s) % shape_functions)
        else
-          omegas_h(s) = omegas(s) % discretize(time=instants, space=blade_mesh(s) % points)
+          omegas_h(s) = omegas(s) % discretize(time=instants, space=blade_mesh(s) % points, scheme=march, &
+               &                                  method=blade_mesh(s) % shape_functions)
        end if
        x(s) = omegas(s) % coordinate('x')
        if (body >= BODY_PLATE) y(s) = omegas(s) % coordinate('y')
@@ -2600,9 +2608,11 @@ contains
        sheet_s = wake % sheet % coordinate('x')
        if (size(designs) > 0) then
           sheet_h = wake % sheet % discretize(time=instants, space=points(steps(1) * setup % whole('wake_ages') &
-               &                              + 1), design=along_design)
+               &                              + 1), design=along_design, scheme=march, &
+               &                              method=finite_element(degree=1))
        else
-          sheet_h = wake % sheet % discretize(time=instants, space=points(steps(1) * setup % whole('wake_ages') + 1))
+          sheet_h = wake % sheet % discretize(time=instants, space=points(steps(1) * setup % whole('wake_ages') + 1), &
+               &                              scheme=march, method=finite_element(degree=1))
        end if
        sheet_edge  = wake % sheet % boundary(sheet_s, 0.0_dp)
        sheet_start = wake % sheet % boundary(sheet_t, 0.0_dp)
@@ -2743,12 +2753,7 @@ contains
        if (.not. each_blade) pieces(1:nf) = united(pieces(1:nf))
     end if
 
-    ! the march: the first instant bears the initial data; each step
-    ! after it the scheme of its interval, near t = 0 at the start the
-    ! setup chooses; each step a block, or each revolution
-    march = marched_chain()
-
-    ! THE LAWS of each manifold, each discretized on its points. On the
+    ! THE LAWS of each manifold, each restricted onto its points. On the
     ! time of the revolutions: those of the rotor's Lagrangian there,
     ! of the bodies, the rigid blades and the joints, and the initial
     ! data g. On the manifold of a flexible blade: those of the rotor's
@@ -2765,7 +2770,7 @@ contains
     ! the first scenario its mass the objective, the join's being the
     ! sum of the blades'; on the time of the revolutions, with the first
     ! scenario, the bounds of the strips and of their differences. The
-    ! statement is the join of the discretizations.
+    ! statement is the join of the restrictions.
     do j = 0, nf
        motion_lagrangian = rotor % lagrangian(omegas(j))
        r = continuous_residual(motion_lagrangian)
@@ -2921,19 +2926,10 @@ contains
           end if
           lagrangian_stated = .true.
        end if
-       if (j == 0) then
-          if (lagrangian_stated) then
-             lagrangian_parts(j) = statements(j) % discretize(omegas_h(j), time=march)
-          else
-             residual_parts(j) = residuals(j) % discretize(omegas_h(j), time=march)
-          end if
+       if (lagrangian_stated) then
+          lagrangian_parts(j) = restriction(statements(j), onto=omegas_h(j))
        else
-          if (lagrangian_stated) then
-             lagrangian_parts(j) = statements(j) % discretize(omegas_h(j), time=march, &
-                  &                                           space=blade_mesh(j) % shape_functions)
-          else
-             residual_parts(j) = residuals(j) % discretize(omegas_h(j), time=march, space=blade_mesh(j) % shape_functions)
-          end if
+          residual_parts(j) = restriction(residuals(j), onto=omegas_h(j))
        end if
     end do
     ! the sheet's laws, at the blades and at the start, its part after
@@ -2947,11 +2943,10 @@ contains
           lambda_edge  = edge_laws % multiplier('lambda_edge')
           lambda_start = start_laws % multiplier('lambda_start')
           statements(parts) = lambda_sheet*sheet_laws + lambda_edge*edge_laws + lambda_start*start_laws
-          lagrangian_parts(parts) = statements(parts) % discretize(sheet_h, time=march, &
-               &                                                   space=finite_element(degree=1))
+          lagrangian_parts(parts) = restriction(statements(parts), onto=sheet_h)
        else
           residuals(parts) = sheet_laws + edge_laws + start_laws
-          residual_parts(parts) = residuals(parts) % discretize(sheet_h, time=march, space=finite_element(degree=1))
+          residual_parts(parts) = restriction(residuals(parts), onto=sheet_h)
        end if
     end if
     if (nf == 0) then
@@ -2984,11 +2979,11 @@ contains
     ! the estimate on each manifold
     do j = 0, nf
        motion = rotor % estimate(omegas(j))
-       estimates(1 + j) = motion % discretize(omegas_h(j))
+       estimates(1 + j) = restriction(motion, onto=omegas_h(j))
     end do
     if (vortices) then
        motion = rotor % estimate(wake % sheet)
-       estimates(1 + parts) = motion % discretize(sheet_h)
+       estimates(1 + parts) = restriction(motion, onto=sheet_h)
     end if
 
     ! THE PATTERN, with jacobian_pattern: along the fields, each law
@@ -3297,7 +3292,7 @@ contains
                    call link % put('thickness', found_thickness)
                    call link % put('mu_ks', multipliers)
                    if (size(lifts) > 0) call link % put('mu_thrust', lifts)
-                   call link % put('ended', trim(merge('tolerance    ', 'most_iterates', design_converged)))
+                   call link % put('ended', trim(merge('tolerance    ', 'most_iterates', solutions(1) % outcome % converged)))
                    call link % send()
                 end if
              end if
