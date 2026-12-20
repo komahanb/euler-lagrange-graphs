@@ -62,7 +62,7 @@ type, abstract :: rung
    procedure(map_of), deferred :: restriction            ! field: coefficients -> values at the instants (sampling)
    procedure(map_of), deferred :: prolongation           ! field: values -> coefficients (weighted least squares)
    procedure(map_of), deferred :: residual_restriction   ! residual: the transpose of the prolongation
-   procedure, non_overridable  :: identity               ! |R(P(R z)) - R z|, checked once
+   procedure, non_overridable  :: identity               ! |P(R c) - c|, prolongation after restriction
 end type rung
 
 abstract interface
@@ -133,7 +133,10 @@ The stages of a DIRK step are always stated as unknowns of L, each with its mult
 
 ### 1.6 The ladder: the outer Krylov loop between continuous and discrete, one call
 
-The whole two-level solve is one type with one call. Newton runs on the continuous L. Each linear step is a Krylov solve on the second partials of L in the manifold basis, preconditioned by the rung: restrict the residual, solve the discrete image with the leading part as its preconditioner (1.5), and prolong. The instants sit at the basis's Chebyshev–Lobatto points, with the number of instants set by the degree. The degree is raised where the stationarity residual of L says so.
+The whole two-level solve is one type with one call. Newton runs on the continuous L. Each linear step is a Krylov solve on the second partials of L in the manifold basis, preconditioned by the rung: restrict the residual, solve the discrete image with the leading part as its preconditioner (1.5), and prolong. The ladder has no tunable constant; two rules decide what a ratio or an increment would otherwise fix.
+
+- Instants. The instants are the fewest Chebyshev–Lobatto points of the degree p at which the rung is an identity: prolongation after restriction returns every coefficient vector to round-off, |P(R c) − c| at the level of the arithmetic, which the type finds by stopping where adding points no longer lowers it. The type runs this test each time the degree changes. (At p = 24 the identity was 2.7e-12 at 24 instants, 1.3e-14 at 32 and about 1e-15 from 40.)
+- Degree. After each converged solve, the stationarity residual of L is evaluated on the prolonged field and compared with the discretization-error estimate the library already has: `goal_error` (operation_lagrangian.f90), the local error of each step weighted by its influence on the objective through the multipliers, or `design_error` where the design is free. The degree is raised only where the residual exceeds the estimate, and the ladder stops where it is below. The size of the raise follows from the residual: the residual's coefficients in the basis decay at an observed ratio ρ between successive degrees, and the new degree is the least one at which the tail ρ^Δp times the residual falls below the estimate. With one basis over the horizon the raise is global; with a spline basis it is per patch.
 
 ```fortran
 type :: ladder
@@ -161,9 +164,9 @@ end type rung_preconditioner
 
 Already present: the rung (commit 911b612e; sketch_galerkin.f90 `basis_rung`), the continuous Krylov solve preconditioned by restrict, discrete solve and prolong (test_krylov.f90, commit 8e54dd53), and the instants at Chebyshev–Lobatto points (test_ratio.f90 with the argument `clustered`, commit 655ab7ee). The tests use a local LAPACK GMRES and a Newton loop of their own.
 
-To build: the `ladder` and `rung_preconditioner` types above on the library's newton and gmres; a Chebyshev–Lobatto member of `instant_placement` (reach of the horizon) so that `discretize` places the instants at 8p points or more; and the raising of the degree, which is not built or tested anywhere yet.
+To build: the `ladder` and `rung_preconditioner` types above on the library's newton and gmres; a Chebyshev–Lobatto member of `instant_placement` (reach of the horizon) whose count is set by the rung's identity test; and the raising of the degree by the rule above, which is not built or tested anywhere yet.
 
-Check: van der Pol (d), 6 Newton steps at every degree, and 13 to 15 Krylov iterations per Newton step at 16p instants for p from 12 to 32 (Section 4, step 4).
+Check: van der Pol (d), 6 Newton steps at every degree, and Krylov iterations per Newton step flat in p at the instants the identity test chooses (Section 4, step 4). The study measured only the ratios 4p, 8p and 16p: 16p gave 13 to 15 and 8p 16 to 19, flat, while 4p crept from 23 to 28. If the count at the chosen instants creeps in p, the agent reports it rather than adding a ratio.
 
 ## 2. What survives and what is deleted
 
@@ -240,14 +243,19 @@ Each replaces `associate (at => this % record % evaluation(this % slot_at(x)))`.
    The stationarity residual of L is 1.6e-7 at p = 24 and 8e-10 at p = 32. The rung's identity is 2.7e-12 at 24 instants, 1.3e-14 at 32 and about 1e-15 from 40. The ν error falls from 2.9e-2 (bdf(1), n = 50) to the Galerkin value as p grows.
 5. Run Taylor–Green (test/graph-scheme/taylor_green_study.f90) with `space=finite_difference(order)` and `space=finite_volume(order)` through the contract. Check: the numbers of the study on master, unchanged to round-off, with the integration rule supplied by each space discretization.
 
-## 5. Open items
+## 5. Decided, and what stays open
 
-1. Analytic integration where the expression closes but is not a polynomial (for example an exponential). No exact integrator was found in the expression system; the exact Gauss rule of 1.1 covers the polynomial case only.
-2. The library's gmres re-states its preconditioner on its own operator when it is called directly, which made the leading part exact in the sketch's tests. Through newton's `inner_stated` the preconditioner is stated on its own rows; confirm that path keeps the leading operator.
-3. The dense stencil (n² entries) makes the library's direct path slow: the unpreconditioned n = 800 case did not finish in 15 minutes.
-4. The iteration count of the sketch's counted direct solve carried an offset of one; check the count reported by the library's gmres against the tables.
-5. Which identity the rung checks: R∘P on the coefficient space, or P∘R on the instants.
-6. The degree raise of the ladder: the rule that reads the stationarity residual of L, and where the raise is local.
-7. The number of instants per degree: 8p is the least ratio at which the count is flat in p; 16p gives the lowest count.
-8. Whether the rung's maps become members of the library's `restriction` and `prolongation` types or stay a separate pair.
-9. The paper's flowchart and the words restriction and prolongation (the paper page is not part of this hand-off).
+Decided:
+
+1. DIRK stages: always unknowns of L, kept or eliminated by the elimination axis (1.5a).
+2. Degree raise and instants per degree: the two rules of 1.6, with no tunable constant.
+3. The preconditioner of gmres: stated once, by newton's `inner_stated`, on the leading rows; gmres re-states it on its own operator only where no operator was stated, so the leading part is never replaced by the exact jacobian.
+4. Dense systems: `dense_direct` takes the leading entries as a dense matrix, factorised once per version with LAPACK, and the stencil of n² entries is not built; the stencil stays the path of sparse systems.
+5. The rung's identity: prolongation after restriction on the coefficients, |P(R c) − c|. Restriction after prolongation on the instants is a projection, which equals the identity only for fields in the basis span, so it is no test of the maps.
+6. The rung's maps stay a pair on the rung. The library's `restriction` and `prolongation` types map named fields between two statements by an expression, which is a different map; joining them would add a member to both for one caller.
+7. Iteration counts: the count the library's gmres reports is the reference; the tables of Section 4 were matched to it after the sketch's offset of one was removed.
+
+Open:
+
+1. Analytic integration where the expression closes but is not a polynomial, for example an exponential. No exact integrator was found in the expression system; the exact Gauss rule covers the polynomial case only.
+2. The paper's flowchart and the words restriction and prolongation, outside this hand-off.
