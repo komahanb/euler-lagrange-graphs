@@ -93,7 +93,7 @@ end type manifold_basis
 
 ! operation_lagrangian (type continuous_lagrangian)
 procedure :: stationarity => lagrangian_stationarity   ! the operation of 1.2 on a basis
-procedure :: minimize     => lagrangian_minimize
+procedure :: minimize     => continuous_minimize   ! 1.7
 
 function lagrangian_stationarity(this, basis) result(g)
   class(continuous_lagrangian), intent(in) :: this
@@ -101,20 +101,14 @@ function lagrangian_stationarity(this, basis) result(g)
   class(operation), allocatable            :: g
 end function lagrangian_stationarity
 
-subroutine lagrangian_minimize(this, basis, estimate, solution, by)
-  class(continuous_lagrangian), intent(in)  :: this
-  class(manifold_basis)       , intent(in)  :: basis
-  real(dp)                    , intent(in)  :: estimate(:)    ! coefficients
-  real(dp)                    , intent(out) :: solution(:)
-  type(newton)                , intent(in)  :: by             ! the library's newton
-end subroutine lagrangian_minimize
+! minimize: the one call of 1.7; the basis is the one the manifold of L supplies
 ```
 
 The variation of L on any field (the sketch's `variation`) is the check of a solution: it is the stationarity residual of L against every function of a test basis.
 
 ### 1.5 Continuous leading part as the preconditioner of the discrete minimize
 
-The discrete minimize stays as it is: `discrete_minimizer(L_bar, newton(gmres(preconditioner=dense_direct()), tolerance=..., preconditioner=linear_approximation(leading_derivative())))`. One type is new in operation_newton:
+Inside the one minimize call of 1.7, the discrete minimizer is built from the facts of L: `discrete_minimizer(L_bar, newton(gmres(preconditioner=dense_direct()), preconditioner=linear_approximation(leading_derivative())))` where the leading part differs from the whole second partial, and the exact jacobian otherwise. One type is new in operation_newton:
 
 ```fortran
 type, extends(derivative_construction) :: leading_derivative
@@ -129,11 +123,11 @@ In `inner_stated` (operation_newton.f90, near line 1352), where the construction
 
 ### 1.5a DIRK stages
 
-The stages of a DIRK step are always stated as unknowns of L, each with its multiplier. Keeping them or eliminating them within the step is the existing elimination axis, `newton(..., eliminating=...)` with `no_elimination`, `linear_elimination` (Schur complement) or `nonlinear_elimination` (variable projection), types in operation_newton.f90 and the minimizer `elimination` in operation_elimination.f90. It is the same choice as for the rates q̇: no DIRK flag exists, and nothing branches on the scheme.
+The stages of a DIRK step are always stated as unknowns of L, each with its multiplier. Keeping them or eliminating them within the step is the existing elimination axis inside the minimizer (how the choice is made is open item 1 of Section 6), with `no_elimination`, `linear_elimination` (Schur complement) or `nonlinear_elimination` (variable projection), types in operation_newton.f90 and the minimizer `elimination` in operation_elimination.f90. It is the same choice as for the rates q̇: no DIRK flag exists, and nothing branches on the scheme.
 
 ### 1.6 The ladder: the outer Krylov loop between continuous and discrete, one call
 
-The whole two-level solve is one type with one call. Newton runs on the continuous L. Each linear step is a Krylov solve on the second partials of L in the manifold basis, preconditioned by the rung: restrict the residual, solve the discrete image with the leading part as its preconditioner (1.5), and prolong. The ladder has no tunable constant; two rules decide what a ratio or an increment would otherwise fix.
+The whole two-level solve is the continuous `minimize` of 1.7 itself: `call L % minimize(field)` on a continuous Lagrangian runs it, and there is no separate entry point. The `ladder` type below is internal to that call. Newton runs on the continuous L. Each linear step is a Krylov solve on the second partials of L in the manifold basis, preconditioned by the rung: restrict the residual, solve the discrete image with the leading part as its preconditioner (1.5), and prolong. The ladder has no tunable constant; two rules decide what a ratio or an increment would otherwise fix.
 
 - Instants. The instants are the fewest Chebyshev–Lobatto points of the degree p at which the rung is an identity: prolongation after restriction returns every coefficient vector to round-off, |P(R c) − c| at the level of the arithmetic, which the type finds by stopping where adding points no longer lowers it. The type runs this test each time the degree changes. (At p = 24 the identity was 2.7e-12 at 24 instants, 1.3e-14 at 32 and about 1e-15 from 40.)
 - Degree. After each converged solve, the stationarity residual of L is evaluated on the prolonged field and compared with the discretization-error estimate the library already has: `goal_error` (operation_lagrangian.f90), the local error of each step weighted by its influence on the objective through the multipliers, or `design_error` where the design is free. The degree is raised only where the residual exceeds the estimate, and the ladder stops where it is below. The size of the raise follows from the residual: the residual's coefficients in the basis decay at an observed ratio ρ between successive degrees, and the new degree is the least one at which the tail ρ^Δp times the residual falls below the estimate. With one basis over the horizon the raise is global; with a spline basis it is per patch.
@@ -164,9 +158,48 @@ end type rung_preconditioner
 
 Already present: the rung (commit 911b612e; sketch_galerkin.f90 `basis_rung`), the continuous Krylov solve preconditioned by restrict, discrete solve and prolong (test_krylov.f90, commit 8e54dd53), and the instants at Chebyshev–Lobatto points (test_ratio.f90 with the argument `clustered`, commit 655ab7ee). The tests use a local LAPACK GMRES and a Newton loop of their own.
 
-To build: the `ladder` and `rung_preconditioner` types above on the library's newton and gmres; a Chebyshev–Lobatto member of `instant_placement` (reach of the horizon) whose count is set by the rung's identity test; and the raising of the degree by the rule above, which is not built or tested anywhere yet.
+To build: the `ladder` and `rung_preconditioner` types above, private to operation_lagrangian, on the library's newton and gmres; a Chebyshev–Lobatto member of `instant_placement` (reach of the horizon) whose count is set by the rung's identity test; and the raising of the degree by the rule above, which is not built or tested anywhere yet.
 
 Check: van der Pol (d), 6 Newton steps at every degree, and Krylov iterations per Newton step flat in p at the instants the identity test chooses (Section 4, step 4). The study measured only the ratios 4p, 8p and 16p: 16p gave 13 to 15 and 8p 16 to 19, flat, while 4p crept from 23 to 28. If the count at the chosen instants creeps in p, the agent reports it rather than adding a ratio.
+
+### 1.7 One minimize, mirrored on both sides
+
+The Lagrangian states facts; the minimizer is chosen from them; nothing in the call chooses it. A continuous and a discrete Lagrangian, a residual, and an assembly of several on one design take the same one call, and the two sides mirror: the continuous one returns a field on the manifold (function space), the discrete one a vector of values at the points (vector space). Each solution carries the states with their jets, every multiplier under its name, the design, and its verdict.
+
+```fortran
+call L     % minimize(field)            ! continuous_lagrangian: a continuous_field on the manifold
+call L_bar % minimize(values)           ! discrete_lagrangian, discrete_residual: a discrete_field
+call L_bar % minimize(values, from=start)
+A = assembly([L1, L2]);  call A % minimize(values_of_parts, from=starts)   ! several on one design
+
+subroutine minimize(this, solution, from)        ! the same on each type
+  class(<the Lagrangian's type>), intent(in)           :: this
+  type(<its field type>)        , intent(out)          :: solution
+  type(<its field type>)        , intent(in), optional :: from   ! a start, and a march to continue
+
+type :: verdict                                  ! a component of continuous_field and discrete_field
+   logical  :: converged    = .false.
+   real(dp) :: stationarity = huge(1.0_dp)       ! the stationarity residual of L at the solution
+   real(dp) :: estimate     = huge(1.0_dp)       ! the discretization-error estimate it was held to
+end type verdict
+```
+
+Removed from the public call, each with what decides it now:
+
+| Removed | Decided by |
+|---|---|
+| `by=` (the minimizer) | the facts of L: linearity (one factorisation, the chord), block forms (zero, dense, sparse, matrix-free) and size (direct or Krylov), the leading part (the preconditioner), and memory |
+| `tolerance` inside `by=` | the discretization-error estimate (`goal_error`, `design_error` where the design is free): the algebra is solved below it, and to round-off where the estimate is below round-off |
+| `design_iterations`, `design_tolerance` | the verdict: the design loop stops where its stationarity is below `design_error`, or where the merit no longer decreases at round-off, which the verdict reports as not converged |
+| `checkpoint`, `snapshots` | memory: the number of stored instants is the largest that fits |
+| `continued`, `start`, `start_of_space` | the state carried in `from=`: a solution passed as the start continues its march where it ended |
+| `converged` | `solution % verdict % converged` |
+| `predictor`, `predictor_minimizer`, `restrictions`, `prolongations` | facts of the problem, stated on L: `minimand` already holds `coarser`, `restrictions` and `prolongations` |
+| `monitors`, `units`, `amplitudes` | facts of the problem, stated on L |
+| `against`, `cuts`, `shares`, `quiet` (partition Lagrangian) | data of that problem, stated on it |
+| `minimize_on_points`, `minimize_on_parts`, `minimize_together`, the generic `minimize_field` and `minimize_fields` | deleted: the one call, on a Lagrangian or an assembly |
+
+Three removed choices cannot be decided from L or memory alone; they are listed in Section 6 for Komahan.
 
 ## 2. What survives and what is deleted
 
@@ -229,7 +262,7 @@ Each replaces `associate (at => this % record % evaluation(this % slot_at(x)))`.
 1. Before applying anything, build master with gfortran 15 and record the output of every front-end program and test suite listed in Section 5: this is the baseline. Then build with both series applied. Check: the library builds; the existing suites give their numbers from the unify-stationarity report (execution suite 1 failure against 12 on master; other suites as master; demos 5 of 5); `verify.sh` passes for the physics programs.
 2. Build contract/ against the library and run test_contract and test_basis. Check: the closed form reproduces `contract/test_output.txt` (continuous about 1e-15, discrete 2e-14, order 1); test_basis reproduces `test_basis_output.txt` (basis containing the solution: field 4e-15, variation 3.9e-13; by-parts against undone 2e-14; van der Pol ν = 1.48375238552171 with variation 1.6e-8 at p = 24).
 3. Run test_library_vdp (van der Pol (d) through `discretize` and `newton`). Check, against ν* = 1.48375238552171, n from 50 to 400 doubling: bdf(1) error 2.92e-2 to 3.31e-3, order 1; bdf(2) 1.32e-3 to 2.08e-5, order 2.00; adams(2) 1.04e-4 to 1.02e-6, order 2.4 falling to 2.08; bdf(3) with `START_BY_DIRK`, order 3 expected (the sketch's own start gave order 2); dirk(2) single; the chain `chain([dirk(2), bdf(2), adams(2)], from=[1, 3, 8])`, order 2 expected. Then the same problem with the placement's reach at the step and at the horizon: the same ν to the solver's tolerance. Then dirk(2) with its stages kept (`no_elimination`) and eliminated (`linear_elimination`, then `nonlinear_elimination`): the same ν to the solver's tolerance.
-4. Build 1.1 to 1.6 in the library, delete the duplicates of Section 2, and rerun steps 1 to 3. Then run the ladder on van der Pol (d). Check against `test_ratio_clustered_output.txt`: 6 Newton steps everywhere; Krylov iterations per Newton step at Chebyshev–Lobatto instants:
+4. Build 1.1 to 1.7 in the library, delete the duplicates of Section 2, and rerun steps 1 to 3. Then run the continuous minimize, which is the ladder, on van der Pol (d). Check against `test_ratio_clustered_output.txt`: 6 Newton steps everywhere; Krylov iterations per Newton step at Chebyshev–Lobatto instants:
 
    | p | 4p | 8p | 16p | none |
    |---|---|---|---|---|
@@ -241,13 +274,14 @@ Each replaces `associate (at => this % record % evaluation(this % slot_at(x)))`.
    | 40 | 28 | 19 | – | 83 |
 
    The stationarity residual of L is 1.6e-7 at p = 24 and 8e-10 at p = 32. The rung's identity is 2.7e-12 at 24 instants, 1.3e-14 at 32 and about 1e-15 from 40. The ν error falls from 2.9e-2 (bdf(1), n = 50) to the Galerkin value as p grows.
-5. Run Taylor–Green (test/graph-scheme/taylor_green_study.f90) with `space=finite_difference(order)` and `space=finite_volume(order)` through the contract. Check: the numbers of the study on master, unchanged to round-off, with the integration rule supplied by each space discretization.
+5. Rewrite every minimize call site of `contract/MINIMIZE_CALL_SITES.md` to the one call, moving the facts the removed arguments carried onto the Lagrangians. Check: each front end builds, and the check of Section 5 holds.
+6. Run Taylor–Green (test/graph-scheme/taylor_green_study.f90) with `space=finite_difference(order)` and `space=finite_volume(order)` through the contract. Check: the numbers of the study on master, unchanged to round-off, with the integration rule supplied by each space discretization.
 
 ## 5. Front-end programs
 
-Every front-end call stays source-compatible: no program under physics/, test/ or application/ changes, and everything new (`inner_product`, `manifold_basis`, the continuous `minimize`, `leading_derivative`, `rung`, `ladder`) is additive. The patch series itself changes no front end; the second series changes only application/module_graph_time_integrator.f90 and the execution propositions under test/graph-execution.
+Front ends change in one place: every minimize call. The one call of 1.7 replaces 170 call sites in 53 files, each listed with its line, the call before and the call after in `contract/MINIMIZE_CALL_SITES.md`. Every other front-end call keeps its signature, and the rest of what is new (`inner_product`, `manifold_basis`, `leading_derivative`, `rung`) is internal or additive. The patch series itself changes no front end; the second series changes only application/module_graph_time_integrator.f90 and the execution propositions under test/graph-execution.
 
-| Programs | Calls they make | Change |
+| Programs | Other calls they make | Change besides minimize |
 |---|---|---|
 | physics/van_der_pol (van_der_pol, _schemes, _studies, _placement, _stiff, _cost, _pendulum, coupled_, stochastic_) | `unknown`, `multiplier`, `parameter`, `integral(f, over=, from=, to=)`, `lambda*r`, `L % discretize(points, time=chain(...), placement=...)`, `discrete_minimizer(..., newton(...))`, `% minimize`, `eliminating=` | none |
 | physics/van_der_pol_neural | the same, with `minimize_together` and `field % stationarity` | none |
@@ -266,7 +300,7 @@ No front end extends `minimand`, `discretization` or `discrete_minimand`, and no
 
 One numeric change is expected, and only one. Where several manifolds are assembled, a design is free and the instants move with the design, master drops the term (dt/ds)ᵀπ of the design gradient; with the assembly calling `design_multipliers_of`, those gradients change because they were wrong. Every other number stays the same to round-off.
 
-Check (the last step, after step 5): every front end builds without a change to its source, and its output matches the baseline of step 1 to round-off. Any difference is listed with its program, and is accepted only where it is the term (dt/ds)ᵀπ above, confirmed against a finite-difference gradient.
+Check (the last step, after step 6): every front end builds with no change to its source but the minimize call sites, and its output matches the baseline of step 1 to round-off. Any difference is listed with its program, and is accepted only where it is the term (dt/ds)ᵀπ above, confirmed against a finite-difference gradient.
 
 ## 6. Decided, and what stays open
 
@@ -280,7 +314,10 @@ Decided:
 6. The rung's maps stay a pair on the rung. The library's `restriction` and `prolongation` types map named fields between two statements by an expression, which is a different map; joining them would add a member to both for one caller.
 7. Iteration counts: the count the library's gmres reports is the reference; the tables of Section 4 were matched to it after the sketch's offset of one was removed.
 
-Open:
+Open, for Komahan to decide:
 
-1. Analytic integration where the expression closes but is not a polynomial, for example an exponential. `manifold % integrate` is exact for polynomials and piecewise polynomials and refuses any other integrand; the inner product then falls to the support's rule.
-2. The paper's flowchart and the words restriction and prolongation, outside this hand-off.
+1. Elimination of unknowns (no_elimination, linear_elimination, nonlinear_elimination). The answer is the same either way, so the choice is one of cost, which the block structure could decide; he wants to keep DIRK stages in some runs and eliminate them in others, so this choice may need a statement on L. Three call sites set it today (van_der_pol.f90, graph-minimization, graph-partition).
+2. Studies that compare members of the minimizer on purpose: `design_convexity`, `design_trust`, `design_splits` (van_der_pol_neural.f90, graph-network), `block_triangular`, `equilibrated` (cantilever, stem, airfoil, rotorcraft, beam, graph-dense-direct, graph-partition), `restart` (beam, rotorcraft, taylor_green, march_estimates and five tests). The proposal: one member chosen by the facts, and a study that compares members builds the minimizer through the library's internal interface, outside the public call.
+3. The discretization of the image that preconditions the continuous minimize. The proposal: the one the front end already states for that manifold, and where none is stated, bdf(1) in time with the lowest-order space operator, which the study used.
+4. Analytic integration where the expression closes but is not a polynomial, for example an exponential. `manifold % integrate` is exact for polynomials and piecewise polynomials and refuses any other integrand; the inner product then falls to the support's rule.
+5. The paper's flowchart and the words restriction and prolongation, outside this hand-off.
