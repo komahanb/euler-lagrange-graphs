@@ -44,10 +44,10 @@ program euler_bernoulli_beam_grid
 
   use util_precision             , only : dp
   use operation_manifold         , only : continuous_manifold, discrete_manifold, interval, region, points
-  use operation_field            , only : continuous_field, discrete_field, integral, representation
+  use operation_field            , only : continuous_field, discrete_field, integral, representation, restriction
   use operation_field            , only : sin, cos, operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_lagrangian       , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, &
-       &                                  operator(+), operator(*)
+       &                                  restriction, operator(+), operator(*)
   use operation_family           , only : dirk, bdf, adams, chain
   use operation_finite_difference, only : finite_difference
   use operation_segment_trapezoid, only : segment_trapezoid
@@ -129,7 +129,9 @@ contains
     initial = omega % boundary(t, 0.0_dp)
     left    = omega % boundary(x, 0.0_dp)
     right   = omega % boundary(x, L)
-    omega_h = omega % discretize(time=points(num_instants), space=points(L * (xi + s * xi * (1.0_dp - xi))))
+    omega_h = omega % discretize(time=points(num_instants), space=points(L * (xi + s * xi * (1.0_dp - xi))), &
+         &                       scheme=chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), (adams(2), k = 8, num_instants)], &
+         &                                    from=[(k, k = 1, num_instants)]), method=segment_trapezoid())
 
     ! the chosen solution, clamped at both ends, and the load it needs
     frequency = (pi / L)**2 * sqrt(EI / rhoA)
@@ -155,12 +157,10 @@ contains
     lambda_L = bc_L % multiplier('lambda_L', [t])
     Lagrangian = goal + adjoint*r + mu_x*r_x + lambda*ic + lambda_0*bc_0 + lambda_L*bc_L
 
-    L_h = Lagrangian % discretize(omega_h, &
-         & time=chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), (adams(2), k = 8, num_instants)], &
-         &            from=[(k, k = 1, num_instants)]), space=segment_trapezoid())
-
-    estimate = exact % discretize(omega_h)
-    call L_h % minimize(estimate, solution)
+    L_h      = restriction(Lagrangian, onto=omega_h)
+    estimate = restriction(exact, onto=omega_h)
+    call L_h % minimize(solution, from=estimate)
+    if (.not. solution % outcome % converged) error stop 'euler_bernoulli_beam_grid: the solve did not converge'
 
     ! the contributions to the estimate, the differences of order 6
     ! forming the second jet

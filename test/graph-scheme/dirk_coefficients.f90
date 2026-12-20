@@ -27,9 +27,9 @@ program dirk_coefficients
 
   use util_precision      , only : dp
   use operation_manifold  , only : continuous_manifold, discrete_manifold
-  use operation_field     , only : continuous_field, discrete_field
+  use operation_field     , only : continuous_field, discrete_field, restriction
   use operation_field     , only : operator(+), operator(-), operator(*), operator(/), operator(**)
-  use operation_lagrangian, only : continuous_residual, discrete_residual
+  use operation_lagrangian, only : continuous_residual, discrete_residual, restriction
   use util_verbosity      , only : set_verbosity
 
   implicit none
@@ -74,16 +74,17 @@ program dirk_coefficients
 
   ! R on Omega, and R_h = R on Omega_h
   r   = continuous_residual(omega, equation)
-  r_h = r % discretize(omega_h)
+  r_h = restriction(r, onto=omega_h)
 
   ! the initial estimate near the Crouzeix root, a field Omega -> R^7,
   ! and the zero of R_h from it
   crouzeix = continuous_field(omega, h * [0.8_dp, -0.6_dp, 0.8_dp, 0.5_dp, 0.5_dp, 0.8_dp, 0.2_dp])
-  estimate = crouzeix % discretize(omega_h)
+  estimate = restriction(crouzeix, onto=omega_h)
   ! the convergence of every Newton step and linear solve is printed
   ! by image 1
   if (this_image() == 1) call set_verbosity(1)
-  call r_h % minimize(estimate, solution)
+  call r_h % minimize(solution, from=estimate)
+  if (.not. solution % outcome % converged) error stop 'dirk_coefficients: the solve did not converge'
 
   call solution % values(values)
   print '(a6, " = ", es24.16)', (names(i), values(i), i = 1, 7)

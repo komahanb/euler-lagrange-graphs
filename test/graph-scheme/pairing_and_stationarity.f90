@@ -113,10 +113,10 @@ program pairing_and_stationarity
   use util_verbosity      , only : set_verbosity
   use operation_manifold  , only : continuous_manifold, discrete_manifold, interval, points, parameter
   use operation_expansion , only : expansion
-  use operation_field     , only : continuous_field, discrete_field, integral, sin, &
+  use operation_field     , only : continuous_field, discrete_field, integral, restriction, sin, &
        &                           operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_lagrangian, only : continuous_residual, discrete_residual, continuous_lagrangian, &
-       &                           discrete_lagrangian, operator(+), operator(*)
+       &                           discrete_lagrangian, restriction, operator(+), operator(*)
   use operation_pairing   , only : pointwise_pairing
   use operation_family    , only : dirk, bdf, adams, chain
 
@@ -254,7 +254,8 @@ contains
     omega    = continuous_manifold(time=interval(0.0_dp, T_final), design=parameter('nu', nu_design))
     domega_0 = omega % boundary(omega % coordinate('t'), 0.0_dp)
     domega_T = omega % boundary(omega % coordinate('t'), T_final)
-    omega_h  = omega % discretize(time=points(instants), design=expansion(order=0))
+    omega_h  = omega % discretize(time=points(instants), design=expansion(order=0), &
+         &                         scheme=chain([dirk(2)], from=[1]))
     t      = omega % coordinate('t')
     nu     = omega % coordinate('nu')
     u      = omega % unknown('u', [t, nu])
@@ -271,10 +272,11 @@ contains
     g_T    = continuous_residual(domega_T, terminal)
     g_nu   = continuous_residual(omega % design(), [nu - nu_design])
     two_point   = system + g_0 + g_T + g_nu
-    two_point_h = two_point % discretize(omega_h, time=chain([dirk(2)], from=[1]))
+    two_point_h = restriction(two_point, onto=omega_h)
     rest     = continuous_field(omega, [u_initial, 0.0_dp])
-    estimate = rest % discretize(omega_h)
-    call two_point_h % minimize(estimate, solution)
+    estimate = restriction(rest, onto=omega_h)
+    call two_point_h % minimize(solution, from=estimate)
+    if (.not. solution % outcome % converged) error stop 'pairing_and_stationarity: the solve did not converge'
     lambda_h = solution % fields(['lambda'])
 
     ! the forward residual alone on the same manifold, lambda declared
@@ -284,10 +286,11 @@ contains
     if (any(forward % unknowns(read=.true.) /= ['u']) .or. any(forward % unknowns(read=.false.) /= ['lambda'])) then
        error stop 'pairing_and_stationarity: the forward residual names another state than u, or lambda as read'
     end if
-    forward_h  = forward % discretize(omega_h, time=chain([dirk(2)], from=[1]))
+    forward_h  = restriction(forward, onto=omega_h)
     rest_u     = continuous_field(omega, [u_initial])
-    estimate_u = rest_u % discretize(omega_h)
-    call forward_h % minimize(estimate_u, solution_u)
+    estimate_u = restriction(rest_u, onto=omega_h)
+    call forward_h % minimize(solution_u, from=estimate_u)
+    if (.not. solution_u % outcome % converged) error stop 'pairing_and_stationarity: the solve did not converge'
     if (size(solution_u % name) /= 1) then
        error stop 'pairing_and_stationarity: the forward residual returned an unknown its laws do not read'
     end if
@@ -357,7 +360,9 @@ contains
     ! order one along nu
     omega_d  = continuous_manifold(time=interval(0.0_dp, T_final), design=parameter('nu', nu_design))
     domega_d = omega_d % boundary(omega_d % coordinate('t'), 0.0_dp)
-    omega_dh = omega_d % discretize(time=points(instants), design=expansion(order=1))
+    omega_dh = omega_d % discretize(time=points(instants), design=expansion(order=1), &
+         &                         scheme=chain([(dirk(2), k = 1, 3), (bdf(2), k = 4, 7), (adams(2), k = 8, n)], &
+         &                                      from=[(k, k = 1, n)]))
     t_d  = omega_d % coordinate('t')
     nu_d = omega_d % coordinate('nu')
     u_d  = omega_d % unknown('u', [t_d, nu_d])
@@ -370,11 +375,11 @@ contains
     mu_g   = g_term % multiplier('mu_g', [nu_d])
     kappa  = d_term % multiplier('kappa')
     L_d    = energy + mu_r*r_term + mu_g*g_term + kappa*d_term
-    L_dh   = L_d % discretize(omega_dh, time=chain([(dirk(2), k = 1, 3), (bdf(2), k = 4, 7), &
-         &                                          (adams(2), k = 8, n)], from=[(k, k = 1, n)]))
+    L_dh   = restriction(L_d, onto=omega_dh)
     rest_d     = continuous_field(omega_d, [u_initial])
-    estimate_d = rest_d % discretize(omega_dh)
-    call L_dh % minimize(estimate_d, solution_d)
+    estimate_d = restriction(rest_d, onto=omega_dh)
+    call L_dh % minimize(solution_d, from=estimate_d)
+    if (.not. solution_d % outcome % converged) error stop 'pairing_and_stationarity: the solve did not converge'
     mu_h     = solution_d % fields(['adjoint'])
     kappa_h  = solution_d % fields(['kappa'])
     energy_h = energy % at(solution_d)

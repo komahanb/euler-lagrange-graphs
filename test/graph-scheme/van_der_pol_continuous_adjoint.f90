@@ -53,10 +53,10 @@ program van_der_pol_continuous_adjoint
   use util_verbosity     , only : set_verbosity
   use operation_manifold , only : continuous_manifold, discrete_manifold, interval, points, parameter
   use operation_expansion, only : expansion
-  use operation_field    , only : continuous_field, discrete_field, integral, &
+  use operation_field    , only : continuous_field, discrete_field, integral, restriction, &
        &                          operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_lagrangian , only : continuous_residual, discrete_residual, continuous_lagrangian, &
-       &                            discrete_lagrangian, operator(+), operator(*)
+       &                            discrete_lagrangian, restriction, operator(+), operator(*)
   use operation_family     , only : dirk, bdf, adams, chain
   use view_expression      , only : expression_view
 
@@ -94,11 +94,13 @@ program van_der_pol_continuous_adjoint
   end if
 
   ! THE CONTINUOUS ADJOINT. Omega = [0, T] x {nu}; its faces at 0 and
-  ! at T; Omega_h the instants, the design expanded to order zero
+  ! at T; Omega_h the instants, one block over all of them by dirk(2),
+  ! the design expanded to order zero
   omega    = continuous_manifold(time=interval(0.0_dp, T_final), design=parameter('nu', nu_design))
   domega_0 = omega % boundary(omega % coordinate('t'), 0.0_dp)
   domega_T = omega % boundary(omega % coordinate('t'), T_final)
-  omega_h  = omega % discretize(time=points(num_instants), design=expansion(order=0))
+  omega_h  = omega % discretize(time=points(num_instants), design=expansion(order=0), &
+       &                         scheme=chain([dirk(2)], from=[1]))
 
   t      = omega % coordinate('t')
   nu     = omega % coordinate('nu')
@@ -134,12 +136,13 @@ program van_der_pol_continuous_adjoint
 
   ! one block over every instant by dirk(2): the state marches from
   ! its data at 0, the adjoint from its conditions at T, together
-  two_point_h = two_point % discretize(omega_h, time=chain([dirk(2)], from=[1]))
+  two_point_h = restriction(two_point, onto=omega_h)
 
   rest     = continuous_field(omega, [u_initial, 0.0_dp])
-  estimate = rest % discretize(omega_h)
+  estimate = restriction(rest, onto=omega_h)
   if (this_image() == 1 .and. num_instants <= 21) call set_verbosity(1)
-  call two_point_h % minimize(estimate, solution)
+  call two_point_h % minimize(solution, from=estimate)
+  if (.not. solution % outcome % converged) error stop 'van_der_pol_continuous_adjoint: the solve did not converge'
 
   ! dJ/dnu by the continuous adjoint: the integral of lambda dr/dnu
   sensitivity = integral(lambda * r % partial(nu), over=omega)
@@ -153,7 +156,9 @@ program van_der_pol_continuous_adjoint
   ! the same instants, the expansion of order 1
   omega_d  = continuous_manifold(time=interval(0.0_dp, T_final), design=parameter('nu', nu_design))
   domega_d = omega_d % boundary(omega_d % coordinate('t'), 0.0_dp)
-  omega_dh = omega_d % discretize(time=points(num_instants), design=expansion(order=1))
+  omega_dh = omega_d % discretize(time=points(num_instants), design=expansion(order=1), &
+       &                         scheme=chain([(dirk(2), k = 1, 3), (bdf(2), k = 4, 7), (adams(2), k = 8, num_instants)], &
+       &                                      from=[(k, k = 1, num_instants)]))
   t_d  = omega_d % coordinate('t')
   nu_d = omega_d % coordinate('nu')
   u_d  = omega_d % unknown('u', [t_d, nu_d])
@@ -168,12 +173,12 @@ program van_der_pol_continuous_adjoint
   lambda_g = g_term % multiplier('lambda', [nu_d])
   kappa    = d_term % multiplier('kappa')
   L_d      = energy + lambda_r*r_term + lambda_g*g_term + kappa*d_term
-  L_dh     = L_d % discretize(omega_dh, time=chain([(dirk(2), k = 1, 3), (bdf(2), k = 4, 7), &
-       &                                            (adams(2), k = 8, num_instants)], from=[(k, k = 1, num_instants)]))
+  L_dh     = restriction(L_d, onto=omega_dh)
   rest_d     = continuous_field(omega_d, [u_initial])
-  estimate_d = rest_d % discretize(omega_dh)
+  estimate_d = restriction(rest_d, onto=omega_dh)
   call set_verbosity(0)
-  call L_dh % minimize(estimate_d, solution_d)
+  call L_dh % minimize(solution_d, from=estimate_d)
+  if (.not. solution_d % outcome % converged) error stop 'van_der_pol_continuous_adjoint: the solve did not converge'
   kappa_h   = solution_d % fields(['kappa'])
   adjoint_h = solution_d % fields(['adjoint'])
   energy_h  = energy % at(solution_d)

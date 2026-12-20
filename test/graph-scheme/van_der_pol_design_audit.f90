@@ -44,10 +44,10 @@ program van_der_pol_design_audit
   use util_precision     , only : dp
   use operation_manifold , only : continuous_manifold, discrete_manifold, interval, points, parameter
   use operation_expansion, only : expansion
-  use operation_field    , only : continuous_field, discrete_field, integral, &
+  use operation_field    , only : continuous_field, discrete_field, integral, restriction, &
        &                          operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_lagrangian , only : continuous_residual, discrete_residual, continuous_lagrangian, &
-       &                            discrete_lagrangian, operator(+), operator(*)
+       &                            discrete_lagrangian, restriction, operator(+), operator(*)
   use operation_family     , only : dirk, bdf, adams, chain
 
   implicit none
@@ -97,12 +97,14 @@ program van_der_pol_design_audit
   residual = r + g + d
 
   ! THE DISCRETE IMAGE AND THE ZERO
-  omega_h  = omega % discretize(time=points(num_instants), design=expansion(order, along=seed))
-  L_h      = L % discretize(omega_h, time=chain([(dirk(2), k = 1, 3), (bdf(2), k = 4, 7), &
-       &                                         (adams(2), k = 8, num_instants)], from=[(k, k = 1, num_instants)]))
+  omega_h  = omega % discretize(time=points(num_instants), design=expansion(order, along=seed), &
+       &                        scheme=chain([(dirk(2), k = 1, 3), (bdf(2), k = 4, 7), (adams(2), k = 8, num_instants)], &
+       &                                     from=[(k, k = 1, num_instants)]))
+  L_h      = restriction(L, onto=omega_h)
   rest     = continuous_field(omega, [2.0_dp])
-  estimate = rest % discretize(omega_h)
-  call L_h % minimize(estimate, solution)
+  estimate = restriction(rest, onto=omega_h)
+  call L_h % minimize(solution, from=estimate)
+  if (.not. solution % outcome % converged) error stop 'van_der_pol_design_audit: the solve did not converge'
 
   energy_h = energy % at(solution)
   call energy_h % values(J)
@@ -152,10 +154,9 @@ program van_der_pol_design_audit
 
   ! A RESIDUAL RETURNS ITS UNKNOWNS: the oscillator, the initial data
   ! and the design condition as one residual
-  R_h      = residual % discretize(omega_h, time=chain([(dirk(2), k = 1, 3), (bdf(2), k = 4, 7), &
-       &                                               (adams(2), k = 8, num_instants)], &
-       &                                               from=[(k, k = 1, num_instants)]))
-  call R_h % minimize(estimate, zero)
+  R_h      = restriction(residual, onto=omega_h)
+  call R_h % minimize(zero, from=estimate)
+  if (.not. zero % outcome % converged) error stop 'van_der_pol_design_audit: the solve did not converge'
   zero_energy = energy % at(zero)
   apart = maxval(abs(zero % value(:, 1) - solution % value(:, 1)))
   print '(a, *(a, 1x))', 'the fields of the residual''s solution: ', (trim(zero % name(k)), k = 1, size(zero % name))

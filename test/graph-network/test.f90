@@ -62,10 +62,10 @@ program test_network
   use util_verbosity        , only : set_verbosity
   use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points, parameter
   use operation_expansion   , only : expansion
-  use operation_field       , only : continuous_field, discrete_field, integral, tanh, cos, operator(+), operator(-), &
-       &                             operator(*), operator(/), operator(**)
+  use operation_field       , only : continuous_field, discrete_field, integral, restriction, tanh, cos, &
+       &                             operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, &
-       &                             operator(+), operator(*)
+       &                             restriction, operator(+), operator(*)
   use operation_network     , only : network, dense_network
   use operation_functional  , only : functional_sum
   use operation_family      , only : dirk, bdf, chain
@@ -352,17 +352,16 @@ contains
   end subroutine by_layers
 
   !===================================================================!
-  ! Discretizes the Lagrangian on the instants and minimizes it, the
+  ! Restricts the Lagrangian to the instants and minimizes it, the
   ! weights pinned or within a bound by the terms it contains
   !===================================================================!
 
-  subroutine minimized(L, omega, motions, rows, solution, converged, iterations, order, multipliers, convexity, trust)
+  subroutine minimized(L, omega, motions, rows, solution, iterations, order, multipliers, convexity, trust)
 
     class(continuous_lagrangian), intent(in)           :: L
     type(continuous_manifold)   , intent(in)           :: omega
     integer                     , intent(in)           :: motions, rows
     type(discrete_field)        , intent(out)          :: solution
-    logical                     , intent(out)          :: converged
     integer                     , intent(in), optional :: iterations, order, convexity, trust
     real(dp)                    , intent(in), optional :: multipliers(:)
 
@@ -375,22 +374,23 @@ contains
 
     k = 0
     if (present(order)) k = order
-    omega_h = omega % discretize(time=points(instants), design=expansion(order=k))
-    L_h     = L % discretize(omega_h, time=chain([dirk(2), dirk(2), (bdf(2), k = 3, instants)], &
-         &                                       from=[(k, k = 1, instants)]))
+    omega_h  = omega % discretize(time=points(instants), design=expansion(order=k), &
+         &                        scheme=chain([dirk(2), dirk(2), (bdf(2), k = 3, instants)], from=[(k, k = 1, instants)]))
+    L_h      = restriction(L, onto=omega_h)
+    rest     = continuous_field(omega, [(merge(1.0_dp, 0.0_dp, k <= motions), k = 1, rows)])
+    estimate = restriction(rest, onto=omega_h)
     if (present(multipliers)) then
        M_h = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
             &                   design_iterations=iterations, design_tolerance=1.0e-8_dp, design_multipliers=multipliers, &
             &                   design_convexity=convexity, design_trust=trust)
+       call M_h % minimize(L_h, solution, from=estimate)
     else if (present(iterations)) then
        M_h = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
             &                   design_iterations=iterations, design_tolerance=1.0e-8_dp)
+       call M_h % minimize(L_h, solution, from=estimate)
     else
-       M_h = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
+       call L_h % minimize(solution, from=estimate)
     end if
-    rest     = continuous_field(omega, [(merge(1.0_dp, 0.0_dp, k <= motions), k = 1, rows)])
-    estimate = rest % discretize(omega_h)
-    call L_h % minimize(estimate, solution, by=M_h, converged=converged)
 
   end subroutine minimized
 
@@ -413,12 +413,11 @@ contains
     type(continuous_manifold)   :: omega
     type(continuous_field)      :: loss
     type(discrete_field)        :: solution, value
-    logical                     :: converged
 
     call state(net, w, motions, L, loss, omega, design_of, net_first=net_first)
     L = L + net % reaction*net % pin
-    call minimized(L, omega, motions, motions + size(net % activation), solution, converged)
-    if (.not. converged) error stop 'test_network: the motion did not converge'
+    call minimized(L, omega, motions, motions + size(net % activation), solution)
+    if (.not. solution % outcome % converged) error stop 'test_network: the motion did not converge'
     value    = loss % at(solution)
     J        = value % value(1, 1)
     value    = solution % fields(['kappa'])
@@ -471,8 +470,9 @@ contains
     end if
     most = 2000
     if (present(iterations)) most = iterations
-    call minimized(L, omega, 1, 1 + size(net % activation), solution, converged, iterations=most, order=order, &
+    call minimized(L, omega, 1, 1 + size(net % activation), solution, iterations=most, order=order, &
          &         multipliers=multipliers, convexity=convexity, trust=trust)
+    converged = solution % outcome % converged
     value   = loss % at(solution)
     J       = value % value(1, 1)
     value   = solution % fields(net % start % name)
@@ -527,13 +527,15 @@ contains
     loss = integral((q - cos(t))**2/2.0_dp, over=omega % time())
     L    = loss + r % multiplier('lambda_q')*r + g % multiplier('lambda_0')*g
 
-    omega_h = omega % discretize(time=points(61), design=expansion(order=1))
-    L_h     = L % discretize(omega_h, time=chain([dirk(2), dirk(2), (bdf(2), k = 3, 61)], from=[(k, k = 1, 61)]))
+    omega_h = omega % discretize(time=points(61), design=expansion(order=1), &
+         &                       scheme=chain([dirk(2), dirk(2), (bdf(2), k = 3, 61)], from=[(k, k = 1, 61)]))
+    L_h     = restriction(L, onto=omega_h)
     M_h     = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
          &                       design_iterations=60, design_tolerance=1.0e-10_dp, &
          &                       design_splits=[split_law(units=reshape([1, 2, 3, 4], [2, 2]), amplitudes=[1, 3], rank=rank)])
     rest    = continuous_field(omega, [1.0_dp])
-    call L_h % minimize(rest % discretize(omega_h), solution, by=M_h, converged=converged)
+    call M_h % minimize(L_h, solution, from=restriction(rest, onto=omega_h))
+    converged = solution % outcome % converged
     value   = solution % fields(['c1', 'a1', 'c2', 'a2'])
     w_found = value % value(1, :)
     print '(a, 4f12.8)', ' the spring of two units, c_1, a_1, c_2, a_2: ', w_found
@@ -570,7 +572,8 @@ contains
     g     = continuous_residual(omega % boundary(t, 0.0_dp), [u - 1.0_dp])
     bound = net % bound(by=10.0_dp, on=omega)
     L     = loss + r % multiplier('lambda_u')*r + g % multiplier('lambda_0')*g + bound % multiplier('mu')*bound
-    call minimized(L, omega, 1, 1, solution, converged, iterations=200)
+    call minimized(L, omega, 1, 1, solution, iterations=200)
+    converged = solution % outcome % converged
     print '(a, 5es11.3)', ' learned u less e^(-t): ', (solution % value(k, 1) - exp(-real(k - 1, dp)/real(instants - 1, dp)), &
          & k = 1, instants, 5)
     error = maxval([(abs(solution % value(k, 1) - exp(-real(k - 1, dp)/real(instants - 1, dp))), k = 1, instants)])

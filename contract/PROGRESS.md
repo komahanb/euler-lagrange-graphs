@@ -22,6 +22,8 @@ One line per step: what was done, which mains build, which numbers match.
 6. Converted, syntax check alone: rotorcraft-dynamics, satellite-dynamics, flight-dynamics, forced_oscillator, mass_on_circle, pais_uhlenbeck, image_ranks.
 7. Converted, syntax check alone: airfoil, beam, cantilever, stem, taylor_green, constraint_tiers, van_der_pol. stochastic_van_der_pol reads modules the library has not and cannot be checked; it is not in its Makefile.
 8. Library: the estimate of a solution is not formed where a family of the chain has no enrichment (dirk(4), bdf(6), Newmark), in place of stopping the program.
+9. Converted, syntax check alone: van_der_pol_neural, learner_continuous_adjoint, test/finite-element, test/graph-scheme, test/graph-network, test/graph-execution. No check and no expected number is edited.
+10. The optimised build of the branch is begun from the sources of step 9.
 
 ## Decisions
 
@@ -29,6 +31,7 @@ One line per step: what was done, which mains build, which numbers match.
 - The start of a block. A setting nearer_start, which chose between the estimate and the history by their residuals, was added at step 3 and removed: no flags or defaults. Open: the chain, family_at and the placement's reach do not decide it, since none tells a constant estimate from a solution given as the estimate. The behaviour is the one of master, the estimate unless continued is stated, and a main that stated continued states it through the internal minimizer.
 - discrete_minimizer holds checkpoint, snapshots, continued, start and start_of_space, for the mains of open item 2 alone; the front-end call reads none.
 - A solution that is not converged is returned with outcome % converged false and a line printed, where the old call without converged= stopped the program.
+- In the tests a solve that does not converge still stops the program, stated after each call: their estimate is often the exact solution, so that a failed solve would have read as an error of zero.
 - partition_lagrangian: against= and quiet are stated on the Lagrangian; its solution is the type image_partition.
 - The worktree of the branch is ~/git/euler-lagrange-graphs-contract.
 
@@ -57,5 +60,8 @@ One line per step: what was done, which mains build, which numbers match.
 - van_der_pol_studies: tolerance and design stops from the setup
 - van_der_pol_stiff: tolerance by its argument 10, 1e-12
 - van_der_pol_pendulum: continued alone
+- van_der_pol_neural, test/graph-network: the design options of the training
+- taylor_green_study, van_der_pol_study: checkpoint, snapshots
+- bdf_blend: continued=.false.; march_estimates: monitors, continued, one Newton step, predictors, a measure, gmres
 
 ## Stopped

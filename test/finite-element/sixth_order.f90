@@ -41,8 +41,8 @@
 ! its data determine, the derivatives along the face of the value and
 ! of the first and second derivatives along the normal (traces),
 !
-!      omega_h = omega % discretize(time=..., space=corners(mesh(file)))
-!      R_h     = residual % discretize(omega_h, time=..., space=finite_element(degree=9))
+!      omega_h = omega % discretize(time=..., space=corners(mesh(file)), scheme=..., method=finite_element(degree=9))
+!      R_h     = restriction(residual, onto=omega_h)
 !
 ! its error falling at the order 8 of P7 in L2, at 7.80 from 2 to 4
 ! cells a side; a polynomial of degree 7 it reproduces to 5e-13 under
@@ -63,9 +63,9 @@ program sixth_order
   use util_precision        , only : dp
   use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, region, points, control_points, &
        &                             mesh, corners
-  use operation_field       , only : continuous_field, discrete_field, integral
+  use operation_field       , only : continuous_field, discrete_field, integral, restriction
   use operation_field       , only : sin, cos, operator(+), operator(-), operator(*), operator(/), operator(**)
-  use operation_lagrangian  , only : continuous_residual, discrete_residual, operator(+)
+  use operation_lagrangian  , only : continuous_residual, discrete_residual, restriction, operator(+)
   use operation_family      , only : dirk, chain
   use operation_isogeometric, only : isogeometric
   use operation_finite_element, only : finite_element
@@ -142,12 +142,15 @@ contains
     else
        omega = continuous_manifold(time=interval(0.0_dp, T_final), space=region('square.geo'))
     end if
+    schemes = chain([(dirk(4), k = 1, num_instants)], from=[(k, k = 1, num_instants)])
     if (method == 't') then
        write(file,'(a,i0,a)') 'square_t', n, '.msh'
-       omega_h = omega % discretize(time=points(num_instants), space=corners(mesh(trim(file))))
+       omega_h = omega % discretize(time=points(num_instants), space=corners(mesh(trim(file))), scheme=schemes, &
+            &                       method=finite_element(degree=p))
     else
        patch   = moved_patch(dimension, p, n)
-       omega_h = omega % discretize(time=points(num_instants), space=control_points(patch))
+       omega_h = omega % discretize(time=points(num_instants), space=control_points(patch), scheme=schemes, &
+            &                       method=isogeometric(patch))
     end if
     t       = omega % coordinate('t')
     x       = omega % coordinate('x')
@@ -188,14 +191,10 @@ contains
     end if
     exact   = continuous_field(omega, [u_exact])
     square   = integral((u - u_exact)**2 / 2.0_dp, over=omega % boundary(t, T_final))
-    schemes  = chain([(dirk(4), k = 1, num_instants)], from=[(k, k = 1, num_instants)])
-    estimate = exact % discretize(omega_h)
-    if (method == 't') then
-       R_h = residual % discretize(omega_h, time=schemes, space=finite_element(degree=p))
-    else
-       R_h = residual % discretize(omega_h, time=schemes, space=isogeometric(patch))
-    end if
-    call R_h % minimize(estimate, solution)
+    estimate = restriction(exact, onto=omega_h)
+    R_h      = restriction(residual, onto=omega_h)
+    call R_h % minimize(solution, from=estimate)
+    if (.not. solution % outcome % converged) error stop 'sixth_order: the solve did not converge'
     functional = square % at(solution)
     call functional % values(J)
     error = sqrt(2.0_dp * J(1))

@@ -80,15 +80,11 @@ program learner_continuous_adjoint
   use util_verbosity     , only : set_verbosity
   use operation_manifold , only : continuous_manifold, discrete_manifold, interval, points, parameter
   use operation_expansion, only : expansion
-  use operation_field    , only : continuous_field, discrete_field, integral, &
+  use operation_field    , only : continuous_field, discrete_field, integral, restriction, &
        &                          operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_lagrangian  , only : continuous_residual, discrete_residual, continuous_lagrangian, &
-       &                             discrete_lagrangian, operator(+), operator(*)
+       &                             discrete_lagrangian, restriction, operator(+), operator(*)
   use operation_family      , only : dirk, bdf, adams, chain
-  use operation_newton      , only : newton
-  use operation_elimination , only : elimination
-  use operation_dense_direct, only : dense_direct
-  use operation_minimization, only : discrete_minimizer
   use state_families        , only : pooled_family, polynomial_family
   use oscillator_models     , only : basis_model, van_der_pol_dissipation, van_der_pol_pumping, oscillator
   use network_closure       , only : perceptron_dissipation, normalized_perceptron_dissipation, &
@@ -251,11 +247,11 @@ contains
 
     ! one block over every instant by dirk(2): the motions march from
     ! their data at 0, the adjoint from its conditions at T, together
-    omega_h     = omega % discretize(time=points(n), design=expansion(order=0))
-    two_point_h = two_point % discretize(omega_h, time=chain([dirk(2)], from=[1]))
+    omega_h     = omega % discretize(time=points(n), design=expansion(order=0), scheme=chain([dirk(2)], from=[1]))
+    two_point_h = restriction(two_point, onto=omega_h)
     rest        = continuous_field(omega, [start(1), start(1), 0.0_dp])
-    estimate    = rest % discretize(omega_h)
-    call two_point_h % minimize(estimate, solution)
+    estimate    = restriction(rest, onto=omega_h)
+    call two_point_h % minimize(solution, from=estimate)
 
     ! dJ/dw_k by the continuous adjoint, and the misfit
     allocate(g(size(w)))
@@ -291,7 +287,6 @@ contains
     type(continuous_residual)           :: r_u, r_v, r_ic, pin
     type(continuous_lagrangian)         :: L
     type(discrete_lagrangian)           :: L_h
-    type(discrete_minimizer)            :: M_h
     type(discrete_field)                :: estimate, solution, kappa_h, value
     integer                             :: k
 
@@ -319,13 +314,13 @@ contains
     L    = L + pin % multiplier('kappa')*pin
 
     ! the chain of van_der_pol_neural over the same instants
-    omega_h  = omega % discretize(time=points(n), design=expansion(order=0))
-    L_h      = L % discretize(omega_h, time=chain([(dirk(2), k = 1, 3), (bdf(2), k = 4, 7), &
-         &                                     (adams(2), k = 8, n)], from=[(k, k = 1, n)]))
+    omega_h  = omega % discretize(time=points(n), design=expansion(order=0), &
+         &                        scheme=chain([(dirk(2), k = 1, 3), (bdf(2), k = 4, 7), (adams(2), k = 8, n)], &
+         &                                     from=[(k, k = 1, n)]))
+    L_h      = restriction(L, onto=omega_h)
     rest     = continuous_field(omega, [start(1), start(1)])
-    estimate = rest % discretize(omega_h)
-    M_h      = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
-    call L_h % minimize(estimate, solution, by=M_h)
+    estimate = restriction(rest, onto=omega_h)
+    call L_h % minimize(solution, from=estimate)
 
     kappa_h = solution % fields(['kappa'])
     g       = [(-kappa_h % value(1, k), k = 1, size(w))]

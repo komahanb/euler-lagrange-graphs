@@ -36,8 +36,8 @@
 ! degree p on the cells of a mesh of quadrangles, of triangles, or of
 ! both, the square's half x < 1/2 of quadrangles (mixed.geo),
 !
-!      omega_h = omega % discretize(time=..., space=nodes(mesh(file), p))
-!      R_h     = residual % discretize(omega_h, time=..., space=finite_element(degree=p))
+!      omega_h = omega % discretize(time=..., space=nodes(mesh(file), p), scheme=..., method=finite_element(degree=p))
+!      R_h     = restriction(residual, onto=omega_h)
 !
 ! or at the control points of a B-spline patch of degree p on the
 ! square, its geometry formed once on two spans, every control point
@@ -45,15 +45,15 @@
 ! along each face), so that the map of the parameters is not affine,
 ! and refined to n spans by knots inserted, which keep it,
 !
-!      omega_h = omega % discretize(time=..., space=control_points(patch))
-!      R_h     = residual % discretize(omega_h, time=..., space=isogeometric(patch))
+!      omega_h = omega % discretize(time=..., space=control_points(patch), scheme=..., method=isogeometric(patch))
+!      R_h     = restriction(residual, onto=omega_h)
 !
 ! or at the control points of four patches, one a quadrant, each moved
 ! the same way and joined to its neighbours along the faces they share,
 ! their control points there the same (joined_points),
 !
-!      omega_h = omega % discretize(time=..., space=control_points(patches))
-!      R_h     = residual % discretize(omega_h, time=..., space=isogeometric(patches))
+!      omega_h = omega % discretize(time=..., space=control_points(patches), scheme=..., method=isogeometric(patches))
+!      R_h     = restriction(residual, onto=omega_h)
 !
 ! In three coordinates B is the unit cube of hexahedra beside prisms,
 ! its layers along z (mixed.geo with solid = 1), or of hexahedra beside
@@ -68,7 +68,8 @@
 ! exact solution's, discretized at the nodes of the lattice values of
 ! degree p on the segments between n + 1 points,
 !
-!      omega_h = omega % discretize(time=..., space=nodes(points(n + 1), p))
+!      omega_h = omega % discretize(time=..., space=nodes(points(n + 1), p), scheme=..., &
+!                                   method=finite_element(degree=p))
 !
 ! A law that reads a derivative along two coordinates of space,
 !
@@ -80,8 +81,8 @@
 ! quadrangles, u_xy the fit's derivative of the multi-index (1, 1)
 ! (index_rows),
 !
-!      omega_h = omega % discretize(time=..., space=mesh(file))
-!      R_h     = residual % discretize(omega_h, time=..., space=finite_difference(order=p))
+!      omega_h = omega % discretize(time=..., space=mesh(file), scheme=..., method=finite_difference(order=p))
+!      R_h     = restriction(residual, onto=omega_h)
 !
 ! its error falling at the order p. The same finite differences at the
 ! corners of the square's quadrangles solve u_t - lap u - f = 0 with
@@ -103,13 +104,14 @@
 ! stated as s times the exact solution's, the pin s = 1.3 paired with
 ! kappa and J the integral of (u - u_exact)^2 / 2 over the manifold,
 ! the manifold is cut at x = 1/2, and at 1/4 and 5/8 (partition), its
-! image's points cut at the same values, the Lagrangian restricted to
+! image's points cut at the same values, each part's image of the
+! whole's scheme and method, the Lagrangian restricted to
 ! each part, the estimate restricted by position, and the join of the
 ! parts' images solved,
 !
 !      parts  = omega % partition(x, at=cuts)
 !      images = omega_h % partition(parts)
-!      L_h    = joined_lagrangian(Lagrangian % partition(parts), images, time=..., space=...)
+!      L_h    = joined_lagrangian(Lagrangian % partition(parts), images)
 !
 ! each later part's unknown the pullback of the first's across the cut
 ! before it, the field continuous there, and the parts' tested rows
@@ -157,10 +159,10 @@ program second_order
   use operation_manifold      , only : continuous_manifold, discrete_manifold, interval, region, points, mesh, &
        &                               nodes, control_points, parameter, corners
   use operation_expansion     , only : expansion
-  use operation_field         , only : continuous_field, discrete_field, integral
+  use operation_field         , only : continuous_field, discrete_field, integral, restriction
   use operation_field         , only : sin, cos, exp, operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_lagrangian    , only : continuous_residual, discrete_residual, continuous_lagrangian, &
-       &                               discrete_lagrangian, joined_lagrangian, operator(+), operator(*)
+       &                               discrete_lagrangian, joined_lagrangian, restriction, operator(+), operator(*)
   use operation_family        , only : dirk, chain
   use operation_finite_element, only : finite_element
   use operation_isogeometric  , only : isogeometric
@@ -331,7 +333,9 @@ contains
     if (bounded) s0 = 0.5_dp
     omega   = continuous_manifold(time=interval(0.0_dp, T_final), space=region(interval(0.0_dp, 1.0_dp)), &
          &                        design=[parameter('s', s0)])
-    omega_h = omega % discretize(time=points(num_instants), space=nodes(points(spaced), p), design=expansion(order=1))
+    schemes = chain([(dirk(4), k = 1, num_instants)], from=[(k, k = 1, num_instants)])
+    omega_h = omega % discretize(time=points(num_instants), space=nodes(points(spaced), p), design=expansion(order=1), &
+         &                       scheme=schemes, method=finite_element(degree=p))
     t       = omega % coordinate('t')
     x       = omega % coordinate('x')
     s       = omega % coordinate('s')
@@ -359,17 +363,17 @@ contains
     square  = integral((u - u_exact)**2 / 2.0_dp, over=omega)
     Lagrangian = square + law % multiplier('lambda') * law + initial % multiplier('mu') * initial &
          &     + left % multiplier('nu_0') * left + right % multiplier('nu_1') * right + kappa * design
-    schemes  = chain([(dirk(4), k = 1, num_instants)], from=[(k, k = 1, num_instants)])
-    estimate = exact % discretize(omega_h)
+    estimate = restriction(exact, onto=omega_h)
     if (size(cuts) == 0) then
-       L_h = Lagrangian % discretize(omega_h, time=schemes, space=finite_element(degree=p))
+       L_h = restriction(Lagrangian, onto=omega_h)
     else
        parts  = omega % partition(x, at=cuts)
        images = omega_h % partition(parts)
        pieces = Lagrangian % partition(parts)
-       L_h    = joined_lagrangian(pieces, images, time=schemes, space=finite_element(degree=p))
+       L_h    = joined_lagrangian(pieces, images)
     end if
-    call L_h % minimize(estimate, solution)
+    call L_h % minimize(solution, from=estimate)
+    if (.not. solution % outcome % converged) error stop 'second_order: the solve did not converge'
     if (present(solved)) solved = solution
     functional = square % at(solution)
     call functional % values(J)
@@ -475,8 +479,9 @@ contains
 
     omega   = continuous_manifold(time=interval(0.0_dp, T_final), space=region('square.geo'), &
          &                        design=[parameter('s', s0), parameter('w', 0.0_dp)])
+    schemes = chain([(dirk(4), k = 1, num_instants)], from=[(k, k = 1, num_instants)])
     omega_h = omega % discretize(time=points(num_instants), space=nodes(mesh('square_q8.msh'), 2), &
-         &                       design=expansion(order=1))
+         &                       design=expansion(order=1), scheme=schemes, method=finite_element(degree=2))
     t       = omega % coordinate('t')
     x       = omega % coordinate('x')
     y       = omega % coordinate('y')
@@ -505,10 +510,10 @@ contains
     do k = 1, 4
        Lagrangian = Lagrangian + faces(k) % multiplier('mu_' // achar(iachar('0') + k)) * faces(k)
     end do
-    schemes  = chain([(dirk(4), k = 1, num_instants)], from=[(k, k = 1, num_instants)])
-    estimate = exact % discretize(omega_h)
-    L_h      = Lagrangian % discretize(omega_h, time=schemes, space=finite_element(degree=2))
-    call L_h % minimize(estimate, solution)
+    estimate = restriction(exact, onto=omega_h)
+    L_h      = restriction(Lagrangian, onto=omega_h)
+    call L_h % minimize(solution, from=estimate)
+    if (.not. solution % outcome % converged) error stop 'second_order: the solve did not converge'
     functional = square % at(solution)
     call functional % values(J)
     kappa_h   = solution % fields(['kappa'])
@@ -632,16 +637,20 @@ contains
     character(len=32)         :: file
 
     omega = continuous_manifold(time=interval(0.0_dp, T_final), space=region('square.geo'))
+    schemes = chain([(dirk(4), k = 1, num_instants)], from=[(k, k = 1, num_instants)])
     if (method == 's') then
        patch   = moved_square(p, n)
-       omega_h = omega % discretize(time=points(num_instants), space=control_points(patch))
+       omega_h = omega % discretize(time=points(num_instants), space=control_points(patch), scheme=schemes, &
+            &                       method=isogeometric(patch))
     else if (method == 'g') then
        patches = moved_quadrants(p, n)
-       omega_h = omega % discretize(time=points(num_instants), space=control_points(patches))
+       omega_h = omega % discretize(time=points(num_instants), space=control_points(patches), scheme=schemes, &
+            &                       method=isogeometric(patches))
     else
        write(file,'(a,a,i0,a)') 'square_', method, n, '.msh'
        if (method == 'm') write(file,'(a,i0,a)') 'mixed_s', n, '.msh'
-       omega_h = omega % discretize(time=points(num_instants), space=nodes(mesh(trim(file)), p))
+       omega_h = omega % discretize(time=points(num_instants), space=nodes(mesh(trim(file)), p), scheme=schemes, &
+            &                       method=finite_element(degree=p))
     end if
     t       = omega % coordinate('t')
     x       = omega % coordinate('x')
@@ -666,16 +675,10 @@ contains
          &   + continuous_residual(omega % boundary(y, 1.0_dp), [u - u_exact])
     square = integral((u - u_exact)**2 / 2.0_dp, over=omega % boundary(t, T_final))
 
-    schemes  = chain([(dirk(4), k = 1, num_instants)], from=[(k, k = 1, num_instants)])
-    estimate = exact % discretize(omega_h)
-    if (method == 's') then
-       R_h = residual % discretize(omega_h, time=schemes, space=isogeometric(patch))
-    else if (method == 'g') then
-       R_h = residual % discretize(omega_h, time=schemes, space=isogeometric(patches))
-    else
-       R_h = residual % discretize(omega_h, time=schemes, space=finite_element(degree=p))
-    end if
-    call R_h % minimize(estimate, solution)
+    estimate = restriction(exact, onto=omega_h)
+    R_h      = restriction(residual, onto=omega_h)
+    call R_h % minimize(solution, from=estimate)
+    if (.not. solution % outcome % converged) error stop 'second_order: the solve did not converge'
     functional = square % at(solution)
     call functional % values(J)
     error = sqrt(2.0_dp * J(1))
@@ -707,7 +710,9 @@ contains
 
     omega = continuous_manifold(time=interval(0.0_dp, T_final), space=region('cube.geo'))
     write(file,'(a,i0,a)') merge('mixed_c', 'hybrid_', method == 'c'), n, '.msh'
-    omega_h = omega % discretize(time=points(num_instants), space=nodes(mesh(trim(file)), p))
+    schemes = chain([(dirk(4), k = 1, num_instants)], from=[(k, k = 1, num_instants)])
+    omega_h = omega % discretize(time=points(num_instants), space=nodes(mesh(trim(file)), p), scheme=schemes, &
+         &                       method=finite_element(degree=p))
     t       = omega % coordinate('t')
     x       = omega % coordinate('x')
     y       = omega % coordinate('y')
@@ -737,10 +742,10 @@ contains
          &   + continuous_residual(omega % boundary(z, 1.0_dp), [u - u_exact])
     square = integral((u - u_exact)**2 / 2.0_dp, over=omega % boundary(t, T_final))
 
-    schemes  = chain([(dirk(4), k = 1, num_instants)], from=[(k, k = 1, num_instants)])
-    estimate = exact % discretize(omega_h)
-    R_h      = residual % discretize(omega_h, time=schemes, space=finite_element(degree=p))
-    call R_h % minimize(estimate, solution)
+    estimate = restriction(exact, onto=omega_h)
+    R_h      = restriction(residual, onto=omega_h)
+    call R_h % minimize(solution, from=estimate)
+    if (.not. solution % outcome % converged) error stop 'second_order: the solve did not converge'
     functional = square % at(solution)
     call functional % values(J)
     error = sqrt(2.0_dp * J(1))
@@ -770,7 +775,9 @@ contains
 
     omega = continuous_manifold(time=interval(0.0_dp, T_final), space=region('periodic.geo'))
     write(file,'(a,i0,a)') 'periodic_', n, '.msh'
-    omega_h = omega % discretize(time=points(num_instants), space=mesh(trim(file)))
+    schemes = chain([(dirk(4), k = 1, num_instants)], from=[(k, k = 1, num_instants)])
+    omega_h = omega % discretize(time=points(num_instants), space=mesh(trim(file)), scheme=schemes, &
+         &                       method=finite_difference(order=p))
     t       = omega % coordinate('t')
     x       = omega % coordinate('x')
     y       = omega % coordinate('y')
@@ -784,10 +791,10 @@ contains
          &   + continuous_residual(omega % boundary(t, 0.0_dp), [u - u_exact])
     square = integral((u - u_exact)**2 / 2.0_dp, over=omega % boundary(t, T_final))
 
-    schemes  = chain([(dirk(4), k = 1, num_instants)], from=[(k, k = 1, num_instants)])
-    estimate = exact % discretize(omega_h)
-    R_h      = residual % discretize(omega_h, time=schemes, space=finite_difference(order=p))
-    call R_h % minimize(estimate, solution)
+    estimate = restriction(exact, onto=omega_h)
+    R_h      = restriction(residual, onto=omega_h)
+    call R_h % minimize(solution, from=estimate)
+    if (.not. solution % outcome % converged) error stop 'second_order: the solve did not converge'
     functional = square % at(solution)
     call functional % values(J)
     error = sqrt(2.0_dp * J(1))
@@ -825,7 +832,9 @@ contains
 
     omega = continuous_manifold(time=interval(0.0_dp, T_final), space=region('square.geo'))
     write(file,'(a,i0,a)') 'square_q', n, '.msh'
-    omega_h = omega % discretize(time=points(num_instants), space=corners(mesh(trim(file))))
+    schemes = chain([(dirk(4), k = 1, num_instants)], from=[(k, k = 1, num_instants)])
+    omega_h = omega % discretize(time=points(num_instants), space=corners(mesh(trim(file))), scheme=schemes, &
+         &                       method=finite_difference(order=p))
     t       = omega % coordinate('t')
     x       = omega % coordinate('x')
     y       = omega % coordinate('y')
@@ -851,10 +860,10 @@ contains
          &   + continuous_residual(omega % boundary(y, 1.0_dp), [u - u_exact])
     square = integral((u - u_exact)**2 / 2.0_dp, over=omega % boundary(t, T_final))
 
-    schemes  = chain([(dirk(4), k = 1, num_instants)], from=[(k, k = 1, num_instants)])
-    estimate = exact % discretize(omega_h)
-    R_h      = residual % discretize(omega_h, time=schemes, space=finite_difference(order=p))
-    call R_h % minimize(estimate, solution)
+    estimate = restriction(exact, onto=omega_h)
+    R_h      = restriction(residual, onto=omega_h)
+    call R_h % minimize(solution, from=estimate)
+    if (.not. solution % outcome % converged) error stop 'second_order: the solve did not converge'
     functional = square % at(solution)
     call functional % values(J)
     error = sqrt(2.0_dp * J(1))
@@ -881,7 +890,9 @@ contains
     integer                   :: k
 
     omega   = continuous_manifold(time=interval(0.0_dp, T_final), space=region(interval(0.0_dp, 1.0_dp)))
-    omega_h = omega % discretize(time=points(num_instants), space=nodes(points(n + 1), p))
+    schemes = chain([(dirk(4), k = 1, num_instants)], from=[(k, k = 1, num_instants)])
+    omega_h = omega % discretize(time=points(num_instants), space=nodes(points(n + 1), p), scheme=schemes, &
+         &                       method=finite_element(degree=p))
     t       = omega % coordinate('t')
     x       = omega % coordinate('x')
     initial = omega % boundary(t, 0.0_dp)
@@ -900,10 +911,10 @@ contains
          &   + continuous_residual(omega % boundary(x, 1.0_dp), [q - q_exact])
     square = integral((u - u_exact)**2 / 2.0_dp, over=omega % boundary(t, T_final))
 
-    schemes  = chain([(dirk(4), k = 1, num_instants)], from=[(k, k = 1, num_instants)])
-    estimate = exact % discretize(omega_h)
-    R_h      = residual % discretize(omega_h, time=schemes, space=finite_element(degree=p))
-    call R_h % minimize(estimate, solution)
+    estimate = restriction(exact, onto=omega_h)
+    R_h      = restriction(residual, onto=omega_h)
+    call R_h % minimize(solution, from=estimate)
+    if (.not. solution % outcome % converged) error stop 'second_order: the solve did not converge'
     functional = square % at(solution)
     call functional % values(J)
     error = sqrt(2.0_dp * J(1))
@@ -941,10 +952,12 @@ contains
     omega = continuous_manifold(time=interval(0.0_dp, 1.0_dp), space=region('cube'))
     if (method == 'e') then
        omega_h = omega % discretize(time=points(2), space=nodes(mesh([0.0_dp, 0.0_dp, 0.0_dp], &
-            & [1.0_dp, 1.0_dp, 1.0_dp], [n, n, n]), p))
+            & [1.0_dp, 1.0_dp, 1.0_dp], [n, n, n]), p), scheme=chain([dirk(2), dirk(2)], from=[1, 2]), &
+            & method=finite_element(degree=p))
     else
        patch   = spline_patch([0.0_dp, 0.0_dp, 0.0_dp], [1.0_dp, 1.0_dp, 1.0_dp], p, [n, n, n])
-       omega_h = omega % discretize(time=points(2), space=control_points(patch))
+       omega_h = omega % discretize(time=points(2), space=control_points(patch), &
+            &                       scheme=chain([dirk(2), dirk(2)], from=[1, 2]), method=isogeometric(patch))
     end if
     x = omega % coordinate('x')
     y = omega % coordinate('y')
@@ -980,13 +993,10 @@ contains
          & over=omega % boundary(omega % coordinate('t'), 1.0_dp))
 
     rest     = continuous_field(omega, [0.0_dp, 0.0_dp, 0.0_dp])
-    estimate = rest % discretize(omega_h)
-    if (method == 'e') then
-       R_h = residual % discretize(omega_h, time=chain([dirk(2), dirk(2)], from=[1, 2]), space=finite_element(degree=p))
-    else
-       R_h = residual % discretize(omega_h, time=chain([dirk(2), dirk(2)], from=[1, 2]), space=isogeometric(patch))
-    end if
-    call R_h % minimize(estimate, solution)
+    estimate = restriction(rest, onto=omega_h)
+    R_h      = restriction(residual, onto=omega_h)
+    call R_h % minimize(solution, from=estimate)
+    if (.not. solution % outcome % converged) error stop 'second_order: the solve did not converge'
     functional = square % at(solution)
     call functional % values(J)
     error = sqrt(J(1))

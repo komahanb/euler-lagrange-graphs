@@ -29,8 +29,8 @@
 ! the basis's integrals in place of the pressure's row at the first
 ! node (gauge_rows_of, operation_lagrangian).
 !
-!      omega_h = omega % discretize(time=..., space=nodes(mesh(file), p))
-!      R_h     = residual % discretize(omega_h, time=..., space=finite_element(degree=p))
+!      omega_h = omega % discretize(time=..., space=nodes(mesh(file), p), scheme=..., method=finite_element(degree=p))
+!      R_h     = restriction(residual, onto=omega_h)
 !
 ! T = 1/4 at 6 instants of the DIRK of the third order, the error in L2
 ! of every field at T. The error falls at the order p + 1 as the cells
@@ -44,9 +44,9 @@ program flow_elements
 
   use util_precision          , only : dp
   use operation_manifold      , only : continuous_manifold, discrete_manifold, interval, region, points, mesh, nodes
-  use operation_field         , only : continuous_field, discrete_field, integral
+  use operation_field         , only : continuous_field, discrete_field, integral, restriction
   use operation_field         , only : sin, cos, exp, operator(+), operator(-), operator(*), operator(/), operator(**)
-  use operation_lagrangian    , only : continuous_residual, discrete_residual, operator(+)
+  use operation_lagrangian    , only : continuous_residual, discrete_residual, restriction, operator(+)
   use operation_family        , only : dirk, chain
   use operation_finite_element, only : finite_element
 
@@ -138,7 +138,9 @@ contains
        omega = continuous_manifold(time=interval(0.0_dp, T_final), space=region('box_3d.py'))
        write(file,'(a,i0,a)') 'box_3d_', n, '.msh'
     end if
-    omega_h = omega % discretize(time=points(num_instants), space=nodes(mesh(trim(file)), p))
+    schemes = chain([(dirk(3), k = 1, num_instants)], from=[(k, k = 1, num_instants)])
+    omega_h = omega % discretize(time=points(num_instants), space=nodes(mesh(trim(file)), p), scheme=schemes, &
+         &                       method=finite_element(degree=p))
     t = omega % coordinate('t')
     x = omega % coordinate('x')
     y = omega % coordinate('y')
@@ -155,10 +157,10 @@ contains
     residual = continuous_residual(omega, [law]) + continuous_residual(omega % boundary(t, 0.0_dp), [u - u_exact])
     square   = integral((u - u_exact)**2, over=omega % boundary(t, T_final))
 
-    schemes  = chain([(dirk(3), k = 1, num_instants)], from=[(k, k = 1, num_instants)])
-    estimate = exact % discretize(omega_h)
-    R_h      = residual % discretize(omega_h, time=schemes, space=finite_element(degree=p))
-    call R_h % minimize(estimate, solution)
+    estimate = restriction(exact, onto=omega_h)
+    R_h      = restriction(residual, onto=omega_h)
+    call R_h % minimize(solution, from=estimate)
+    if (.not. solution % outcome % converged) error stop 'flow_elements: the solve did not converge'
     functional = square % at(solution)
     call functional % values(J)
     error = sqrt(J(1))
@@ -196,7 +198,9 @@ contains
        omega = continuous_manifold(time=interval(0.0_dp, T_final), space=region('periodic.geo'))
        write(file,'(a,i0,a)') 'periodic_', n, '.msh'
     end if
-    omega_h = omega % discretize(time=points(num_instants), space=nodes(mesh(trim(file)), p))
+    schemes = chain([(dirk(3), k = 1, num_instants)], from=[(k, k = 1, num_instants)])
+    omega_h = omega % discretize(time=points(num_instants), space=nodes(mesh(trim(file)), p), scheme=schemes, &
+         &                       method=finite_element(degree=p))
     t       = omega % coordinate('t')
     x       = omega % coordinate('x')
     y       = omega % coordinate('y')
@@ -229,10 +233,10 @@ contains
     end if
     square = integral((u - u_exact)**2 + (v - v_exact)**2 + (pr - p_exact)**2, over=omega % boundary(t, T_final))
 
-    schemes  = chain([(dirk(3), k = 1, num_instants)], from=[(k, k = 1, num_instants)])
-    estimate = exact % discretize(omega_h)
-    R_h      = residual % discretize(omega_h, time=schemes, space=finite_element(degree=p))
-    call R_h % minimize(estimate, solution)
+    estimate = restriction(exact, onto=omega_h)
+    R_h      = restriction(residual, onto=omega_h)
+    call R_h % minimize(solution, from=estimate)
+    if (.not. solution % outcome % converged) error stop 'flow_elements: the solve did not converge'
     functional = square % at(solution)
     call functional % values(J)
     error = sqrt(J(1))

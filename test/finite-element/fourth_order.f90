@@ -74,8 +74,8 @@
 ! parameters is not affine, and refined to n spans by knots inserted,
 ! which keep it,
 !
-!      omega_h = omega % discretize(time=..., space=control_points(patch))
-!      R_h     = residual % discretize(omega_h, time=..., space=isogeometric(patch))
+!      omega_h = omega % discretize(time=..., space=control_points(patch), scheme=..., method=isogeometric(patch))
+!      R_h     = restriction(residual, onto=omega_h)
 !
 ! Kirchhoff's plate free at x = 1 reads the element of Bogner, Fox and
 ! Schmit too, the vertex jets of order one on the square's quadrangles,
@@ -83,8 +83,8 @@
 ! twist u_xy, a clamped face fixing the four with the derivatives of
 ! its data along the face,
 !
-!      omega_h = omega % discretize(time=..., space=corners(mesh(file)))
-!      R_h     = residual % discretize(omega_h, time=..., space=finite_element(degree=3))
+!      omega_h = omega % discretize(time=..., space=corners(mesh(file)), scheme=..., method=finite_element(degree=3))
+!      R_h     = restriction(residual, onto=omega_h)
 !
 ! and Bell's triangles on the triangles of the square's mesh, which no
 ! tensor element reads: at each corner u, u_x, u_xx, u_y, u_yy and
@@ -101,8 +101,8 @@
 ! sin(pi x)^4 sin(pi y)^4 cos(t), zero with its derivatives to the
 ! third on every face,
 !
-!      omega_h = omega % discretize(time=..., space=corners(mesh(file)))
-!      R_h     = residual % discretize(omega_h, time=..., space=finite_element(degree=5))
+!      omega_h = omega % discretize(time=..., space=corners(mesh(file)), scheme=..., method=finite_element(degree=5))
+!      R_h     = restriction(residual, onto=omega_h)
 !
 ! Kirchhoff's plate free at x = 1 reads two patches of degree 3 too,
 ! the unit square's halves meeting along the skewed face from (0.4, 0)
@@ -111,15 +111,15 @@
 ! space's gradient continuous across the face, its error falling at
 ! the order 4 of a patch C^(p-2) across its knots,
 !
-!      omega_h = omega % discretize(time=..., space=control_points(patches, 1))
-!      R_h     = residual % discretize(omega_h, time=..., space=isogeometric(patches, 1))
+!      omega_h = omega % discretize(time=..., space=control_points(patches, 1), scheme=..., method=isogeometric(patches, 1))
+!      R_h     = restriction(residual, onto=omega_h)
 !
 ! The Hermite beam reads the n + 1 points of the line, its moment and
 ! its shear on the face x = 1 entering the rows of the values and of
 ! the slopes, the cantilever of the rotor's blades,
 !
-!      omega_h = omega % discretize(time=..., space=points(n + 1))
-!      R_h     = residual % discretize(omega_h, time=..., space=finite_element(degree=3))
+!      omega_h = omega % discretize(time=..., space=points(n + 1), scheme=..., method=finite_element(degree=3))
+!      R_h     = restriction(residual, onto=omega_h)
 !
 ! The error in L2 at T falls at the order p + 1 as the spans or the
 ! cells are halved, for p = 3 and 4, and at 5 for Bell's triangles;
@@ -147,9 +147,9 @@ program fourth_order
   use util_precision      , only : dp
   use operation_manifold  , only : continuous_manifold, discrete_manifold, interval, region, points, &
        &                           control_points, corners, mesh
-  use operation_field     , only : continuous_field, discrete_field, integral
+  use operation_field     , only : continuous_field, discrete_field, integral, restriction
   use operation_field     , only : sin, cos, operator(+), operator(-), operator(*), operator(/), operator(**)
-  use operation_lagrangian, only : continuous_residual, discrete_residual, operator(+)
+  use operation_lagrangian, only : continuous_residual, discrete_residual, restriction, operator(+)
   use operation_family    , only : dirk, chain
   use operation_isogeometric, only : isogeometric
   use operation_finite_element, only : finite_element
@@ -310,20 +310,26 @@ contains
     else
        omega = continuous_manifold(time=interval(0.0_dp, T_final), space=region('square.geo'))
     end if
+    schemes = chain([(dirk(4), k = 1, num_instants)], from=[(k, k = 1, num_instants)])
     if (method == 'h') then
-       omega_h = omega % discretize(time=points(num_instants), space=points(n + 1))
+       omega_h = omega % discretize(time=points(num_instants), space=points(n + 1), scheme=schemes, &
+            &                       method=finite_element(degree=p))
     else if (method == 'b') then
        write(file,'(a,i0,a)') 'square_q', n, '.msh'
-       omega_h = omega % discretize(time=points(num_instants), space=corners(mesh(trim(file))))
+       omega_h = omega % discretize(time=points(num_instants), space=corners(mesh(trim(file))), scheme=schemes, &
+            &                       method=finite_element(degree=p))
     else if (method == 'e') then
        write(file,'(a,i0,a)') 'square_t', n, '.msh'
-       omega_h = omega % discretize(time=points(num_instants), space=corners(mesh(trim(file))))
+       omega_h = omega % discretize(time=points(num_instants), space=corners(mesh(trim(file))), scheme=schemes, &
+            &                       method=finite_element(degree=p))
     else if (method == 'j') then
        patches = joined_halves(p, n)
-       omega_h = omega % discretize(time=points(num_instants), space=control_points(patches, 1))
+       omega_h = omega % discretize(time=points(num_instants), space=control_points(patches, 1), scheme=schemes, &
+            &                       method=isogeometric(patches, 1))
     else
        patch   = moved_patch(dimension, p, n)
-       omega_h = omega % discretize(time=points(num_instants), space=control_points(patch))
+       omega_h = omega % discretize(time=points(num_instants), space=control_points(patch), scheme=schemes, &
+            &                       method=isogeometric(patch))
     end if
     t       = omega % coordinate('t')
     x       = omega % coordinate('x')
@@ -448,16 +454,10 @@ contains
     exact  = continuous_field(omega, [u_exact])
     square = integral((u - u_exact)**2 / 2.0_dp, over=omega % boundary(t, T_final))
 
-    schemes  = chain([(dirk(4), k = 1, num_instants)], from=[(k, k = 1, num_instants)])
-    estimate = exact % discretize(omega_h)
-    if (method == 'h' .or. method == 'b' .or. method == 'e') then
-       R_h = residual % discretize(omega_h, time=schemes, space=finite_element(degree=p))
-    else if (method == 'j') then
-       R_h = residual % discretize(omega_h, time=schemes, space=isogeometric(patches, 1))
-    else
-       R_h = residual % discretize(omega_h, time=schemes, space=isogeometric(patch))
-    end if
-    call R_h % minimize(estimate, solution)
+    estimate = restriction(exact, onto=omega_h)
+    R_h      = restriction(residual, onto=omega_h)
+    call R_h % minimize(solution, from=estimate)
+    if (.not. solution % outcome % converged) error stop 'fourth_order: the solve did not converge'
     functional = square % at(solution)
     call functional % values(J)
     error = sqrt(2.0_dp * J(1))
@@ -498,10 +498,12 @@ contains
     omega = continuous_manifold(time=interval(0.0_dp, 1.0_dp), space=region('square.geo'))
     if (method == 'b') then
        write(file,'(a,i0,a)') 'square_q', n, '.msh'
-       omega_h = omega % discretize(time=points(2), space=corners(mesh(trim(file))))
+       omega_h = omega % discretize(time=points(2), space=corners(mesh(trim(file))), &
+            &                       scheme=chain([dirk(2), dirk(2)], from=[1, 2]), method=finite_element(degree=3))
     else
        patch   = spline_patch([0.0_dp, 0.0_dp], [1.0_dp, 1.0_dp], p, [n, n])
-       omega_h = omega % discretize(time=points(2), space=control_points(patch))
+       omega_h = omega % discretize(time=points(2), space=control_points(patch), &
+            &                       scheme=chain([dirk(2), dirk(2)], from=[1, 2]), method=isogeometric(patch))
     end if
     x = omega % coordinate('x')
     y = omega % coordinate('y')
@@ -569,13 +571,10 @@ contains
          & over=omega % boundary(omega % coordinate('t'), 1.0_dp))
 
     rest     = continuous_field(omega, [0.0_dp, 0.0_dp, 0.0_dp])
-    estimate = rest % discretize(omega_h)
-    if (method == 'b') then
-       R_h = residual % discretize(omega_h, time=chain([dirk(2), dirk(2)], from=[1, 2]), space=finite_element(degree=3))
-    else
-       R_h = residual % discretize(omega_h, time=chain([dirk(2), dirk(2)], from=[1, 2]), space=isogeometric(patch))
-    end if
-    call R_h % minimize(estimate, solution)
+    estimate = restriction(rest, onto=omega_h)
+    R_h      = restriction(residual, onto=omega_h)
+    call R_h % minimize(solution, from=estimate)
+    if (.not. solution % outcome % converged) error stop 'fourth_order: the solve did not converge'
     functional = square % at(solution)
     call functional % values(J)
     error = sqrt(J(1))

@@ -209,10 +209,10 @@ program van_der_pol_neural
   use util_verbosity        , only : set_verbosity
   use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points, parameter
   use operation_expansion   , only : expansion
-  use operation_field       , only : continuous_field, discrete_field, integral, max, log, sqrt, &
+  use operation_field       , only : continuous_field, discrete_field, integral, restriction, max, log, sqrt, &
        &                             operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_lagrangian  , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, &
-       &                             operator(+), operator(*), minimize_together
+       &                             assembly, restriction, operator(+), operator(*)
   use operation_family      , only : dirk, bdf, adams, chain
   use view_residual         , only : formula
   use operation_split_law   , only : split_law, SPLIT_RANK_BY_CHANGE, SPLIT_RANK_BY_PRECISION
@@ -297,7 +297,6 @@ program van_der_pol_neural
   real(dp)              :: J_moved(-1:1), clock_rate, error_max
   integer               :: n, k, i, side
   integer(8)            :: count_rate, clock_start, clock_end
-  logical               :: converged
 
   call read_arguments()
   signed = trim(closure) == 'cone'
@@ -358,9 +357,8 @@ program van_der_pol_neural
   !===================================================================!
 
   if (check) then
-     M_h = discrete_minimizer(st % L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
      call system_clock(clock_start)
-     call st % L_h % minimize(st % estimate, solution, by=M_h)
+     call st % L_h % minimize(solution, from=st % estimate)
      call system_clock(clock_end)
      print '(a, f10.3, a)', '(b) one solve pinned, of order one: ', (clock_end - clock_start) / clock_rate, ' s'
      J_h     = st % J % at(solution)
@@ -415,8 +413,7 @@ program van_der_pol_neural
        direction = [(merge(0.6_dp, 0.8_dp, k == 1), k = 1, n)]
        direction = direction / norm2(direction)
        call stated(physics, network, s_0, horizon, starts(:, 1), instants, 2, .true., .false., st_d, along=direction)
-       M_h = discrete_minimizer(st_d % L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
-       call st_d % L_h % minimize(st_d % estimate, solution, by=M_h)
+       call st_d % L_h % minimize(solution, from=st_d % estimate)
        kappa_h = solution % fields(['kappa'])
        along_d = st_d % omega % direction(direction)
        column  = kappa_h % derivative([along_d, along_d])
@@ -444,14 +441,14 @@ program van_der_pol_neural
      M_h = trainer(st % L_h)
      call set_verbosity(1)
      call system_clock(clock_start)
-     call st % L_h % minimize(st % estimate, solution, by=M_h, converged=converged)
+     call M_h % minimize(st % L_h, solution, from=st % estimate)
      call system_clock(clock_end)
      call set_verbosity(0)
      s_h = solution % fields(names_of(network))
      s_star = [(s_h % value(1, k), k = 1, n)]
      J_h = st % J % at(solution)
      print '(a, f10.3, a, l2, a, es12.4)', '(c) the anchor trained: ', (clock_end - clock_start) / clock_rate, &
-          & ' s, converged', converged, ', J = ', J_h % value(1, 1)
+          & ' s, converged', solution % outcome % converged, ', J = ', J_h % value(1, 1)
      print '(a, 2es24.15)', '    c trained             = ', s_star
      print '(a, 2es24.15)', '    the teacher, c        = ', 0.0_dp, mu / 2.0_dp
   end if
@@ -589,14 +586,15 @@ program van_der_pol_neural
        if (trim(eliminate) /= 'none') print '(a)', '(g) the elimination of the amplitudes: ' // trim(eliminate)
        call set_verbosity(1)
        call system_clock(clock_start)
-       call st % L_h % minimize(st % estimate, solution, by=M_h, converged=converged)
+       call M_h % minimize(st % L_h, solution, from=st % estimate)
        call system_clock(clock_end)
        call set_verbosity(0)
        s_h = solution % fields(names_of(perceptron))
        s_p = [(s_h % value(1, k), k = 1, size(s_p))]
        J_h = st % J % at(solution)
        print '(a, i0, a, f10.3, a, l2, a, es12.4)', '(g) the perceptron of width ', width, ' trained: ', &
-            & (clock_end - clock_start) / clock_rate, ' s, converged', converged, ', J = ', J_h % value(1, 1)
+            & (clock_end - clock_start) / clock_rate, ' s, converged', solution % outcome % converged, ', J = ', &
+            & J_h % value(1, 1)
        do k = 1, size(s_p)
           print '(8x, a12, es24.15)', weights(k) % name, s_p(k)
        end do
@@ -636,6 +634,7 @@ contains
     type(parameter)       , allocatable :: design(:)
     type(continuous_field), allocatable :: laws(:)
     type(discrete_manifold)             :: omega_h
+    type(chain)                         :: schemes
     type(continuous_field)              :: t, v, rest, length, lacking, excess
     type(continuous_residual)           :: r_u, r_v, r_ic, pin, bound, admissibility
     real(dp)                     :: largest
@@ -710,15 +709,16 @@ contains
     ! the instants, the chain of physics/van_der_pol, and the estimate:
     ! both motions at the start's displacement
     ! the expansion along each weight, or along the direction given
+    schemes       = chain([(dirk(2), k = 1, 3), (bdf(2), k = 4, 7), (adams(2), k = 8, instants)], &
+         &                from=[(k, k = 1, instants)])
     if (present(along)) then
-       omega_h  = st % omega % discretize(time=points(instants), design=expansion(order, along))
+       omega_h    = st % omega % discretize(time=points(instants), design=expansion(order, along), scheme=schemes)
     else
-       omega_h  = st % omega % discretize(time=points(instants), design=expansion(order=order))
+       omega_h    = st % omega % discretize(time=points(instants), design=expansion(order=order), scheme=schemes)
     end if
-    st % L_h    = st % L % discretize(omega_h, time=chain([(dirk(2), k = 1, 3), (bdf(2), k = 4, 7), &
-         &                                                (adams(2), k = 8, instants)], from=[(k, k = 1, instants)]))
-    rest        = continuous_field(st % omega, [start(1), start(1)])
-    st % estimate = rest % discretize(omega_h)
+    st % L_h      = restriction(st % L, onto=omega_h)
+    rest          = continuous_field(st % omega, [start(1), start(1)])
+    st % estimate = restriction(rest, onto=omega_h)
 
   end subroutine stated
 
@@ -742,6 +742,7 @@ contains
     type(discrete_field)     :: estimates(2), solutions(2), J_h, kappa_h, column, s_h
     type(discrete_field)     :: lambda_h, d_h, u_h, rate_h, time_h, stiffness_h, mass_h
     type(discrete_minimizer) :: minimizer
+    type(assembly)           :: motions
     type(continuous_field)   :: phi, partial_k, functional
     integer , allocatable    :: family_of(:), member_of(:), marks(:), accepted(:), peaks(:)
     real(dp), allocatable    :: g(:), H(:,:), information(:,:), squared(:), size_of(:), integrated(:), eta(:), &
@@ -759,7 +760,7 @@ contains
     integer , allocatable    :: frontiers(:)
     real(dp)                 :: growth(2), centre(2), width(2), J_pinned, J_trained, J_first, whole, fraction
     integer                  :: round, f, k, i, j, m, c, na, nc, nn, np, point, earned, globals, added, basin(2)
-    logical                  :: converged, accepted_here, grew, energetic(2)
+    logical                  :: accepted_here, grew, energetic(2)
     ! where the support is the residual's: the law's residual on the
     ! teacher's motion at the round's start, at its end, and as the last
     ! round predicted it; the teacher's q; the force of each coordinate
@@ -815,8 +816,7 @@ contains
           do i = 1, scenarios
              call stated(teacher, learner, [s, (0.0_dp, k = 1, nc)], horizon, starts(:, i), instants, 1, .true., &
                   &      .false., sts(i))
-             minimizer = discrete_minimizer(sts(i) % L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
-             call sts(i) % L_h % minimize(sts(i) % estimate, solutions(i), by=minimizer)
+             call sts(i) % L_h % minimize(solutions(i), from=sts(i) % estimate)
              J_h      = sts(i) % J % at(solutions(i))
              J_pinned = J_pinned + J_h % value(1, 1)
 
@@ -1154,10 +1154,10 @@ contains
           minimizer = trainer(L_hs(1))
           call set_verbosity(1)
           if (scenarios == 1) then
-             call L_hs(1) % minimize(estimates(1), solutions(1), by=minimizer, converged=converged)
+             call minimizer % minimize(L_hs(1), solutions(1), from=estimates(1))
           else
-             call minimize_together(L_hs(1:scenarios), estimates(1:scenarios), solutions(1:scenarios), by=minimizer, &
-                  &                 converged=converged)
+             motions = assembly(L_hs(1:scenarios))
+             call minimizer % minimize(motions, solutions(1:scenarios), from=estimates(1:scenarios))
           end if
           call set_verbosity(0)
           s_h = solutions(1) % fields(names_of(learner))
@@ -1167,7 +1167,8 @@ contains
              J_h = sts(i) % J % at(solutions(i))
              J_trained = J_trained + J_h % value(1, 1)
           end do
-          print '(a, es12.4, a, l2)', '    trained: J = ', J_trained, ', converged', converged
+          print '(a, es12.4, a, l2)', '    trained: J = ', J_trained, ', converged', &
+               & solutions(1) % outcome % converged
           do k = 1, model % num_terms()
              print '(8x, a12, es24.15)', model % parameters(k) % name, s(k)
           end do
@@ -1234,7 +1235,6 @@ contains
 
     type(statement)          :: st_p
     type(oscillator)         :: learner
-    type(discrete_minimizer) :: M_p
     type(discrete_field)     :: point_found, J_h, kappa_h, u_h, column
     real(dp), allocatable    :: sensitivity(:,:), shares(:)
     integer                  :: i, k, m, np, point
@@ -1248,8 +1248,8 @@ contains
 
        ! the motion from the i-th start, pinned at x
        call stated(teacher, learner, x, horizon, starts(:, i), instants, 1, .true., .false., st_p)
-       M_p = discrete_minimizer(st_p % L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
-       call st_p % L_h % minimize(st_p % estimate, point_found, by=M_p, converged=found)
+       call st_p % L_h % minimize(point_found, from=st_p % estimate)
+       found = point_found % outcome % converged
        if (.not. found) then
           J_value = huge(1.0_dp)
           return
@@ -1501,23 +1501,20 @@ contains
     logical         , intent(out), optional :: solved
 
     type(statement)          :: st_s
-    type(discrete_minimizer) :: M_s_h
     type(discrete_field)     :: found, J_found, kappa_found, u_h, v_h, column
     integer                  :: k, i
 
     call stated(teacher, learner, s, final, start, instants, merge(1, 0, present(hessian)), .true., .false., st_s)
-    M_s_h = discrete_minimizer(st_s % L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
+    call st_s % L_h % minimize(found, from=st_s % estimate)
     if (present(solved)) then
        ! a motion whose march does not converge is reported, not stopped on
-       call st_s % L_h % minimize(st_s % estimate, found, by=M_s_h, converged=solved)
+       solved = found % outcome % converged
        if (.not. solved) then
           J_value   = huge(1.0_dp)
           kappa     = 0.0_dp
           error_max = huge(1.0_dp)
           return
        end if
-    else
-       call st_s % L_h % minimize(st_s % estimate, found, by=M_s_h)
     end if
     J_found     = st_s % J % at(found)
     J_value     = J_found % value(1, 1)
@@ -1595,15 +1592,13 @@ contains
     real(dp)        , intent(in) :: s(:)
 
     type(statement)          :: st_b
-    type(discrete_minimizer) :: M_b
     type(discrete_field)     :: found, time_h, energy_h, supplied_h, dissipated_h, u_h, rate_h
     real(dp), allocatable    :: times(:), net(:)
     real(dp)                 :: work
     integer                  :: np
 
     call stated(physics, learner, s, horizon, starts(:, 1), instants, 0, .true., .false., st_b)
-    M_b = discrete_minimizer(st_b % L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
-    call st_b % L_h % minimize(st_b % estimate, found, by=M_b)
+    call st_b % L_h % minimize(found, from=st_b % estimate)
     time_h       = st_b % time % at(found)
     energy_h     = st_b % energy % at(found)
     supplied_h   = st_b % supplied % at(found)

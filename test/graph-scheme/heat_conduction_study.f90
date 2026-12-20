@@ -14,8 +14,9 @@
 ! along its own coordinate, and the region is discretized at the
 ! corners of a mesh, whose cells are the elements:
 !
-!      omega_h = omega % discretize(time=points(n), space=corners(mesh(file)))
-!      L_h     = L % discretize(omega_h, time=..., space=finite_element(degree=1))
+!      omega_h = omega % discretize(time=points(n), space=corners(mesh(file)), scheme=..., &
+!                                   method=finite_element(degree=1))
+!      L_h     = restriction(L, onto=omega_h)
 !
 ! The arguments: the mesh, default square_q8.msh, and the instant
 ! count, default 21. The meshes come from square.geo and cube.geo:
@@ -63,10 +64,10 @@ program heat_conduction_study
   use operation_manifold      , only : continuous_manifold, discrete_manifold, interval, region, points, mesh, corners
   use operation_manifold      , only : parameter
   use operation_expansion     , only : expansion
-  use operation_field         , only : continuous_field, discrete_field, integral
+  use operation_field         , only : continuous_field, discrete_field, integral, restriction
   use operation_field         , only : sin, cos, operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_lagrangian    , only : continuous_residual, discrete_residual, continuous_lagrangian, &
-       &                               discrete_lagrangian, operator(+), operator(*)
+       &                               discrete_lagrangian, restriction, operator(+), operator(*)
   use operation_family        , only : dirk, bdf, adams, chain
   use operation_finite_element, only : finite_element
 
@@ -101,17 +102,21 @@ program heat_conduction_study
      read(item, *) s0
   end if
 
-  ! the region of the geometry the mesh was made from, and the design
+  ! the region of the geometry the mesh was made from, and the design;
+  ! the chain along t, and the elements of degree one along space
+  schemes = chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), (adams(2), k = 8, num_instants)], &
+       &          from=[(k, k = 1, num_instants)])
   if (with_design) then
      omega   = continuous_manifold(time=interval(0.0_dp, T_final), &
           &                        space=region(trim(merge('cube.geo  ', 'square.geo', file(1:4) == 'cube'))), &
           &                        design=[parameter('s', s0)])
      omega_h = omega % discretize(time=points(num_instants), space=corners(mesh(trim(file))), &
-          &                       design=expansion(order=1))
+          &                       design=expansion(order=1), scheme=schemes, method=finite_element(degree=1))
   else
      omega   = continuous_manifold(time=interval(0.0_dp, T_final), &
           &                        space=region(trim(merge('cube.geo  ', 'square.geo', file(1:4) == 'cube'))))
-     omega_h = omega % discretize(time=points(num_instants), space=corners(mesh(trim(file))))
+     omega_h = omega % discretize(time=points(num_instants), space=corners(mesh(trim(file))), scheme=schemes, &
+          &                       method=finite_element(degree=1))
   end if
   d       = omega_h % dimension
   t       = omega % coordinate('t')
@@ -173,15 +178,15 @@ program heat_conduction_study
   end if
 
   ! the Lagrangian with the design, the residual without
-  schemes  = chain([(dirk(2), k = 1, 4), (bdf(2), k = 5, 7), (adams(2), k = 8, num_instants)], &
-       &           from=[(k, k = 1, num_instants)])
-  estimate = exact % discretize(omega_h)
+  estimate = restriction(exact, onto=omega_h)
   if (with_design) then
-     L_h = Lagrangian % discretize(omega_h, time=schemes, space=finite_element(degree=1))
-     call L_h % minimize(estimate, solution)
+     L_h = restriction(Lagrangian, onto=omega_h)
+     call L_h % minimize(solution, from=estimate)
+     if (.not. solution % outcome % converged) error stop 'heat_conduction_study: the solve did not converge'
   else
-     R_h = residual % discretize(omega_h, time=schemes, space=finite_element(degree=1))
-     call R_h % minimize(estimate, solution)
+     R_h = restriction(residual, onto=omega_h)
+     call R_h % minimize(solution, from=estimate)
+     if (.not. solution % outcome % converged) error stop 'heat_conduction_study: the solve did not converge'
   end if
 
   error      = solution % fields(['u']) - estimate

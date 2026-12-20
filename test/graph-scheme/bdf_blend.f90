@@ -42,13 +42,10 @@ program bdf_blend
 
   use util_precision        , only : dp
   use operation_manifold    , only : continuous_manifold, discrete_manifold, interval, points
-  use operation_field       , only : continuous_field, discrete_field, operator(+), operator(-), operator(*)
-  use operation_lagrangian  , only : continuous_residual, operator(+)
+  use operation_field       , only : continuous_field, discrete_field, restriction, operator(+), operator(-), operator(*)
+  use operation_lagrangian  , only : continuous_residual, discrete_residual, restriction, operator(+)
   use operation_family      , only : family, bdf, adams, blend, DISSIPATION, DISPERSION, chain, enrichment, &
        & START_BY_DIRK
-  use operation_newton      , only : newton
-  use operation_elimination , only : elimination
-  use operation_dense_direct, only : dense_direct
   use operation_minimization, only : discrete_minimizer
 
   implicit none
@@ -134,16 +131,17 @@ contains
     type(discrete_manifold)   :: omega_h
     type(continuous_field)    :: t, x, y, rest
     type(continuous_residual) :: r, g, residual
+    type(discrete_residual)   :: R_h
     type(discrete_field)      :: estimate, solution
     type(discrete_minimizer)  :: M_h
     type(chain)               :: families
-    logical                   :: converged
     integer                   :: n
 
     n = nint(final_time / h) + 1
     omega   = continuous_manifold(time=interval(0.0_dp, final_time))
     domega  = omega % boundary(omega % coordinate('t'), 0.0_dp)
-    omega_h = omega % discretize(time=points(n))
+    families = chain(of=scheme, start=START_BY_DIRK)
+    omega_h = omega % discretize(time=points(n), scheme=families % extension(n))
     t = omega % coordinate('t')
     x = omega % unknown('x', [t])
     y = omega % unknown('y', [t])
@@ -151,13 +149,11 @@ contains
     g = continuous_residual(domega, [x - 1.0_dp, y - 0.0_dp])
     residual = r + g
     rest = continuous_field(omega, [1.0_dp, 0.0_dp])
-    families = chain(of=scheme, start=START_BY_DIRK)
-    associate (R_h => residual % discretize(omega_h, time=families % extension(n)))
-      M_h = discrete_minimizer(R_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp))
-      estimate = rest % discretize(omega_h)
-      call R_h % minimize(estimate, solution, continued=.false., by=M_h, converged=converged)
-    end associate
-    if (.not. converged) error stop 'bdf_blend: the march of the oscillator did not converge'
+    R_h      = restriction(residual, onto=omega_h)
+    M_h      = discrete_minimizer(R_h, continued=.false.)
+    estimate = restriction(rest, onto=omega_h)
+    call M_h % minimize(R_h, solution, from=estimate)
+    if (.not. solution % outcome % converged) error stop 'bdf_blend: the march of the oscillator did not converge'
     phase = final_time
     lost  = (solution % value(n, 1)**2 + solution % value(n, 2)**2) - 1.0_dp
     error = hypot(solution % value(n, 1) - cos(phase), solution % value(n, 2) + sin(phase))

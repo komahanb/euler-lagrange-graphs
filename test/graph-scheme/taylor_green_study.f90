@@ -39,13 +39,14 @@ program taylor_green_study
   use iso_fortran_env            , only : int64
   use util_verbosity             , only : set_verbosity
   use operation_manifold         , only : continuous_manifold, discrete_manifold, interval, region, points, mesh
-  use operation_field            , only : continuous_field, discrete_field, integral, sin, cos, exp, &
+  use operation_field            , only : continuous_field, discrete_field, integral, restriction, sin, cos, exp, &
        &                                  operator(+), operator(-), operator(*), operator(/), operator(**)
   use operation_lagrangian       , only : continuous_residual, discrete_residual, continuous_lagrangian, &
-       &                                  discrete_lagrangian, operator(+), operator(*)
+       &                                  discrete_lagrangian, restriction, operator(+), operator(*)
   use operation_family           , only : family, dirk, bdf, adams, chain
   use operation_finite_difference, only : finite_difference
   use operation_finite_volume    , only : finite_volume
+  use operation_minimization     , only : discrete_minimizer
 
   implicit none
 
@@ -70,6 +71,7 @@ program taylor_green_study
   type(continuous_lagrangian) :: L
   type(discrete_residual)     :: R_h
   type(discrete_lagrangian)   :: L_h
+  type(discrete_minimizer)    :: M_h
   integer(int64) :: t0, t1, rate
 
   call arguments()
@@ -101,7 +103,17 @@ program taylor_green_study
   omega   = continuous_manifold(time=interval(0.0_dp, T_final), space=region('box.geo'))
   domega  = omega % boundary(omega % coordinate('t'), 0.0_dp)
   tau     = omega % time()
-  omega_h = omega % discretize(time=points(num_instants), space=mesh(trim(mesh_file)))
+  ! the chain along t, and the spatial method the argument names
+  select case (trim(method))
+  case ('difference')
+     omega_h = omega % discretize(time=points(num_instants), space=mesh(trim(mesh_file)), &
+          &                       scheme=chain(schemes, from=from), method=finite_difference(order=order))
+  case ('volume')
+     omega_h = omega % discretize(time=points(num_instants), space=mesh(trim(mesh_file)), &
+          &                       scheme=chain(schemes, from=from), method=finite_volume(order=order))
+  case default
+     error stop 'taylor_green_study: the spatial method is difference or volume'
+  end select
 
   t = omega % coordinate('t')
   x = omega % coordinate('x')
@@ -137,41 +149,40 @@ program taylor_green_study
      L        = energy + lambda_r*r + lambda*g + mu*gauge
   end if
 
-  select case (trim(method))
-  case ('difference')
-     if (with_adjoint == 1) then
-        L_h = L % discretize(omega_h, time=chain(schemes, from=from), space=finite_difference(order=order))
-     else
-        R_h = residual % discretize(omega_h, time=chain(schemes, from=from), space=finite_difference(order=order))
-     end if
-  case ('volume')
-     if (with_adjoint == 1) then
-        L_h = L % discretize(omega_h, time=chain(schemes, from=from), space=finite_volume(order=order))
-     else
-        R_h = residual % discretize(omega_h, time=chain(schemes, from=from), space=finite_volume(order=order))
-     end if
-  case default
-     error stop 'taylor_green_study: the spatial method is difference or volume'
-  end select
+  if (with_adjoint == 1) then
+     L_h = restriction(L, onto=omega_h)
+  else
+     R_h = restriction(residual, onto=omega_h)
+  end if
 
   if (this_image() == 1) call set_verbosity(1)
-  estimate = exact % discretize(omega_h)
+  estimate = restriction(exact, onto=omega_h)
   call system_clock(t0, rate)
   if (with_adjoint == 1) then
      if (checkpoint > 0) then
-        call L_h % minimize(estimate, solution, checkpoint=checkpoint)
+        M_h = discrete_minimizer(L_h, checkpoint=checkpoint)
+        call M_h % minimize(L_h, solution, from=estimate)
+        if (.not. solution % outcome % converged) error stop 'taylor_green_study: the solve did not converge'
      else if (snapshots > 0) then
-        call L_h % minimize(estimate, solution, snapshots=snapshots)
+        M_h = discrete_minimizer(L_h, snapshots=snapshots)
+        call M_h % minimize(L_h, solution, from=estimate)
+        if (.not. solution % outcome % converged) error stop 'taylor_green_study: the solve did not converge'
      else
-        call L_h % minimize(estimate, solution)
+        call L_h % minimize(solution, from=estimate)
+        if (.not. solution % outcome % converged) error stop 'taylor_green_study: the solve did not converge'
      end if
   else
      if (checkpoint > 0) then
-        call R_h % minimize(estimate, solution, checkpoint=checkpoint)
+        M_h = discrete_minimizer(R_h, checkpoint=checkpoint)
+        call M_h % minimize(R_h, solution, from=estimate)
+        if (.not. solution % outcome % converged) error stop 'taylor_green_study: the solve did not converge'
      else if (snapshots > 0) then
-        call R_h % minimize(estimate, solution, snapshots=snapshots)
+        M_h = discrete_minimizer(R_h, snapshots=snapshots)
+        call M_h % minimize(R_h, solution, from=estimate)
+        if (.not. solution % outcome % converged) error stop 'taylor_green_study: the solve did not converge'
      else
-        call R_h % minimize(estimate, solution)
+        call R_h % minimize(solution, from=estimate)
+        if (.not. solution % outcome % converged) error stop 'taylor_green_study: the solve did not converge'
      end if
   end if
   call system_clock(t1)

@@ -56,11 +56,12 @@ program van_der_pol_study
   use util_verbosity     , only : set_verbosity
   use operation_manifold , only : continuous_manifold, discrete_manifold, interval, points, parameter
   use operation_expansion, only : expansion
-  use operation_field    , only : continuous_field, discrete_field, integral, &
+  use operation_field    , only : continuous_field, discrete_field, integral, restriction, &
        &                          operator(+), operator(-), operator(*), operator(/), operator(**)
-  use operation_lagrangian , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, operator(+), &
-       &                            operator(*)
+  use operation_lagrangian , only : continuous_residual, continuous_lagrangian, discrete_lagrangian, restriction, &
+       &                            operator(+), operator(*)
   use operation_family     , only : family, dirk, bdf, adams, chain
+  use operation_minimization, only : discrete_minimizer
 
   implicit none
 
@@ -81,6 +82,7 @@ program van_der_pol_study
   type(continuous_residual)   :: r, g, d
   type(continuous_lagrangian) :: L
   type(discrete_lagrangian)   :: L_h
+  type(discrete_minimizer)    :: M_h
   real(dp), allocatable :: values(:), reverse(:)
   character(len=32) :: item
   integer :: k, n
@@ -141,7 +143,8 @@ program van_der_pol_study
 
   omega   = continuous_manifold(time=interval(0.0_dp, T_final), design=parameter('nu', nu_design))
   domega  = omega % boundary(omega % coordinate('t'), 0.0_dp)
-  omega_h = omega % discretize(time=points(times), design=expansion(order=degree))
+  omega_h = omega % discretize(time=points(times), design=expansion(order=degree), &
+       &                       scheme=chain(schemes, from=from))
   t  = omega % coordinate('t')
   nu = omega % coordinate('nu')
   u  = omega % unknown('u', [t, nu])
@@ -157,18 +160,23 @@ program van_der_pol_study
   lambda   = g % multiplier('lambda', [nu])
   kappa    = d % multiplier('kappa')
   L        = energy + lambda_r*r + lambda*g + kappa*d
-  L_h      = L % discretize(omega_h, time=chain(schemes, from=from))
+  L_h      = restriction(L, onto=omega_h)
 
   rest     = continuous_field(omega, [u_initial])
-  estimate = rest % discretize(omega_h)
+  estimate = restriction(rest, onto=omega_h)
   ! checkpoint > 0: the stages retained over segments of that many
   ! blocks alone, formed again in the reverse sweep
   if (checkpoint > 0) then
-     call L_h % minimize(estimate, solution, checkpoint=checkpoint)
+     M_h = discrete_minimizer(L_h, checkpoint=checkpoint)
+     call M_h % minimize(L_h, solution, from=estimate)
+     if (.not. solution % outcome % converged) error stop 'van_der_pol_study: the solve did not converge'
   else if (snapshots > 0) then
-     call L_h % minimize(estimate, solution, snapshots=snapshots)
+     M_h = discrete_minimizer(L_h, snapshots=snapshots)
+     call M_h % minimize(L_h, solution, from=estimate)
+     if (.not. solution % outcome % converged) error stop 'van_der_pol_study: the solve did not converge'
   else
-     call L_h % minimize(estimate, solution)
+     call L_h % minimize(solution, from=estimate)
+     if (.not. solution % outcome % converged) error stop 'van_der_pol_study: the solve did not converge'
   end if
 
   sensitivity = energy % at(solution)
