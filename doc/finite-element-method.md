@@ -190,8 +190,9 @@ The points of the region are the corners of a mesh read from a file,
 and its cells are the elements:
 
 ```fortran
-omega_h = omega % discretize(time=points(n), space=corners(mesh('square_q8.msh')))
-L_h     = L % discretize(omega_h, time=chain(...), space=finite_element(degree=1))
+omega_h = omega % discretize(time=points(n), space=corners(mesh('square_q8.msh')), &
+     &                       scheme=chain(...), method=finite_element(degree=1))
+L_h     = restriction(L, onto=omega_h)
 ```
 
 - `corners(m)` is the mesh whose cells are the corners some cell of m
