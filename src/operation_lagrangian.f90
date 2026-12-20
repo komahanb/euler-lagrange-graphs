@@ -3376,7 +3376,7 @@ contains
     do k = 1, size(iterates)
        iterates(k) = this % member(k) % discrete_minimand
        call iterates(k) % validate()
-       if (present(by)) call iterates(k) % continues(by % continued, by % start, by % start_of_space)
+       if (present(by)) call iterates(k) % continues(by)
     end do
     stationarity = design_stationarity(iterates, estimates, by)
     call stationarity % zero(solutions)

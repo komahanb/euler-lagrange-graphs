@@ -52,6 +52,7 @@ program triple_pendulum_sensitivity
   use operation_elimination , only : elimination
   use operation_dense_direct, only : dense_direct
   use operation_minimization, only : discrete_minimizer
+  use operation_minimization, only : history_start
   use view_residual         , only : tree
 
   implicit none
@@ -126,7 +127,7 @@ program triple_pendulum_sensitivity
   estimate = restriction(motion, onto=omega_h)
   if (this_image() == 1) call set_verbosity(1)
   M_h = discrete_minimizer(L_h, newton(elimination(dense_direct()), tolerance=1.0e-13_dp, chord=.true.), &
-       &                   continued=.true.)
+       &                   start=history_start())
   if (this_image() == 1) print '(a)', tree(M_h)
   call M_h % minimize(L_h, solution, from=estimate)
 

@@ -76,7 +76,7 @@ module operation_discrete_minimand
   use relation_correspondence           , only : many_to_one, one_to_one, identity
   use operation_discretization          , only : discretization, block_loads, chain_state, single_axis
   use operation_discretization          , only : moment_kind, loads_formed, loads_recorded, loads_copied
-  use operation_discretization          , only : START_HISTORY, START_TAYLOR, START_TAYLOR_TOP, START_COPY
+  use operation_start                   , only : history_extension
   use operation_join                    , only : joined_discretization, joined_state, design_at_points
 
   implicit none
@@ -180,7 +180,7 @@ module operation_discrete_minimand
      procedure, private :: space_rows
      procedure, private :: lagrangian_differential
      procedure, private :: design_multipliers_of
-     procedure, private :: extrapolated
+     procedure, private :: begun_from_history
      procedure, private :: continues_history
      procedure, private :: num_represented
      procedure, private :: block_positions
@@ -493,11 +493,9 @@ contains
   !                      fields minimized, the solutions assembled
   !      otherwise       on the points (solved_on_points)
   !
-  ! The start of a block. Each block of the chain after the first starts
-  ! Newton's iteration from the estimate or from the solution at the
-  ! last instant before it, extrapolated to the block's last instant
-  ! (extrapolated), whichever leaves the smaller residual of its rows
-  ! (march_block_system), or from the one the minimizer states.
+  ! The start of a block. Each block of the chain starts Newton's
+  ! iteration from the estimate, or from the starting guess the
+  ! minimizer states (starting_guess).
   !===================================================================!
 
   recursive subroutine minimand_minimized(this, solution, estimate, by)
@@ -534,7 +532,7 @@ contains
     call this % validate()
     if (states_start(by)) then
        allocate(iterate, source=this)
-       call iterate % continues(by % continued, by % start, by % start_of_space)
+       call iterate % continues(by)
        call iterate % solved_on_points(solution, estimate, by)
     else
        call this % solved_on_points(solution, estimate, by)
@@ -582,7 +580,7 @@ contains
     end if
     if (states_start(by)) then
        allocate(iterate, source=this)
-       call iterate % continues(by % continued, by % start, by % start_of_space)
+       call iterate % continues(by)
        call iterate % solved_on_parts(solutions, estimates, by)
     else
        call this % solved_on_parts(solutions, estimates, by)
@@ -602,7 +600,7 @@ contains
 
     states_start = .false.
     if (.not. present(by)) return
-    states_start = allocated(by % continued) .or. allocated(by % start) .or. allocated(by % start_of_space)
+    states_start = allocated(by % start)
 
   end function states_start
 
@@ -623,38 +621,27 @@ contains
   end subroutine report_unconverged
 
   !===================================================================!
-  ! States the march's continuation, each choice given: whether each
-  ! block after the first starts from the history, and the start of
-  ! its unknowns of time alone and of its fields of space; on a join,
-  ! on each of its parts alike. Invalid input: a start that is none of
-  ! the values START_HISTORY, START_TAYLOR, START_TAYLOR_TOP and
-  ! START_COPY.
+  ! States the extensions of the history that the start of the minimizer
+  ! gives, none where it starts every block from the estimate; on a
+  ! join, on each of its parts alike
   !===================================================================!
 
-  recursive subroutine continues(this, continued, start, start_of_space)
+  recursive subroutine continues(this, by)
 
-    class(discrete_minimand), intent(inout)        :: this
-    logical                 , intent(in), optional :: continued
-    integer                 , intent(in), optional :: start, start_of_space
+    class(discrete_minimand), intent(inout) :: this
+    type(discrete_minimizer), intent(in)    :: by
 
     integer :: p
 
-    if (present(continued)) this % continued = continued
-    if (present(start)) then
-       if (start < START_HISTORY .or. start > START_COPY) error stop 'operation_lagrangian: a start is one of &
-            &START_HISTORY, START_TAYLOR, START_TAYLOR_TOP and START_COPY'
-       this % start = start
-    end if
-    if (present(start_of_space)) then
-       if (start_of_space < START_HISTORY .or. start_of_space > START_COPY) error stop 'operation_lagrangian: &
-            &a start is one of START_HISTORY, START_TAYLOR, START_TAYLOR_TOP and START_COPY'
-       this % start_of_space = start_of_space
-    end if
+    if (.not. allocated(by % start)) return
+    if (allocated(this % extension))          deallocate(this % extension)
+    if (allocated(this % extension_of_space)) deallocate(this % extension_of_space)
+    call by % start % extensions(this % extension, this % extension_of_space)
     if (.not. allocated(this % parts)) return
     select type (parts => this % parts)
     class is (discrete_minimand)
        do p = 1, size(parts)
-          call parts(p) % continues(continued, start, start_of_space)
+          call parts(p) % continues(by)
        end do
     end select
 
@@ -1150,7 +1137,7 @@ contains
        return
     end if
     if (present(by)) then
-       if (allocated(by % predictor) .and. (scheduled .or. wavefront)) then
+       if (by % predicts() .and. (scheduled .or. wavefront)) then
           error stop 'operation_lagrangian: a predictor begins the blocks of a march solved block after block, &
                &without a checkpoint or snapshot schedule and not pipelined over the images'
        end if
@@ -1797,7 +1784,7 @@ contains
     end if
     facts % with_space = this % manifold % with_space
     facts % whole_line = this % whole_line()
-    facts % continued  = this % continued
+    facts % continued  = this % continued()
     ! the rows of a block without space, and those of unknowns of time
     ! alone, state tying rows (block_rows)
     facts % tying      = .not. this % manifold % with_space .or. &
@@ -1909,7 +1896,7 @@ contains
           end do
        end do
     end do
-    if (this % continued) call this % estimated_rates(march % tuple(:, :, :, 0), 1)
+    if (this % continued()) call this % estimated_rates(march % tuple(:, :, :, 0), 1)
     if (this % with_chain) then
        top = 1
        do b = 1, this % schemes % num_blocks()
@@ -1926,7 +1913,7 @@ contains
     ! components the march begins as it does without them, at each
     ! block (block_rows)
     if (this % with_chain .and. allocated(estimates(1) % node_value)) then
-       if (this % continued) error stop 'operation_lagrangian: the values an estimate gives at its nodes begin &
+       if (this % continued()) error stop 'operation_lagrangian: the values an estimate gives at its nodes begin &
             &a march that is not continued; a continued march extrapolates its history in their place'
        if (allocated(this % elements)) then
           if (this % elements % num_coefficients() > 1) error stop 'operation_lagrangian: the values an &
@@ -1977,7 +1964,7 @@ contains
   ! Forward, the block's estimate is the state; a march continued from
   ! the instant before starts every moment after the history from the
   ! tuple of the last instant of the history, extrapolated to the
-  ! block's last instant by the start stated (extrapolated).
+  ! block's last instant by the extension stated (begun_from_history).
   ! Reversed, the rows at the solution, the stages as solved, and the
   ! jets of the state along each expansion at every unknown of the
   ! block, from the columns of the expansion.
@@ -1994,10 +1981,9 @@ contains
     logical                   , intent(in)    :: reversed
     type(chain_block)         , intent(out)   :: blk
 
-    real(dp), allocatable :: predicted(:,:), completed(:)
+    real(dp), allocatable :: completed(:)
     integer               :: first, last, depth, m, c, stride, order, nd, d, o, column, k, i, base
     logical               :: met
-    integer               :: oldest
 
     if (allocated(this % parts)) then
        call this % joined_block_system(b, state, reversed, blk)
@@ -2018,17 +2004,8 @@ contains
                & given_stages=state % stages_given)
           if (met) blk % q = completed
           if (this % continues_history(this % schemes % scheme(b), first, depth) .and. .not. reversed) then
-             stride    = this % rule % num_components()
-             predicted = state % tuple(:, :, first + depth - 1, 0)
-             oldest    = max(first, first + depth - 3, 2)
-             call this % extrapolated(state % tuple(:, :, oldest:first + depth - 1, 0), &
-                  & [(this % points % instant(k), k = oldest, first + depth - 1)], this % points % instant(last), &
-                  & predicted)
-             do m = blk % instant_moment(depth) + 1, blk % graph % num_factor_vertices(FIRST_FACTOR)
-                do c = 1, blk % num_cells
-                   blk % q(blk % tuple_at(m, c) + 1:blk % tuple_at(m, c) + stride) = predicted(:, c)
-                end do
-             end do
+             call this % begun_from_history(this % schemes % scheme(b), origin, state % tuple(:, :, :, 0), &
+                  & state % stages(:, :, :, :, 0), first, last, depth, blk)
           end if
           ! a predictor's solution: the components it wrote, at the own
           ! instants and at the stages of the block's steps, in place of
@@ -2328,9 +2305,12 @@ contains
                   &derivatives along time; the field is ' // trim(prolonging(r) % name)
           end if
        end do
-       predictor % continued      = this % continued
-       predictor % start          = this % start
-       predictor % start_of_space = this % start_of_space
+       if (allocated(predictor % extension))          deallocate(predictor % extension)
+       if (allocated(predictor % extension_of_space)) deallocate(predictor % extension_of_space)
+       if (this % continued()) then
+          allocate(predictor % extension         , source=this % extension)
+          allocate(predictor % extension_of_space, source=this % extension_of_space)
+       end if
     class default
        error stop 'operation_lagrangian: a predictor of a discretization is a discretization'
     end select
@@ -2768,8 +2748,7 @@ contains
 
   !===================================================================!
   ! Returns the minimizer of this march paired with by: by's block
-  ! minimizer, predictor and its minimizer, restrictions, prolongations
-  ! and monitors on this march's blocks, which may differ from the
+  ! minimizer, its start and its monitors on this march's blocks, which may differ from the
   ! blocks by was paired with; without by, the default of each block
   !===================================================================!
 
@@ -2782,10 +2761,7 @@ contains
     M_h = discrete_minimizer(this)
     if (.not. present(by)) return
     if (allocated(by % block)) M_h = discrete_minimizer(this, by % block)
-    if (allocated(by % predictor)) allocate(M_h % predictor, source=by % predictor)
-    if (allocated(by % predictor_minimizer)) allocate(M_h % predictor_minimizer, source=by % predictor_minimizer)
-    if (allocated(by % restrictions)) M_h % restrictions = by % restrictions
-    if (allocated(by % prolongations)) M_h % prolongations = by % prolongations
+    if (allocated(by % start)) allocate(M_h % start, source=by % start)
     if (allocated(by % monitors)) M_h % monitors = by % monitors
 
   end function minimizer_paired
@@ -3569,7 +3545,7 @@ contains
             end do
          end do
       end do
-      if (this % continued .and. whi - own >= 2) call this % estimated_rates(window(:, :, own:whi, 0), own)
+      if (this % continued() .and. whi - own >= 2) call this % estimated_rates(window(:, :, own:whi, 0), own)
       call move_alloc(window, state)
 
     end subroutine window_moved
@@ -4912,8 +4888,8 @@ contains
     logical                   , intent(in), optional  :: given_stages
 
     type(chain_block)     :: blk
-    real(dp), allocatable :: predicted(:,:), completed(:)
-    integer               :: m, c, k, oldest
+    real(dp), allocatable :: completed(:)
+    integer               :: m, c
     logical               :: met
 
     if (verbosity >= 1) then
@@ -4925,7 +4901,7 @@ contains
     ! rows are formed, one block's rows at a time; continued, every
     ! moment after the history starts from the tuple of the last
     ! instant of the history, extrapolated to the block's last instant
-    ! by the start stated (extrapolated), through the instants of the
+    ! by the extension stated (begun_from_history), through instants of the
     ! history after the first, where the block's family wrote them
     ! (continues_history)
     met = .false.
@@ -4937,17 +4913,7 @@ contains
          & .false., blk, given_stages=given_stages)
     if (met) blk % q = completed
     if (this % continues_history(scheme, first, depth)) then
-       associate (stride => this % rule % num_components())
-         predicted = tuple(:, :, first + depth - 1, 0)
-         oldest    = max(first, first + depth - 3, 2)
-         call this % extrapolated(tuple(:, :, oldest:first + depth - 1, 0), &
-              & [(this % points % instant(k), k = oldest, first + depth - 1)], this % points % instant(last), predicted)
-         do m = blk % instant_moment(depth) + 1, blk % graph % num_factor_vertices(FIRST_FACTOR)
-            do c = 1, blk % num_cells
-               blk % q(blk % tuple_at(m, c) + 1:blk % tuple_at(m, c) + stride) = predicted(:, c)
-            end do
-         end do
-       end associate
+       call this % begun_from_history(scheme, lb, tuple(:, :, :, 0), stages(:, :, :, :, 0), first, last, depth, blk)
     end if
     call this % solve_rows(blk, lb, tuple, stages, expand, converged, by=by)
 
@@ -6312,43 +6278,6 @@ contains
 
 
   !===================================================================!
-  ! Extrapolates a tuple, the last instant of the history, along time to
-  ! the instant at, each unknown by the start the discretization states,
-  ! start for an unknown of time alone and start_of_space for a field
-  ! of space, of the field or of each coefficient of the basis of a
-  ! projection:
-  !
-  !      START_HISTORY      every component, the value, each rate and a
-  !                         reaction, the polynomial through its values
-  !                         at the instants of the history given
-  !                         x(at) = sum_j x(t_j) prod_{i /= j} (at - t_i) / (t_j - t_i)
-  !      START_TAYLOR       of the second degree at least, the value and
-  !                         each rate below the top the Taylor polynomial
-  !                         at h = at - t_last of the derivatives above
-  !                         it, the top not read
-  !                         q^(j)(t + h) = q^(j) + h q^(j+1) + h^2/2 q^(j+2) + ...
-  !      START_TAYLOR_TOP   the same, the top derivative read
-  !      START_COPY         unchanged
-  !
-  ! The defaults are those measured fastest. Of the unknowns of time
-  ! alone, the history: no component is read from another, and the
-  ! scheme's relations between the rates begin at the history's own
-  ! consistency, where Taylor left the rotor's velocities and
-  ! accelerations, unknowns of the first degree each, as at the last
-  ! instant; the rigid rotor of 360 steps took 1086 Newton steps where
-  ! Taylor took 2347, and the march of the rotor of four beams by
-  ! splines in 12 steps 3.3 s where it took 4.9 s, reading the top
-  ! derivative or not alike. Of the fields of space, the copy: on that
-  ! rotor the history, linear or quadratic, left the first residual of
-  ! every block as the copy did to four digits, and its Newton steps
-  ! the same; on the beam of case 8 on its hub, Taylor's stiff modes'
-  ! rates times h and their stiffness began Newton at six times the
-  ! residual of the copy, and Taylor reading the top derivative began
-  ! it 1e4 times further from the solution than the copy, the top
-  ! derivative at the instant ahead of a step the law's alone.
-  !===================================================================!
-
-  !===================================================================!
   ! Whether a block of a continued march starts from its history: a
   ! history beyond the first instant of the march. The first instant
   ! bears the initial data, which take the rows of some of its
@@ -6385,83 +6314,158 @@ contains
     type(family)            , intent(in) :: scheme
     integer                 , intent(in) :: first, depth
 
-    continues_history = this % continued .and. depth > 0 .and. first + depth - 1 > 1
+    continues_history = this % continued() .and. depth > 0 .and. first + depth - 1 > 1
     if (continues_history) continues_history = this % schemes % family_at(first + depth - 1) == scheme
 
   end function continues_history
 
-  subroutine extrapolated(this, history, times, at, tuple)
+  !===================================================================!
+  ! Sets every moment of a block after its history to the extension of
+  ! that history, from the tuples before it, tuple(:, :, k) that of
+  ! instant k: each unknown, or each coefficient of the basis of a
+  ! projection, by the extension stated, one for the unknowns of time
+  ! alone and one for the fields of space (operation_start), through the
+  ! instants it reads after the march's first. A stage takes the
+  ! extension to the block's last instant, or, where the extension reads
+  ! the stages, that of stages(:, :, i, k), the same stage of the steps
+  ! into the instants k before, as far back as one family made them.
+  !
+  ! The defaults of a history_start are those measured fastest. Of the
+  ! unknowns of time alone, the polynomial: no component is read from
+  ! another, and the scheme's relations between the rates begin at the
+  ! history's own consistency, where Taylor left the rotor's velocities
+  ! and accelerations, unknowns of the first degree each, as at the last
+  ! instant; the rigid rotor of 360 steps took 1086 Newton steps where
+  ! Taylor took 2347, and the march of the rotor of four beams by
+  ! splines in 12 steps 3.3 s where it took 4.9 s, reading the top
+  ! derivative or not alike. Of the fields of space, the last instant:
+  ! on that rotor the polynomial, linear or quadratic, left the first
+  ! residual of every block as the copy did to four digits, and its
+  ! Newton steps the same; on the beam of case 8 on its hub, Taylor's
+  ! stiff modes' rates times h and their stiffness began Newton at six
+  ! times the residual of the copy, and Taylor reading the top derivative
+  ! began it 1e4 times further from the solution than the copy, the top
+  ! derivative at the instant ahead of a step the law's alone.
+  !===================================================================!
+
+  subroutine begun_from_history(this, scheme, lb, tuple, stages, first, last, depth, blk)
 
     class(discrete_minimand), intent(in)    :: this
-    real(dp)                , intent(in)    :: history(:,:,:), times(:), at
-    real(dp)                , intent(inout) :: tuple(:,:)
+    type(family)            , intent(in)    :: scheme
+    type(lower_bounds)      , intent(in)    :: lb
+    integer                 , intent(in)    :: first, last, depth
+    real(dp)                , intent(in)    :: tuple(:,:,lb % instant:)
+    real(dp)                , intent(in)    :: stages(:,:,:,lb % stage:)
+    type(chain_block)       , intent(inout) :: blk
 
-    real(dp)             :: w(size(times)), h
-    integer, allocatable :: chain(:)
-    integer              :: f, k, a, top, nk, j, i, rule
+    integer :: f, m
 
-    do j = 1, size(times)
-       w(j) = 1.0_dp
-       do i = 1, size(times)
-          if (i /= j) w(j) = w(j) * (at - times(i)) / (times(j) - times(i))
-       end do
+    ! every moment after the history, every component, from the last
+    ! instant of the history
+    do m = blk % instant_moment(depth) + 1, blk % graph % num_factor_vertices(FIRST_FACTOR)
+       call set(m, [(f, f = 1, size(tuple, 1))], tuple(:, :, first + depth - 1))
     end do
-    h  = at - times(size(times))
-    nk = 1
-    if (allocated(this % elements)) nk = this % elements % num_coefficients()
+
+    ! each unknown by its extension: of the fields of space, or of the
+    ! unknowns of time alone
     do f = 1, this % manifold % num_unknowns
-       top  = this % rule % degree_of_field(f)
-       rule = this % start
-       if (this % manifold % with_space .and. .not. this % manifold % of_time_alone(f)) rule = this % start_of_space
-       if (rule == START_COPY) cycle
-       if (rule /= START_HISTORY .and. top < 2) cycle
-       do k = 0, nk - 1
-          if (allocated(this % elements)) then
-             chain = [(this % coefficient_component(f, k, a) + 1, a = 0, top)]
-          else
-             chain = [(this % rule % offset_of_field(f) + a + 1, a = 0, top)]
-          end if
-          select case (rule)
-          case (START_HISTORY)
-             do a = 1, size(chain)
-                tuple(chain(a), :) = matmul(history(chain(a), :, :), w)
-             end do
-          case (START_TAYLOR)
-             call taylor(chain(1:top))
-          case (START_TAYLOR_TOP)
-             call taylor(chain)
-          end select
-       end do
+       if (this % manifold % with_space .and. .not. this % manifold % of_time_alone(f)) then
+          call begun_by(this % extension_of_space)
+       else
+          call begun_by(this % extension)
+       end if
     end do
 
   contains
 
     !-----------------------------------------------------------------!
-    ! Sets the components of the chain, from the value up, each the
-    ! sum of those above it times h^i / i!
-    !
-    !      q^(j) <- q^(j) + h q^(j+1) + h^2/2! q^(j+2) + ...
+    ! Begins the f-th unknown by the extension: each coefficient's
+    ! chain, the value and its rates, at every moment after the
+    ! history, and at each stage where the extension reads them
     !-----------------------------------------------------------------!
 
-    subroutine taylor(chain)
+    subroutine begun_by(extension)
 
-      integer, intent(in) :: chain(0:)
-      real(dp)            :: term(size(tuple, 2)), factor
-      integer             :: j, i
+      class(history_extension), intent(in) :: extension
 
-      do j = 0, ubound(chain, 1) - 1
-         term   = tuple(chain(j), :)
-         factor = 1.0_dp
-         do i = j + 1, ubound(chain, 1)
-            factor = factor * h / real(i - j, dp)
-            term   = term + factor * tuple(chain(i), :)
+      integer , allocatable :: chain(:)
+      real(dp), allocatable :: x(:,:)
+      integer               :: k, a, i, m, nk, top, oldest, latest
+
+      latest = first + depth - 1
+      top    = this % rule % degree_of_field(f)
+
+      nk = 1
+      if (allocated(this % elements)) nk = this % elements % num_coefficients()
+
+      do k = 0, nk - 1
+
+         ! the components of the coefficient's chain
+         if (allocated(this % elements)) then
+            chain = [(this % coefficient_component(f, k, a) + 1, a = 0, top)]
+         else
+            chain = [(this % rule % offset_of_field(f) + a + 1, a = 0, top)]
+         end if
+
+         ! extended to the block's last instant, through the instants it
+         ! reads after the first
+         oldest = max(2, lb % instant, latest - extension % instants_read(depth) + 1)
+         x      = tuple(chain, :, latest)
+
+         call extension % extended(tuple(chain, :, oldest:latest), &
+              &                    [(this % points % instant(a), a = oldest, latest)], &
+              &                    this % points % instant(last), x)
+
+         do m = blk % instant_moment(depth) + 1, blk % graph % num_factor_vertices(FIRST_FACTOR)
+            call set(m, chain, x)
          end do
-         tuple(chain(j), :) = term
+
+         if (.not. extension % reads_stages() .or. last - latest /= 1) cycle
+
+         ! the steps into the instants before, as far back as one family
+         ! made them
+         oldest = max(oldest, lb % stage)
+         do a = latest, oldest, -1
+            if (.not. this % schemes % family_at(a) == scheme) exit
+         end do
+         oldest = a + 1
+
+         ! each stage from the same stage of those steps
+         do i = 1, blk % num_stages
+
+            x = stages(chain, :, i, latest)
+
+            call extension % extended(stages(chain, :, i, oldest:latest), &
+                 &                    [(this % points % instant(a), a = oldest, latest)], &
+                 &                    this % points % instant(last), x)
+
+            call set(blk % stage_moment(depth, i), chain, x)
+
+         end do
+
       end do
 
-    end subroutine taylor
+    end subroutine begun_by
 
-  end subroutine extrapolated
+    !-----------------------------------------------------------------!
+    ! Sets the components of the chain at moment m, every cell's
+    !-----------------------------------------------------------------!
+
+    subroutine set(m, chain, x)
+
+      integer , intent(in) :: m
+      integer , intent(in) :: chain(:)
+      real(dp), intent(in) :: x(:,:)
+
+      integer :: c
+
+      do c = 1, blk % num_cells
+         blk % q(blk % tuple_at(m, c) + chain) = x(:, c)
+      end do
+
+    end subroutine set
+
+  end subroutine begun_from_history
 
   !===================================================================!
   ! Returns the chain of the enrichment: each family of the residual's
@@ -6562,7 +6566,7 @@ contains
     if (any(this % schemes % from /= [(k, k = 1, n)])) then
        error stop 'operation_lagrangian: a march stepped one step at a time is of a chain of one block per instant'
     end if
-    if (this % continued) error stop 'operation_lagrangian: a march stepped one step at a time begins each step from &
+    if (this % continued()) error stop 'operation_lagrangian: a march stepped one step at a time begins each step from &
          &the values before it; a continued march extrapolates them'
 
     ! the unknowns, the component of each one's value in the tuple, and

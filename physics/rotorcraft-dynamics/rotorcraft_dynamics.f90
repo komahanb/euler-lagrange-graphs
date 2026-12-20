@@ -749,7 +749,8 @@ program rotorcraft_dynamics
   use operation_lagrangian, only : continuous_residual, discrete_residual, continuous_lagrangian, &
        &                           discrete_lagrangian, operator(+), operator(*), assembly, restriction, &
        &                           joined_lagrangian, joined_residual
-  use operation_discretization, only : START_HISTORY, START_TAYLOR, START_TAYLOR_TOP, START_COPY
+  use operation_start         , only : history_extension, polynomial_extension, taylor_extension, taylor_top_extension
+  use operation_start         , only : last_instant
   use operation_family  , only : family, dirk, chain, FAMILY_NAMES
   use operation_elasticity  , only : elastic_body, elastic_beam, elastic_plate, elastic_solid, beam_section, &
        &                             BODY_BEAM, BODY_PLATE, BODY_SOLID
@@ -769,7 +770,7 @@ program rotorcraft_dynamics
   use operation_dense_direct, only : dense_direct
   use operation_gmres       , only : gmres
   use operation_gauss_seidel, only : gauss_seidel
-  use operation_minimization, only : discrete_minimizer
+  use operation_minimization, only : discrete_minimizer, starting_guess, given_estimate, history_start
   use telemetry_link        , only : command, downlink
   use util_generalized_eigenproblem           , only : generalized_eigenpairs
 
@@ -948,8 +949,9 @@ program rotorcraft_dynamics
   character(len=8), allocatable :: designs(:)
   character(len=:), allocatable :: models
   integer :: j, ns, num_instants, sets, k
-  logical :: optimizing, continued, scene_sent = .false.
-  integer :: extrapolation, extrapolation_of_space
+  logical :: optimizing, scene_sent = .false.
+  class(history_extension), allocatable :: of_time, of_space
+  class(starting_guess)   , allocatable :: block_start
   type(discrete_minimizer) :: M_h
   type(assembly)           :: L_scenarios
   type(newton)             :: block_minimizer
@@ -1721,17 +1723,24 @@ program rotorcraft_dynamics
   ! its stored jacobian; the LU's equilibration, its least pivot and its
   ! block triangular form; GMRES's restart and tolerance; and whether a
   ! step is continued, and from which start.
-  continued = trim(blocks) == 'steps' .and. setup % word('continued') == 'yes'
   select case (setup % word('extrapolation'))
   case ('taylor')
-     extrapolation = START_TAYLOR
+     allocate(taylor_extension :: of_time)
   case ('taylor_top')
-     extrapolation = START_TAYLOR_TOP
+     allocate(taylor_top_extension :: of_time)
   case default
-     extrapolation = START_HISTORY
+     allocate(polynomial_extension :: of_time)
   end select
-  extrapolation_of_space = START_COPY
-  if (setup % word('extrapolation_of_space') == 'history') extrapolation_of_space = START_HISTORY
+  if (setup % word('extrapolation_of_space') == 'history') then
+     allocate(polynomial_extension :: of_space)
+  else
+     allocate(last_instant :: of_space)
+  end if
+  if (trim(blocks) == 'steps' .and. setup % word('continued') == 'yes') then
+     allocate(block_start, source=history_start(of_time=of_time, of_space=of_space))
+  else
+     allocate(given_estimate :: block_start)
+  end if
   if (trim(blocks) == 'steps') then
      select case (setup % word('equilibrated'))
      case ('flexible')
@@ -1769,8 +1778,7 @@ program rotorcraft_dynamics
         scene_sent = .true.
         if (this_image() == 1) print '(a, a, a, a, a)', 'the march of the rotor, ', models, ' blades, ', &
              & trim(scenario(j)), ', the initial design'
-        M_h = discrete_minimizer(R_h(j), block_minimizer, continued=continued, start=extrapolation, &
-             &                   start_of_space=extrapolation_of_space)
+        M_h = discrete_minimizer(R_h(j), block_minimizer, start=block_start)
         call M_h % minimize(R_h(j), solutions(:, j), from=estimates(:, j))
         call reported(scenario(j), ns == 1, rotors(j), masses(:, j), kss(:, j), thrusts(:, j), powers(:, j), &
              & loads(:, j), sections(:, j), rises(:, j), solutions(:, j), 'initial')
@@ -1787,12 +1795,10 @@ program rotorcraft_dynamics
   ! residual stated
   if (lagrangian_stated) then
      M_h = discrete_minimizer(L_h(1), block_minimizer, design_iterations=design_iterations, &
-          &                   design_tolerance=design_tolerance, continued=continued, start=extrapolation, &
-          &                   start_of_space=extrapolation_of_space)
+          &                   design_tolerance=design_tolerance, start=block_start)
   else
      M_h = discrete_minimizer(R_h(1), block_minimizer, design_iterations=design_iterations, &
-          &                   design_tolerance=design_tolerance, continued=continued, start=extrapolation, &
-          &                   start_of_space=extrapolation_of_space)
+          &                   design_tolerance=design_tolerance, start=block_start)
   end if
   if (this_image() == 1) print '(a)', tree(M_h)
 

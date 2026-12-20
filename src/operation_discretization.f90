@@ -67,6 +67,7 @@ module operation_discretization
   use operation_derivative_approximation, only : derivative_approximation, element_quadrature
   use transform_partitioner             , only : breadth_first_partitioner
   use operation_minimization            , only : minimand, march_state
+  use operation_start                   , only : history_extension
   use operation_expansion_source        , only : stated_derivative, design_condition
   use operation_residual_operator       , only : projection, stationarities, chain_block, lower_bounds
   use operation_residual_operator       , only : shared_execution
@@ -82,23 +83,6 @@ module operation_discretization
   public :: discretization, block_loads, chain_state, discretized
   public :: single_axis, moment_kind, loads_formed, loads_recorded
   public :: loads_copied
-
-  !-------------------------------------------------------------------!
-  ! The start of each block of a continued march after the first, a
-  ! finite axis of values (extrapolated): of the unknowns of time
-  ! alone, the polynomial of the history by default, and of the fields
-  ! of space its copy by default, each chosen where it measured
-  ! fastest; the others remain options
-  !
-  !      START_HISTORY      every component through the history's
-  !                         instants, three at most
-  !      START_TAYLOR       the value and the rates below the top
-  !                         advanced by the derivatives above them
-  !      START_TAYLOR_TOP   the same, the top derivative read
-  !      START_COPY         the last instant of the history
-  !-------------------------------------------------------------------!
-
-  integer, parameter, public :: START_HISTORY = 1, START_TAYLOR = 2, START_TAYLOR_TOP = 3, START_COPY = 4
 
   ! The kinds of a moment of a block, by which the placement of a
   ! condition chooses its row (placed_order): a moment of the history,
@@ -277,13 +261,11 @@ module operation_discretization
      type(execution_linearization)  , allocatable :: rule_linearization
      type(llvm_backend)             , allocatable :: rule_backend
      type(accumulation_partition)   , allocatable :: rule_partition
-     ! each block after the first starts from the solution at the last
-     ! instant before it (minimize, continued), extrapolated as start
-     ! states for the unknowns of time alone and start_of_space for the
-     ! fields of space (extrapolated)
-     logical                                      :: continued      = .false.
-     integer                                      :: start          = START_HISTORY
-     integer                                      :: start_of_space = START_COPY
+     ! each block after the first starts from the history before it,
+     ! extended by extension for the unknowns of time alone and by
+     ! extension_of_space for the fields of space (operation_start);
+     ! unallocated, from the estimate
+     class(history_extension)       , allocatable :: extension, extension_of_space
      ! The pin of the instants, t_k - t_k0 = 0, a condition on the
      ! design of the discrete image, the instants, which the rounds of
      ! a pool of families state on the solve of their base family; its
@@ -321,6 +303,7 @@ module operation_discretization
      ! families reads of the image: its design and the laws on it, the
      ! blocks of its chain and the measures of its rows
      procedure :: seeks_design
+     procedure, non_overridable :: continued => continues_its_history
      procedure, non_overridable :: free_design
      procedure :: constrained_design
      procedure :: pinned_coordinates
@@ -845,6 +828,19 @@ contains
     image % formed = .true.
 
   end subroutine discretized
+
+  !===================================================================!
+  ! Returns whether the blocks of a march after the first start from the
+  ! history before them
+  !===================================================================!
+
+  pure logical function continues_its_history(this) result(continued)
+
+    class(discretization), intent(in) :: this
+
+    continued = allocated(this % extension)
+
+  end function continues_its_history
 
   !===================================================================!
   ! Returns whether a design is to be found: a design coordinate that

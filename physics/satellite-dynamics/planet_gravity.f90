@@ -67,6 +67,7 @@ program planet_gravity
   use operation_elimination , only : elimination
   use operation_dense_direct, only : dense_direct
   use operation_minimization, only : discrete_minimizer
+  use operation_minimization, only : history_start
 
   implicit none
 
@@ -198,7 +199,7 @@ contains
     R_h      = restriction(residual, onto=omega_h)
     motion   = orbit % estimate(omega)
     estimate = restriction(motion, onto=omega_h)
-    M_h = discrete_minimizer(R_h, newton(elimination(dense_direct()), tolerance=1.0e-12_dp), continued=.true.)
+    M_h = discrete_minimizer(R_h, newton(elimination(dense_direct()), tolerance=1.0e-12_dp), start=history_start())
     call M_h % minimize(R_h, solution, from=estimate)
     t = [(omega_h % instant(k), k = 1, n)]
     allocate(x(n, 3), v(n, 3), eta(n), eps(n))

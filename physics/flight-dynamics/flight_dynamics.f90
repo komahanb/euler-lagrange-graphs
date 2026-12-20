@@ -173,6 +173,7 @@ program flight_dynamics
   use operation_elimination , only : elimination
   use operation_dense_direct, only : dense_direct
   use operation_minimization, only : discrete_minimizer
+  use operation_minimization, only : history_start
 
   implicit none
 
@@ -514,7 +515,7 @@ program flight_dynamics
           &                       0.0_dp * t + supply % before])
      estimate = restriction(speed, onto=omega_h)
      M_h = discrete_minimizer(R_h, newton(elimination(dense_direct()), tolerance=1.0e-10_dp, chord=.true.), &
-          &                   continued=.true.)
+          &                   start=history_start())
      call M_h % minimize(R_h, solution, from=estimate)
 
      ! the place, the attitude, the speed, the angle of attack, the energy

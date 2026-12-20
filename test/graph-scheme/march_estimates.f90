@@ -127,6 +127,7 @@ program march_estimates
   use operation_jacobi      , only : jacobi
   use operation_multigrid   , only : multigrid
   use operation_minimization, only : discrete_minimizer
+  use operation_minimization, only : history_start, given_estimate, predicted_start
   use operation_placement   , only : placement
 
   implicit none
@@ -196,7 +197,7 @@ program march_estimates
      omega_h = omega % discretize(time=points(n), scheme=march)
      R_h     = restriction(residual, onto=omega_h)
      energy = 0.5_dp * (u % derivative([t]) * u % derivative([t]) + u * u)
-     M_h = discrete_minimizer(R_h, monitors=[monitor(of=energy, named='rate of the energy')], continued=.true.)
+     M_h = discrete_minimizer(R_h, monitors=[monitor(of=energy, named='rate of the energy')], start=history_start())
      estimate = restriction(rest, onto=omega_h)
      call set_verbosity(1)
      call M_h % minimize(R_h, solution, from=estimate)
@@ -213,12 +214,12 @@ program march_estimates
   if (trim(refused) == 'continued') then
      omega_h = omega % discretize(time=points(n), scheme=chain([dirk(4)], from=[1]))
      R_h     = restriction(residual, onto=omega_h)
-     M_h = discrete_minimizer(R_h, continued=.false.)
+     M_h = discrete_minimizer(R_h, start=given_estimate())
      estimate = restriction(rest, onto=omega_h)
      call M_h % minimize(R_h, solution, from=estimate)
      estimate = solution
      estimate % node_value = solution % node_values()
-     M_h = discrete_minimizer(R_h, continued=.true.)
+     M_h = discrete_minimizer(R_h, start=history_start())
      call M_h % minimize(R_h, again, from=estimate)
      error stop 'march_estimates: a continued march accepted the values at the nodes'
   end if
@@ -226,8 +227,8 @@ program march_estimates
   do order = 2, 4
      omega_h = omega % discretize(time=points(n), scheme=chain([dirk(order)], from=[1]))
      R_h     = restriction(residual, onto=omega_h)
-     M_h   = discrete_minimizer(R_h, continued=.false.)
-     M_one = discrete_minimizer(R_h, one_step, continued=.false.)
+     M_h   = discrete_minimizer(R_h, start=given_estimate())
+     M_one = discrete_minimizer(R_h, one_step, start=given_estimate())
      estimate = restriction(rest, onto=omega_h)
      call M_h % minimize(R_h, solution, from=estimate)
      call report(solution % outcome % converged, 'the march from the rest converges', num_failures)
@@ -258,14 +259,14 @@ program march_estimates
      march = start % extension(n)
      omega_h = omega % discretize(time=points(n), scheme=march)
      R_h     = restriction(residual, onto=omega_h)
-     M_h = discrete_minimizer(R_h, continued=.true.)
+     M_h = discrete_minimizer(R_h, start=history_start())
      estimate = restriction(rest, onto=omega_h)
      call M_h % minimize(R_h, solution, from=estimate)
-     M_one = discrete_minimizer(R_h, one_step, continued=.true.)
+     M_one = discrete_minimizer(R_h, one_step, start=history_start())
      call M_one % minimize(R_h, again, from=estimate)
      extrapolated = again % outcome % converged
-     M_one = discrete_minimizer(R_h, one_step, predictor=R_h, &
-          & predictor_minimizer=newton(elimination(dense_direct()), tolerance=1.0e-13_dp), continued=.true.)
+     M_one = discrete_minimizer(R_h, one_step, start=predicted_start(R_h, &
+          & solver=newton(elimination(dense_direct()), tolerance=1.0e-13_dp), from=history_start()))
      call M_one % minimize(R_h, again, from=estimate)
      predicted = again % outcome % converged
      gap = huge(1.0_dp)
@@ -326,9 +327,9 @@ program march_estimates
      R_h      = restriction(masses, onto=pair_h)
      P_h      = restriction(lumped_mass, onto=lumped_h)
      estimate = restriction(masses_rest, onto=pair_h)
-     M_one = discrete_minimizer(R_h, one_step, predictor=P_h, &
+     M_one = discrete_minimizer(R_h, one_step, start=predicted_start(P_h, &
           & restrictions=[restriction(of=c, from=(m1 * x1 + m2 * x2) / (m1 + m2))], &
-          & prolongations=[prolongation(of=x1, from=c + d1)], continued=.true.)
+          & prolongations=[prolongation(of=x1, from=c + d1)], from=history_start()))
      call M_one % minimize(R_h, again, from=estimate)
      error stop 'march_estimates: a field of the march was begun from two sources'
   end if
@@ -341,11 +342,11 @@ program march_estimates
      P_h      = restriction(lumped_mass, onto=lumped_h)
      estimate = restriction(masses_rest, onto=pair_h)
      if (trim(refused) == 'unrestricted') then
-        M_one = discrete_minimizer(R_h, one_step, predictor=P_h, continued=.true.)
+        M_one = discrete_minimizer(R_h, one_step, start=predicted_start(P_h, from=history_start()))
      else
-        M_one = discrete_minimizer(R_h, one_step, predictor=P_h, &
+        M_one = discrete_minimizer(R_h, one_step, start=predicted_start(P_h, &
              & restrictions=[restriction(of=c, from=(m1 * x1 + m2 * x2) / (m1 + m2)), restriction(of=y1, from=x1)], &
-             & continued=.true.)
+             & from=history_start()))
      end if
      call M_one % minimize(R_h, again, from=estimate)
      error stop 'march_estimates: a predictor''s field was begun without one source'
@@ -361,7 +362,7 @@ program march_estimates
      lumped_h = lumped % discretize(time=points(n), scheme=march)
      R_h      = restriction(masses, onto=pair_h)
      P_h      = restriction(lumped_mass, onto=lumped_h)
-     M_h = discrete_minimizer(R_h, continued=.true.)
+     M_h = discrete_minimizer(R_h, start=history_start())
      estimate = restriction(masses_rest, onto=pair_h)
      call M_h % minimize(R_h, solution, from=estimate)
      call report(solution % outcome % converged, 'the two masses converge', num_failures)
@@ -370,18 +371,18 @@ program march_estimates
      ! the measure
      weighed = newton(elimination(dense_direct()), tolerance=1.0e-13_dp)
      allocate(weighed % measure, source=diagonal_measure())
-     M_one = discrete_minimizer(R_h, weighed, continued=.true.)
+     M_one = discrete_minimizer(R_h, weighed, start=history_start())
      call M_one % minimize(R_h, again, from=estimate)
      measured = again % outcome % converged
      if (measured) measured = maxval(abs(again % value - solution % value)) < 1.0e-9_dp
      call report(measured, 'measured by the jacobian''s diagonal, the two masses reach the same solution', &
           & num_failures)
-     M_one = discrete_minimizer(R_h, one_step, continued=.true.)
+     M_one = discrete_minimizer(R_h, one_step, start=history_start())
      call M_one % minimize(R_h, again, from=estimate)
      extrapolated = again % outcome % converged
-     M_one = discrete_minimizer(R_h, one_step, predictor=P_h, &
-          & predictor_minimizer=newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
-          & restrictions=to_lumped, continued=.true.)
+     M_one = discrete_minimizer(R_h, one_step, start=predicted_start(P_h, &
+          & solver=newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
+          & restrictions=to_lumped, from=history_start()))
      call M_one % minimize(R_h, again, from=estimate)
      predicted = again % outcome % converged
      gap = huge(1.0_dp)
@@ -389,18 +390,18 @@ program march_estimates
      ! the masses prolonged from their centre alone
      centre_h = centre % discretize(time=points(n), scheme=march)
      C_h      = restriction(centre_mass, onto=centre_h)
-     M_one = discrete_minimizer(R_h, one_step, predictor=C_h, &
-          & predictor_minimizer=newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
-          & restrictions=to_centre, prolongations=from_centre, continued=.true.)
+     M_one = discrete_minimizer(R_h, one_step, start=predicted_start(C_h, &
+          & solver=newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
+          & restrictions=to_centre, prolongations=from_centre, from=history_start()))
      call M_one % minimize(R_h, again, from=estimate)
      prolonged = again % outcome % converged
      if (prolonged) gap = max(gap, maxval(abs(again % value - solution % value)))
      ! the same, to a tolerance relative to the start the history
      ! would have given, which a start already near the solution
      ! meets rather than divides
-     M_one = discrete_minimizer(R_h, two_steps, predictor=C_h, &
-          & predictor_minimizer=newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
-          & restrictions=to_centre, prolongations=from_centre, continued=.true.)
+     M_one = discrete_minimizer(R_h, two_steps, start=predicted_start(C_h, &
+          & solver=newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
+          & restrictions=to_centre, prolongations=from_centre, from=history_start()))
      call M_one % minimize(R_h, again, from=estimate)
      relatively = again % outcome % converged
      ! the graded chain: the masses composing the lumped masses,
@@ -410,16 +411,16 @@ program march_estimates
      ! centre's prolongation, so that the chain begins the masses
      ! where their centre begins them, and one step meets them
      if (order == 2) then
-        M_one = discrete_minimizer(R_h, one_step, predictor=C_h, &
-             & predictor_minimizer=newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
-             & restrictions=to_centre, prolongations=from_centre, continued=.true.)
+        M_one = discrete_minimizer(R_h, one_step, start=predicted_start(C_h, &
+             & solver=newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
+             & restrictions=to_centre, prolongations=from_centre, from=history_start()))
         call M_one % minimize(R_h, centred, from=estimate)
         begun_alike = centred % outcome % converged
         lumped_tiers = continuous_residual(of=lumped_mass, coarser=centre_mass, prolongations=lumped_from_centre)
         masses_tiers = continuous_residual(of=masses, coarser=lumped_tiers, restrictions=to_lumped)
         tiered_h = restriction(masses_tiers, onto=pair_h)
         M_one = discrete_minimizer(tiered_h, one_step, &
-             & predictor_minimizer=newton(elimination(dense_direct()), tolerance=1.0e-13_dp), continued=.true.)
+             & start=predicted_start(solver=newton(elimination(dense_direct()), tolerance=1.0e-13_dp), from=history_start()))
         call M_one % minimize(tiered_h, again, from=estimate)
         chained = again % outcome % converged
         if (chained) chained = maxval(abs(again % value - solution % value)) < 1.0e-9_dp
@@ -437,9 +438,9 @@ program march_estimates
         allocate(levels % coarse, source=dense_direct())
         levels % max_iterations = 1
         krylov = gmres(preconditioner=levels, restart=60, tolerance=1.0e-12_dp)
-        M_one = discrete_minimizer(R_h, newton(elimination(krylov), tolerance=1.0e-12_dp), predictor=C_h, &
-             & predictor_minimizer=newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
-             & restrictions=to_centre, prolongations=from_centre, continued=.true.)
+        M_one = discrete_minimizer(R_h, newton(elimination(krylov), tolerance=1.0e-12_dp), start=predicted_start(C_h, &
+             & solver=newton(elimination(dense_direct()), tolerance=1.0e-13_dp), &
+             & restrictions=to_centre, prolongations=from_centre, from=history_start()))
         call M_one % minimize(R_h, again, from=estimate)
         corrected = again % outcome % converged
         if (corrected) corrected = maxval(abs(again % value - solution % value)) < 1.0e-9_dp

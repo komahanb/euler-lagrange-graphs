@@ -47,6 +47,7 @@ program bdf_blend
   use operation_family      , only : family, bdf, adams, blend, DISSIPATION, DISPERSION, chain, enrichment, &
        & START_BY_DIRK
   use operation_minimization, only : discrete_minimizer
+  use operation_minimization, only : given_estimate
 
   implicit none
 
@@ -150,7 +151,7 @@ contains
     residual = r + g
     rest = continuous_field(omega, [1.0_dp, 0.0_dp])
     R_h      = restriction(residual, onto=omega_h)
-    M_h      = discrete_minimizer(R_h, continued=.false.)
+    M_h      = discrete_minimizer(R_h, start=given_estimate())
     estimate = restriction(rest, onto=omega_h)
     call M_h % minimize(R_h, solution, from=estimate)
     if (.not. solution % outcome % converged) error stop 'bdf_blend: the march of the oscillator did not converge'

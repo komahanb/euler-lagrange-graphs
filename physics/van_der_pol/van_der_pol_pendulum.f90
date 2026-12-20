@@ -63,6 +63,7 @@ program van_der_pol_pendulum
        &                             operator(*), restriction
   use operation_family      , only : family, dirk, bdf, chain
   use operation_minimization, only : discrete_minimizer
+  use operation_minimization, only : history_start
 
   implicit none
 
@@ -153,7 +154,7 @@ program van_der_pol_pendulum
   estimate     = restriction(rest, onto=manifold_bar)
   ! each block begins from the history behind it, which the program
   ! states; the minimizer of a block is the library's own choice
-  M_bar        = discrete_minimizer(L_bar, continued=.true.)
+  M_bar        = discrete_minimizer(L_bar, start=history_start())
   call M_bar % minimize(L_bar, solution, from=estimate)
 
   ! the readings at every instant

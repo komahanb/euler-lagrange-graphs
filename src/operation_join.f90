@@ -43,6 +43,7 @@ module operation_join
   use operation_residual_operator       , only : joined_rows, part_map
   use relation_correspondence           , only : many_to_one, identity
   use operation_discretization          , only : discretization, chain_state
+  use operation_start                   , only : extended_alike
 
   implicit none
 
@@ -170,8 +171,8 @@ contains
           if (parts(p) % with_adjoint .neqv. parts(1) % with_adjoint) then
              error stop 'operation_lagrangian: the parts of a join pair their equations with their multipliers alike'
           end if
-          if (parts(p) % continued .neqv. parts(1) % continued .or. parts(p) % start /= parts(1) % start .or. &
-               & parts(p) % start_of_space /= parts(1) % start_of_space) then
+          if (.not. (extended_alike(parts(p) % extension, parts(1) % extension) .and. &
+               &     extended_alike(parts(p) % extension_of_space, parts(1) % extension_of_space))) then
              error stop 'operation_lagrangian: the parts of a join continue their march alike'
           end if
        end do
@@ -182,11 +183,12 @@ contains
           end do
        end do
        this % with_adjoint = parts(1) % with_adjoint
-       this % continued      = parts(1) % continued
-       this % start          = parts(1) % start
-       this % start_of_space = parts(1) % start_of_space
-       this % with_chain     = parts(1) % with_chain
-       this % formed       = all(parts % formed)
+       if (parts(1) % continued()) then
+          allocate(this % extension         , source=parts(1) % extension)
+          allocate(this % extension_of_space, source=parts(1) % extension_of_space)
+       end if
+       this % with_chain = parts(1) % with_chain
+       this % formed     = all(parts % formed)
     end select
 
   end subroutine joined_checked

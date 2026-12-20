@@ -194,6 +194,7 @@ program euler_bernoulli_beam
   use operation_finite_element   , only : finite_element
   use operation_segment_trapezoid, only : segment_trapezoid
   use operation_minimization     , only : discrete_minimizer
+  use operation_minimization     , only : history_start
 
   implicit none
 
@@ -505,7 +506,7 @@ contains
     if (this_image() == 1) print '(a)', 'clamped, case 6 on a turning hub, the hub''s angle an unknown of time alone'
     ! each block after the first starts from its history extrapolated
     estimate = restriction(exact, onto=omega_h)
-    M_h      = discrete_minimizer(R_h, continued=.true.)
+    M_h      = discrete_minimizer(R_h, start=history_start())
     call M_h % minimize(R_h, solution, from=estimate)
 
     w_only      = continuous_field(omega, [w_exact])

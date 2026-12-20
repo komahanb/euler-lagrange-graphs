@@ -79,6 +79,7 @@ program whirl_tower
   use operation_elimination   , only : elimination
   use operation_dense_direct  , only : dense_direct
   use operation_minimization  , only : discrete_minimizer
+  use operation_minimization  , only : history_start
   use operation_elasticity    , only : elastic_body, elastic_beam
   use multibody_dynamics      , only : rigid_body, mechanism, revolute_driver
   use engineering_measure     , only : measurand, limit, monitor, record, FRAME_FIXED, SOURCE_FACILITY, &
@@ -174,7 +175,7 @@ program whirl_tower
   motion   = tower % estimate(omega)
   estimate = restriction(motion, onto=omega_h)
   M_h = discrete_minimizer(R_h, newton(elimination(dense_direct(equilibrated=.true.)), tolerance=1.0e-13_dp, &
-       &                              chord=.true.), continued=.true.)
+       &                              chord=.true.), start=history_start())
   call M_h % minimize(R_h, solution, from=estimate)
 
   ! the monitors, against the tower's ratings

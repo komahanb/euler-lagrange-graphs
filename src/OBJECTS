@@ -111,6 +111,7 @@ operation_residual_operator.o \
 operation_expansion_source.o \
 operation_temporal_minimization.o \
 operation_split_law.o \
+operation_start.o \
 operation_minimization.o \
 operation_pairing.o \
 operation_basis.o \

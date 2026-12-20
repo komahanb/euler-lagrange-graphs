@@ -73,6 +73,7 @@ program blade_on_hub
   use operation_elimination   , only : elimination
   use operation_dense_direct  , only : dense_direct
   use operation_minimization  , only : discrete_minimizer
+  use operation_minimization  , only : history_start
   use view_residual           , only : tree
 
   implicit none
@@ -171,7 +172,7 @@ program blade_on_hub
   estimate = restriction(motion, onto=omega_h)
   if (this_image() == 1) call set_verbosity(1)
   M_h = discrete_minimizer(R_h, newton(elimination(dense_direct(equilibrated=trim(model) == 'beam')), &
-       &                              tolerance=1.0e-13_dp, chord=.true.), continued=.true.)
+       &                              tolerance=1.0e-13_dp, chord=.true.), start=history_start())
   if (this_image() == 1) print '(a)', tree(M_h)
   call M_h % minimize(R_h, solution, from=estimate)
 

@@ -76,6 +76,7 @@ module operation_minimization
   use operation_minimizer        , only : minimizer, solve_result, coarse_space, iterate_observer, balanced
   use operation_newton           , only : newton, unknown_elimination
   use operation_split_law        , only : split_law
+  use operation_start            , only : history_extension, polynomial_extension, last_instant
   use operation_dense_direct     , only : dense_direct
   use operation_elimination      , only : elimination, entry_bytes
   use util_tally                 , only : memory_of_an_image, require_memory
@@ -100,6 +101,7 @@ module operation_minimization
   private
 
   public :: minimand, march_state, block_facts, discrete_minimizer
+  public :: starting_guess, given_estimate, history_start, predicted_start
   public :: default_minimizer, minimizer_of, system_solution, rows_evaluated, products_alone
   public :: quadratic_step, positive_definite, bfgs_update, shifted, linear_solution, merit_penalty, refusal
   public :: reversal_schedule
@@ -536,6 +538,63 @@ module operation_minimization
   end interface
 
   !-------------------------------------------------------------------!
+  ! Type that every starting guess extends: what a block of a march reads
+  ! the point its minimizer starts from, without reading which kind it
+  ! was given. A guess is begun on the data with the march and gives
+  ! the rows of block b at its start:
+  !
+  !      begun         the guess readied for the march, from the estimates
+  !      at_block      blk, the rows of block b and the unknowns they
+  !                    start from; where the guess solved another problem
+  !                    for them, the imbalance before it, against which
+  !                    the block's tolerance is measured, and the coarse
+  !                    space it spans; met, false where it did not
+  !                    converge
+  !      extensions    the extensions of the history the rows' unknowns
+  !                    start from, unallocated from the estimate
+  !      predicts      whether it solves another problem for them
+  !
+  ! Without more, the rows start where the data's own march states them.
+  !-------------------------------------------------------------------!
+
+  type, abstract :: starting_guess
+   contains
+     procedure :: begun    => guess_begun
+     procedure :: at_block => guess_at_block
+     procedure :: predicts => guess_predicts
+     procedure(extensions_stated), deferred :: extensions
+  end type starting_guess
+
+  !-------------------------------------------------------------------!
+  ! Type that starts every block from the estimate of the whole march
+  !-------------------------------------------------------------------!
+
+  type, extends(starting_guess) :: given_estimate
+   contains
+     procedure :: extensions => estimate_extensions
+  end type given_estimate
+
+  !-------------------------------------------------------------------!
+  ! Type that starts every block after the first from the history before
+  ! it, extended (operation_start): of_time, the unknowns of time alone,
+  ! and of_space, the fields of space
+  !
+  !      history_start()                             the polynomial, and
+  !                                                  the last instant
+  !      history_start(of_time=taylor_extension())
+  !-------------------------------------------------------------------!
+
+  type, extends(starting_guess) :: history_start
+     class(history_extension), allocatable :: of_time, of_space
+   contains
+     procedure :: extensions => history_extensions
+  end type history_start
+
+  interface history_start
+     module procedure history_start_of
+  end interface history_start
+
+  !-------------------------------------------------------------------!
   ! Type that models the discrete minimizer: the minimizer stated for
   ! the rows of every block, or none, where the rows of each block
   ! choose the default. The march visits the blocks in the order of the
@@ -553,19 +612,8 @@ module operation_minimization
   type :: discrete_minimizer
      class(minimizer) , allocatable :: block
      type(driver)     , allocatable :: march
-     ! The predictor: a minimand on the data's instants and blocks whose
-     ! solution at each block, prolonged to the data's fields of the same
-     ! names, begins the data's Newton iteration on that block
-     class(minimand)  , allocatable :: predictor
-     ! the minimizer of the predictor's blocks; unallocated, the
-     ! minimizer of the data's
-     class(minimizer) , allocatable :: predictor_minimizer
-     ! the restriction of each field of the predictor's that the data
-     ! does not have, from the data's fields
-     type(restriction), allocatable :: restrictions(:)
-     ! the prolongation of each field of the data's that the predictor
-     ! does not have, from the predictor's fields
-     type(prolongation), allocatable :: prolongations(:)
+     ! What each block starts from; unallocated, the estimate
+     class(starting_guess), allocatable :: start
      ! the fields whose rate over each block the block's minimizer
      ! follows at each iterate
      type(monitor), allocatable :: monitors(:)
@@ -596,12 +644,6 @@ module operation_minimization
      ! states it stores by the binomial schedule; zero, every state
      integer                        :: checkpoint = 0
      integer                        :: snapshots  = 0
-     ! Whether each block after the first begins from the history, and
-     ! the start of its unknowns of time alone and of its fields of
-     ! space (operation_discretization); unallocated, as the laws state:
-     ! from the estimate
-     logical, allocatable           :: continued
-     integer, allocatable           :: start, start_of_space
    contains
      procedure, private :: minimizer_solution
      procedure, private :: minimizer_solutions
@@ -611,7 +653,8 @@ module operation_minimization
      procedure :: tree     => minimizer_tree
      procedure, private :: block_solved
      procedure, private :: start_residual
-     procedure, private :: tiers_of
+     procedure :: predicts  => minimizer_predicts
+     procedure, private :: start_on
      procedure, private, non_overridable :: block_exchange
      procedure, private, non_overridable :: inputs_ensured
      procedure, private, non_overridable :: factorised
@@ -660,6 +703,57 @@ module operation_minimization
      real(dp)          , allocatable :: reference(:)
      type(discrete_minimizer)        :: minimizer
   end type predicted_tier
+
+  !-------------------------------------------------------------------!
+  ! Type that starts every block from the solution of a cheaper problem
+  ! on the same instants and blocks, the predictor, whose own block is
+  ! begun by the history, as a history_start states it: none, from the
+  ! estimate. The predictor's solution at each block is prolonged to the
+  ! data's fields of the same names. Without a predictor, it is the
+  ! coarser tier the data composes.
+  !
+  !      predicted_start(P_h, solver=newton(dense_direct()), &
+  !           & restrictions=[restriction(of=c, from=(x1 + x2) / 2.0_dp)], &
+  !           & prolongations=[prolongation(of=x1, from=c - d)], from=history_start())
+  !-------------------------------------------------------------------!
+
+  type, extends(history_start) :: predicted_start
+     class(minimand)   , allocatable :: predictor
+     ! the minimizer of the predictor's blocks; unallocated, that of the
+     ! data's
+     class(minimizer)  , allocatable :: solver
+     ! the restriction of each field of the predictor's that the data
+     ! does not have, from the data's fields, and the prolongation of
+     ! each field of the data's that the predictor does not have, from
+     ! the predictor's
+     type(restriction) , allocatable :: restrictions(:)
+     type(prolongation), allocatable :: prolongations(:)
+     ! the tiers of the prediction once begun, the coarser the later
+     type(predicted_tier), allocatable, private :: tiers(:)
+   contains
+     procedure :: begun    => prediction_begun
+     procedure :: at_block => prediction_at_block
+     procedure :: predicts => prediction_predicts
+     procedure, private :: tiers_of
+  end type predicted_start
+
+  interface predicted_start
+     module procedure predicted_start_of
+  end interface predicted_start
+
+  abstract interface
+
+     !----------------------------------------------------------------!
+     ! Interface for the extensions of the history a guess starts from
+     !----------------------------------------------------------------!
+
+     subroutine extensions_stated(this, of_time, of_space)
+       import :: starting_guess, history_extension
+       class(starting_guess)                , intent(in)  :: this
+       class(history_extension), allocatable, intent(out) :: of_time, of_space
+     end subroutine extensions_stated
+
+  end interface
 
   interface discrete_minimizer
      module procedure discrete_minimizer_of
@@ -711,19 +805,11 @@ contains
   !
   !      discrete_minimizer(L_h, design_splits=[split_law(reshape([1, 2, 3, 4], [2, 2]), [2, 4])])
   !
-  ! With a
-  ! predictor, a minimand on the same instants and blocks, each block
-  ! begins from the predictor's solution of that block, the predictor
-  ! begun at the block from the data's history and solved by
-  ! predictor_minimizer, or by the data's minimizer where absent. A
-  ! field of the predictor's that the data does not have is begun from
-  ! its restriction, one in restrictions per such field, and a field
-  ! of the data's that the predictor does not have may be begun from its
-  ! prolongation, one in prolongations per such field:
+  ! Each block starts from the estimate, or from the starting guess
+  ! stated, an object of one of the kinds of starting_guess:
   !
-  !      discrete_minimizer(L_h, block, predictor=P_h, &
-  !           & restrictions=[restriction(of=c, from=(x1 + x2) / 2.0_dp)], &
-  !           & prolongations=[prolongation(of=x1, from=c - d), prolongation(of=x2, from=c + d)])
+  !      discrete_minimizer(L_h, block, start=history_start())
+  !      discrete_minimizer(L_h, block, start=predicted_start(P_h, from=history_start()))
   !
   ! The rate of a field over each block, such as the power the scheme
   ! gives it, the rate of the defect of the work-energy theorem, is
@@ -739,18 +825,15 @@ contains
   !      rule 1 --writes--> datum 1 --read by--> rule 2 --writes--> datum 2 --read by--> rule 3
   !===================================================================!
 
-  function discrete_minimizer_of(data, block, design_iterations, design_tolerance, predictor, predictor_minimizer, &
-       & restrictions, prolongations, monitors, design_penalty, design_refusal, bfgs_start, design_multipliers, &
-       & checkpoint, snapshots, continued, start, start_of_space, design_convexity, design_trust, design_elimination, design_splits) result(this)
+  function discrete_minimizer_of(data, block, design_iterations, design_tolerance, start, monitors, &
+       & design_penalty, design_refusal, bfgs_start, design_multipliers, &
+       & checkpoint, snapshots, design_convexity, design_trust, design_elimination, design_splits) result(this)
 
     class(minimand) , intent(in)           :: data
     class(minimizer), intent(in), optional :: block
     integer         , intent(in), optional :: design_iterations
     real(dp)        , intent(in), optional :: design_tolerance
-    class(minimand) , intent(in), optional :: predictor
-    class(minimizer), intent(in), optional :: predictor_minimizer
-    type(restriction), intent(in), optional :: restrictions(:)
-    type(prolongation), intent(in), optional :: prolongations(:)
+    class(starting_guess), intent(in), optional :: start
     type(monitor)   , intent(in), optional :: monitors(:)
     integer         , intent(in), optional :: design_penalty, design_refusal, bfgs_start, design_convexity
     integer         , intent(in), optional :: design_trust
@@ -758,8 +841,6 @@ contains
     class(unknown_elimination), intent(in), optional :: design_elimination
     type(split_law) , intent(in), optional :: design_splits(:)
     integer         , intent(in), optional :: checkpoint, snapshots
-    logical         , intent(in), optional :: continued
-    integer         , intent(in), optional :: start, start_of_space
     type(discrete_minimizer)               :: this
 
     integer, allocatable    :: from_part(:), from_vertex(:), to_part(:), to_vertex(:), read(:)
@@ -768,27 +849,7 @@ contains
     integer                 :: b
 
     if (present(block)) allocate(this % block, source=block)
-    if (present(predictor)) allocate(this % predictor, source=predictor)
-    if (present(predictor_minimizer)) then
-       if (.not. present(predictor) .and. .not. allocated(data % coarser)) error stop &
-            & 'operation_minimization: a minimizer of a predictor is stated with the predictor, or with data that &
-            &composes a coarser tier'
-       allocate(this % predictor_minimizer, source=predictor_minimizer)
-    end if
-    if (present(restrictions)) then
-       if (.not. present(predictor)) error stop 'operation_minimization: restrictions are stated with the predictor &
-            &whose fields they restrict'
-       this % restrictions = restrictions
-    else
-       allocate(this % restrictions(0))
-    end if
-    if (present(prolongations)) then
-       if (.not. present(predictor)) error stop 'operation_minimization: prolongations are stated with the predictor &
-            &whose fields they are prolonged from'
-       this % prolongations = prolongations
-    else
-       allocate(this % prolongations(0))
-    end if
+    if (present(start)) allocate(this % start, source=start)
     if (present(monitors)) then
        this % monitors = monitors
     else
@@ -838,9 +899,6 @@ contains
     if (present(design_splits)) this % design_splits = design_splits
     if (present(checkpoint)) this % checkpoint = checkpoint
     if (present(snapshots))  this % snapshots  = snapshots
-    if (present(continued))  this % continued  = continued
-    if (present(start))      this % start      = start
-    if (present(start_of_space)) this % start_of_space = start_of_space
     this % design_stated = present(design_iterations) .or. present(design_tolerance) .or. present(design_penalty) &
          & .or. present(design_refusal) .or. present(bfgs_start) .or. present(design_multipliers) &
          & .or. present(design_convexity) .or. present(design_trust) .or. present(design_elimination) &
@@ -917,7 +975,7 @@ contains
     class(march_state), allocatable, intent(out), optional :: state
 
     class(march_state), allocatable :: march
-    type(predicted_tier), allocatable :: tiers(:)
+    class(starting_guess), allocatable :: start
     type(chain_block)               :: blk
     class(minimizer)  , allocatable :: system
     ! the solver of the block before, with the factors of the last
@@ -932,10 +990,10 @@ contains
     integer                         :: solves
     integer                         :: tick, tock, rate
     real(dp), allocatable           :: reference(:)
-    type(coarse_space)              :: space
+    type(coarse_space), allocatable :: space
     type(monitor)     , allocatable :: monitors(:)
     class(iterate_observer), allocatable :: observer
-    integer                         :: i, b, j, k, n
+    integer                         :: i, b, j
     real(dp)                        :: residual
 
     call data % validate()
@@ -947,80 +1005,33 @@ contains
     if (present(converged)) converged = .true.
     call data % begun(estimates, march)
     columns = data % expansion_columns()
-    ! the tiers of the prediction, the coarser the later: the predictor
-    ! stated to the minimizer, or the data's own coarser tier, and each
-    ! one's coarser after it; each matched to the next finer and begun
-    ! from its estimates restricted to its fields
-    tiers = this % tiers_of(data)
-    n = size(tiers)
-    do k = 1, n
-       if (k == 1) then
-          call tier_begun(data, estimates, tiers(1), this)
-       else
-          call tier_begun(tiers(k - 1) % data, tiers(k - 1) % estimates, tiers(k), this)
-       end if
-    end do
+    ! what each block starts from
+    call this % start_on(data, start)
+    call start % begun(data, estimates, this)
 
     order = this % march % visits()
     do i = 1, size(order)
        b = order(i)
        label = data % block_label(b)
        if (verbosity >= 1 .and. len(label) > 0) print '(a)', label
-       ! the block solved on each tier from the coarsest up, each
-       ! tier's solution prolonged to the next finer one's start, the
-       ! finest the data's
-       if (n > 0) then
-          ! the imbalance at the start the history gives, against which
-          ! the block's tolerance is measured, on the data and on every
-          ! tier a coarser one begins
-          call data % block_system(b, march, .false., blk)
-          reference = this % start_residual(data, blk)
-          call data % restricted(b, march, tiers(1) % data, tiers(1) % state, tiers(1) % restrictions)
-          do k = 2, n
-             call tiers(k - 1) % data % restricted(b, tiers(k - 1) % state, tiers(k) % data, tiers(k) % state, &
-                  & tiers(k) % restrictions)
-          end do
-          do k = 1, n
-             call tiers(k) % data % block_system(b, tiers(k) % state, .false., tiers(k) % blk)
-             if (k < n) tiers(k) % reference = tiers(k) % minimizer % start_residual(tiers(k) % data, tiers(k) % blk)
-          end do
-          do k = n, 1, -1
-             if (k == n) then
-                call tiers(k) % minimizer % block_solved(tiers(k) % data, tiers(k) % blk, met)
-             else
-                call tiers(k) % data % block_system(b, tiers(k) % state, .false., tiers(k) % blk)
-                call tiers(k) % data % spanning(b, tiers(k) % state, tiers(k) % blk, tiers(k + 1) % blk, space)
-                call tiers(k) % minimizer % block_solved(tiers(k) % data, tiers(k) % blk, met, tiers(k) % reference, &
-                     & space)
-             end if
-             if (.not. met) then
-                if (present(converged)) then
-                   converged = .false.
-                   if (present(state)) call move_alloc(march, state)
-                   return
-                end if
-                error stop 'operation_minimization: the predictor did not converge on the rows of a block'
-             end if
-             call tiers(k) % data % written(tiers(k) % blk, tiers(k) % blk % q, 0, tiers(k) % state)
-             if (k == 1) then
-                call tiers(1) % data % prolonged(b, tiers(1) % state, data, march, tiers(1) % prolongations)
-             else
-                call tiers(k) % data % prolonged(b, tiers(k) % state, tiers(k - 1) % data, tiers(k - 1) % state, &
-                     & tiers(k) % prolongations)
-             end if
-          end do
+       call start % at_block(b, data, march, this, blk, reference, space, met)
+       if (.not. met) then
+          if (present(converged)) then
+             converged = .false.
+             if (present(state)) call move_alloc(march, state)
+             return
+          end if
+          error stop 'operation_minimization: the predictor did not converge on the rows of a block'
        end if
-       call data % block_system(b, march, .false., blk)
        ! the observer of the block's iterates, where monitors are stated
        if (size(monitors) > 0) then
           call data % monitoring(b, march, blk, monitors, observer)
        else if (allocated(observer)) then
           deallocate(observer)
        end if
-       if (n > 0) then
+       if (allocated(space)) then
           ! the block corrected along the space the predictor spans,
           ! where its minimizer corrects along one
-          call data % spanning(b, march, blk, tiers(1) % blk, space)
           call this % block_solved(data, blk, met, reference, space, observer, residual=residual)
        else
           call this % block_solved(data, blk, met, observer=observer, preceding=preceding, residual=residual)
@@ -1100,16 +1111,16 @@ contains
 
   !===================================================================!
   ! Returns the tiers that predict a march of the data, the coarser the
-  ! later: the predictor stated to this minimizer with its maps, or, if
+  ! later: the predictor stated to this start with its maps, or, if
   ! none is stated, the data's coarser tier with the data's maps; then
   ! the coarser tier of each, with its maps; none where neither is
   !===================================================================!
 
   function tiers_of(this, data) result(tiers)
 
-    class(discrete_minimizer), intent(in) :: this
-    class(minimand)          , intent(in) :: data
-    type(predicted_tier), allocatable     :: tiers(:)
+    class(predicted_start), intent(in) :: this
+    class(minimand)       , intent(in) :: data
+    type(predicted_tier), allocatable  :: tiers(:)
 
     integer :: k, n
 
@@ -1192,19 +1203,20 @@ contains
   ! else the data's
   !===================================================================!
 
-  subroutine tier_begun(finer, estimates, tier, by)
+  subroutine tier_begun(finer, estimates, tier, solver, by)
 
     class(minimand)          , intent(in)    :: finer
     type(discrete_field)     , intent(in)    :: estimates(:)
     type(predicted_tier)     , intent(inout) :: tier
+    class(minimizer)         , intent(in), allocatable :: solver
     class(discrete_minimizer), intent(in)    :: by
 
     call finer % matched(tier % data, tier % restrictions, tier % prolongations)
     call tier % data % validate()
     call finer % restricted_estimates(estimates, tier % data, tier % estimates, tier % restrictions)
     call tier % data % begun(tier % estimates, tier % state)
-    if (allocated(by % predictor_minimizer)) then
-       tier % minimizer = discrete_minimizer(tier % data, by % predictor_minimizer)
+    if (allocated(solver)) then
+       tier % minimizer = discrete_minimizer(tier % data, solver)
     else if (allocated(by % block)) then
        tier % minimizer = discrete_minimizer(tier % data, by % block)
     else
@@ -1212,6 +1224,320 @@ contains
     end if
 
   end subroutine tier_begun
+
+  !===================================================================!
+  ! Returns whether a block's start is another problem solved for it
+  !===================================================================!
+
+  logical function minimizer_predicts(this) result(predicts)
+
+    class(discrete_minimizer), intent(in) :: this
+
+    predicts = .false.
+
+    if (allocated(this % start)) predicts = this % start % predicts()
+
+  end function minimizer_predicts
+
+  !===================================================================!
+  ! Sets what the blocks of a march of the data start from: the guess
+  ! stated, or the estimate where none is; and where the data composes
+  ! a coarser tier and the guess solves none, that tier, begun by the
+  ! guess
+  !===================================================================!
+
+  subroutine start_on(this, data, start)
+
+    class(discrete_minimizer)         , intent(in)  :: this
+    class(minimand)                   , intent(in)  :: data
+    class(starting_guess), allocatable, intent(out) :: start
+
+    type(predicted_start) :: tiered
+
+    if (allocated(data % coarser) .and. .not. this % predicts()) then
+
+       ! the data's own coarser tier, begun by the guess stated
+       if (allocated(this % start)) call this % start % extensions(tiered % of_time, tiered % of_space)
+       allocate(start, source=tiered)
+
+    else if (allocated(this % start)) then
+
+       allocate(start, source=this % start)
+
+    else
+
+       allocate(given_estimate :: start)
+
+    end if
+
+  end subroutine start_on
+
+  !===================================================================!
+  ! Readies a guess that solves no other problem: nothing to ready
+  !===================================================================!
+
+  subroutine guess_begun(this, data, estimates, by)
+
+    class(starting_guess)    , intent(inout) :: this
+    class(minimand)          , intent(in)    :: data
+    type(discrete_field)     , intent(in)    :: estimates(:)
+    class(discrete_minimizer), intent(in)    :: by
+
+    associate (unread => this, unread_data => data, unread_estimates => estimates, unread_by => by); end associate
+
+  end subroutine guess_begun
+
+  !===================================================================!
+  ! The start of block b by a guess that solves no other problem: the
+  ! rows of the block where the data's march states them, from the
+  ! estimate or from the history extended
+  !===================================================================!
+
+  subroutine guess_at_block(this, b, data, march, by, blk, reference, space, met)
+
+    class(starting_guess)          , intent(inout) :: this
+    integer                        , intent(in)    :: b
+    class(minimand)                , intent(in)    :: data
+    class(march_state)             , intent(inout) :: march
+    class(discrete_minimizer)      , intent(in)    :: by
+    type(chain_block)              , intent(out)   :: blk
+    real(dp)          , allocatable, intent(out)   :: reference(:)
+    type(coarse_space), allocatable, intent(out)   :: space
+    logical                        , intent(out)   :: met
+
+    associate (unread => this, unread_by => by); end associate
+
+    call data % block_system(b, march, .false., blk)
+
+    met = .true.
+
+  end subroutine guess_at_block
+
+  !===================================================================!
+  ! Returns false: a guess solves no other problem unless its kind
+  ! states it
+  !===================================================================!
+
+  logical function guess_predicts(this) result(predicts)
+
+    class(starting_guess), intent(in) :: this
+
+    associate (unread => this); end associate
+
+    predicts = .false.
+
+  end function guess_predicts
+
+  !===================================================================!
+  ! Returns no extension: every block starts from the estimate
+  !===================================================================!
+
+  subroutine estimate_extensions(this, of_time, of_space)
+
+    class(given_estimate)                , intent(in)  :: this
+    class(history_extension), allocatable, intent(out) :: of_time, of_space
+
+    associate (unread => this); end associate
+
+  end subroutine estimate_extensions
+
+  !===================================================================!
+  ! Creates the start from the history: the extension of the unknowns
+  ! of time alone, the polynomial where absent, and that of the fields
+  ! of space, the last instant where absent
+  !===================================================================!
+
+  function history_start_of(of_time, of_space) result(this)
+
+    class(history_extension), intent(in), optional :: of_time, of_space
+    type(history_start)                            :: this
+
+    ! the unknowns of time alone
+    if (present(of_time)) then
+       allocate(this % of_time, source=of_time)
+    else
+       allocate(polynomial_extension :: this % of_time)
+    end if
+
+    ! the fields of space
+    if (present(of_space)) then
+       allocate(this % of_space, source=of_space)
+    else
+       allocate(last_instant :: this % of_space)
+    end if
+
+  end function history_start_of
+
+  !===================================================================!
+  ! Returns the extensions of the history the start states
+  !===================================================================!
+
+  subroutine history_extensions(this, of_time, of_space)
+
+    class(history_start)                 , intent(in)  :: this
+    class(history_extension), allocatable, intent(out) :: of_time, of_space
+
+    if (allocated(this % of_time))  allocate(of_time , source=this % of_time)
+    if (allocated(this % of_space)) allocate(of_space, source=this % of_space)
+
+  end subroutine history_extensions
+
+  !===================================================================!
+  ! Creates the start from a predictor. Invalid input: maps between the
+  ! fields of a predictor that is not stated.
+  !===================================================================!
+
+  function predicted_start_of(predictor, solver, restrictions, prolongations, from) result(this)
+
+    class(minimand)    , intent(in), optional :: predictor
+    class(minimizer)   , intent(in), optional :: solver
+    type(restriction)  , intent(in), optional :: restrictions(:)
+    type(prolongation) , intent(in), optional :: prolongations(:)
+    type(history_start), intent(in), optional :: from
+    type(predicted_start)                     :: this
+
+    if ((present(restrictions) .or. present(prolongations)) .and. .not. present(predictor)) error stop &
+         & 'operation_minimization: restrictions and prolongations are stated with the predictor whose fields they map'
+
+    ! the predictor and its minimizer
+    if (present(predictor)) allocate(this % predictor, source=predictor)
+    if (present(solver))    allocate(this % solver   , source=solver)
+
+    ! the maps between its fields and the data's
+    allocate(this % restrictions(0), this % prolongations(0))
+    if (present(restrictions))  this % restrictions  = restrictions
+    if (present(prolongations)) this % prolongations = prolongations
+
+    ! where the predictor's own blocks start
+    if (present(from)) call from % extensions(this % of_time, this % of_space)
+
+  end function predicted_start_of
+
+  !===================================================================!
+  ! Returns true: the predictor is another problem solved for a block
+  !===================================================================!
+
+  logical function prediction_predicts(this) result(predicts)
+
+    class(predicted_start), intent(in) :: this
+
+    associate (unread => this); end associate
+
+    predicts = .true.
+
+  end function prediction_predicts
+
+  !===================================================================!
+  ! Readies the tiers of the prediction: the predictor stated, or the
+  ! data's own coarser tier, and each one's coarser after it; each
+  ! matched to the next finer and begun from its estimates restricted
+  ! to its fields
+  !===================================================================!
+
+  subroutine prediction_begun(this, data, estimates, by)
+
+    class(predicted_start)   , intent(inout) :: this
+    class(minimand)          , intent(in)    :: data
+    type(discrete_field)     , intent(in)    :: estimates(:)
+    class(discrete_minimizer), intent(in)    :: by
+
+    integer :: k
+
+    if (.not. allocated(this % predictor) .and. .not. allocated(data % coarser)) error stop &
+         & 'operation_minimization: a predicted start states its predictor, or begins data that composes a coarser tier'
+
+    if (allocated(this % tiers)) deallocate(this % tiers)
+    this % tiers = this % tiers_of(data)
+
+    do k = 1, size(this % tiers)
+       if (k == 1) then
+          call tier_begun(data, estimates, this % tiers(1), this % solver, by)
+       else
+          call tier_begun(this % tiers(k - 1) % data, this % tiers(k - 1) % estimates, this % tiers(k), &
+               &          this % solver, by)
+       end if
+    end do
+
+  end subroutine prediction_begun
+
+  !===================================================================!
+  ! The start of block b from the solution of its predictor: the block
+  ! solved on each tier from the coarsest up, each tier's solution
+  ! prolonged to the next finer one's start, the finest the data's
+  !===================================================================!
+
+  subroutine prediction_at_block(this, b, data, march, by, blk, reference, space, met)
+
+    class(predicted_start)         , intent(inout) :: this
+    integer                        , intent(in)    :: b
+    class(minimand)                , intent(in)    :: data
+    class(march_state)             , intent(inout) :: march
+    class(discrete_minimizer)      , intent(in)    :: by
+    type(chain_block)              , intent(out)   :: blk
+    real(dp)          , allocatable, intent(out)   :: reference(:)
+    type(coarse_space), allocatable, intent(out)   :: space
+    logical                        , intent(out)   :: met
+
+    integer :: k, n
+
+    allocate(space)
+
+    associate (tiers => this % tiers)
+
+      n = size(tiers)
+
+      ! the imbalance at the start the history gives, against which the
+      ! block's tolerance is measured
+      call data % block_system(b, march, .false., blk)
+      reference = by % start_residual(data, blk)
+
+      ! the history restricted to every tier, each from the next finer
+      call data % restricted(b, march, tiers(1) % data, tiers(1) % state, tiers(1) % restrictions)
+
+      do k = 2, n
+         call tiers(k - 1) % data % restricted(b, tiers(k - 1) % state, tiers(k) % data, tiers(k) % state, &
+              &                                tiers(k) % restrictions)
+      end do
+
+      ! the same imbalance on every tier a coarser one begins
+      do k = 1, n
+         call tiers(k) % data % block_system(b, tiers(k) % state, .false., tiers(k) % blk)
+         if (k < n) tiers(k) % reference = tiers(k) % minimizer % start_residual(tiers(k) % data, tiers(k) % blk)
+      end do
+
+      ! the block solved from the coarsest tier up, each solution
+      ! prolonged to the next finer tier
+      do k = n, 1, -1
+
+         if (k == n) then
+            call tiers(k) % minimizer % block_solved(tiers(k) % data, tiers(k) % blk, met)
+         else
+            call tiers(k) % data % block_system(b, tiers(k) % state, .false., tiers(k) % blk)
+            call tiers(k) % data % spanning(b, tiers(k) % state, tiers(k) % blk, tiers(k + 1) % blk, space)
+            call tiers(k) % minimizer % block_solved(tiers(k) % data, tiers(k) % blk, met, tiers(k) % reference, space)
+         end if
+
+         if (.not. met) return
+
+         call tiers(k) % data % written(tiers(k) % blk, tiers(k) % blk % q, 0, tiers(k) % state)
+
+         if (k == 1) then
+            call tiers(1) % data % prolonged(b, tiers(1) % state, data, march, tiers(1) % prolongations)
+         else
+            call tiers(k) % data % prolonged(b, tiers(k) % state, tiers(k - 1) % data, tiers(k - 1) % state, &
+                 &                           tiers(k) % prolongations)
+         end if
+
+      end do
+
+      ! the data's rows at the start the predictor gives, and the coarse
+      ! space it spans
+      call data % block_system(b, march, .false., blk)
+      call data % spanning(b, march, blk, tiers(1) % blk, space)
+
+    end associate
+
+  end subroutine prediction_at_block
 
   !===================================================================!
   ! Solves the adjoint of a march, on its state: in reverse, each
@@ -1827,29 +2153,45 @@ contains
     ! each found
     real(dp), allocatable, save :: compared(:,:)
     integer , allocatable, save :: found(:)
+
+    ! the coupling of the unknowns, and how many each reads and is read by
     type(stored_directed_graph) :: over
-    integer , allocatable :: reads(:), read_by(:)
+    integer , allocatable       :: reads(:), read_by(:)
+
+    ! the operations and the bytes of each vertex of a solve
     real(dp), allocatable :: eliminated(:), applies(:), tied(:)
-    real(dp)              :: numbers(6), cost(3), bytes(3)
-    logical               :: iterable
-    integer               :: n, e, g, w, sweeps, i, k, at
+
+    real(dp) :: numbers(6), cost(3), bytes(3)
+    logical  :: iterable
+    integer  :: n, e, g, w, sweeps, i, k, at
 
     n    = rows % num_unknowns()
     e    = count(rows % tying)
     over = rows % coupling(by_rules=.true.)
+
+    ! the unknowns each reads and is read by, itself aside
     allocate(reads(n), read_by(n), source=0)
+
     do k = 1, over % num_edges()
        if (over % edge_tail(k) == over % edge_head(k)) cycle
        reads(over % edge_head(k))   = reads(over % edge_head(k)) + 1
        read_by(over % edge_tail(k)) = read_by(over % edge_tail(k)) + 1
     end do
+
     eliminated = pack(2.0_dp * real(reads, dp) * real(read_by, dp), rows % tying)
     iterable   = facts % with_space .and. .not. rows % is_join()
-    w = 0; g = 0
+
+    ! the width of a point and the reactions
+    w = 0
+    g = 0
     if (iterable) w = width_of_a_block(rows, facts)
     if (allocated(rows % reaction_rows)) g = size(rows % reaction_rows)
+
+    ! a block of the same numbers as one compared before, the same choice
     numbers = [real(n, dp), real(e, dp), sum(eliminated), real(over % num_edges(), dp), real(w, dp), real(g, dp)]
+
     if (.not. allocated(found)) allocate(compared(size(numbers), 0), found(0))
+
     do at = 1, size(found)
        if (any(numbers /= compared(:, at))) cycle
        least = found(at)
@@ -1858,24 +2200,34 @@ contains
 
     cost  = huge(1.0_dp)
     bytes = huge(1.0_dp)
+
     ! the entries a tying row's elimination keeps: its own, as they are
     ! and substituted, its diagonal, and those of the rows that read it
-    tied  = pack(real(entry_bytes, dp) * (2.0_dp * real(reads, dp) + real(read_by, dp) + 1.0_dp), rows % tying)
+    tied = pack(real(entry_bytes, dp) * (2.0_dp * real(reads, dp) + real(read_by, dp) + 1.0_dp), rows % tying)
+
+    ! the direct solves: of every row, and of the rows the elimination
+    ! of the tying rows leaves
     call executed(RETAINED_DIRECT, [(pivot(n - i), i = 1, n)], [(factors(n - i), i = 1, n)], &
          &        reserved=word * real(n, dp)**2)
     call executed(ELIMINATED_DIRECT, [eliminated, [(pivot(n - e - i), i = 1, n - e)]], &
          &        [tied, [(factors(n - e - i), i = 1, n - e)]], reserved=word * real(n - e, dp)**2)
+
+    ! the iterated solve, where a sweep by the points relaxes the block
     if (iterable) iterable = relaxed_by_points(over, w, rows % tying, rows % reaction_rows)
+
     if (iterable) then
+
        k      = iterations()
        sweeps = 0
        if (allocated(krylov % preconditioner)) sweeps = krylov % preconditioner % max_iterations
+
        ! the blocks of the points, the directions of each cycle made
        ! orthogonal, and the applies
        applies = [[(real(n / w, dp) * pivot(w - i), i = 1, w)], &
             &     [(4.0_dp * real(n, dp) * real(modulo(i - 1, krylov % restart) + 1, dp), i = 1, k)], &
             &     2.0_dp * real(over % num_edges(), dp) + real(sweeps, dp) * (2.0_dp * real(over % num_edges(), dp) &
             &      + 2.0_dp * real(w, dp) * real(n, dp) + 4.0_dp * real(n, dp) * real(g, dp))]
+
        ! the blocks of the points and their factors; the directions of
        ! one cycle, which the next cycles overwrite; the residual and
        ! the response of a sweep to each reaction, with its product
@@ -1883,35 +2235,58 @@ contains
             &        [(merge(word * real(n, dp), 0.0_dp, i <= krylov % restart), i = 1, k)], &
             &        word * real(n, dp) * real(1 + 2*g, dp)], reserved=real(entry_bytes, dp) * real(over % num_edges(), dp), &
             &        iterations=[(merge(k, 1, i == size(applies)), i = 1, size(applies))])
+
     end if
+
+    ! none within the memory of an image
     if (all(cost == huge(1.0_dp))) call require_memory('operation_minimization: the linear system of a block, by the &
          &solve that takes least,', minval(bytes))
-    ! the elimination where two cost the same
+
+    ! the least, the elimination where two cost the same
     least = ELIMINATED_DIRECT
+
     do i = 1, size(cost)
        if (cost(i) < cost(least)) least = i
     end do
+
     found    = [found, least]
     compared = reshape([compared, numbers], [size(numbers), size(found)])
 
   contains
 
+    !-----------------------------------------------------------------!
+    ! Returns the operations of a pivot with m rows after it
+    !-----------------------------------------------------------------!
+
     pure real(dp) function pivot(m)
+
       integer, intent(in) :: m
+
       pivot = real(m, dp) + 2.0_dp * real(m, dp)**2
+
     end function pivot
 
-    ! the bytes of the row and the column of the factors pivot k writes,
-    ! m rows after it
+    !-----------------------------------------------------------------!
+    ! Returns the bytes of the row and the column of the factors a
+    ! pivot writes, m rows after it
+    !-----------------------------------------------------------------!
+
     pure real(dp) function factors(m)
+
       integer, intent(in) :: m
+
       factors = word * (2.0_dp * real(m, dp) + 1.0_dp)
+
     end function factors
 
-    ! the points between the two farthest from each other, the farthest
-    ! from the first point taken as one of them, in the part of the
-    ! points where they are farthest
+    !-----------------------------------------------------------------!
+    ! Returns the points between the two farthest from each other, the
+    ! farthest from the first point taken as one of them, in the part
+    ! of the points where they are farthest
+    !-----------------------------------------------------------------!
+
     integer function iterations()
+
       type(stored_directed_graph)   :: points
       type(traversal)               :: outward
       class(field)    , allocatable :: image
@@ -1919,52 +2294,82 @@ contains
       logical         , allocatable :: reached(:)
       integer         , allocatable :: head(:), tail(:)
       logical         , allocatable :: global(:), between(:)
-      integer :: first, width
+      integer                       :: first, width
+
       iterations = 1
       width      = rows % stride()
-      head       = [(over % edge_head(i), i = 1, over % num_edges())]
-      tail       = [(over % edge_tail(i), i = 1, over % num_edges())]
+
+      ! the coupling between the points, the global ones aside
+      head = [(over % edge_head(i), i = 1, over % num_edges())]
+      tail = [(over % edge_tail(i), i = 1, over % num_edges())]
+
       allocate(global(n / width), source=.false.)
       global(rows % global_points()) = .true.
-      between    = .not. (global((head - 1) / width + 1) .or. global((tail - 1) / width + 1))
-      points     = blocked(stored_directed_graph(n, tails=pack(tail, between), heads=pack(head, between)), w)
+
+      between = .not. (global((head - 1) / width + 1) .or. global((tail - 1) / width + 1))
+      points  = blocked(stored_directed_graph(n, tails=pack(tail, between), heads=pack(head, between)), w)
+
+      ! each part: from its first point to the farthest, and from there
+      ! to the farthest again
       allocate(reached(points % num_vertices()), source=.false.)
+
       do while (.not. all(reached))
+
          first   = findloc(reached, .false., dim=1)
          outward = traversal(TRAVERSAL_DEPTH, seed=first)
+
          call outward % apply(points, output=image)
          call image % integer_vector(depth)
+
          reached = reached .or. depth >= 0
          outward = traversal(TRAVERSAL_DEPTH, seed=maxloc(depth, dim=1))
+
          call outward % apply(points, output=image)
          call image % integer_vector(depth)
+
          iterations = max(iterations, maxval(depth))
+
       end do
+
     end function iterations
 
-    ! the least cost of executing the vertices of a solve, each after the
-    ! one before it, its operations as often as it iterates, and the
-    ! bytes it takes: reserved, the system as it is read, and what each
-    ! vertex stores, every one stored until the substitutions. A solve that
-    ! takes more than an image may is left out, at no finite cost.
+    !-----------------------------------------------------------------!
+    ! Sets the least cost of executing the vertices of a solve, each
+    ! after the one before it, its operations as often as it iterates,
+    ! and the bytes it takes: reserved, the system as it is read, and
+    ! what each vertex stores, every one stored until the
+    ! substitutions. A solve that takes more than an image may is left
+    ! out, at no finite cost.
+    !-----------------------------------------------------------------!
+
     subroutine executed(solve, operations, stored, reserved, iterations)
+
       integer , intent(in)           :: solve
-      real(dp), intent(in)           :: operations(:), stored(:), reserved
+      real(dp), intent(in)           :: operations(:)
+      real(dp), intent(in)           :: stored(:)
+      real(dp), intent(in)           :: reserved
       integer , intent(in), optional :: iterations(:)
+
       type(execution_vertex)     :: vertex(size(operations))
       type(execution_costs)      :: costs
       type(execution_lagrangian) :: execution
       type(execution_optimum)    :: optimum
-      integer :: v
+      integer                    :: v
+
       bytes(solve) = reserved + sum(stored)
+
       if (size(operations) == 0) then
          cost(solve) = 0.0_dp
          return
       end if
+
+      ! the vertices, each reading the one before
       do v = 1, size(operations)
          vertex(v) = execution_vertex(merge(EXEC_VERTEX_LEAF, EXEC_VERTEX_INTEGER_POWER, v == 1), v - 1, 0, &
-              & 0, 0, 0, 0, 1.0_dp)
+              &                       0, 0, 0, 0, 1.0_dp)
       end do
+
+      ! their operations, their bytes, and the memory of an image
       costs % cost_unit       = 'operation'
       costs % per_vertex_unit = 'operation'
       costs % per_vertex      = operations
@@ -1973,14 +2378,18 @@ contains
       costs % reserved        = reserved
       costs % capacity        = memory_of_an_image()
       if (present(iterations)) costs % iterations = iterations
+
       execution = execution_lagrangian(vertex, [size(operations)], costs)
       optimum   = execution % optimum()
+
       ! no schedule of every value retained within the memory, whether
       ! counted or beyond the size the time expansion is formed at
       if (optimum % status == EXEC_STATUS_INFEASIBLE .or. optimum % status == EXEC_STATUS_UNSUPPORTED) return
       if (optimum % status /= EXEC_STATUS_OPTIMAL) error stop &
            & 'operation_minimization: the execution of a block''s solve has no certified schedule'
+
       cost(solve) = optimum % objective
+
     end subroutine executed
 
   end function least_solve

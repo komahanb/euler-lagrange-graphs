@@ -48,6 +48,7 @@ program constraint_tiers
   use operation_elimination , only : elimination
   use operation_dense_direct, only : dense_direct
   use operation_minimization, only : discrete_minimizer
+  use operation_minimization, only : history_start
 
   implicit none
 
@@ -208,7 +209,7 @@ contains
     if (with_nu) start = [start, 0.0_dp]
     rest     = continuous_field(manifold, start)
     estimate = restriction(rest, onto=manifold_bar)
-    M_bar    = discrete_minimizer(L_bar, newton(elimination(dense_direct()), tolerance=1.0e-20_dp), continued=.true.)
+    M_bar    = discrete_minimizer(L_bar, newton(elimination(dense_direct()), tolerance=1.0e-20_dp), start=history_start())
     call M_bar % minimize(L_bar, solution, from=estimate)
 
     at_T = [last(x, solution), last(y, solution), last(vx, solution), last(vy, solution), last(lam, solution), &

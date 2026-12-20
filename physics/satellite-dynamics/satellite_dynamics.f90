@@ -261,6 +261,7 @@ program satellite_dynamics
   use operation_elimination , only : elimination
   use operation_dense_direct, only : dense_direct
   use operation_minimization, only : discrete_minimizer
+  use operation_minimization, only : history_start, predicted_start
 
   implicit none
 
@@ -794,7 +795,7 @@ program satellite_dynamics
      M_h = discrete_minimizer(L_h, newton(elimination(dense_direct()), &
           &                   tolerance=setup % number('newton_tolerance'), chord=.true.), &
           &                   design_iterations=setup % whole('design_iterations'), &
-          &                   design_tolerance=setup % number('design_tolerance'), continued=.true.)
+          &                   design_tolerance=setup % number('design_tolerance'), start=history_start())
      if (setup % word('study') == 'burn') call set_verbosity(1)
      call M_h % minimize(L_h, solution, from=estimate)
      call set_verbosity(0)
@@ -958,11 +959,11 @@ program satellite_dynamics
            ! (their first residual 7.4e-2 against 7.2e-2), and in three
            ! steps a block rather than seven
            M_h = discrete_minimizer(R_h, newton(elimination(dense_direct()), tolerance=1.0e-12_dp, chord=.true.), &
-                & predictor_minimizer=newton(elimination(dense_direct()), tolerance=1.0e-6_dp, chord=.true.), &
-                &                   continued=.true.)
+                & start=predicted_start(solver=newton(elimination(dense_direct()), tolerance=1.0e-6_dp, chord=.true.), &
+                &                   from=history_start()))
         else
            M_h = discrete_minimizer(R_h, newton(elimination(dense_direct()), tolerance=1.0e-12_dp, chord=.true.), &
-                &                   continued=.true.)
+                &                   start=history_start())
         end if
         call M_h % minimize(R_h, solution, from=estimate)
         if (solution % outcome % converged) exit
