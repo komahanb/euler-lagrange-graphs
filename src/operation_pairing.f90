@@ -70,6 +70,7 @@ module operation_pairing
   use operation_expression, only : expression, represented_component
   use operation_manifold  , only : continuous_manifold
   use operation_field     , only : continuous_field, operator(+), operator(-), operator(*), WHOLE
+  use operation_field     , only : inner_product_of
   use operation_field     , only : TIME_FACE, TIME_FACTOR, SPACE_FACTOR, DESIGN_FACTOR, SPACE_FACE
   use operation_functional, only : functional_sum
   use operation_family    , only : chain
@@ -78,7 +79,7 @@ module operation_pairing
 
   private
 
-  public :: residual_term, pointwise_pairing, integrated_pairing
+  public :: residual_term, pointwise_pairing, integrated_pairing, inner_product
   public :: stated_term, stated_laws, stated_pairs, united_terms, read_unknowns, declared_unknowns
 
   !-------------------------------------------------------------------!
@@ -143,6 +144,11 @@ module operation_pairing
      type(pointwise_pairing) :: integrand
 
   end type integrated_pairing
+
+  ! The inner product of two fields over a factor of their manifold
+  interface inner_product
+     procedure :: inner_product_of
+  end interface inner_product
 
   interface integrated_pairing
      module procedure create_integrated

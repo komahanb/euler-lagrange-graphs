@@ -52,6 +52,7 @@ module operation_field
   public :: continuous_field, discrete_field, restriction, prolongation, monitor, tuple_evaluation
   public :: outcome
   public :: unknown_field, coordinate_field, integral, maximum, representation
+  public :: inner_product_of
   public :: united, union_at, union_shares, points_matched, functional_value
   public :: WHOLE, TIME_FACE, TIME_FACTOR, SPACE_FACTOR, DESIGN_FACTOR, SPACE_FACE
 
@@ -280,7 +281,9 @@ module operation_field
      ! integrals over the space factor; such an integral enters a field
      ! linearly, times fields of time alone
      type(expression), allocatable :: integrand(:)
-     ! Of a solution of a minimization, what it reached
+     ! Of a solution of a minimization: the name of each component, by
+     ! which its fields are read, and what it reached
+     character(len=32), allocatable :: component_name(:)
      type(outcome)                 :: outcome
    contains
 
@@ -305,6 +308,8 @@ module operation_field
 
      ! The queries
      procedure :: num_components => field_num_components
+     procedure :: fields         => field_fields
+     procedure :: value          => field_value
      procedure :: integral_formula
      procedure :: graph          => field_graph
      procedure :: is_unknown
@@ -857,6 +862,42 @@ contains
     real(dp)                 , intent(in), optional :: from, to
     type(continuous_field)                          :: this
 
+    this = integrated(f, over, from, to)
+
+  end function integral
+
+  !===================================================================!
+  ! Returns the inner product of two fields over a factor of their
+  ! manifold, the integral of their dot product: a number on the design,
+  ! symbolic until a solution is evaluated. It is integrated exactly
+  ! where the expression closes, a polynomial in the coordinate
+  ! (manifold % integrate, the rule of a basis), and by the rule of the
+  ! discretization otherwise. integral(f, over) is the inner product of
+  ! f with one.
+  !===================================================================!
+
+  function inner_product_of(a, b, over) result(this)
+
+    type(continuous_field)   , intent(in) :: a, b
+    class(continuous_support), intent(in) :: over
+    type(continuous_field)                :: this
+
+    this = integrated(a % dot(b), over)
+
+  end function inner_product_of
+
+  !===================================================================!
+  ! Returns a field marked with the factor it is integrated over, the
+  ! one statement of an integral
+  !===================================================================!
+
+  function integrated(f, over, from, to) result(this)
+
+    type(continuous_field)   , intent(in)           :: f
+    class(continuous_support), intent(in)           :: over
+    real(dp)                 , intent(in), optional :: from, to
+    type(continuous_field)                          :: this
+
     this = f
     this % declaration       = undeclared()
     this % integrated_over   = over % identity
@@ -876,7 +917,7 @@ contains
        this % window_to   = to
     end if
 
-  end function integral
+  end function integrated
 
   !===================================================================!
   ! Returns the smooth maximum of the n components of a field over a
@@ -3480,6 +3521,62 @@ contains
     end do
 
   end function field_restricted
+
+  !===================================================================!
+  ! Returns the fields of a solution on the manifold by their names,
+  ! every component of each name in the solution's order
+  ! Invalid input: a name the solution does not have.
+  !===================================================================!
+
+  function field_fields(this, names) result(chosen)
+
+    class(continuous_field), intent(in) :: this
+    character(len=*)       , intent(in) :: names(:)
+    type(continuous_field)              :: chosen
+
+    integer, allocatable :: place(:)
+    integer              :: k, j, found
+
+    if (.not. allocated(this % component_name)) error stop 'operation_field: fields are read from a solution of a &
+         &minimization'
+    allocate(place(0))
+    do k = 1, size(names)
+       found = size(place)
+       do j = 1, size(this % component_name)
+          if (trim(this % component_name(j)) == trim(names(k))) place = [place, j]
+       end do
+       if (size(place) == found) error stop 'operation_field: fields names a component the field does not have: ' &
+            & // trim(names(k))
+    end do
+    chosen                  = this
+    chosen % component      = this % component(place)
+    chosen % component_name = this % component_name(place)
+    if (allocated(this % index)) chosen % index = this % index(place)
+
+  end function field_fields
+
+  !===================================================================!
+  ! Returns the value of a field of the coordinates at a position, of
+  ! its first component or the one given; a constant needs no position
+  !===================================================================!
+
+  real(dp) function field_value(this, position, component) result(value)
+
+    class(continuous_field), intent(in)           :: this
+    real(dp)               , intent(in), optional :: position(:)
+    integer                , intent(in), optional :: component
+
+    integer :: k
+
+    k = 1
+    if (present(component)) k = component
+    if (present(position)) then
+       value = this % component(k) % value_at(position)
+    else
+       value = this % component(k) % value_at([real(dp) ::])
+    end if
+
+  end function field_value
 
   !===================================================================!
   ! Creates the discrete field from values: value(p, k) at point p,
