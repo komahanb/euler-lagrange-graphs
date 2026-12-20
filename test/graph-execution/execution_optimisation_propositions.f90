@@ -433,6 +433,21 @@ contains
          'an iterative solve is priced by its iterations times the cost of one apply')
     deallocate(costs % iterations)
 
+    ! what each value stores, of its own: 1 + 8 + 2 + 1 beside 3 reserved
+    costs = chain_costs(15.0_dp)
+    costs % scratch = 0.0_dp
+    costs % stored = [1.0_dp, 8.0_dp, 2.0_dp, 1.0_dp]; costs % reserved = 3.0_dp
+    by_vertex = execution_lagrangian(chain_graph(), [4], costs, events=6)
+    found = by_vertex % optimum()
+    call check(found % status == EXEC_STATUS_OPTIMAL .and. found % certificate == EXEC_CERTIFICATE_CLOSED_FORM, &
+         'values that take all of the capacity meet the law of memory')
+    call close(found % report % peak_memory, 15.0_dp, 'the peak is the storage reserved and that of every value')
+    costs % capacity = 14.0_dp
+    by_vertex = execution_lagrangian(chain_graph(), [4], costs, events=6)
+    found = by_vertex % optimum()
+    call check(found % status == EXEC_STATUS_INFEASIBLE .and. found % certificate == EXEC_CERTIFICATE_COUNTING, &
+         'values that take more than the capacity, every one retained, have no schedule of any length')
+
     plan = execution_plan(lagrangian_graph(), [4, 7, 2, 9], 1, 1)
     plain % per_vertex = [(1.0_dp, v = 1, plan % num_vertices())]; plain % per_vertex_unit = 'instruction'
     by_vertex = execution_lagrangian(plan, plain)
