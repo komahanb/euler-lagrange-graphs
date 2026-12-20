@@ -141,6 +141,26 @@
 ! the pumping and the dissipation it mixed are two slots of the
 ! oscillator, the pumping declared and the dissipation learned.
 !
+! THE UNIT OF UNKNOWN POTENTIAL. The units above differ by the function
+! chosen for them. unit=potential chooses none: unit k is the rise of a
+! convex potential of its own along the rate (operation_potential),
+!
+!      int over [0, p] of (p - s) P_k(q + b_k s)^2 ds,
+!
+! P_k a polynomial whose coefficients are weights beside b_k. It is
+! convex in p, zero and least at rest for every value of the weights, so
+! that there is no amplitude and no law -c_k <= 0, and a scale or a
+! shift of the position is a change of P_k, so that there is none. The
+! unit's force is its activation, an unknown field of the motion,
+!
+!      a_k - int over [0, p] of P_k(q + b_k s)^2 ds = 0,
+!
+! its law paired with a multiplier in the one Lagrangian, and the law of
+! motion reads sum over k of a_k, which at stationarity is dR/dp. The
+! teacher's (mu/2) q^2 p^2 is the member b_k = 0 of P_k linear in q with
+! the squares of their slopes summing to mu. The degree of P_k is not
+! chosen either: the program raises it from zero.
+!
 ! The weights of width H are numbered unit by unit in the library's
 ! order,
 !
@@ -160,13 +180,14 @@ module network_closure
   use operation_manifold, only : continuous_manifold, parameter
   use operation_field   , only : continuous_field, exp, normalized_cosh, operator(+), operator(-), operator(*), operator(/)
   use operation_network , only : dense_network
-  use oscillator_models , only : scalar_model
+  use operation_potential, only : convex_potential
+  use oscillator_models , only : scalar_model, model_connect
 
   implicit none
 
   private
   public :: perceptron_dissipation, normalized_perceptron_dissipation, product_perceptron_dissipation
-  public :: reference_perceptron_dissipation
+  public :: reference_perceptron_dissipation, potential_perceptron_dissipation
 
   !-------------------------------------------------------------------!
   ! Type that models the dissipation function of a perceptron: the
@@ -238,7 +259,200 @@ module network_closure
      module procedure create_reference_perceptron_dissipation
   end interface reference_perceptron_dissipation
 
+  !-------------------------------------------------------------------!
+  ! Type that models the dissipation function of units of unknown
+  ! potential, each the rise of its own along the rate, and once
+  ! connected, the activation of each, an unknown of the manifold
+  !-------------------------------------------------------------------!
+
+  type, extends(scalar_model) :: potential_perceptron_dissipation
+     type(convex_potential), allocatable :: potential(:)
+     type(continuous_field), allocatable :: output(:)
+   contains
+     procedure :: connect    => potential_perceptron_connect
+     procedure :: formula    => potential_perceptron_formula
+     procedure :: slope      => potential_perceptron_slope
+     procedure :: activation => potential_perceptron_activation
+     procedure :: layer      => potential_perceptron_layer
+     procedure :: rate_weight
+  end type potential_perceptron_dissipation
+
+  interface potential_perceptron_dissipation
+     module procedure create_potential_perceptron_dissipation
+  end interface potential_perceptron_dissipation
+
 contains
+
+  !===================================================================!
+  ! Creates the units of unknown potential by their weights, a column a
+  ! unit: b_k, then the coefficients of P_k. Without weights, the start
+  ! of the width given, each P_k a number: small, nonzero and no two
+  ! alike. Invalid input: no unit.
+  !===================================================================!
+
+  function create_potential_perceptron_dissipation(width, weights) result(this)
+
+    integer , intent(in), optional         :: width
+    real(dp), intent(in), optional         :: weights(:,:)
+    type(potential_perceptron_dissipation) :: this
+
+    real(dp), allocatable :: w(:,:)
+    character(len=32)     :: name
+    integer               :: k, i
+
+    if (present(weights)) then
+       w = weights
+    else if (present(width)) then
+       w = reshape([(0.6_dp / sqrt(real(width, dp)) * sin(2.1_dp*i + 0.3_dp), i = 1, 2*width)], [2, width])
+    else
+       error stop 'network_closure: the units are stated by their number or by their weights'
+    end if
+
+    if (size(w, 2) < 1 .or. size(w, 1) < 2) error stop 'network_closure: a perceptron has one unit at least'
+
+    ! each unit: its b_k, then the coefficients of its potential
+    allocate(this % parameters(0), this % potential(size(w, 2)))
+
+    do k = 1, size(w, 2)
+
+       write(name, '(a, i0, a)') 'p', k, '_'
+       this % potential(k) = convex_potential(w(2:, k), label=trim(name))
+
+       write(name, '(a, i0)') 'b', k
+       this % parameters = [this % parameters, parameter(trim(name), w(1, k)), this % potential(k) % start]
+
+    end do
+
+    ! every weight free
+    allocate(this % unknown(size(this % parameters)), source=.true.)
+
+  end function create_potential_perceptron_dissipation
+
+  !===================================================================!
+  ! Connects the units to the manifold: their weights, coordinates of
+  ! its design, and their activations, unknowns of it
+  !===================================================================!
+
+  subroutine potential_perceptron_connect(this, on)
+
+    class(potential_perceptron_dissipation), intent(inout) :: this
+    class(continuous_manifold)             , intent(inout) :: on
+
+    character(len=32) :: name
+    integer           :: k
+
+    if (allocated(this % output)) deallocate(this % output)
+    allocate(this % output(size(this % potential)))
+
+    ! each unit's activation, and its potential's coefficients
+    do k = 1, size(this % potential)
+
+       write(name, '(a, i0)') 'h', k
+       this % output(k) = on % unknown(trim(name))
+
+       call this % potential(k) % connect(on)
+
+    end do
+
+    ! the weights b_k, as every model's
+    call model_connect(this, on)
+
+  end subroutine potential_perceptron_connect
+
+  !===================================================================!
+  ! Returns R(q, p), the sum of the rises of the units
+  !===================================================================!
+
+  function potential_perceptron_formula(this, q, p) result(f)
+
+    class(potential_perceptron_dissipation), intent(in) :: this
+    type(continuous_field)                 , intent(in) :: q, p
+    type(continuous_field)                              :: f
+
+    integer :: k
+
+    if (.not. allocated(this % coefficient)) error stop 'network_closure: a perceptron is read once connected'
+
+    f = this % potential(1) % rise(p, from=q, by=this % coefficient(1))
+
+    do k = 2, size(this % potential)
+       f = f + this % potential(k) % rise(p, from=q, by=this % coefficient(this % rate_weight(k)))
+    end do
+
+  end function potential_perceptron_formula
+
+  !===================================================================!
+  ! Returns dR/dp along the motion, the sum of the activations
+  !===================================================================!
+
+  function potential_perceptron_slope(this, q, p) result(slope)
+
+    class(potential_perceptron_dissipation), intent(in) :: this
+    type(continuous_field)                 , intent(in) :: q, p
+    type(continuous_field)                              :: slope
+
+    integer :: k
+
+    if (.not. allocated(this % output)) error stop 'network_closure: a perceptron is read once connected'
+
+    associate (unread => [q, p]); end associate
+
+    slope = this % output(1)
+
+    do k = 2, size(this % output)
+       slope = slope + this % output(k)
+    end do
+
+  end function potential_perceptron_slope
+
+  !===================================================================!
+  ! Returns the activations, the unknowns of the units
+  !===================================================================!
+
+  function potential_perceptron_activation(this) result(activation)
+
+    class(potential_perceptron_dissipation), intent(in)  :: this
+    type(continuous_field)                 , allocatable :: activation(:)
+
+    activation = this % output
+
+  end function potential_perceptron_activation
+
+  !===================================================================!
+  ! Returns the law of each activation along the motion
+  !===================================================================!
+
+  function potential_perceptron_layer(this, q, p) result(layer)
+
+    class(potential_perceptron_dissipation), intent(in)  :: this
+    type(continuous_field)                 , intent(in)  :: q, p
+    type(continuous_field)                 , allocatable :: layer(:)
+
+    integer :: k
+
+    if (.not. allocated(this % output)) error stop 'network_closure: a perceptron is read once connected'
+
+    allocate(layer(size(this % output)))
+
+    ! a_k - int over [0, p] of P_k(q + b_k s)^2 ds
+    do k = 1, size(layer)
+       layer(k) = this % output(k) - this % potential(k) % slope(p, from=q, by=this % coefficient(this % rate_weight(k)))
+    end do
+
+  end function potential_perceptron_layer
+
+  !===================================================================!
+  ! Returns the number of b_k among the weights
+  !===================================================================!
+
+  pure integer function rate_weight(this, k)
+
+    class(potential_perceptron_dissipation), intent(in) :: this
+    integer                                , intent(in) :: k
+
+    rate_weight = (k - 1) * (this % potential(k) % degree() + 2) + 1
+
+  end function rate_weight
 
   !===================================================================!
   ! Creates the perceptron of the width given, its weights unknown and

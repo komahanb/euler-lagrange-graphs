@@ -97,7 +97,7 @@ module oscillator_models
 
   private
   public :: scalar_model, basis_model, dissipation_cone, van_der_pol_dissipation, van_der_pol_pumping, oscillator, &
-       &    summand, model_sum
+       &    summand, model_sum, model_connect
 
   !-------------------------------------------------------------------!
   ! Type that models a scalar of the state (q, p): its parameters, each
@@ -119,6 +119,12 @@ module oscillator_models
      procedure :: connect       => model_connect
      ! the scalar at the state (q, p)
      procedure :: value         => model_value
+     ! its partial in the rate along the motion q, and the laws of the
+     ! unknown fields it is stated by, none where it is stated by its
+     ! formula
+     procedure :: slope         => model_slope
+     procedure :: activation    => model_activation
+     procedure :: layer         => model_layer
      ! the laws c(w) <= 0 that keep the slot's property on the
      ! unknowns, none where every value keeps it
      procedure :: admissibility => model_admissibility
@@ -279,6 +285,9 @@ module oscillator_models
      procedure :: law              => oscillator_law
      ! the law of a motion q, a residual of the manifold
      procedure :: residual         => oscillator_residual
+     ! the laws of the unknown fields its dissipation is stated by, along
+     ! a motion q
+     procedure :: layer            => oscillator_layer
      ! the weights of the energy along a motion q
      procedure :: metric           => oscillator_metric
      ! the laws c(w) <= 0 of every slot's admissibility
@@ -360,6 +369,54 @@ contains
     f = this % formula(q, p)
 
   end function model_value
+
+  !===================================================================!
+  ! Returns the partial of the scalar in the rate along the motion
+  !===================================================================!
+
+  function model_slope(this, q, p) result(slope)
+
+    class(scalar_model)   , intent(in) :: this
+    type(continuous_field), intent(in) :: q, p
+    type(continuous_field)             :: slope
+
+    slope = this % value(q, p)
+    slope = slope % partial(p)
+
+  end function model_slope
+
+  !===================================================================!
+  ! Returns the unknown fields the slope is stated by, and the law of
+  ! each along the motion: none for a model read by its formula
+  !===================================================================!
+
+  function model_activation(this) result(activation)
+
+    class(scalar_model)   , intent(in)  :: this
+    type(continuous_field), allocatable :: activation(:)
+
+    associate (unread => this % unknown); end associate
+
+    allocate(activation(0))
+
+  end function model_activation
+
+  !===================================================================!
+  ! Returns the laws of the unknown fields the slope is stated by, along
+  ! the motion: none for a model read by its formula
+  !===================================================================!
+
+  function model_layer(this, q, p) result(layer)
+
+    class(scalar_model)   , intent(in)  :: this
+    type(continuous_field), intent(in)  :: q, p
+    type(continuous_field), allocatable :: layer(:)
+
+    associate (unread => this % unknown, unread_state => [q, p]); end associate
+
+    allocate(layer(0))
+
+  end function model_layer
 
   !===================================================================!
   ! Returns no law: every value of the unknowns keeps the slot's
@@ -681,13 +738,16 @@ contains
     type(continuous_field), intent(in) :: q
     type(continuous_field)             :: law
 
-    type(continuous_field) :: p, lagrangian, dissipation
+    type(continuous_field) :: p, lagrangian
 
     if (.not. allocated(this % on)) error stop 'oscillator_models: an oscillator states its law once connected'
-    p           = q % derivative([this % t])
-    lagrangian  = this % kinetic % value(q, p) - this % potential % value(q, p)
-    dissipation = this % dissipation % value(q, p)
-    law         = (-1.0_dp) * lagrangian % stationarity(q, this % t) + dissipation % partial(p)
+
+    p          = q % derivative([this % t])
+    lagrangian = this % kinetic % value(q, p) - this % potential % value(q, p)
+
+    ! the stationarity of T - V, the dissipation's slope, and the source
+    law = (-1.0_dp) * lagrangian % stationarity(q, this % t) + this % dissipation % slope(q, p)
+
     if (allocated(this % source)) law = law - this % source % value(q, p)
 
   end function oscillator_law
@@ -701,6 +761,18 @@ contains
     r = continuous_residual(this % on, [this % law(q)])
 
   end function oscillator_residual
+
+  function oscillator_layer(this, q) result(layer)
+
+    class(oscillator)     , intent(in)  :: this
+    type(continuous_field), intent(in)  :: q
+    type(continuous_field), allocatable :: layer(:)
+
+    if (.not. allocated(this % on)) error stop 'oscillator_models: an oscillator states its layer once connected'
+
+    layer = this % dissipation % layer(q, q % derivative([this % t]))
+
+  end function oscillator_layer
 
   !===================================================================!
   ! Returns the weights of the energy along a motion q, of rate p: the

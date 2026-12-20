@@ -186,7 +186,8 @@
 ! default, the units normalized at a reference by the squares of their
 ! scales, reference, the same by their scales, normalized, each unit
 ! c_k cosh(a_k q + d_k) (cosh(b_k p) - 1) / b_k^2, cosh, the network of
-! cosh - 1 units, or product, each unit c_k phi(a_k, q) phi(b_k, p)),
+! cosh - 1 units, product, each unit c_k phi(a_k, q) phi(b_k, p), or
+! potential, the form of each unit unknown and found with its weights),
 ! elimination (none, the default, linear or
 ! nonlinear, of the perceptron's amplitudes), split (the rule of the
 ! split law's rank: change, the default of unit=squares, reference and
@@ -226,7 +227,8 @@ program van_der_pol_neural
   use oscillator_models     , only : basis_model, dissipation_cone, van_der_pol_dissipation, van_der_pol_pumping, &
        &                             oscillator, summand, model_sum
   use network_closure       , only : perceptron_dissipation, normalized_perceptron_dissipation, &
-       &                             product_perceptron_dissipation, reference_perceptron_dissipation
+       &                             product_perceptron_dissipation, reference_perceptron_dissipation, &
+       &                             potential_perceptron_dissipation
   use adjoint_enrichment    , only : basis_enrichment, local_support, entry_path
 
   implicit none
@@ -529,7 +531,9 @@ program van_der_pol_neural
   ! admissibility and the bound, then tested and booked
   !===================================================================!
 
-  if (width > 0) then
+  if (width > 0 .and. trim(unit) == 'potential') then
+     call raised()
+  else if (width > 0) then
      block
        type(oscillator)             :: perceptron
        type(parameter), allocatable :: weights(:)
@@ -632,11 +636,11 @@ contains
 
     type(oscillator)                    :: physics, network
     type(parameter)       , allocatable :: design(:)
-    type(continuous_field), allocatable :: laws(:)
+    type(continuous_field), allocatable :: laws(:), layers(:)
     type(discrete_manifold)             :: omega_h
     type(chain)                         :: schemes
     type(continuous_field)              :: t, v, rest, length, lacking, excess
-    type(continuous_residual)           :: r_u, r_v, r_ic, pin, bound, admissibility
+    type(continuous_residual)           :: r_u, r_v, r_h, r_ic, pin, bound, admissibility
     real(dp)                     :: largest
     integer                      :: k
 
@@ -680,6 +684,13 @@ contains
     st % J        = integral((st % u - v)**2/2.0_dp, over=st % omega % time())
     st % lambda_u = r_u % multiplier('lambda_u')
     st % L        = st % J + st % lambda_u*r_u
+    ! the activations of the learner's units, each an unknown with its law
+    layers = network % layer(st % u)
+
+    if (size(layers) > 0) then
+       r_h    = continuous_residual(st % omega, layers)
+       st % L = st % L + r_h % multiplier('lambda_h', row_of=network % dissipation % activation())*r_h
+    end if
     st % L        = st % L + r_v % multiplier('lambda_v')*r_v
     st % L        = st % L + r_ic % multiplier('lambda_ic')*r_ic
     if (pinned) then
@@ -707,7 +718,8 @@ contains
     end if
 
     ! the instants, the chain of physics/van_der_pol, and the estimate:
-    ! both motions at the start's displacement
+    ! both motions at the start's displacement, at rest, the activations
+    ! zero there
     ! the expansion along each weight, or along the direction given
     schemes       = chain([(dirk(2), k = 1, 3), (bdf(2), k = 4, 7), (adams(2), k = 8, instants)], &
          &                from=[(k, k = 1, instants)])
@@ -717,7 +729,7 @@ contains
        omega_h    = st % omega % discretize(time=points(instants), design=expansion(order=order), scheme=schemes)
     end if
     st % L_h      = restriction(st % L, onto=omega_h)
-    rest          = continuous_field(st % omega, [start(1), start(1)])
+    rest          = continuous_field(st % omega, [start(1), start(1), (0.0_dp, k = 1, size(layers))])
     st % estimate = restriction(rest, onto=omega_h)
 
   end subroutine stated
@@ -1449,6 +1461,128 @@ contains
   end subroutine supported
 
   !===================================================================!
+  ! THE UNITS OF UNKNOWN POTENTIAL TRAINED, the degree of their P_k
+  ! raised from zero, each from the weights the one before it found with
+  ! a zero coefficient more, until the misfit is below what the instants
+  ! leave in the motion itself (distance_left), or a degree does not
+  ! lower it. A degree whose iteration does not meet its conditions is
+  ! left, and the weights are those of the degree before it; then tested
+  ! and booked
+  !===================================================================!
+
+  subroutine raised()
+
+    type(oscillator)             :: perceptron
+    type(statement)              :: st_r
+    type(discrete_minimizer)     :: M_r
+    type(discrete_field)         :: found, J_found, s_found
+    type(parameter), allocatable :: weights(:)
+    real(dp)       , allocatable :: w(:,:), s(:), s_before(:)
+    type(oscillator)             :: before
+    real(dp)                     :: J_value, J_before, J_instants
+    integer                      :: p, k
+
+    print '(a)', '(g) the units of the perceptron: of unknown potential, psi'''' = P**2'
+
+    perceptron = oscillator(T_P, V_P, potential_perceptron_dissipation(width), F_P)
+    J_before   = huge(1.0_dp)
+    p          = 0
+
+    do
+
+       ! the training at degree p, from the weights the degree before
+       ! found
+       weights = perceptron % design()
+       s       = [(weights(k) % value, k = 1, size(weights))]
+
+       call stated(physics, perceptron, s, horizon, starts(:, 1), instants, order, .false., radius > 0.0_dp, st_r)
+
+       M_r = trainer(st_r % L_h)
+
+       call set_verbosity(1)
+       call system_clock(clock_start)
+       call M_r % minimize(st_r % L_h, found, from=st_r % estimate)
+       call system_clock(clock_end)
+       call set_verbosity(0)
+
+       ! the weights found, the misfit, and the misfit the instants leave
+       s_found    = found % fields(names_of(perceptron))
+       s          = [(s_found % value(1, k), k = 1, size(s))]
+       J_found    = st_r % J % at(found)
+       J_value    = J_found % value(1, 1)
+       J_instants = distance_left(perceptron, s, found % fields(['u']))
+
+       print '(a, i0, a, i0, a, f10.3, a, l2, a, es12.4, a, es12.4)', '(g) width ', width, ', P of degree ', p, ' trained: ', &
+            & (clock_end - clock_start) / clock_rate, ' s, converged', found % outcome % converged, ', J = ', J_value, &
+            & ', the instants leave ', J_instants
+       do k = 1, size(s)
+          print '(8x, a12, es24.15)', weights(k) % name, s(k)
+       end do
+
+       ! a degree that does not converge or does not lower the misfit is
+       ! left
+       if (.not. found % outcome % converged .or. J_value >= J_before) then
+          if (.not. allocated(s_before)) error stop 'van_der_pol_neural: the first degree of the units did not converge'
+          print '(a, i0, a, i0)', '(g) the degree ', p, ' is left; the weights are those of degree ', p - 1
+          perceptron = before
+          s          = s_before
+          exit
+       end if
+
+       ! a misfit at the one the instants leave is the end
+       if (J_value <= J_instants) exit
+
+       ! the next degree, from these weights with a zero coefficient more
+       J_before = J_value
+       before   = perceptron
+       s_before = s
+
+       w = reshape(s, [p + 2, width])
+       p = p + 1
+       w = reshape([([w(:, k), 0.0_dp], k = 1, width)], [p + 2, width])
+
+       perceptron = oscillator(T_P, V_P, potential_perceptron_dissipation(weights=w), F_P)
+
+    end do
+
+    print '(a)', '(g) the perceptron against the teacher                   J     max |u - v|'
+    call tested(perceptron, s)
+
+    print '(a)', '(g) the books of the perceptron, from the training''s start:'
+    call booked(perceptron, s)
+
+  end subroutine raised
+
+  !===================================================================!
+  ! Returns half the squared distance over the interval between the
+  ! learner's motion on the training's instants and its motion on twice
+  ! their steps' number, by the trapezoid rule: the misfit that the
+  ! instants leave between two motions of one law
+  !===================================================================!
+
+  real(dp) function distance_left(learner, s, u_h) result(left)
+
+    type(oscillator)    , intent(in) :: learner
+    real(dp)            , intent(in) :: s(:)
+    type(discrete_field), intent(in) :: u_h
+
+    type(statement)      :: st_f
+    type(discrete_field) :: found, u_f
+    real(dp)             :: gap(instants)
+    integer              :: k
+
+    ! the motion on twice the steps
+    call stated(physics, learner, s, horizon, starts(:, 1), 2*(instants - 1) + 1, 0, .true., .false., st_f)
+    call st_f % L_h % minimize(found, from=st_f % estimate)
+
+    ! the gap at the training's instants, by the trapezoid rule
+    u_f  = found % fields(['u'])
+    gap  = [(u_f % value(2*k - 1, 1) - u_h % value(k, 1), k = 1, instants)]**2 / 2.0_dp
+    left = horizon / real(instants - 1, dp) * (sum(gap) - (gap(1) + gap(instants)) / 2.0_dp)
+
+  end function distance_left
+
+  !===================================================================!
   ! Returns the design minimizer of the training: Newton's method on
   ! the state, the design iteration of the order of the expansion
   !===================================================================!
@@ -1687,8 +1821,8 @@ contains
     end if
     if (width < 0) error stop 'van_der_pol_neural: width=0 or more'
     if (trim(unit) /= 'normalized' .and. trim(unit) /= 'cosh' .and. trim(unit) /= 'product' &
-         & .and. trim(unit) /= 'reference' .and. trim(unit) /= 'squares') then
-       error stop 'van_der_pol_neural: unit=squares, reference, normalized, cosh or product'
+         & .and. trim(unit) /= 'reference' .and. trim(unit) /= 'squares' .and. trim(unit) /= 'potential') then
+       error stop 'van_der_pol_neural: unit=squares, reference, normalized, cosh, product or potential'
     end if
     if (trim(eliminate) /= 'none' .and. trim(eliminate) /= 'linear' .and. trim(eliminate) /= 'nonlinear') then
        error stop 'van_der_pol_neural: elimination=none, elimination=linear or elimination=nonlinear'
