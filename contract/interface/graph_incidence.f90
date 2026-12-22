@@ -1,17 +1,18 @@
 !=====================================================================!
-! Module for the incidence graph, G = (A, B, I): two sides of members
-! and the oriented incidences between them, one member of A and one
-! of B with a role, +1 or -1 (AGENTS.md, Phase 1). Neither side is a
-! vertex or an edge; a member of either side has any number of
-! incidences, so a boundary face has one and a switch has many.
+! Module for the incidence graph G = (A, B, I): two sides of members
+! and the oriented incidences between them. Each incidence joins one
+! member of A to one member of B and has a role, +1 or -1 (AGENTS.md,
+! Phase 1). Neither side is a vertex or an edge, and a member of either
+! side may have any number of incidences: a boundary face has one, a
+! switch has many.
 !
-! This is the part of the core the contract reads: the incidences
-! and the part relation. A whole graph is one part of itself. A graph
-! whose parts are graphs returns each
-! part's graph by inner, so graphs nest: a cluster's node is a graph
-! of cores, and a share of a problem is a graph of unknowns. A problem
-! partitioned onto a machine shares the machine's part relation: its
-! part k is placed on the processors the machine's part k owns.
+! The contract reads two parts of this core: the incidences and the
+! part relation. A whole graph is one part of itself. When the parts of
+! a graph are graphs, inner returns the graph of each part, so graphs
+! nest: a node of a cluster is a graph of cores, and a share of a
+! problem is a graph of unknowns. A problem partitioned onto a machine
+! shares the machine's part relation: part k of the problem is placed
+! on the processors that part k of the machine owns.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -25,74 +26,127 @@ module graph_incidence
   private
   public :: incidence_graph, GRAPH_SIDE_A, GRAPH_SIDE_B
 
-  integer, parameter :: GRAPH_SIDE_A = 1, GRAPH_SIDE_B = 2
+  ! The two sides of an incidence graph; neither is a vertex or an edge
+  integer, parameter :: GRAPH_SIDE_A = 1   ! the first side of members
+  integer, parameter :: GRAPH_SIDE_B = 2   ! the second side of members
 
   type, abstract :: incidence_graph
 
    contains
 
-     procedure(count_interface), deferred :: count                ! the members of one side
-     procedure(incident_interface), deferred :: incident          ! the members of the other side incident on one member
-     procedure(num_parts_interface), deferred :: num_parts        ! the parts; one when the graph is whole
-     procedure(owner_part_interface), deferred :: owner_part      ! the part that owns one member
-     procedure(owned_interface), deferred :: owned                ! the members one part owns
-     procedure(halo_interface), deferred :: halo                  ! the members one part reads and another owns
-     procedure(inner_interface), deferred :: inner                ! the graph of one part, unallocated at a leaf
+     procedure(count_interface)     , deferred :: count        ! the number of members on one side
+     procedure(incident_interface)  , deferred :: incident     ! the members incident on one member
+     procedure(num_parts_interface) , deferred :: num_parts    ! the number of parts
+     procedure(owner_part_interface), deferred :: owner_part   ! the part that owns one member
+     procedure(owned_interface)     , deferred :: owned        ! the members one part owns
+     procedure(halo_interface)      , deferred :: halo         ! the members one part reads, another owns
+     procedure(inner_interface)     , deferred :: inner        ! the graph of one part
 
   end type incidence_graph
 
   abstract interface
 
-     function count_interface(this, side) result(n)
+     !----------------------------------------------------------------!
+     ! Interface for the number of members on one side.
+     !----------------------------------------------------------------!
+
+     pure function count_interface(this, side) result(num_members)
+
        import :: incidence_graph, int64
+
        class(incidence_graph), intent(in) :: this
-       integer        , intent(in) :: side
-       integer(int64)              :: n
+       integer               , intent(in) :: side
+       integer(int64)                     :: num_members
+
      end function count_interface
 
-     function incident_interface(this, side, member) result(members)
+     !----------------------------------------------------------------!
+     ! Interface for the members of the other side that are incident on
+     ! one member.
+     !----------------------------------------------------------------!
+
+     pure function incident_interface(this, side, member) result(members)
+
        import :: incidence_graph, int64
-       class(incidence_graph), intent(in) :: this
-       integer        , intent(in) :: side
-       integer(int64) , intent(in) :: member
-       integer(int64), allocatable :: members(:)
+
+       class(incidence_graph), intent(in)  :: this
+       integer               , intent(in)  :: side
+       integer(int64)        , intent(in)  :: member
+       integer(int64)        , allocatable :: members(:)
+
      end function incident_interface
 
-     function num_parts_interface(this) result(n)
+     !----------------------------------------------------------------!
+     ! Interface for the number of parts; one when the graph is whole.
+     !----------------------------------------------------------------!
+
+     pure function num_parts_interface(this) result(num_parts)
+
        import :: incidence_graph, int64
+
        class(incidence_graph), intent(in) :: this
-       integer(int64)              :: n
+       integer(int64)                     :: num_parts
+
      end function num_parts_interface
 
-     function owner_part_interface(this, side, member) result(part)
+     !----------------------------------------------------------------!
+     ! Interface for the part that owns one member.
+     !----------------------------------------------------------------!
+
+     pure function owner_part_interface(this, side, member) result(part)
+
        import :: incidence_graph, int64
+
        class(incidence_graph), intent(in) :: this
-       integer        , intent(in) :: side
-       integer(int64) , intent(in) :: member
-       integer(int64)              :: part
+       integer               , intent(in) :: side
+       integer(int64)        , intent(in) :: member
+       integer(int64)                     :: part
+
      end function owner_part_interface
 
-     function owned_interface(this, side, part) result(members)
+     !----------------------------------------------------------------!
+     ! Interface for the members that one part owns.
+     !----------------------------------------------------------------!
+
+     pure function owned_interface(this, side, part) result(members)
+
        import :: incidence_graph, int64
-       class(incidence_graph), intent(in) :: this
-       integer        , intent(in) :: side
-       integer(int64) , intent(in) :: part
-       integer(int64), allocatable :: members(:)
+
+       class(incidence_graph), intent(in)  :: this
+       integer               , intent(in)  :: side
+       integer(int64)        , intent(in)  :: part
+       integer(int64)        , allocatable :: members(:)
+
      end function owned_interface
 
-     function halo_interface(this, side, part) result(members)
+     !----------------------------------------------------------------!
+     ! Interface for the halo of one part: the members it reads that
+     ! another part owns.
+     !----------------------------------------------------------------!
+
+     pure function halo_interface(this, side, part) result(members)
+
        import :: incidence_graph, int64
-       class(incidence_graph), intent(in) :: this
-       integer        , intent(in) :: side
-       integer(int64) , intent(in) :: part
-       integer(int64), allocatable :: members(:)
+
+       class(incidence_graph), intent(in)  :: this
+       integer               , intent(in)  :: side
+       integer(int64)        , intent(in)  :: part
+       integer(int64)        , allocatable :: members(:)
+
      end function halo_interface
 
-     function inner_interface(this, part) result(g)
+     !----------------------------------------------------------------!
+     ! Interface for the graph of one part; unallocated at a leaf.
+     !----------------------------------------------------------------!
+
+     pure function inner_interface(this, part) result(graph)
+
        import :: incidence_graph, int64
-       class(incidence_graph), intent(in) :: this
-       integer(int64) , intent(in) :: part
-       class(incidence_graph), allocatable :: g
+
+       class(incidence_graph), intent(in)  :: this
+       integer(int64)        , intent(in)  :: part
+       class(incidence_graph), allocatable :: graph
+
      end function inner_interface
 
   end interface

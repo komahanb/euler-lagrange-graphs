@@ -1,6 +1,6 @@
 !=====================================================================!
-! Module for the continuous Lagrangian: its fields coefficients in the
-! family of the basis of Omega.
+! Module for the continuous Lagrangian: its fields are coefficients in
+! the family of the basis of Omega.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -37,127 +37,182 @@ module operation_continuous_lagrangian
 
 contains
 
-  function continuous_restriction(this, omega) result(y)
+  !=====================================================================!
+  ! Restricts the continuous Lagrangian onto omega.
+  !=====================================================================!
+
+  pure function continuous_restriction(this, omega) result(mapped)
 
     class(continuous_lagrangian), intent(in)         :: this
     class(manifold)             , intent(in), target :: omega
-    class(field)       , allocatable        :: y
+    class(field)                , allocatable        :: mapped
 
-    error stop
+    error stop 'continuous_restriction: its body is not written yet; the interface states only its contract'
 
   end function continuous_restriction
 
-  function continuous_prolongation(this, omega) result(y)
+  !=====================================================================!
+  ! Prolongs the continuous Lagrangian onto omega.
+  !=====================================================================!
+
+  pure function continuous_prolongation(this, omega) result(mapped)
 
     class(continuous_lagrangian), intent(in)         :: this
     class(manifold)             , intent(in), target :: omega
-    class(field)       , allocatable        :: y
+    class(field)                , allocatable        :: mapped
 
-    error stop
+    error stop 'continuous_prolongation: its body is not written yet; the interface states only its contract'
 
   end function continuous_prolongation
 
-  function continuous_unknowns(this) result(z)
+  !=====================================================================!
+  ! The unknowns of the continuous Lagrangian, deduced from its
+  ! statement.
+  !=====================================================================!
+
+  pure function continuous_unknowns(this) result(z)
 
     class(continuous_lagrangian), intent(in)  :: this
-    class(field)       , allocatable :: z
+    class(field)                , allocatable :: z
 
-    error stop
+    error stop 'continuous_unknowns: its body is not written yet; the interface states only its contract'
 
   end function continuous_unknowns
 
-  function continuous_stationarity(this, z) result(g)
+  !=====================================================================!
+  ! The stationarity of the continuous Lagrangian at z.
+  !=====================================================================!
+
+  pure function continuous_stationarity(this, z) result(g)
 
     class(continuous_lagrangian), intent(in)  :: this
-    class(field)       , intent(in)  :: z
-    class(field)       , allocatable :: g
+    class(field)                , intent(in)  :: z
+    class(field)                , allocatable :: g
 
-    error stop
+    error stop 'continuous_stationarity: its body is not written yet; the interface states only its contract'
 
   end function continuous_stationarity
 
-  function continuous_second_partial(this, z, v) result(Hv)
+  !=====================================================================!
+  ! The action of the second partials of the continuous Lagrangian on v.
+  !=====================================================================!
+
+  pure function continuous_second_partial(this, z, v) result(Hv)
 
     class(continuous_lagrangian), intent(in)  :: this
-    class(field)       , intent(in)  :: z, v
-    class(field)       , allocatable :: Hv
+    class(field)                , intent(in)  :: z, v
+    class(field)                , allocatable :: Hv
 
-    error stop
+    error stop 'continuous_second_partial: its body is not written yet; the interface states only its contract'
 
   end function continuous_second_partial
 
-  subroutine continuous_block_entries(this, z, a, b, matrix)
+  !=====================================================================!
+  ! The entries of block (a, b) at z, added into matrix.
+  !=====================================================================!
+
+  pure subroutine continuous_block_entries(this, z, a, b, matrix)
 
     class(continuous_lagrangian), intent(in)    :: this
-    class(field)       , intent(in)    :: z
+    class(field)                , intent(in)    :: z
     integer                     , intent(in)    :: a, b
     class(storage)              , intent(inout) :: matrix
 
-    error stop
+    error stop 'continuous_block_entries: its body is not written yet; the interface states only its contract'
 
   end subroutine continuous_block_entries
 
-  subroutine continuous_preconditioner_entries(this, z, a, b, matrix)
+  !=====================================================================!
+  ! The entries of the leading part of block (a, b) at z, added into
+  ! matrix.
+  !=====================================================================!
+
+  pure subroutine continuous_preconditioner_entries(this, z, a, b, matrix)
 
     class(continuous_lagrangian), intent(in)    :: this
-    class(field)       , intent(in)    :: z
+    class(field)                , intent(in)    :: z
     integer                     , intent(in)    :: a, b
     class(storage)              , intent(inout) :: matrix
 
-    error stop
+    error stop 'continuous_preconditioner_entries: its body is not written yet; the interface states only its contract'
 
   end subroutine continuous_preconditioner_entries
 
-  function continuous_extent(this, a) result(n)
+  !=====================================================================!
+  ! The number of unknowns in block a.
+  !=====================================================================!
+
+  pure function continuous_extent(this, a) result(num_unknowns)
 
     class(continuous_lagrangian), intent(in) :: this
     integer                     , intent(in) :: a
-    integer(int64)                           :: n
+    integer(int64)                           :: num_unknowns
 
-    n = 0
-    error stop
+    num_unknowns = 0
+
+    error stop 'continuous_extent: its body is not written yet; the interface states only its contract'
 
   end function continuous_extent
 
-  function continuous_nonzeros(this, a, b) result(n)
+  !=====================================================================!
+  ! The number of entries in block (a, b).
+  !=====================================================================!
+
+  pure function continuous_nonzeros(this, a, b) result(num_entries)
 
     class(continuous_lagrangian), intent(in) :: this
     integer                     , intent(in) :: a, b
-    integer(int64)                           :: n
+    integer(int64)                           :: num_entries
 
-    n = 0
-    error stop
+    num_entries = 0
+
+    error stop 'continuous_nonzeros: its body is not written yet; the interface states only its contract'
 
   end function continuous_nonzeros
 
+  !=====================================================================!
+  ! The adjoint estimate of the discretization error of the continuous
+  ! Lagrangian in the objective.
+  !=====================================================================!
 
-  function continuous_estimate(this, z) result(e)
+  pure function continuous_estimate(this, z) result(estimate)
 
     class(continuous_lagrangian), intent(in) :: this
-    class(field)       , intent(in) :: z
-    real(dp)                                 :: e
+    class(field)                , intent(in) :: z
+    real(dp)                                 :: estimate
 
-    e = 0.0_dp
-    error stop
+    estimate = 0.0_dp
+
+    error stop 'continuous_estimate: its body is not written yet; the interface states only its contract'
 
   end function continuous_estimate
 
-  function continuous_structure(this) result(g)
+  !=====================================================================!
+  ! The structure of the second partials of the continuous Lagrangian,
+  ! without values.
+  !=====================================================================!
+
+  pure function continuous_structure(this) result(structure)
 
     class(continuous_lagrangian), intent(in)  :: this
-    class(incidence_graph)      , allocatable :: g
+    class(incidence_graph)      , allocatable :: structure
 
-    error stop
+    error stop 'continuous_structure: its body is not written yet; the interface states only its contract'
 
   end function continuous_structure
 
-  function continuous_cost(this, part) result(c)
+  !=====================================================================!
+  ! The cost of one exchange of the halo of the continuous Lagrangian on
+  ! a part.
+  !=====================================================================!
+
+  pure function continuous_cost(this, part) result(expense)
 
     class(continuous_lagrangian), intent(in) :: this
     integer(int64)              , intent(in) :: part
-    type(cost)                               :: c
+    type(cost)                               :: expense
 
-    error stop
+    error stop 'continuous_cost: its body is not written yet; the interface states only its contract'
 
   end function continuous_cost
 

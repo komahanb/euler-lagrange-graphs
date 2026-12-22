@@ -1,17 +1,17 @@
 !=====================================================================!
 ! The minimization of a Lagrangian, written once for both sides.
 !
-! The partitioner is P when present, the minimum cut when absent; the
-! minimizer is M when present, otherwise Newton by least_time, which
-! chooses the solver of least time on the share. On each basis the
-! structure of L's second partials, without values, is partitioned
-! onto the machine, z split by the share, and the minimizer used if
-! the memory model admits its demand. Then the manifold enriches its
-! basis by the residual of L against the goal error, while an
-! enrichment lowers the goal error.
+! The partitioner is P when present and the minimum cut otherwise. The
+! minimizer is M when present and otherwise Newton with least_time,
+! which chooses the solver of least time on the share. On each basis,
+! the structure of the second partials of L, without values, is
+! partitioned onto the machine, z is split by the share, and the
+! minimizer is used if the memory model admits its demand. The manifold
+! then enriches its basis by the residual of L against the goal error,
+! for as long as an enrichment lowers the goal error.
 !
-! Nothing here fills the second partials: a solver fills the blocks
-! it stores, each in its form.
+! Nothing here fills the second partials: a solver fills the blocks it
+! stores, each in its form.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -27,56 +27,65 @@ submodule (operation_lagrangian) operation_lagrangian_minimization
 
 contains
 
-  module subroutine minimize(this, z, M, P)
+  !=====================================================================!
+  ! The minimization of L from z, with M and P when present.
+  !=====================================================================!
 
-    class(lagrangian)    , intent(in)            :: this
-    class(field), intent(inout), target :: z
-    class(minimizer)     , intent(in), optional  :: M
-    class(partitioner)   , intent(in), optional  :: P
+  module impure subroutine minimize(this, z, M, P)
 
-    type(machine)                    :: hardware
-    class(partitioner), allocatable :: partitioning
-    class(minimizer)  , allocatable :: figure
-    type(least_time)                :: chooser
-    type(newton)                    :: default
-    real(dp)                        :: previous
+    class(lagrangian) , intent(in)            :: this
+    class(field)      , intent(inout), target :: z
+    class(minimizer)  , intent(in), optional  :: M
+    class(partitioner), intent(in), optional  :: P
+    type(machine)                             :: hardware
+    class(partitioner), allocatable           :: partitioning
+    class(minimizer)  , allocatable           :: figure
+    type(least_time)                          :: chooser
+    type(newton)                              :: default
+    real(dp)                                  :: previous
 
-    ! The partitioner, given or the minimum cut
-    if (present(P)) then
+    ! The partitioner: P, or the minimum cut
+    choose_partitioner: if (present(P)) then
        allocate(partitioning, source = P)
     else
        allocate(minimum_cut :: partitioning)
-    end if
+    end if choose_partitioner
 
-    ! The minimizer, given or Newton by least time
-    if (present(M)) then
+    ! The minimizer: M, or Newton with least_time
+    choose_minimizer: if (present(M)) then
        allocate(figure, source = M)
     else
+
        allocate(default % solver, source = chooser)
        allocate(figure, source = default)
-    end if
+
+    end if choose_minimizer
 
     previous = huge(1.0_dp)
 
-    do
+    enrichments: do
 
-       ! The structure on this basis, partitioned onto the machine: z
-       ! split by the share; every field L makes from z takes z's share
+       ! The structure on this basis, partitioned onto the machine; z is
+       ! split by the share, and every field that L makes from z takes
+       ! z's share
        allocate(z % share, source = partitioning % partition(this % structure(), hardware))
 
        ! The minimizer, if the memory model admits it
        if (.not. hardware % admits(figure % demand(this, z), z)) &
             & error stop 'minimize: the memory model does not admit the minimizer'
+
        call figure % minimize(this, z)
        deallocate(z % share)
 
-       ! The basis enriched by the residual of L against the goal error,
+       ! Enrich the basis by the residual of L against the goal error,
        ! while an enrichment lowers the goal error
        if (z % outcome % estimate >= previous) exit
+
        previous = z % outcome % estimate
+
        if (.not. this % manifold % enrich(z, this % stationarity(z), z % outcome % estimate)) exit
 
-    end do
+    end do enrichments
 
   end subroutine minimize
 

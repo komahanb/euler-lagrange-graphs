@@ -1,15 +1,15 @@
 !=====================================================================!
-! The front end of the contract, with an example family, polynomial:
-! a physics and a network composed into one Lagrangian and minimized;
-! a study with its own minimizer; a field restricted onto the
-! unisolvent points of the basis (Figure 14).
+! The front end of the contract, with an example family, polynomial. A
+! physics and a network are composed into one Lagrangian and minimized,
+! a study is run with its own minimizer, and a field is restricted onto
+! the unisolvent points of the basis (Figure 14).
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
 
 !=====================================================================!
-! An example family of the continuous manifold, polynomial, enriched
-! in order, element by element; the contract holds only the abstract
+! An example family of the continuous manifold, polynomial, enriched in
+! order, element by element. The contract contains only the abstract
 ! basis and nodal.
 !=====================================================================!
 
@@ -25,7 +25,7 @@ module operation_polynomial
 
   !=====================================================================!
   ! Type that models a polynomial family: enriched in order, element by
-  ! element; its unisolvent points made from the order it has
+  ! element; its unisolvent points are made from its current order.
   !=====================================================================!
 
   type, extends(basis) :: polynomial
@@ -36,24 +36,33 @@ module operation_polynomial
 
 contains
 
-  function polynomial_enrich(this, z, g, goal_error) result(enriched)
+  !=====================================================================!
+  ! Enriches the polynomial family in order, element by element.
+  !=====================================================================!
 
-    class(polynomial)    , intent(inout) :: this
-    class(field), intent(in)    :: z, g
-    real(dp)             , intent(in)    :: goal_error
-    logical                              :: enriched
+  impure function polynomial_enrich(this, z, g, goal_error) result(enriched)
+
+    class(polynomial), intent(inout) :: this
+    class(field)     , intent(in)    :: z, g
+    real(dp)         , intent(in)    :: goal_error
+    logical                          :: enriched
 
     enriched = .false.
-    error stop
+
+    error stop 'polynomial_enrich: its body is not written yet; the interface states only its contract'
 
   end function polynomial_enrich
 
-  function polynomial_unisolvent_points(this) result(unisolvent_points)
+  !=====================================================================!
+  ! The unisolvent points of the polynomial family at its current order.
+  !=====================================================================!
+
+  pure function polynomial_unisolvent_points(this) result(unisolvent_points)
 
     class(polynomial), intent(in)  :: this
     class(manifold)  , allocatable :: unisolvent_points
 
-    error stop
+    error stop 'polynomial_unisolvent_points: its body is not written yet; the interface states only its contract'
 
   end function polynomial_unisolvent_points
 
@@ -71,15 +80,15 @@ program front_end
 
   implicit none
 
-  type(continuous_manifold), target  :: omega
-  class(manifold), allocatable, target :: omega_h
-  type(continuous_lagrangian)        :: L, physics, network
-  type(continuous_field), target     :: u, lambda, mu
-  type(continuous_field)             :: misfit, motion, activation
-  class(field), allocatable :: z, g, v, Hv, uh, zh, dz, Lh
+  type(continuous_manifold)  , target              :: omega
+  class(manifold)            , allocatable, target :: omega_h
+  type(continuous_lagrangian)                      :: L, physics, network
+  type(continuous_field)     , target              :: u, lambda, mu
+  type(continuous_field)                           :: misfit, motion, activation
+  class(field)               , allocatable         :: z, g, v, Hv, uh, zh, dz, Lh
 
-  ! Omega, its basis a polynomial family, and its unisolvent points,
-  ! the discrete manifold, omega_h
+  ! Omega, with a polynomial family as its basis, and its unisolvent
+  ! points, the discrete manifold omega_h
   allocate(polynomial :: omega % basis)
   omega_h = omega % basis % unisolvent_points()
 
@@ -87,18 +96,18 @@ program front_end
   ! a state
   call physics % pair(motion, lambda)
 
-  ! The network: its activation a law with its multiplier, its misfit
-  ! in the objective; act, which the activation fixes, is a state; w,
-  ! which no law fixes, is the design
+  ! The network: its activation is a law with its multiplier, and its
+  ! misfit is in the objective. act, which the activation fixes, is a
+  ! state; w, which no law fixes, is the design
   call network % pair(activation, mu)
   allocate(continuous_field :: network % J)
   call network % J % add(misfit)
 
-  ! One Lagrangian, the parts added
+  ! One Lagrangian, with the parts added
   call L % add(physics)
   call L % add(network)
 
-  ! The default, a partitioner given, and a study
+  ! The default minimization, one with a partitioner given, and a study
   z = L % unknowns()
   call L % minimize(z)
   call L % minimize(z, P = minimum_cut())

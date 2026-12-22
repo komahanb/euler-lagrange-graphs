@@ -1,10 +1,10 @@
 !=====================================================================!
-! Module for Newton's method: the step solves the second partials
-! against the stationarity, by its linear solver, until the change a
-! step makes in the Lagrangian, the iteration's error in the objective,
-! is below the Lagrangian's estimate of its discretization's error in
-! the objective. Both are errors in the objective, so they compare;
-! there is no tolerance.
+! Module for Newton's method. Each step solves the second partials
+! against the stationarity with the linear solver, until the change
+! that a step makes in the Lagrangian, which is the error of the
+! iteration in the objective, is below the Lagrangian's estimate of its
+! discretization error in the objective. Both are errors in the
+! objective, so they compare directly; there is no tolerance.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -24,7 +24,7 @@ module operation_newton
   public :: newton
 
   type, extends(minimizer) :: newton
-     class(linear_solver), allocatable :: solver
+     class(linear_solver), allocatable :: solver   ! the linear solver of each step
    contains
      procedure :: minimize => newton_minimize
      procedure :: cost     => newton_cost
@@ -33,65 +33,74 @@ module operation_newton
 
 contains
 
-  subroutine newton_minimize(this, L, z)
+  !=====================================================================!
+  ! Minimizes L from z by Newton's method.
+  !=====================================================================!
 
-    class(newton)        , intent(inout) :: this
-    class(lagrangian)    , intent(in)    :: L
-    class(field), intent(inout) :: z
+  impure subroutine newton_minimize(this, L, z)
 
-    class(field), allocatable :: g, dz
+    class(newton)    , intent(inout) :: this
+    class(lagrangian), intent(in)    :: L
+    class(field)     , intent(inout) :: z
+    class(field)     , allocatable   :: g, dz
+    real(dp)                         :: change
 
-    real(dp) :: change
+    steps: do
 
-    do
-
-       ! The stationarity, and the size of the estimate of the
-       ! discretization's error in the objective, at z; its sign is the
-       ! direction of the error, not its size
-       g = L % stationarity(z)
+       ! The stationarity at z, and the size of the estimate of the
+       ! discretization error in the objective; the sign of the estimate
+       ! is the direction of the error, not its size
+       g                          = L % stationarity(z)
        z % outcome % stationarity = sqrt(g % manifold % inner_product(g, g))
        z % outcome % estimate     = abs(L % estimate(z))
 
-       ! The step, and the change it makes in the Lagrangian, -<g, dz>/2:
-       ! the error of the iteration in the objective
+       ! The step, and the change it makes in the Lagrangian,
+       ! -<g, dz>/2: the error of the iteration in the objective
        call g % multiply(-1.0_dp)
-       dz = this % solver % solve(L, z, g)
+       dz     = this % solver % solve(L, z, g)
        change = 0.5_dp * abs(g % manifold % inner_product(g, dz))
        call z % add(dz)
 
-       ! The iteration's error below the discretization's
+       ! Stop when the error of the iteration is below the error of the
+       ! discretization
        if (change <= z % outcome % estimate) exit
 
-    end do
+    end do steps
 
   end subroutine newton_minimize
 
-  function newton_cost(this, L, z) result(c)
+  !=====================================================================!
+  ! The cost of Newton: the cost of its solver for each step.
+  !=====================================================================!
 
-    class(newton)        , intent(in) :: this
-    class(lagrangian)    , intent(in) :: L
-    class(field), intent(in) :: z
-    type(cost)                        :: c
+  impure function newton_cost(this, L, z) result(expense)
 
-    c = this % solver % cost(L, z)
-    error stop
+    class(newton)    , intent(in) :: this
+    class(lagrangian), intent(in) :: L
+    class(field)     , intent(in) :: z
+    type(cost)                    :: expense
+
+    expense = this % solver % cost(L, z)
+
+    error stop 'newton_cost: its body is not written yet; the interface states only its contract'
 
   end function newton_cost
 
   !=====================================================================!
-  ! Newton holds z, the stationarity g and the step dz while its solver
-  ! solves: the solver's peak and three fields
+  ! The peak memory of Newton: the peak of its solver, plus three
+  ! fields, z, the stationarity g and the step dz, which Newton holds
+  ! while its solver solves.
   !=====================================================================!
 
-  function newton_demand(this, L, z) result(m)
+  impure function newton_demand(this, L, z) result(demand)
 
-    class(newton)        , intent(in) :: this
-    class(lagrangian)    , intent(in) :: L
-    class(field), intent(in) :: z
-    type(memory)                      :: m
+    class(newton)    , intent(in) :: this
+    class(lagrangian), intent(in) :: L
+    class(field)     , intent(in) :: z
+    type(memory)                  :: demand
 
-    m = this % solver % demand(L, z)
-    m % fields = m % fields + 3
+    demand              = this % solver % demand(L, z)
+    demand % num_fields = demand % num_fields + 3
 
   end function newton_demand
 

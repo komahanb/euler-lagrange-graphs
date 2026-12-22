@@ -1,7 +1,7 @@
 !=====================================================================!
 ! Module for the discrete Lagrangian: the restriction of a continuous
-! Lagrangian onto the unisolvent points of its basis, its fields
-! coefficients in their nodal basis.
+! Lagrangian onto the unisolvent points of its basis. Its fields are
+! coefficients in the nodal basis of those points.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -38,127 +38,181 @@ module operation_discrete_lagrangian
 
 contains
 
-  function discrete_restriction(this, omega) result(y)
+  !=====================================================================!
+  ! Restricts the discrete Lagrangian onto omega.
+  !=====================================================================!
+
+  pure function discrete_restriction(this, omega) result(mapped)
 
     class(discrete_lagrangian), intent(in)         :: this
     class(manifold)           , intent(in), target :: omega
-    class(field)     , allocatable        :: y
+    class(field)              , allocatable        :: mapped
 
-    error stop
+    error stop 'discrete_restriction: its body is not written yet; the interface states only its contract'
 
   end function discrete_restriction
 
-  function discrete_prolongation(this, omega) result(y)
+  !=====================================================================!
+  ! Prolongs the discrete Lagrangian onto omega.
+  !=====================================================================!
+
+  pure function discrete_prolongation(this, omega) result(mapped)
 
     class(discrete_lagrangian), intent(in)         :: this
     class(manifold)           , intent(in), target :: omega
-    class(field)     , allocatable        :: y
+    class(field)              , allocatable        :: mapped
 
-    error stop
+    error stop 'discrete_prolongation: its body is not written yet; the interface states only its contract'
 
   end function discrete_prolongation
 
-  function discrete_unknowns(this) result(z)
+  !=====================================================================!
+  ! The unknowns of the discrete Lagrangian, deduced from its statement.
+  !=====================================================================!
+
+  pure function discrete_unknowns(this) result(z)
 
     class(discrete_lagrangian), intent(in)  :: this
-    class(field)     , allocatable :: z
+    class(field)              , allocatable :: z
 
-    error stop
+    error stop 'discrete_unknowns: its body is not written yet; the interface states only its contract'
 
   end function discrete_unknowns
 
-  function discrete_stationarity(this, z) result(g)
+  !=====================================================================!
+  ! The stationarity of the discrete Lagrangian at z.
+  !=====================================================================!
+
+  pure function discrete_stationarity(this, z) result(g)
 
     class(discrete_lagrangian), intent(in)  :: this
-    class(field)     , intent(in)  :: z
-    class(field)     , allocatable :: g
+    class(field)              , intent(in)  :: z
+    class(field)              , allocatable :: g
 
-    error stop
+    error stop 'discrete_stationarity: its body is not written yet; the interface states only its contract'
 
   end function discrete_stationarity
 
-  function discrete_second_partial(this, z, v) result(Hv)
+  !=====================================================================!
+  ! The action of the second partials of the discrete Lagrangian on v.
+  !=====================================================================!
+
+  pure function discrete_second_partial(this, z, v) result(Hv)
 
     class(discrete_lagrangian), intent(in)  :: this
-    class(field)     , intent(in)  :: z, v
-    class(field)     , allocatable :: Hv
+    class(field)              , intent(in)  :: z, v
+    class(field)              , allocatable :: Hv
 
-    error stop
+    error stop 'discrete_second_partial: its body is not written yet; the interface states only its contract'
 
   end function discrete_second_partial
 
-  subroutine discrete_block_entries(this, z, a, b, matrix)
+  !=====================================================================!
+  ! The entries of block (a, b) at z, added into matrix.
+  !=====================================================================!
+
+  pure subroutine discrete_block_entries(this, z, a, b, matrix)
 
     class(discrete_lagrangian), intent(in)    :: this
-    class(field)     , intent(in)    :: z
+    class(field)              , intent(in)    :: z
     integer                   , intent(in)    :: a, b
     class(storage)            , intent(inout) :: matrix
 
-    error stop
+    error stop 'discrete_block_entries: its body is not written yet; the interface states only its contract'
 
   end subroutine discrete_block_entries
 
-  subroutine discrete_preconditioner_entries(this, z, a, b, matrix)
+  !=====================================================================!
+  ! The entries of the leading part of block (a, b) at z, added into
+  ! matrix.
+  !=====================================================================!
+
+  pure subroutine discrete_preconditioner_entries(this, z, a, b, matrix)
 
     class(discrete_lagrangian), intent(in)    :: this
-    class(field)     , intent(in)    :: z
+    class(field)              , intent(in)    :: z
     integer                   , intent(in)    :: a, b
     class(storage)            , intent(inout) :: matrix
 
-    error stop
+    error stop 'discrete_preconditioner_entries: its body is not written yet; the interface states only its contract'
 
   end subroutine discrete_preconditioner_entries
 
-  function discrete_extent(this, a) result(n)
+  !=====================================================================!
+  ! The number of unknowns in block a.
+  !=====================================================================!
+
+  pure function discrete_extent(this, a) result(num_unknowns)
 
     class(discrete_lagrangian), intent(in) :: this
     integer                   , intent(in) :: a
-    integer(int64)                         :: n
+    integer(int64)                         :: num_unknowns
 
-    n = 0
-    error stop
+    num_unknowns = 0
+
+    error stop 'discrete_extent: its body is not written yet; the interface states only its contract'
 
   end function discrete_extent
 
-  function discrete_nonzeros(this, a, b) result(n)
+  !=====================================================================!
+  ! The number of entries in block (a, b).
+  !=====================================================================!
+
+  pure function discrete_nonzeros(this, a, b) result(num_entries)
 
     class(discrete_lagrangian), intent(in) :: this
     integer                   , intent(in) :: a, b
-    integer(int64)                         :: n
+    integer(int64)                         :: num_entries
 
-    n = 0
-    error stop
+    num_entries = 0
+
+    error stop 'discrete_nonzeros: its body is not written yet; the interface states only its contract'
 
   end function discrete_nonzeros
 
+  !=====================================================================!
+  ! The adjoint estimate of the discretization error of the discrete
+  ! Lagrangian in the objective.
+  !=====================================================================!
 
-  function discrete_estimate(this, z) result(e)
+  pure function discrete_estimate(this, z) result(estimate)
 
     class(discrete_lagrangian), intent(in) :: this
-    class(field)     , intent(in) :: z
-    real(dp)                               :: e
+    class(field)              , intent(in) :: z
+    real(dp)                               :: estimate
 
-    e = 0.0_dp
-    error stop
+    estimate = 0.0_dp
+
+    error stop 'discrete_estimate: its body is not written yet; the interface states only its contract'
 
   end function discrete_estimate
 
-  function discrete_structure(this) result(g)
+  !=====================================================================!
+  ! The structure of the second partials of the discrete Lagrangian,
+  ! without values.
+  !=====================================================================!
+
+  pure function discrete_structure(this) result(structure)
 
     class(discrete_lagrangian), intent(in)  :: this
-    class(incidence_graph)    , allocatable :: g
+    class(incidence_graph)    , allocatable :: structure
 
-    error stop
+    error stop 'discrete_structure: its body is not written yet; the interface states only its contract'
 
   end function discrete_structure
 
-  function discrete_cost(this, part) result(c)
+  !=====================================================================!
+  ! The cost of one exchange of the halo of the discrete Lagrangian on a
+  ! part.
+  !=====================================================================!
+
+  pure function discrete_cost(this, part) result(expense)
 
     class(discrete_lagrangian), intent(in) :: this
     integer(int64)            , intent(in) :: part
-    type(cost)                             :: c
+    type(cost)                             :: expense
 
-    error stop
+    error stop 'discrete_cost: its body is not written yet; the interface states only its contract'
 
   end function discrete_cost
 
