@@ -13,7 +13,9 @@
 ! reads. It names no hardware.
 !
 ! The Lagrangian, the minimizer and the partitioner name each other
-! (L % minimize(z, M, P)), so they share one module.
+! (L % minimize(z, M, P)), so they share one module. The body of
+! minimize names the solvers, which name the Lagrangian, so it is a
+! submodule, operation_lagrangian_minimization.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -70,8 +72,9 @@ module operation_lagrangian
      procedure(extent_interface)        , deferred :: extent                 ! the unknowns of block a
      procedure(nonzeros_interface)      , deferred :: nonzeros               ! the entries of block (a, b)
 
-     ! The minimization: the default when M and P are absent
-     procedure(minimize_interface)      , deferred :: minimize
+     ! The minimization: M and P when present, the least cost when
+     ! absent, written once for both sides (operation_lagrangian_minimization)
+     procedure, non_overridable :: minimize
 
   end type lagrangian
 
@@ -83,7 +86,7 @@ module operation_lagrangian
 
    contains
 
-     procedure(minimizer_minimize_interface), deferred :: minimize
+     procedure(minimize_interface), deferred :: minimize
      procedure(cost_interface)              , deferred :: cost
 
   end type minimizer
@@ -149,20 +152,12 @@ module operation_lagrangian
        integer(int64)                :: n
      end function nonzeros_interface
 
-     subroutine minimize_interface(this, z, M, P)
-       import :: lagrangian, abstract_field, minimizer, partitioner
-       class(lagrangian)    , intent(in)           :: this
-       class(abstract_field), intent(inout)        :: z
-       class(minimizer)     , intent(in), optional :: M
-       class(partitioner)   , intent(in), optional :: P
-     end subroutine minimize_interface
-
-     subroutine minimizer_minimize_interface(this, L, z)
+     subroutine minimize_interface(this, L, z)
        import :: minimizer, lagrangian, abstract_field
        class(minimizer)     , intent(inout) :: this
        class(lagrangian)    , intent(in)    :: L
        class(abstract_field), intent(inout) :: z
-     end subroutine minimizer_minimize_interface
+     end subroutine minimize_interface
 
      function cost_interface(this, L) result(c)
        import :: minimizer, lagrangian, cost
@@ -180,6 +175,17 @@ module operation_lagrangian
        class(hardware)            , intent(in)  :: machine
        integer(int64), allocatable, intent(out) :: owner(:)
      end subroutine owners_interface
+
+  end interface
+
+  interface
+
+     module subroutine minimize(this, z, M, P)
+       class(lagrangian)    , intent(in)           :: this
+       class(abstract_field), intent(inout)        :: z
+       class(minimizer)     , intent(in), optional :: M
+       class(partitioner)   , intent(in), optional :: P
+     end subroutine minimize
 
   end interface
 

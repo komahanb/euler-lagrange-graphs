@@ -1,7 +1,6 @@
 !=====================================================================!
 ! Module for the continuous Lagrangian: its fields functions of the
-! coordinates of Omega, its default minimization Newton by GMRES,
-! preconditioned by a solve on the points of Omega.
+! coordinates of Omega.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -11,14 +10,7 @@ module operation_continuous_lagrangian
   use iso_fortran_env     , only : int64
   use operation_field     , only : manifold, abstract_field
   use operation_storage   , only : storage
-  use operation_manifold     , only : continuous_manifold
-  use operation_lagrangian   , only : lagrangian, minimizer, partitioner, MULTIPLIERS, DESIGN
-  use operation_storage      , only : pattern
-  use operation_newton       , only : newton
-  use operation_linear_solver, only : gmres, inner_solve, leading_part
-  use operation_hardware     , only : images
-  use operation_partitioner  , only : minimum_cut
-  use graph_incidence        , only : incidence_graph
+  use operation_lagrangian, only : lagrangian
 
   implicit none
 
@@ -36,7 +28,6 @@ module operation_continuous_lagrangian
      procedure :: preconditioner_entries => continuous_preconditioner_entries
      procedure :: extent                 => continuous_extent
      procedure :: nonzeros               => continuous_nonzeros
-     procedure :: minimize               => continuous_minimize
   end type continuous_lagrangian
 
 contains
@@ -134,45 +125,5 @@ contains
 
   end function continuous_nonzeros
 
-  subroutine continuous_minimize(this, z, M, P)
-
-    class(continuous_lagrangian), intent(in)           :: this
-    class(abstract_field)       , intent(inout)        :: z
-    class(minimizer)            , intent(in), optional :: M
-    class(partitioner)          , intent(in), optional :: P
-
-    type(leading_part)                  :: leading
-    type(gmres)                         :: coarse, fine
-    type(inner_solve)                   :: inner
-    type(newton)                        :: figure
-    type(minimum_cut)                   :: cut
-    type(images)                        :: machine
-    type(pattern)                       :: problem
-    class(incidence_graph), allocatable :: share
-    integer                             :: a, b
-
-    ! The problem graph, from the blocks, partitioned onto the machine
-    do a = MULTIPLIERS, DESIGN
-       do b = MULTIPLIERS, DESIGN
-          call this % block_entries(z, a, b, problem)
-       end do
-    end do
-    call problem % complete()
-    share = cut % partition(problem % graph, machine)
-
-    ! The default figure, built inside out: GMRES on Omega, its inner a
-    ! solve on the points of Omega, by GMRES on the leading part
-    allocate(coarse % inner, source = leading)
-    allocate(inner % inner, source = coarse)
-    select type (omega => z % manifold)
-    class is (continuous_manifold)
-       inner % manifold => omega % points
-    end select
-    allocate(fine % inner, source = inner)
-    allocate(figure % solver, source = fine)
-
-    call figure % minimize(this, z)
-
-  end subroutine continuous_minimize
 
 end module operation_continuous_lagrangian

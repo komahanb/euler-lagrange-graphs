@@ -1,7 +1,8 @@
 !=====================================================================!
 ! Module for Newton's method: the step solves the second partials
 ! against the stationarity, by its linear solver, until the norm of
-! the stationarity meets the estimate.
+! the stationarity meets the estimate, or the step no longer changes
+! the unknowns.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -38,11 +39,16 @@ contains
 
     do
 
+       ! The stationarity reduced to the estimate of the error
        g = L % stationarity(z)
-       if (sqrt(g % manifold % inner_product(g, g)) <= z % outcome % estimate) exit
+       z % outcome % stationarity = sqrt(g % manifold % inner_product(g, g))
+       if (z % outcome % stationarity <= z % outcome % estimate) exit
 
+       ! The step, unless it no longer changes z: the rounding of the
+       ! arithmetic is reached
        call g % multiply(-1.0_dp)
        dz = this % solver % solve(L, z, g)
+       if (sqrt(dz % manifold % inner_product(dz, dz)) <= epsilon(1.0_dp) * sqrt(z % manifold % inner_product(z, z))) exit
        call z % add(dz)
 
     end do

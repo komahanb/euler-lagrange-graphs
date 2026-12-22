@@ -16,7 +16,7 @@ module operation_storage
   implicit none
 
   private
-  public :: storage, dense, sparse, distributed, resident, pattern, UNKNOWNS, ENTRIES
+  public :: storage, dense, sparse, distributed, resident, UNKNOWNS, ENTRIES
 
   integer, parameter :: UNKNOWNS = GRAPH_SIDE_A, ENTRIES = GRAPH_SIDE_B
 
@@ -61,12 +61,18 @@ module operation_storage
   end type dense
 
   !=====================================================================!
-  ! Type that models a sparse matrix, its entries in rows and columns
+  ! Type that models a sparse matrix. Its entries arrive in rows and
+  ! columns; complete builds from them, once, its structure, and
+  ! releases them: the
+  ! incidence graph of the unknowns (UNKNOWNS) and the entries
+  ! (ENTRIES), each entry incident on its row and its column. The
+  ! structure is the problem graph a partitioner reads
   !=====================================================================!
 
   type, extends(storage) :: sparse
-     integer(int64), allocatable :: rows(:), columns(:)
-     real(dp)      , allocatable :: values(:)
+     integer(int64)        , allocatable :: rows(:), columns(:)
+     real(dp)              , allocatable :: values(:)
+     class(incidence_graph), allocatable :: graph
    contains
      procedure :: add      => sparse_add
      procedure :: complete => sparse_complete
@@ -97,18 +103,6 @@ module operation_storage
      procedure :: complete => resident_complete
   end type resident
 
-  !=====================================================================!
-  ! Type that models where the entries are: after complete, graph is
-  ! the incidence graph of the unknowns (UNKNOWNS) and the entries
-  ! (ENTRIES), the problem graph a partitioner reads
-  !=====================================================================!
-
-  type, extends(storage) :: pattern
-     class(incidence_graph), allocatable :: graph
-   contains
-     procedure :: add      => pattern_add
-     procedure :: complete => pattern_complete
-  end type pattern
 
 contains
 
@@ -144,7 +138,7 @@ contains
 
     class(sparse), intent(inout) :: this
 
-
+    error stop
 
   end subroutine sparse_complete
 
@@ -184,22 +178,5 @@ contains
 
   end subroutine resident_complete
 
-  subroutine pattern_add(this, row, column, value)
-
-    class(pattern)    , intent(inout) :: this
-    integer(int64), intent(in)    :: row, column
-    real(dp)      , intent(in)    :: value
-
-    error stop
-
-  end subroutine pattern_add
-
-  subroutine pattern_complete(this)
-
-    class(pattern), intent(inout) :: this
-
-    error stop
-
-  end subroutine pattern_complete
 
 end module operation_storage

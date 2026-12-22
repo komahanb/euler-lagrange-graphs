@@ -26,12 +26,13 @@ module operation_field
 
   !=====================================================================!
   ! Type that models what a minimization reports of a field: the norm
-  ! of its stationarity and the estimate of its error
+  ! of its stationarity, and the estimate of its error, to which the
+  ! stationarity is reduced; zero until a discretization estimates it
   !=====================================================================!
 
   type :: outcome
      real(dp) :: stationarity = huge(1.0_dp)
-     real(dp) :: estimate     = huge(1.0_dp)
+     real(dp) :: estimate     = 0.0_dp
   end type outcome
 
   !=====================================================================!

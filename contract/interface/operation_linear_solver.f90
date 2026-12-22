@@ -55,6 +55,7 @@ module operation_linear_solver
   end interface
 
   ! a Krylov iteration on the action of the second partials, its preconditioner inner
+  ! cost: its iterations of second_partial and its Krylov vectors, with its inner
   type, extends(linear_solver) :: gmres
    contains
      procedure :: solve => gmres_solve
@@ -62,6 +63,7 @@ module operation_linear_solver
   end type gmres
 
   ! the step restricted onto manifold, solved there by inner, prolonged back
+  ! cost: its inner's on the coarser manifold, and the two maps
   type, extends(linear_solver) :: inner_solve
      class(manifold), pointer :: manifold => null()
    contains
@@ -70,6 +72,7 @@ module operation_linear_solver
   end type inner_solve
 
   ! the leading part of the second partials, solved by inner
+  ! cost: the nonzeros of the leading part, in a sparse storage, with its inner
   type, extends(linear_solver) :: leading_part
      type(sparse) :: matrix
    contains
@@ -78,6 +81,7 @@ module operation_linear_solver
   end type leading_part
 
   ! one block eliminated where cost(L) is least, the rest solved by inner
+  ! cost: the block eliminated, dense, and its inner on the rest
   type, extends(linear_solver) :: elimination
    contains
      procedure :: solve => elimination_solve
@@ -85,6 +89,7 @@ module operation_linear_solver
   end type elimination
 
   ! every block in one dense matrix, factored
+  ! cost: n**3 / 3 operations and 8 n**2 bytes, n the sum of the extents
   type, extends(linear_solver) :: dense_direct
      type(dense) :: matrix
    contains
@@ -93,6 +98,7 @@ module operation_linear_solver
   end type dense_direct
 
   ! a sweep over the rows
+  ! cost: its sweeps over the nonzeros, in a sparse storage
   type, extends(linear_solver) :: gauss_seidel
    contains
      procedure :: solve => gauss_seidel_solve
@@ -100,6 +106,7 @@ module operation_linear_solver
   end type gauss_seidel
 
   ! a hierarchy of manifolds, the coarsest solved by inner
+  ! cost: its levels, the coarsest by inner
   type, extends(linear_solver) :: multigrid
    contains
      procedure :: solve => multigrid_solve

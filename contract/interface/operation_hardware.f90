@@ -61,12 +61,10 @@ module operation_hardware
    contains
      procedure :: count             => images_count
      procedure :: incident          => images_incident
-     procedure :: has_part_relation => images_has_part_relation
      procedure :: num_parts         => images_num_parts
      procedure :: owner_part        => images_owner_part
      procedure :: owned             => images_owned
      procedure :: halo              => images_halo
-     procedure :: overlap           => images_overlap
      procedure :: inner             => images_inner
      procedure :: time              => images_time
      procedure :: memory            => images_memory
@@ -97,15 +95,6 @@ contains
 
   end function images_incident
 
-  function images_has_part_relation(this) result(parted)
-
-    class(images), intent(in) :: this
-    logical                     :: parted
-
-    parted = .false.
-    error stop
-
-  end function images_has_part_relation
 
   function images_num_parts(this) result(n)
 
@@ -153,17 +142,6 @@ contains
 
   end function images_halo
 
-  function images_overlap(this, side, part) result(members)
-
-    class(images), intent(in) :: this
-    integer        , intent(in) :: side
-    integer(int64) , intent(in) :: part
-    integer(int64), allocatable :: members(:)
-
-    allocate(members(0))
-    error stop
-
-  end function images_overlap
 
   function images_inner(this, part) result(g)
 

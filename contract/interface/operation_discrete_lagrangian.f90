@@ -10,7 +10,7 @@ module operation_discrete_lagrangian
   use iso_fortran_env     , only : int64
   use operation_field     , only : manifold, abstract_field
   use operation_storage   , only : storage
-  use operation_lagrangian, only : lagrangian, minimizer, partitioner
+  use operation_lagrangian, only : lagrangian
 
   implicit none
 
@@ -28,7 +28,6 @@ module operation_discrete_lagrangian
      procedure :: preconditioner_entries => discrete_preconditioner_entries
      procedure :: extent                 => discrete_extent
      procedure :: nonzeros               => discrete_nonzeros
-     procedure :: minimize               => discrete_minimize
   end type discrete_lagrangian
 
 contains
@@ -126,15 +125,5 @@ contains
 
   end function discrete_nonzeros
 
-  subroutine discrete_minimize(this, z, M, P)
-
-    class(discrete_lagrangian), intent(in)           :: this
-    class(abstract_field)     , intent(inout)        :: z
-    class(minimizer)          , intent(in), optional :: M
-    class(partitioner)        , intent(in), optional :: P
-
-    error stop
-
-  end subroutine discrete_minimize
 
 end module operation_discrete_lagrangian

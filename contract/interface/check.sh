@@ -20,6 +20,7 @@ files="graph_incidence \
        operation_linear_solver \
        operation_newton \
        operation_partitioner \
+       operation_lagrangian_minimization \
        operation_discrete_lagrangian \
        operation_continuous_lagrangian \
        front_end"
