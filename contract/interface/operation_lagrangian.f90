@@ -32,6 +32,7 @@ module operation_lagrangian
   use operation_field  , only : abstract_field
   use operation_storage, only : storage
   use operation_cost   , only : cost
+  use operation_memory , only : memory
   use graph_incidence  , only : incidence_graph
   use operation_hardware, only : hardware
 
@@ -86,7 +87,8 @@ module operation_lagrangian
    contains
 
      procedure(minimize_interface), deferred :: minimize
-     procedure(cost_interface)              , deferred :: cost
+     procedure(cost_interface)    , deferred :: cost
+     procedure(demand_interface)  , deferred :: demand
 
   end type minimizer
 
@@ -191,6 +193,15 @@ module operation_lagrangian
        class(abstract_field), intent(in) :: z
        type(cost)                        :: c
      end function cost_interface
+
+     ! The memory a minimization of L from z holds at its peak
+     function demand_interface(this, L, z) result(m)
+       import :: minimizer, lagrangian, abstract_field, memory
+       class(minimizer)     , intent(in) :: this
+       class(lagrangian)    , intent(in) :: L
+       class(abstract_field), intent(in) :: z
+       type(memory)                      :: m
+     end function demand_interface
 
      ! The part that owns each member of the problem, one of the
      ! machine's parts: the problem and the machine share one part

@@ -13,6 +13,7 @@ module operation_newton
 
   use iso_fortran_env        , only : dp => real64
   use operation_cost         , only : cost
+  use operation_memory       , only : memory
   use operation_field        , only : abstract_field
   use operation_lagrangian   , only : lagrangian, minimizer
   use operation_linear_solver, only : linear_solver
@@ -27,6 +28,7 @@ module operation_newton
    contains
      procedure :: minimize => newton_minimize
      procedure :: cost     => newton_cost
+     procedure :: demand   => newton_demand
   end type newton
 
 contains
@@ -75,5 +77,22 @@ contains
     error stop
 
   end function newton_cost
+
+  !=====================================================================!
+  ! Newton holds z, the stationarity g and the step dz while its solver
+  ! solves: the solver's peak and three fields
+  !=====================================================================!
+
+  function newton_demand(this, L, z) result(m)
+
+    class(newton)        , intent(in) :: this
+    class(lagrangian)    , intent(in) :: L
+    class(abstract_field), intent(in) :: z
+    type(memory)                      :: m
+
+    m = this % solver % demand(L, z)
+    m % fields = m % fields + 3
+
+  end function newton_demand
 
 end module operation_newton

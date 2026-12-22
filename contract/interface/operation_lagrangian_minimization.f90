@@ -6,7 +6,7 @@
 ! chooses the solver of least time on the share. At each degree the
 ! structure of L's second partials, without values, is partitioned
 ! onto the machine, z split by the share, and the minimizer used if
-! its cost fits. Then the degree is raised by the residual of L
+! the memory model admits its demand. Then the degree is raised by the residual of L
 ! against the goal error, while a raise lowers the goal error.
 !
 ! Nothing here fills the second partials: a solver fills the blocks
@@ -63,9 +63,9 @@ contains
        ! split by the share; every field L makes from z takes z's share
        allocate(z % share, source = partitioning % partition(this % structure(), machine))
 
-       ! The minimizer, if it fits
-       if (machine % elapsed(figure % cost(this, z), z) >= huge(1.0_dp)) &
-            & error stop 'minimize: the minimizer does not fit in memory'
+       ! The minimizer, if the memory model admits it
+       if (.not. machine % admits(figure % demand(this, z), z)) &
+            & error stop 'minimize: the memory model does not admit the minimizer'
        call figure % minimize(this, z)
        deallocate(z % share)
 

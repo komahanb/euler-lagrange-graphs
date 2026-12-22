@@ -1,8 +1,8 @@
 !=====================================================================!
 ! Module for the storage of the entries of a matrix. The Lagrangian
 ! adds its entries into a storage the solver owns and sized; each
-! storage decides how the entries are stored, and reports what that
-! costs. A block of the second partials is held in its form, by
+! storage decides how the entries are stored, and reports the bytes
+! it holds, its demand on the memory model. A block of the second partials is held in its form, by
 ! block_form; rows and columns are those of the block.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
@@ -10,9 +10,9 @@
 
 module operation_storage
 
-  use iso_fortran_env, only : dp => real64, int64
-  use graph_incidence, only : incidence_graph
-  use operation_cost , only : cost
+  use iso_fortran_env , only : dp => real64, int64
+  use graph_incidence , only : incidence_graph
+  use operation_memory, only : memory
 
   implicit none
 
@@ -30,7 +30,7 @@ module operation_storage
      procedure(reserve_interface) , deferred :: reserve    ! sized for a matrix of this size
      procedure(add_interface)     , deferred :: add        ! entry (row, column) += value
      procedure(complete_interface), deferred :: complete   ! after the last add
-     procedure(cost_interface)    , deferred :: cost       ! of a matrix of this size
+     procedure(demand_interface)  , deferred :: demand     ! bytes held for a matrix of this size
 
   end type storage
 
@@ -54,12 +54,12 @@ module operation_storage
        class(storage), intent(inout) :: this
      end subroutine complete_interface
 
-     function cost_interface(this, rows, columns, entries) result(c)
-       import :: storage, cost, int64
+     function demand_interface(this, rows, columns, entries) result(m)
+       import :: storage, memory, int64
        class(storage), intent(in) :: this
        integer(int64), intent(in) :: rows, columns, entries
-       type(cost)                 :: c
-     end function cost_interface
+       type(memory)               :: m
+     end function demand_interface
 
   end interface
 
@@ -85,7 +85,7 @@ module operation_storage
      procedure :: reserve  => dense_reserve
      procedure :: add      => dense_add
      procedure :: complete => dense_complete
-     procedure :: cost     => dense_cost
+     procedure :: demand   => dense_demand
   end type dense
 
   !=====================================================================!
@@ -100,38 +100,37 @@ module operation_storage
      procedure :: reserve  => sparse_reserve
      procedure :: add      => sparse_add
      procedure :: complete => sparse_complete
-     procedure :: cost     => sparse_cost
+     procedure :: demand   => sparse_demand
   end type sparse
 
   !=====================================================================!
   ! Type that models a sparse matrix whose rows are owned by the parts
   ! of a share: complete sends each entry of a row another part owns
-  ! to it, one exchange more than a sparse matrix costs
+  ! to it, one exchange, which the solver that completes it counts
   !=====================================================================!
 
   type, extends(sparse) :: distributed
      class(incidence_graph), pointer :: share => null()
    contains
      procedure :: complete => distributed_complete
-     procedure :: cost     => distributed_cost
   end type distributed
 
   !=====================================================================!
   ! Type that models a sparse matrix on a device: complete moves its
-  ! entries there, one exchange more than a sparse matrix costs
+  ! entries there, one exchange, which the solver that completes it
+  ! counts
   !=====================================================================!
 
   type, extends(sparse) :: resident
    contains
      procedure :: complete => resident_complete
-     procedure :: cost     => resident_cost
   end type resident
 
 contains
 
   subroutine dense_reserve(this, rows, columns, entries)
 
-    class(dense)      , intent(inout) :: this
+    class(dense)  , intent(inout) :: this
     integer(int64), intent(in)    :: rows, columns, entries
 
     allocate(this % values(rows, columns), source = 0.0_dp)
@@ -140,7 +139,7 @@ contains
 
   subroutine dense_add(this, row, column, value)
 
-    class(dense)      , intent(inout) :: this
+    class(dense)  , intent(inout) :: this
     integer(int64), intent(in)    :: row, column
     real(dp)      , intent(in)    :: value
 
@@ -154,19 +153,19 @@ contains
 
   end subroutine dense_complete
 
-  function dense_cost(this, rows, columns, entries) result(c)
+  function dense_demand(this, rows, columns, entries) result(m)
 
-    class(dense)      , intent(in) :: this
+    class(dense)  , intent(in) :: this
     integer(int64), intent(in) :: rows, columns, entries
-    type(cost)                 :: c
+    type(memory)               :: m
 
-    c % bytes = real(rows, dp) * real(columns, dp) * real(storage_size(1.0_dp) / 8, dp)
+    m % bytes = real(rows, dp) * real(columns, dp) * real(storage_size(1.0_dp) / 8, dp)
 
-  end function dense_cost
+  end function dense_demand
 
   subroutine sparse_reserve(this, rows, columns, entries)
 
-    class(sparse)     , intent(inout) :: this
+    class(sparse) , intent(inout) :: this
     integer(int64), intent(in)    :: rows, columns, entries
 
     allocate(this % rows(entries), this % columns(entries), this % values(entries))
@@ -175,7 +174,7 @@ contains
 
   subroutine sparse_add(this, row, column, value)
 
-    class(sparse)     , intent(inout) :: this
+    class(sparse) , intent(inout) :: this
     integer(int64), intent(in)    :: row, column
     real(dp)      , intent(in)    :: value
 
@@ -191,15 +190,15 @@ contains
 
   end subroutine sparse_complete
 
-  function sparse_cost(this, rows, columns, entries) result(c)
+  function sparse_demand(this, rows, columns, entries) result(m)
 
-    class(sparse)     , intent(in) :: this
+    class(sparse) , intent(in) :: this
     integer(int64), intent(in) :: rows, columns, entries
-    type(cost)                 :: c
+    type(memory)               :: m
 
-    c % bytes = real(entries, dp) * (real(storage_size(1.0_dp) / 8, dp) + 2 * real(storage_size(1_int64) / 8, dp))
+    m % bytes = real(entries, dp) * (real(storage_size(1.0_dp) / 8, dp) + 2 * real(storage_size(1_int64) / 8, dp))
 
-  end function sparse_cost
+  end function sparse_demand
 
 
   subroutine distributed_complete(this)
@@ -210,16 +209,6 @@ contains
 
   end subroutine distributed_complete
 
-  function distributed_cost(this, rows, columns, entries) result(c)
-
-    class(distributed), intent(in) :: this
-    integer(int64), intent(in) :: rows, columns, entries
-    type(cost)                 :: c
-
-    c = this % sparse % cost(rows, columns, entries)
-    c % exchanges = c % exchanges + 1
-
-  end function distributed_cost
 
 
   subroutine resident_complete(this)
@@ -230,15 +219,5 @@ contains
 
   end subroutine resident_complete
 
-  function resident_cost(this, rows, columns, entries) result(c)
-
-    class(resident)   , intent(in) :: this
-    integer(int64), intent(in) :: rows, columns, entries
-    type(cost)                 :: c
-
-    c = this % sparse % cost(rows, columns, entries)
-    c % exchanges = c % exchanges + 1
-
-  end function resident_cost
 
 end module operation_storage

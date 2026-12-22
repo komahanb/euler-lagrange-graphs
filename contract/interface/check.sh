@@ -12,6 +12,7 @@ trap 'rm -rf "$build"' EXIT
 
 files="graph_incidence \
        operation_cost \
+       operation_memory \
        operation_field \
        operation_manifold \
        operation_storage \

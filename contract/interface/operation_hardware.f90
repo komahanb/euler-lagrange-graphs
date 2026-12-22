@@ -1,9 +1,10 @@
 !=====================================================================!
 ! Module for the hardware: an incidence graph of processors (side A)
 ! and links (side B). A cable is a link of two processors; a switch
-! or a node's shared memory is one link of many. Its costs are read
-! through time and memory, and a cost on a partitioned problem by
-! elapsed. The problem and the machine share one part relation: a
+! or a node's shared memory is one link of many. It turns a cost into
+! seconds, time on one member and elapsed on a partitioned problem,
+! and supplies the memory model, capacity on one processor, admits
+! comparing a demand with it on every part. The problem and the machine share one part relation: a
 ! part of the problem is placed on the processors the machine's same
 ! part owns. A processor that is itself a graph, a node of cores or
 ! a device, is the graph of its part, inner.
@@ -16,6 +17,7 @@ module operation_hardware
   use iso_fortran_env  , only : dp => real64, int64
   use graph_incidence  , only : incidence_graph, GRAPH_SIDE_A, GRAPH_SIDE_B
   use operation_cost   , only : cost
+  use operation_memory , only : memory
   use operation_field  , only : abstract_field
 
   implicit none
@@ -29,17 +31,17 @@ module operation_hardware
 
    contains
 
-     procedure(time_interface)  , deferred :: time      ! seconds one member takes for a cost
-     procedure(memory_interface), deferred :: memory    ! bytes one processor stores
-     procedure, non_overridable          :: capacity  ! bytes a problem split as z is may store
-     procedure, non_overridable          :: elapsed   ! seconds a cost takes on z's share
+     procedure(time_interface)    , deferred :: time       ! seconds one member takes for a cost
+     procedure(capacity_interface), deferred :: capacity   ! bytes one processor holds
+     procedure, non_overridable            :: admits     ! a demand that fits on every part of z's share
+     procedure, non_overridable            :: elapsed    ! seconds a cost takes on z's share
 
   end type hardware
 
   abstract interface
 
-     ! A processor: the operations at its rate. A link: its latency once
-     ! an exchange, and the bytes at its bandwidth.
+     ! A processor: the operations at its rate. A link: once an exchange,
+     ! its latency and the bytes the exchange sends at its bandwidth.
      function time_interface(this, side, member, c) result(t)
        import :: hardware, cost, dp, int64
        class(hardware), intent(in) :: this
@@ -49,12 +51,12 @@ module operation_hardware
        real(dp)                    :: t
      end function time_interface
 
-     function memory_interface(this, member) result(bytes)
+     function capacity_interface(this, member) result(bytes)
        import :: hardware, dp, int64
        class(hardware), intent(in) :: this
        integer(int64) , intent(in) :: member
        real(dp)                    :: bytes
-     end function memory_interface
+     end function capacity_interface
 
   end interface
 
@@ -73,52 +75,60 @@ module operation_hardware
      procedure :: halo              => images_halo
      procedure :: inner             => images_inner
      procedure :: time              => images_time
-     procedure :: memory            => images_memory
+     procedure :: capacity          => images_capacity
   end type images
 
 contains
 
   !=====================================================================!
-  ! The memory limit of the cost model: the bytes a problem split as z
-  ! is may store whole, the least over the parts of the memory of the
-  ! processors of the machine's same part over the part's share of the
-  ! members of side A
+  ! The memory model's test: on every part of z's share, the part's
+  ! share of the demand's bytes, by the members of side A it owns, and
+  ! the halo of each field the demand holds, what one exchange of z's
+  ! halo sends, within the capacity of the processors of the machine's
+  ! same part
   !=====================================================================!
 
-  function capacity(this, z) result(bytes)
+  function admits(this, m, z) result(fits)
 
     class(hardware)      , intent(in) :: this
+    type(memory)         , intent(in) :: m
     class(abstract_field), intent(in) :: z
-    real(dp)                          :: bytes
+    logical                           :: fits
 
+    type(cost)                  :: halo
+    real(dp)                    :: fraction, supply
     integer(int64), allocatable :: hosts(:)
-    real(dp)                    :: fraction, memory
     integer(int64)              :: part, p
 
-    bytes = huge(1.0_dp)
+    fits = .true.
 
     do part = 1, z % share % num_parts()
 
+       ! The supply: the capacity of the part's processors
        hosts  = this % owned(PROCESSORS, part)
-       memory = 0.0_dp
+       supply = 0.0_dp
        do p = 1, size(hosts, kind = int64)
-          memory = memory + this % memory(hosts(p))
+          supply = supply + this % capacity(hosts(p))
        end do
 
+       ! The demand on the part
        fraction = real(size(z % share % owned(GRAPH_SIDE_A, part)), dp) / real(z % share % count(GRAPH_SIDE_A), dp)
-       bytes    = min(bytes, memory / fraction)
+       halo     = z % cost(part)
+       if (fraction * m % bytes + real(m % fields, dp) * halo % bytes > supply) then
+          fits = .false.
+          return
+       end if
 
     end do
 
-  end function capacity
+  end function admits
 
   !=====================================================================!
   ! The time of a cost on the share z is split by: each part's share of
-  ! the work, by the members of side A it owns, divided among the
-  ! processors of the machine's same part; its halo exchanges, z's own
-  ! cost of one, over the slowest link of those processors. The
-  ! slowest part is the time; huge when the cost's bytes exceed the
-  ! capacity
+  ! the operations, by the members of side A it owns, divided among the
+  ! processors of the machine's same part; its exchanges, each sending
+  ! z's halo on the part and the bytes of c's own, over the slowest
+  ! link of those processors. The slowest part is the time
   !=====================================================================!
 
   function elapsed(this, c, z) result(t)
@@ -133,22 +143,19 @@ contains
     integer(int64), allocatable :: hosts(:), connections(:)
     integer(int64)              :: part, p, k
 
-    t = huge(1.0_dp)
-    if (c % bytes > this % capacity(z)) return
     t = 0.0_dp
 
     do part = 1, z % share % num_parts()
 
-       ! The part's processors, and its share of the work among them
+       ! The part's processors, and its share of the operations among them
        hosts    = this % owned(PROCESSORS, part)
        fraction = real(size(z % share % owned(GRAPH_SIDE_A, part)), dp) / real(z % share % count(GRAPH_SIDE_A), dp)
-       work     = cost(operations = fraction * c % operations / real(size(hosts), dp), &
-            &          bytes      = fraction * c % bytes      / real(size(hosts), dp))
+       work     = cost(operations = fraction * c % operations / real(size(hosts), dp))
 
-       ! Its halo, z's own cost of one exchange, as many as c makes
+       ! Its exchanges, each sending z's halo on the part and c's own bytes
        exchange = z % cost(part)
-       exchange % bytes     = exchange % bytes * real(c % exchanges, dp)
-       exchange % exchanges = exchange % exchanges * c % exchanges
+       exchange % exchanges = c % exchanges
+       exchange % bytes     = exchange % bytes + c % bytes
 
        part_time = 0.0_dp
        do p = 1, size(hosts, kind = int64)
@@ -260,7 +267,7 @@ contains
 
   end function images_time
 
-  function images_memory(this, member) result(bytes)
+  function images_capacity(this, member) result(bytes)
 
     class(images) , intent(in) :: this
     integer(int64), intent(in) :: member
@@ -269,6 +276,6 @@ contains
     bytes = 0.0_dp
     error stop
 
-  end function images_memory
+  end function images_capacity
 
 end module operation_hardware

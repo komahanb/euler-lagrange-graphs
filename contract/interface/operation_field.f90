@@ -128,8 +128,9 @@ module operation_field
        class(abstract_field), allocatable        :: y
      end function map_interface
 
-     ! One exchange of the halo of a part of the share: the bytes of the
-     ! values its halo reads, one exchange
+     ! One exchange of the halo of a part of the share: one exchange, and
+     ! the bytes it sends, the values its halo reads; the part holds as
+     ! many bytes of the halo
      function cost_interface(this, part) result(c)
        import :: abstract_field, cost, int64
        class(abstract_field), intent(in) :: this
