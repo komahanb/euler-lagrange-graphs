@@ -44,8 +44,7 @@ program front_end
   z = L % unknowns()
   call L % minimize(z)
   call L % minimize(z, P = minimum_cut())
-  call L % minimize(z, newton(solver = gmres(inner = inner_solve(inner = gmres(inner = leading_part()), &
-       & manifold = omega % points))))
+  call L % minimize(z, newton(solver = gmres(inner = inner_solve(inner = gmres(inner = leading_part())))))
 
   ! A field restricted onto the points of the mesh, and prolonged back
   uh = u % restriction(omega % points)

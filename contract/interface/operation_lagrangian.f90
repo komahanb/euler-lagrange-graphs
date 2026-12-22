@@ -9,8 +9,9 @@
 !
 ! The Lagrangian states facts: its stationarity over all three blocks
 ! alike, the action of its second partials, their entries into a
-! storage the solver owns, and the extents and nonzeros a cost model
-! reads. It names no hardware.
+! storage the solver owns, the extents and nonzeros a cost model
+! reads, and the estimate of its own discretization error. It names no
+! hardware.
 !
 ! The Lagrangian, the minimizer and the partitioner name each other
 ! (L % minimize(z, M, P)), so they share one module. The body of
@@ -71,6 +72,7 @@ module operation_lagrangian
      procedure(entries_interface)       , deferred :: preconditioner_entries ! its leading part
      procedure(extent_interface)        , deferred :: extent                 ! the unknowns of block a
      procedure(nonzeros_interface)      , deferred :: nonzeros               ! the entries of block (a, b)
+     procedure(estimate_interface)      , deferred :: estimate               ! the error of the discretization
 
      ! The minimization: M and P when present, the least cost when
      ! absent, written once for both sides (operation_lagrangian_minimization)
@@ -152,6 +154,15 @@ module operation_lagrangian
        integer(int64)                :: n
      end function nonzeros_interface
 
+     ! The adjoint estimate of the error of the discretization in the
+     ! objective: the residual weighted by the multipliers, at z
+     function estimate_interface(this, z) result(e)
+       import :: lagrangian, abstract_field, dp
+       class(lagrangian)    , intent(in) :: this
+       class(abstract_field), intent(in) :: z
+       real(dp)                          :: e
+     end function estimate_interface
+
      subroutine minimize_interface(this, L, z)
        import :: minimizer, lagrangian, abstract_field
        class(minimizer)     , intent(inout) :: this
@@ -166,8 +177,9 @@ module operation_lagrangian
        type(cost)                    :: c
      end function cost_interface
 
-     ! The part that owns each member of the problem, one part a
-     ! processor of the machine
+     ! The part that owns each member of the problem, one of the
+     ! machine's parts: the problem and the machine share one part
+     ! relation
      subroutine owners_interface(this, problem, machine, owner)
        import :: partitioner, incidence_graph, hardware, int64
        class(partitioner)         , intent(in)  :: this

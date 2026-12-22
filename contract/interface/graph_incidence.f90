@@ -9,7 +9,9 @@
 ! and the part relation. A whole graph is one part of itself. A graph
 ! whose parts are graphs returns each
 ! part's graph by inner, so graphs nest: a cluster's node is a graph
-! of cores, and a share of a problem is a graph of unknowns.
+! of cores, and a share of a problem is a graph of unknowns. A problem
+! partitioned onto a machine shares the machine's part relation: its
+! part k is placed on the processors the machine's part k owns.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!

@@ -1,8 +1,10 @@
 !=====================================================================!
 ! Module for Newton's method: the step solves the second partials
-! against the stationarity, by its linear solver, until the norm of
-! the stationarity meets the estimate, or the step no longer changes
-! the unknowns.
+! against the stationarity, by its linear solver, until the change a
+! step makes in the Lagrangian, the iteration's error in the objective,
+! is below the Lagrangian's estimate of its discretization's error in
+! the objective. Both are errors in the objective, so they compare;
+! there is no tolerance.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -37,19 +39,25 @@ contains
 
     class(abstract_field), allocatable :: g, dz
 
+    real(dp) :: change
+
     do
 
-       ! The stationarity reduced to the estimate of the error
+       ! The stationarity, and the estimate of the discretization's
+       ! error in the objective, at z
        g = L % stationarity(z)
        z % outcome % stationarity = sqrt(g % manifold % inner_product(g, g))
-       if (z % outcome % stationarity <= z % outcome % estimate) exit
+       z % outcome % estimate     = L % estimate(z)
 
-       ! The step, unless it no longer changes z: the rounding of the
-       ! arithmetic is reached
+       ! The step, and the change it makes in the Lagrangian, -<g, dz>/2:
+       ! the error of the iteration in the objective
        call g % multiply(-1.0_dp)
        dz = this % solver % solve(L, z, g)
-       if (sqrt(dz % manifold % inner_product(dz, dz)) <= epsilon(1.0_dp) * sqrt(z % manifold % inner_product(z, z))) exit
+       change = 0.5_dp * abs(g % manifold % inner_product(g, dz))
        call z % add(dz)
+
+       ! The iteration's error below the discretization's
+       if (change <= z % outcome % estimate) exit
 
     end do
 

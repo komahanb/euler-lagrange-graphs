@@ -7,7 +7,7 @@
 
 module operation_discrete_lagrangian
 
-  use iso_fortran_env     , only : int64
+  use iso_fortran_env     , only : dp => real64, int64
   use operation_field     , only : manifold, abstract_field
   use operation_storage   , only : storage
   use operation_lagrangian, only : lagrangian
@@ -28,6 +28,7 @@ module operation_discrete_lagrangian
      procedure :: preconditioner_entries => discrete_preconditioner_entries
      procedure :: extent                 => discrete_extent
      procedure :: nonzeros               => discrete_nonzeros
+     procedure :: estimate               => discrete_estimate
   end type discrete_lagrangian
 
 contains
@@ -125,5 +126,16 @@ contains
 
   end function discrete_nonzeros
 
+
+  function discrete_estimate(this, z) result(e)
+
+    class(discrete_lagrangian), intent(in) :: this
+    class(abstract_field)     , intent(in) :: z
+    real(dp)                               :: e
+
+    e = 0.0_dp
+    error stop
+
+  end function discrete_estimate
 
 end module operation_discrete_lagrangian

@@ -7,7 +7,7 @@
 
 module operation_continuous_lagrangian
 
-  use iso_fortran_env     , only : int64
+  use iso_fortran_env     , only : dp => real64, int64
   use operation_field     , only : manifold, abstract_field
   use operation_storage   , only : storage
   use operation_lagrangian, only : lagrangian
@@ -28,6 +28,7 @@ module operation_continuous_lagrangian
      procedure :: preconditioner_entries => continuous_preconditioner_entries
      procedure :: extent                 => continuous_extent
      procedure :: nonzeros               => continuous_nonzeros
+     procedure :: estimate               => continuous_estimate
   end type continuous_lagrangian
 
 contains
@@ -125,5 +126,16 @@ contains
 
   end function continuous_nonzeros
 
+
+  function continuous_estimate(this, z) result(e)
+
+    class(continuous_lagrangian), intent(in) :: this
+    class(abstract_field)       , intent(in) :: z
+    real(dp)                                 :: e
+
+    e = 0.0_dp
+    error stop
+
+  end function continuous_estimate
 
 end module operation_continuous_lagrangian

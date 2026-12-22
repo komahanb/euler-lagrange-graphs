@@ -2,7 +2,13 @@
 ! Module for the linear solvers of a Newton step: H dz = -g, H the
 ! second partials of a Lagrangian at z. A solver that solves a part
 ! of the problem by another solver names it inner; inner is
-! unallocated at a leaf.
+! unallocated at a leaf. Each kind reports its cost: what it
+! computes, its storage by the storage's own cost, and its exchanges.
+! A solver that fills no storage, such as gmres, never fills the
+! second partials.
+!
+! The kinds are all here, and least_time chooses among them: a new
+! kind is added here alone.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -10,15 +16,18 @@
 module operation_linear_solver
 
   use iso_fortran_env     , only : dp => real64, int64
+  use graph_incidence     , only : incidence_graph
   use operation_cost      , only : cost
-  use operation_field     , only : manifold, abstract_field
+  use operation_field     , only : abstract_field
+  use operation_manifold  , only : continuous_manifold
   use operation_storage   , only : dense, sparse
+  use operation_hardware  , only : hardware
   use operation_lagrangian, only : lagrangian, MULTIPLIERS, DESIGN
 
   implicit none
 
   private
-  public :: linear_solver, gmres, inner_solve, leading_part, elimination, dense_direct, gauss_seidel, multigrid
+  public :: linear_solver, gmres, inner_solve, leading_part, elimination, dense_direct, gauss_seidel, multigrid, least_time
 
   !=====================================================================!
   ! Type that models a linear solver
@@ -54,25 +63,28 @@ module operation_linear_solver
 
   end interface
 
-  ! a Krylov iteration on the action of the second partials, its preconditioner inner
-  ! cost: its iterations of second_partial and its Krylov vectors, with its inner
+  ! a Krylov iteration on the action of the second partials, its
+  ! preconditioner inner. cost: its iterations of second_partial, one
+  ! exchange each, and its Krylov basis, an extent by iterations dense
+  ! storage; nothing filled
   type, extends(linear_solver) :: gmres
    contains
      procedure :: solve => gmres_solve
      procedure :: cost  => gmres_cost
   end type gmres
 
-  ! the step restricted onto manifold, solved there by inner, prolonged back
-  ! cost: its inner's on the coarser manifold, and the two maps
+  ! the step restricted onto the points of L's manifold, solved there
+  ! by inner, prolonged back. cost: its inner's on the points, and the
+  ! two maps; on a manifold that is its own points it does not fit
   type, extends(linear_solver) :: inner_solve
-     class(manifold), pointer :: manifold => null()
    contains
      procedure :: solve => inner_solve_solve
      procedure :: cost  => inner_solve_cost
   end type inner_solve
 
-  ! the leading part of the second partials, solved by inner
-  ! cost: the nonzeros of the leading part, in a sparse storage, with its inner
+  ! the leading part of the second partials, filled into a sparse
+  ! storage, solved by inner. cost: the storage's cost of the leading
+  ! part's nonzeros, with its inner's
   type, extends(linear_solver) :: leading_part
      type(sparse) :: matrix
    contains
@@ -80,16 +92,19 @@ module operation_linear_solver
      procedure :: cost  => leading_part_cost
   end type leading_part
 
-  ! one block eliminated where cost(L) is least, the rest solved by inner
-  ! cost: the block eliminated, dense, and its inner on the rest
+  ! one block eliminated where cost(L) is least, the rest solved by
+  ! inner. cost: the dense storage's cost of the block, with its
+  ! inner's
   type, extends(linear_solver) :: elimination
+     type(dense) :: matrix
    contains
      procedure :: solve => elimination_solve
      procedure :: cost  => elimination_cost
   end type elimination
 
-  ! every block in one dense matrix, factored
-  ! cost: n**3 / 3 operations and 8 n**2 bytes, n the sum of the extents
+  ! every block in one dense matrix, factored. cost: n**3 / 3
+  ! operations and the dense storage's cost of n by n, n the sum of
+  ! the extents
   type, extends(linear_solver) :: dense_direct
      type(dense) :: matrix
    contains
@@ -97,21 +112,42 @@ module operation_linear_solver
      procedure :: cost  => dense_direct_cost
   end type dense_direct
 
-  ! a sweep over the rows
-  ! cost: its sweeps over the nonzeros, in a sparse storage
+  ! a sweep over the rows of the second partials, filled into a sparse
+  ! storage. cost: its sweeps over the nonzeros, and the storage's
+  ! cost
   type, extends(linear_solver) :: gauss_seidel
+     type(sparse) :: matrix
    contains
      procedure :: solve => gauss_seidel_solve
      procedure :: cost  => gauss_seidel_cost
   end type gauss_seidel
 
-  ! a hierarchy of manifolds, the coarsest solved by inner
-  ! cost: its levels, the coarsest by inner
+  ! a hierarchy of manifolds, the coarsest solved by inner. cost: its
+  ! levels, with its inner
   type, extends(linear_solver) :: multigrid
    contains
      procedure :: solve => multigrid_solve
      procedure :: cost  => multigrid_cost
   end type multigrid
+
+  !=====================================================================!
+  ! Type that models the default: the kind, with its inner, of least
+  ! time on a machine and a share of the problem that fits there. The
+  ! choice is made bottom up: the leaves first, then each kind with an
+  ! inner, its inner the least so far, again while a round lowers the
+  ! least time. inner_solve's inner is least_time itself on the points,
+  ! where inner_solve does not fit, so the descent ends there. Once
+  ! made, the choice is inner.
+  !=====================================================================!
+
+  type, extends(linear_solver) :: least_time
+     class(hardware)       , pointer :: machine => null()
+     class(incidence_graph), pointer :: share   => null()
+   contains
+     procedure :: solve  => least_time_solve
+     procedure :: cost   => least_time_cost
+     procedure :: choice => least_time_choice
+  end type least_time
 
 contains
 
@@ -149,16 +185,23 @@ contains
 
     class(abstract_field), allocatable :: zh, gh, dzh, Lh
 
-    zh = z % restriction(this % manifold)
-    gh = g % restriction(this % manifold)
-    Lh = L % restriction(this % manifold)
+    select type (omega => L % manifold)
+    class is (continuous_manifold)
 
-    select type (Lh)
-    class is (lagrangian)
-       dzh = this % inner % solve(Lh, zh, gh)
+       zh = z % restriction(omega % points)
+       gh = g % restriction(omega % points)
+       Lh = L % restriction(omega % points)
+
+       select type (Lh)
+       class is (lagrangian)
+          dzh = this % inner % solve(Lh, zh, gh)
+       end select
+
+       dz = dzh % prolongation(omega)
+
+    class default
+       error stop 'inner_solve: the manifold is its own points'
     end select
-
-    dz = dzh % prolongation(z % manifold)
 
   end function inner_solve_solve
 
@@ -299,5 +342,96 @@ contains
     error stop
 
   end function multigrid_cost
+
+  function least_time_solve(this, L, z, g) result(dz)
+
+    class(least_time)    , intent(inout) :: this
+    class(lagrangian)    , intent(in)    :: L
+    class(abstract_field), intent(in)    :: z, g
+    class(abstract_field), allocatable   :: dz
+
+    if (.not. allocated(this % inner)) this % inner = this % choice(L)
+    dz = this % inner % solve(L, z, g)
+
+  end function least_time_solve
+
+  function least_time_cost(this, L) result(c)
+
+    class(least_time), intent(in) :: this
+    class(lagrangian), intent(in) :: L
+    type(cost)                    :: c
+
+    class(linear_solver), allocatable :: chosen
+
+    chosen = this % choice(L)
+    c = chosen % cost(L)
+
+  end function least_time_cost
+
+  recursive function least_time_choice(this, L) result(chosen)
+
+    class(least_time)   , intent(in)  :: this
+    class(lagrangian)   , intent(in)  :: L
+    class(linear_solver), allocatable :: chosen
+
+    type(dense_direct) :: direct
+    type(gauss_seidel) :: sweep
+    type(gmres)        :: krylov
+    type(leading_part) :: leading
+    type(elimination)  :: eliminated
+    type(multigrid)    :: hierarchy
+    type(inner_solve)  :: points
+    real(dp)           :: least, previous
+
+    ! The leaves
+    least = huge(1.0_dp)
+    call consider(direct)
+    call consider(sweep)
+
+    ! Each kind with an inner, its inner the least so far, while a
+    ! round lowers the least time
+    do
+       if (.not. allocated(chosen)) error stop 'least_time: no solver fits'
+       previous = least
+       call nest(krylov)
+       call nest(leading)
+       call nest(eliminated)
+       call nest(hierarchy)
+       if (allocated(points % inner)) deallocate(points % inner)
+       allocate(points % inner, source = this)
+       call consider(points)
+       if (least >= previous) exit
+    end do
+
+  contains
+
+    ! The kind, its inner the least so far
+    subroutine nest(candidate)
+
+      class(linear_solver), intent(inout) :: candidate
+
+      if (allocated(candidate % inner)) deallocate(candidate % inner)
+      allocate(candidate % inner, source = chosen)
+      call consider(candidate)
+
+    end subroutine nest
+
+    ! The kind, chosen when it fits and is faster than the least so far
+    recursive subroutine consider(candidate)
+
+      class(linear_solver), intent(in) :: candidate
+
+      real(dp) :: t
+
+      t = this % machine % elapsed(candidate % cost(L), this % share)
+      if (t >= least) return
+
+      least = t
+      if (allocated(chosen)) deallocate(chosen)
+      allocate(chosen, source = candidate)
+
+    end subroutine consider
+
+  end function least_time_choice
 
 end module operation_linear_solver

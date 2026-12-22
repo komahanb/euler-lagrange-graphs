@@ -2,17 +2,21 @@
 ! Module for the hardware: an incidence graph of processors (side A)
 ! and links (side B). A cable is a link of two processors; a switch
 ! or a node's shared memory is one link of many. Its costs are read
-! through time and memory; a processor that is itself a graph, a
-! node of cores or a device, is the graph of its part, inner.
+! through time and memory, and a cost on a partitioned problem by
+! elapsed. The problem and the machine share one part relation: a
+! part of the problem is placed on the processors the machine's same
+! part owns. A processor that is itself a graph, a node of cores or
+! a device, is the graph of its part, inner.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
 
 module operation_hardware
 
-  use iso_fortran_env, only : dp => real64, int64
-  use graph_incidence, only : incidence_graph, GRAPH_SIDE_A, GRAPH_SIDE_B
-  use operation_cost , only : cost
+  use iso_fortran_env  , only : dp => real64, int64
+  use graph_incidence  , only : incidence_graph, GRAPH_SIDE_A, GRAPH_SIDE_B
+  use operation_cost   , only : cost
+  use operation_storage, only : dense
 
   implicit none
 
@@ -25,15 +29,16 @@ module operation_hardware
 
    contains
 
-     procedure(time_interface)  , deferred :: time     ! seconds one member takes for a cost
-     procedure(memory_interface), deferred :: memory   ! bytes one processor stores
+     procedure(time_interface)  , deferred :: time      ! seconds one member takes for a cost
+     procedure(memory_interface), deferred :: memory    ! bytes one processor stores
+     procedure, non_overridable          :: elapsed   ! seconds a cost takes on a share
 
   end type hardware
 
   abstract interface
 
-     ! A processor: the operations at its rate. A link: its latency and
-     ! the bytes at its bandwidth.
+     ! A processor: the operations at its rate. A link: its latency once
+     ! an exchange, and the bytes at its bandwidth.
      function time_interface(this, side, member, c) result(t)
        import :: hardware, cost, dp, int64
        class(hardware), intent(in) :: this
@@ -71,6 +76,70 @@ module operation_hardware
   end type images
 
 contains
+
+  !=====================================================================!
+  ! The time of a cost on a share of a problem: each part's share of
+  ! the work, by the members of side A it owns, divided among the
+  ! processors of the machine's same part, its bytes within their
+  ! memory; its halo, one value a member as a dense column, over the
+  ! slowest link of those processors, once an exchange. The slowest
+  ! part is the time; huge when a part does not fit in its memory
+  !=====================================================================!
+
+  function elapsed(this, c, share) result(t)
+
+    class(hardware)       , intent(in) :: this
+    type(cost)            , intent(in) :: c
+    class(incidence_graph), intent(in) :: share
+    real(dp)                           :: t
+
+    type(dense)                 :: column
+    type(cost)                  :: work, exchange
+    real(dp)                    :: fraction, memory, part_time
+    integer(int64), allocatable :: hosts(:), connections(:)
+    integer(int64)              :: part, halo, p, k
+
+    t = 0.0_dp
+
+    do part = 1, share % num_parts()
+
+       ! The part's processors, their memory, and the part's share
+       hosts = this % owned(PROCESSORS, part)
+       memory = 0.0_dp
+       do p = 1, size(hosts, kind = int64)
+          memory = memory + this % memory(hosts(p))
+       end do
+       fraction = real(size(share % owned(GRAPH_SIDE_A, part)), dp) / real(share % count(GRAPH_SIDE_A), dp)
+       if (fraction * c % bytes > memory) then
+          t = huge(1.0_dp)
+          return
+       end if
+
+       ! Its work, divided among its processors
+       work = cost(operations = fraction * c % operations / real(size(hosts), dp), &
+            &      bytes      = fraction * c % bytes      / real(size(hosts), dp))
+
+       ! Its halo, once an exchange
+       halo     = size(share % halo(GRAPH_SIDE_A, part), kind = int64)
+       exchange = column % cost(halo, 1_int64, halo)
+       exchange % bytes     = exchange % bytes * real(c % exchanges, dp)
+       exchange % exchanges = c % exchanges
+
+       part_time = 0.0_dp
+       do p = 1, size(hosts, kind = int64)
+          part_time = max(part_time, this % time(PROCESSORS, hosts(p), work))
+          connections = this % incident(PROCESSORS, hosts(p))
+          do k = 1, size(connections, kind = int64)
+             part_time = max(part_time, this % time(PROCESSORS, hosts(p), work) &
+                  & + this % time(LINKS, connections(k), exchange))
+          end do
+       end do
+
+       t = max(t, part_time)
+
+    end do
+
+  end function elapsed
 
   function images_count(this, side) result(n)
 
