@@ -36,14 +36,16 @@ module operation_field
   end type outcome
 
   !=====================================================================!
-  ! Type that models a manifold: the measure of the fields defined on it
+  ! Type that models a manifold: the measure of the fields defined on
+  ! it, and whether it is the design factor, whose fields are design
   !=====================================================================!
 
   type, abstract :: manifold
 
    contains
 
-     procedure(inner_product_interface), deferred :: inner_product
+     procedure(inner_product_interface)   , deferred :: inner_product
+     procedure(is_design_factor_interface), deferred :: is_design_factor
 
   end type manifold
 
@@ -73,6 +75,12 @@ module operation_field
        class(abstract_field), intent(in) :: x, y
        real(dp)                          :: s
      end function inner_product_interface
+
+     function is_design_factor_interface(this) result(design)
+       import :: manifold
+       class(manifold), intent(in) :: this
+       logical                     :: design
+     end function is_design_factor_interface
 
      subroutine add_interface(this, other)
        import :: abstract_field

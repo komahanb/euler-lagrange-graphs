@@ -2,10 +2,14 @@
 ! Module for the Lagrangian, L = J + <lambda, r>, and for the two
 ! abstractions that act on it and that it names: the minimizer and
 ! the partitioner. A Lagrangian is a scalar field. It is composed: a
-! part declares its unknowns into their blocks, pairs each law with
-! its multiplier, adds to its objective, and parts are added into one
-! Lagrangian. The sum of two Lagrangians is their assembly, their
-! shared unknowns identified.
+! part pairs each law with its multiplier and adds to its objective,
+! and parts are added into one Lagrangian. The sum of two Lagrangians
+! is their assembly, their shared unknowns identified.
+!
+! Pairing is the only statement; the blocks are deduced. A multiplier
+! is one by its pairing with a law; a field on the manifold's design
+! factor is design; every other field the objective or a law reads is
+! a state.
 !
 ! The Lagrangian states facts: its stationarity over all three blocks
 ! alike, the action of its second partials, their entries into a
@@ -34,18 +38,9 @@ module operation_lagrangian
   implicit none
 
   private
-  public :: lagrangian, minimizer, partitioner, unknown, MULTIPLIERS, STATES, DESIGN
+  public :: lagrangian, minimizer, partitioner, MULTIPLIERS, STATES, DESIGN
 
   integer, parameter :: MULTIPLIERS = 1, STATES = 2, DESIGN = 3
-
-  !=====================================================================!
-  ! Type that models an unknown of a Lagrangian: a field and its block
-  !=====================================================================!
-
-  type :: unknown
-     class(abstract_field), pointer :: z => null()
-     integer                        :: block = STATES
-  end type unknown
 
   !=====================================================================!
   ! Type that models a Lagrangian
@@ -53,20 +48,19 @@ module operation_lagrangian
 
   type, abstract, extends(abstract_field) :: lagrangian
 
-     class(abstract_field), allocatable :: J            ! the objective
-     class(abstract_field), allocatable :: r            ! the laws
-     type(unknown)        , allocatable :: declared(:)
+     class(abstract_field), allocatable :: J        ! the objective
+     class(abstract_field), allocatable :: r        ! the laws
+     class(abstract_field), allocatable :: lambda   ! their multipliers, paired
 
    contains
 
      ! The statement
-     procedure, non_overridable :: declare                          ! z into STATES or DESIGN
-     procedure, non_overridable :: pair                             ! a law, its multiplier into MULTIPLIERS
+     procedure, non_overridable :: pair                             ! a law into r, its multiplier into lambda
      procedure, non_overridable :: add      => lagrangian_add       ! a part, assembled
      procedure, non_overridable :: multiply => lagrangian_multiply  ! J and r scaled
 
      ! The facts
-     procedure(unknowns_interface)      , deferred :: unknowns               ! every declared unknown, one field
+     procedure(unknowns_interface)      , deferred :: unknowns               ! every unknown, one field
      procedure(stationarity_interface)  , deferred :: stationarity           ! dL/dz, all three blocks
      procedure(second_partial_interface), deferred :: second_partial         ! the action on v
      procedure(entries_interface)       , deferred :: block_entries          ! block (a, b) of the second partials
@@ -112,6 +106,9 @@ module operation_lagrangian
 
   abstract interface
 
+     ! The unknowns, deduced: the multipliers, lambda; the fields J and
+     ! r read, each in DESIGN when its manifold is the design factor,
+     ! in STATES otherwise; a field read twice is one unknown
      function unknowns_interface(this) result(z)
        import :: lagrangian, abstract_field
        class(lagrangian)    , intent(in)  :: this
@@ -215,16 +212,6 @@ module operation_lagrangian
 
 contains
 
-  subroutine declare(this, z, block)
-
-    class(lagrangian)    , intent(inout)         :: this
-    class(abstract_field), intent(inout), target :: z
-    integer              , intent(in)            :: block
-
-    error stop
-
-  end subroutine declare
-
   subroutine pair(this, law, multiplier)
 
     class(lagrangian)    , intent(inout)         :: this
@@ -236,8 +223,8 @@ contains
   end subroutine pair
 
   !=====================================================================!
-  ! The sum of two Lagrangians: the objectives added, the laws joined,
-  ! the unknowns of both declared, a shared unknown once
+  ! The sum of two Lagrangians: the objectives added, the laws and
+  ! their multipliers joined; a field both read is one unknown
   !=====================================================================!
 
   subroutine lagrangian_add(this, other)

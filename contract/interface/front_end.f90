@@ -10,7 +10,7 @@ program front_end
 
   use operation_field                , only : abstract_field, continuous_field
   use operation_manifold             , only : continuous_manifold
-  use operation_lagrangian           , only : lagrangian, STATES, DESIGN
+  use operation_lagrangian           , only : lagrangian
   use operation_continuous_lagrangian, only : continuous_lagrangian
   use operation_newton               , only : newton
   use operation_linear_solver        , only : gmres, inner_solve, leading_part
@@ -20,19 +20,17 @@ program front_end
 
   type(continuous_manifold), target  :: omega
   type(continuous_lagrangian)        :: L, physics, network
-  type(continuous_field), target     :: u, lambda, w, act, mu
+  type(continuous_field), target     :: u, lambda, mu
   type(continuous_field)             :: misfit, motion, activation
   class(abstract_field), allocatable :: z, g, v, Hv, uh, zh, dz, Lh
 
-  ! The physics: its state and its law
-  call physics % declare(u, STATES)
+  ! The physics: its law and its multiplier; u, which the law reads, is
+  ! a state
   call physics % pair(motion, lambda)
 
-  ! The network: its weights the design, its activation a law, its
-  ! misfit in the objective
-  call network % declare(u  , STATES)
-  call network % declare(w  , DESIGN)
-  call network % declare(act, STATES)
+  ! The network: its activation a law with its multiplier, its misfit
+  ! in the objective; w, on the manifold's design factor, is the
+  ! design, u and act states
   call network % pair(activation, mu)
   call network % J % add(misfit)
 
