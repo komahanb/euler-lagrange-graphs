@@ -27,9 +27,10 @@ module operation_field
   public :: outcome, manifold, abstract_field, continuous_field, discrete_field
 
   !=====================================================================!
-  ! Type that models what a minimization reports of a field: the norm
-  ! of its stationarity, and the estimate of its error, to which the
-  ! stationarity is reduced; zero until a discretization estimates it
+  ! Type that models what a minimizer hands back of z beside z itself,
+  ! the solution and the multipliers: the norm of its stationarity, and
+  ! the estimate of the discretization's error in the objective; zero
+  ! until a discretization estimates it
   !=====================================================================!
 
   type :: outcome
@@ -39,7 +40,8 @@ module operation_field
 
   !=====================================================================!
   ! Type that models a manifold: the measure of the fields defined on
-  ! it, and whether it is the design factor, whose fields are design
+  ! it, whether it is the design factor, whose fields are design, and
+  ! its degree, which rises by the residual of L against the goal error
   !=====================================================================!
 
   type, abstract :: manifold
@@ -48,6 +50,7 @@ module operation_field
 
      procedure(inner_product_interface)   , deferred :: inner_product
      procedure(is_design_factor_interface), deferred :: is_design_factor
+     procedure(raise_interface)           , deferred :: raise
 
   end type manifold
 
@@ -89,6 +92,19 @@ module operation_field
        class(manifold), intent(in) :: this
        logical                     :: design
      end function is_design_factor_interface
+
+     ! The degree raised by the residual of L, g, against the goal error,
+     ! z % outcome % estimate: at the points where g weighted by z, the
+     ! point's term of inner_product(z, g), is above an equal share of
+     ! the goal error; no knob. Its points then are the fewest Lobatto
+     ! points where the restriction onto them is the identity at the
+     ! degree. True when the degree rose anywhere
+     function raise_interface(this, z, g) result(raised)
+       import :: manifold, abstract_field
+       class(manifold)      , intent(inout) :: this
+       class(abstract_field), intent(in)    :: z, g
+       logical                              :: raised
+     end function raise_interface
 
      subroutine add_interface(this, other)
        import :: abstract_field

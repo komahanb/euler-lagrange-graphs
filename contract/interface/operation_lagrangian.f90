@@ -71,7 +71,8 @@ module operation_lagrangian
      procedure(structure_interface)     , deferred :: structure              ! the entries' places, all blocks
 
      ! The minimization: M and P when present, the least cost when
-     ! absent, written once for both sides (operation_lagrangian_minimization)
+     ! absent, the degree raised by the residual of L against the goal
+     ! error, written once for both sides (operation_lagrangian_minimization)
      procedure, non_overridable :: minimize
 
   end type lagrangian
@@ -129,8 +130,8 @@ module operation_lagrangian
        class(abstract_field), allocatable :: Hv
      end function second_partial_interface
 
-     ! The entries of block (a, b) at z, added into matrix in the whole
-     ! numbering of the unknowns
+     ! The entries of block (a, b) at z, added into matrix, the block's
+     ! storage in its form, in the block's own rows and columns
      subroutine entries_interface(this, z, a, b, matrix)
        import :: lagrangian, abstract_field, storage
        class(lagrangian)    , intent(in)    :: this
@@ -172,6 +173,9 @@ module operation_lagrangian
        class(incidence_graph), allocatable :: g
      end function structure_interface
 
+     ! The stationary point of L from z: z hands back the solution, in
+     ! STATES and DESIGN, and the multipliers, in MULTIPLIERS, and
+     ! z % outcome the stationarity and the estimate; nothing else
      subroutine minimize_interface(this, L, z)
        import :: minimizer, lagrangian, abstract_field
        class(minimizer)     , intent(inout) :: this
@@ -179,11 +183,13 @@ module operation_lagrangian
        class(abstract_field), intent(inout) :: z
      end subroutine minimize_interface
 
-     function cost_interface(this, L) result(c)
-       import :: minimizer, lagrangian, cost
-       class(minimizer) , intent(in) :: this
-       class(lagrangian), intent(in) :: L
-       type(cost)                    :: c
+     ! The cost of minimizing L from z, on z's share
+     function cost_interface(this, L, z) result(c)
+       import :: minimizer, lagrangian, abstract_field, cost
+       class(minimizer)     , intent(in) :: this
+       class(lagrangian)    , intent(in) :: L
+       class(abstract_field), intent(in) :: z
+       type(cost)                        :: c
      end function cost_interface
 
      ! The part that owns each member of the problem, one of the

@@ -31,6 +31,7 @@ module operation_hardware
 
      procedure(time_interface)  , deferred :: time      ! seconds one member takes for a cost
      procedure(memory_interface), deferred :: memory    ! bytes one processor stores
+     procedure, non_overridable          :: capacity  ! bytes a problem split as z is may store
      procedure, non_overridable          :: elapsed   ! seconds a cost takes on z's share
 
   end type hardware
@@ -78,12 +79,46 @@ module operation_hardware
 contains
 
   !=====================================================================!
+  ! The memory limit of the cost model: the bytes a problem split as z
+  ! is may store whole, the least over the parts of the memory of the
+  ! processors of the machine's same part over the part's share of the
+  ! members of side A
+  !=====================================================================!
+
+  function capacity(this, z) result(bytes)
+
+    class(hardware)      , intent(in) :: this
+    class(abstract_field), intent(in) :: z
+    real(dp)                          :: bytes
+
+    integer(int64), allocatable :: hosts(:)
+    real(dp)                    :: fraction, memory
+    integer(int64)              :: part, p
+
+    bytes = huge(1.0_dp)
+
+    do part = 1, z % share % num_parts()
+
+       hosts  = this % owned(PROCESSORS, part)
+       memory = 0.0_dp
+       do p = 1, size(hosts, kind = int64)
+          memory = memory + this % memory(hosts(p))
+       end do
+
+       fraction = real(size(z % share % owned(GRAPH_SIDE_A, part)), dp) / real(z % share % count(GRAPH_SIDE_A), dp)
+       bytes    = min(bytes, memory / fraction)
+
+    end do
+
+  end function capacity
+
+  !=====================================================================!
   ! The time of a cost on the share z is split by: each part's share of
   ! the work, by the members of side A it owns, divided among the
-  ! processors of the machine's same part, its bytes within their
-  ! memory; its halo exchanges, z's own cost of one, over the slowest
-  ! link of those processors. The slowest part is the time; huge when
-  ! a part does not fit in its memory
+  ! processors of the machine's same part; its halo exchanges, z's own
+  ! cost of one, over the slowest link of those processors. The
+  ! slowest part is the time; huge when the cost's bytes exceed the
+  ! capacity
   !=====================================================================!
 
   function elapsed(this, c, z) result(t)
@@ -94,29 +129,21 @@ contains
     real(dp)                          :: t
 
     type(cost)                  :: work, exchange
-    real(dp)                    :: fraction, memory, part_time
+    real(dp)                    :: fraction, part_time
     integer(int64), allocatable :: hosts(:), connections(:)
     integer(int64)              :: part, p, k
 
+    t = huge(1.0_dp)
+    if (c % bytes > this % capacity(z)) return
     t = 0.0_dp
 
     do part = 1, z % share % num_parts()
 
-       ! The part's processors, their memory, and the part's share
-       hosts = this % owned(PROCESSORS, part)
-       memory = 0.0_dp
-       do p = 1, size(hosts, kind = int64)
-          memory = memory + this % memory(hosts(p))
-       end do
+       ! The part's processors, and its share of the work among them
+       hosts    = this % owned(PROCESSORS, part)
        fraction = real(size(z % share % owned(GRAPH_SIDE_A, part)), dp) / real(z % share % count(GRAPH_SIDE_A), dp)
-       if (fraction * c % bytes > memory) then
-          t = huge(1.0_dp)
-          return
-       end if
-
-       ! Its work, divided among its processors
-       work = cost(operations = fraction * c % operations / real(size(hosts), dp), &
-            &      bytes      = fraction * c % bytes      / real(size(hosts), dp))
+       work     = cost(operations = fraction * c % operations / real(size(hosts), dp), &
+            &          bytes      = fraction * c % bytes      / real(size(hosts), dp))
 
        ! Its halo, z's own cost of one exchange, as many as c makes
        exchange = z % cost(part)

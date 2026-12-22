@@ -64,12 +64,14 @@ contains
 
   end subroutine newton_minimize
 
-  function newton_cost(this, L) result(c)
+  function newton_cost(this, L, z) result(c)
 
-    class(newton)    , intent(in) :: this
-    class(lagrangian), intent(in) :: L
-    type(cost)                    :: c
+    class(newton)        , intent(in) :: this
+    class(lagrangian)    , intent(in) :: L
+    class(abstract_field), intent(in) :: z
+    type(cost)                        :: c
 
+    c = this % solver % cost(L, z)
     error stop
 
   end function newton_cost

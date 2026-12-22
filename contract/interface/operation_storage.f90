@@ -2,9 +2,8 @@
 ! Module for the storage of the entries of a matrix. The Lagrangian
 ! adds its entries into a storage the solver owns and sized; each
 ! storage decides how the entries are stored, and reports what that
-! costs. Rows and columns are the whole numbering of the
-! Lagrangian's unknowns: block a's rows follow the extents of the
-! blocks before it.
+! costs. A block of the second partials is held in its form, by
+! block_form; rows and columns are those of the block.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -18,7 +17,7 @@ module operation_storage
   implicit none
 
   private
-  public :: storage, dense, sparse, distributed, resident
+  public :: storage, block_form, dense, sparse, distributed, resident
 
   !=====================================================================!
   ! Type that models the storage of the entries of a matrix
@@ -28,6 +27,7 @@ module operation_storage
 
    contains
 
+     procedure(reserve_interface) , deferred :: reserve    ! sized for a matrix of this size
      procedure(add_interface)     , deferred :: add        ! entry (row, column) += value
      procedure(complete_interface), deferred :: complete   ! after the last add
      procedure(cost_interface)    , deferred :: cost       ! of a matrix of this size
@@ -35,6 +35,12 @@ module operation_storage
   end type storage
 
   abstract interface
+
+     subroutine reserve_interface(this, rows, columns, entries)
+       import :: storage, int64
+       class(storage), intent(inout) :: this
+       integer(int64), intent(in)    :: rows, columns, entries
+     end subroutine reserve_interface
 
      subroutine add_interface(this, row, column, value)
        import :: storage, dp, int64
@@ -58,6 +64,17 @@ module operation_storage
   end interface
 
   !=====================================================================!
+  ! Type that models one block of a matrix in its form: dense or sparse
+  ! when matrix is allocated; when not, zero if the block has no
+  ! entries, matrix-free otherwise, applied by the action of the second
+  ! partials
+  !=====================================================================!
+
+  type :: block_form
+     class(storage), allocatable :: matrix
+  end type block_form
+
+  !=====================================================================!
   ! Type that models a dense matrix: one value an entry, every row
   ! by every column
   !=====================================================================!
@@ -65,6 +82,7 @@ module operation_storage
   type, extends(storage) :: dense
      real(dp), allocatable :: values(:,:)
    contains
+     procedure :: reserve  => dense_reserve
      procedure :: add      => dense_add
      procedure :: complete => dense_complete
      procedure :: cost     => dense_cost
@@ -79,6 +97,7 @@ module operation_storage
      integer(int64), allocatable :: rows(:), columns(:)
      real(dp)      , allocatable :: values(:)
    contains
+     procedure :: reserve  => sparse_reserve
      procedure :: add      => sparse_add
      procedure :: complete => sparse_complete
      procedure :: cost     => sparse_cost
@@ -110,6 +129,15 @@ module operation_storage
 
 contains
 
+  subroutine dense_reserve(this, rows, columns, entries)
+
+    class(dense)      , intent(inout) :: this
+    integer(int64), intent(in)    :: rows, columns, entries
+
+    allocate(this % values(rows, columns), source = 0.0_dp)
+
+  end subroutine dense_reserve
+
   subroutine dense_add(this, row, column, value)
 
     class(dense)      , intent(inout) :: this
@@ -135,6 +163,15 @@ contains
     c % bytes = real(rows, dp) * real(columns, dp) * real(storage_size(1.0_dp) / 8, dp)
 
   end function dense_cost
+
+  subroutine sparse_reserve(this, rows, columns, entries)
+
+    class(sparse)     , intent(inout) :: this
+    integer(int64), intent(in)    :: rows, columns, entries
+
+    allocate(this % rows(entries), this % columns(entries), this % values(entries))
+
+  end subroutine sparse_reserve
 
   subroutine sparse_add(this, row, column, value)
 

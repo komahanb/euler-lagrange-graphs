@@ -20,13 +20,15 @@ module operation_manifold
    contains
      procedure :: inner_product    => quadrature
      procedure :: is_design_factor => discrete_is_design_factor
+     procedure :: raise            => discrete_raise
   end type discrete_manifold
 
   type, extends(manifold) :: continuous_manifold
-     class(discrete_manifold), allocatable :: points
+     class(discrete_manifold), allocatable :: points   ! the fewest Lobatto points where restriction is the identity
    contains
      procedure :: inner_product    => integration
      procedure :: is_design_factor => continuous_is_design_factor
+     procedure :: raise            => continuous_raise
   end type continuous_manifold
 
 contains
@@ -72,5 +74,30 @@ contains
     error stop
 
   end function continuous_is_design_factor
+
+  ! The points of a discrete Lagrangian are its discretization: their
+  ! degree rises on the continuous manifold they are the points of
+  function discrete_raise(this, z, g) result(raised)
+
+    class(discrete_manifold), intent(inout) :: this
+    class(abstract_field)   , intent(in)    :: z, g
+    logical                                  :: raised
+
+    raised = .false.
+
+  end function discrete_raise
+
+  ! Its points, the fewest Lobatto points where the restriction onto
+  ! them is the identity at its degree, made again at the raised degree
+  function continuous_raise(this, z, g) result(raised)
+
+    class(continuous_manifold), intent(inout) :: this
+    class(abstract_field)     , intent(in)    :: z, g
+    logical                                    :: raised
+
+    raised = .false.
+    error stop
+
+  end function continuous_raise
 
 end module operation_manifold
