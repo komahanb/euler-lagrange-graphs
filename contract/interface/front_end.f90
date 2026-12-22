@@ -61,8 +61,7 @@ end module operation_polynomial
 
 program front_end
 
-  use operation_field                , only : abstract_field, continuous_field, manifold
-  use operation_manifold             , only : continuous_manifold
+  use operation_field                , only : abstract_field, continuous_field, manifold, continuous_manifold
   use operation_polynomial           , only : polynomial
   use operation_lagrangian           , only : lagrangian
   use operation_continuous_lagrangian, only : continuous_lagrangian

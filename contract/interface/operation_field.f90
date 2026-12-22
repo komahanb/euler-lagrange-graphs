@@ -16,7 +16,10 @@
 ! extends abstract_field (operation_lagrangian).
 !
 ! The field, the manifold and the basis name each other, so they
-! share one module.
+! share one module, with their concretions: the continuous and
+! discrete field, the continuous and discrete manifold, and nodal,
+! the discrete manifold's basis. A family of the continuous manifold
+! is the example's (front_end).
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -31,6 +34,7 @@ module operation_field
 
   private
   public :: outcome, manifold, basis, abstract_field, continuous_field, discrete_field
+  public :: continuous_manifold, discrete_manifold, nodal
 
   !=====================================================================!
   ! Type that models what a minimizer hands back of z beside z itself,
@@ -221,6 +225,41 @@ module operation_field
      procedure :: prolongation => discrete_prolongation
      procedure :: cost         => discrete_cost
   end type discrete_field
+
+  !=====================================================================!
+  ! Type that models the discrete manifold: its basis nodal, its inner
+  ! product M_h a sum over its points, exact there
+  !=====================================================================!
+
+  type, extends(manifold) :: discrete_manifold
+   contains
+     procedure :: inner_product         => quadrature
+     procedure :: add_quadrature_points => discrete_add_quadrature_points
+  end type discrete_manifold
+
+  !=====================================================================!
+  ! Type that models the continuous manifold, Omega: its basis a family,
+  ! its inner product M the exact integral where the expression closes,
+  ! quadrature at its own quadrature points otherwise
+  !=====================================================================!
+
+  type, extends(manifold) :: continuous_manifold
+   contains
+     procedure :: inner_product         => integration
+     procedure :: add_quadrature_points => continuous_add_quadrature_points
+  end type continuous_manifold
+
+  !=====================================================================!
+  ! Type that models a nodal basis: one function a point, one at its own
+  ! point and zero at the others. It enriches nothing, and its
+  ! unisolvent points are the discrete manifold that holds it
+  !=====================================================================!
+
+  type, extends(basis) :: nodal
+   contains
+     procedure :: enrich            => nodal_enrich
+     procedure :: unisolvent_points => nodal_unisolvent_points
+  end type nodal
 
 contains
 
@@ -457,5 +496,62 @@ contains
     error stop
 
   end function discrete_cost
+
+  function quadrature(this, x, y) result(s)
+
+    class(discrete_manifold), intent(in) :: this
+    class(abstract_field)   , intent(in) :: x, y
+    real(dp)                             :: s
+
+    s = 0.0_dp
+    error stop
+
+  end function quadrature
+
+  ! A sum over its points is exact: no quadrature point is added
+  subroutine discrete_add_quadrature_points(this)
+
+    class(discrete_manifold), intent(inout) :: this
+
+  end subroutine discrete_add_quadrature_points
+
+  function integration(this, x, y) result(s)
+
+    class(continuous_manifold), intent(in) :: this
+    class(abstract_field)     , intent(in) :: x, y
+    real(dp)                               :: s
+
+    s = 0.0_dp
+    error stop
+
+  end function integration
+
+  subroutine continuous_add_quadrature_points(this)
+
+    class(continuous_manifold), intent(inout) :: this
+
+    error stop
+
+  end subroutine continuous_add_quadrature_points
+
+  function nodal_enrich(this, z, g, goal_error) result(enriched)
+
+    class(nodal)         , intent(inout) :: this
+    class(abstract_field), intent(in)    :: z, g
+    real(dp)             , intent(in)    :: goal_error
+    logical                              :: enriched
+
+    enriched = .false.
+
+  end function nodal_enrich
+
+  ! Unallocated: the discrete manifold that holds it is its unisolvent
+  ! points
+  function nodal_unisolvent_points(this) result(unisolvent_points)
+
+    class(nodal)   , intent(in)  :: this
+    class(manifold), allocatable :: unisolvent_points
+
+  end function nodal_unisolvent_points
 
 end module operation_field

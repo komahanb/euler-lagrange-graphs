@@ -14,8 +14,6 @@ files="graph_incidence \
        operation_cost \
        operation_memory \
        operation_field \
-       operation_manifold \
-       operation_basis \
        operation_storage \
        operation_hardware \
        operation_lagrangian \
