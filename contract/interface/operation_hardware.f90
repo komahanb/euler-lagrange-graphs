@@ -16,7 +16,7 @@ module operation_hardware
   use iso_fortran_env  , only : dp => real64, int64
   use graph_incidence  , only : incidence_graph, GRAPH_SIDE_A, GRAPH_SIDE_B
   use operation_cost   , only : cost
-  use operation_storage, only : dense
+  use operation_field  , only : abstract_field
 
   implicit none
 
@@ -31,7 +31,7 @@ module operation_hardware
 
      procedure(time_interface)  , deferred :: time      ! seconds one member takes for a cost
      procedure(memory_interface), deferred :: memory    ! bytes one processor stores
-     procedure, non_overridable          :: elapsed   ! seconds a cost takes on a share
+     procedure, non_overridable          :: elapsed   ! seconds a cost takes on z's share
 
   end type hardware
 
@@ -78,30 +78,29 @@ module operation_hardware
 contains
 
   !=====================================================================!
-  ! The time of a cost on a share of a problem: each part's share of
+  ! The time of a cost on the share z is split by: each part's share of
   ! the work, by the members of side A it owns, divided among the
   ! processors of the machine's same part, its bytes within their
-  ! memory; its halo, one value a member as a dense column, over the
-  ! slowest link of those processors, once an exchange. The slowest
-  ! part is the time; huge when a part does not fit in its memory
+  ! memory; its halo exchanges, z's own cost of one, over the slowest
+  ! link of those processors. The slowest part is the time; huge when
+  ! a part does not fit in its memory
   !=====================================================================!
 
-  function elapsed(this, c, share) result(t)
+  function elapsed(this, c, z) result(t)
 
-    class(hardware)       , intent(in) :: this
-    type(cost)            , intent(in) :: c
-    class(incidence_graph), intent(in) :: share
-    real(dp)                           :: t
+    class(hardware)      , intent(in) :: this
+    type(cost)           , intent(in) :: c
+    class(abstract_field), intent(in) :: z
+    real(dp)                          :: t
 
-    type(dense)                 :: column
     type(cost)                  :: work, exchange
     real(dp)                    :: fraction, memory, part_time
     integer(int64), allocatable :: hosts(:), connections(:)
-    integer(int64)              :: part, halo, p, k
+    integer(int64)              :: part, p, k
 
     t = 0.0_dp
 
-    do part = 1, share % num_parts()
+    do part = 1, z % share % num_parts()
 
        ! The part's processors, their memory, and the part's share
        hosts = this % owned(PROCESSORS, part)
@@ -109,7 +108,7 @@ contains
        do p = 1, size(hosts, kind = int64)
           memory = memory + this % memory(hosts(p))
        end do
-       fraction = real(size(share % owned(GRAPH_SIDE_A, part)), dp) / real(share % count(GRAPH_SIDE_A), dp)
+       fraction = real(size(z % share % owned(GRAPH_SIDE_A, part)), dp) / real(z % share % count(GRAPH_SIDE_A), dp)
        if (fraction * c % bytes > memory) then
           t = huge(1.0_dp)
           return
@@ -119,11 +118,10 @@ contains
        work = cost(operations = fraction * c % operations / real(size(hosts), dp), &
             &      bytes      = fraction * c % bytes      / real(size(hosts), dp))
 
-       ! Its halo, once an exchange
-       halo     = size(share % halo(GRAPH_SIDE_A, part), kind = int64)
-       exchange = column % cost(halo, 1_int64, halo)
+       ! Its halo, z's own cost of one exchange, as many as c makes
+       exchange = z % cost(part)
        exchange % bytes     = exchange % bytes * real(c % exchanges, dp)
-       exchange % exchanges = c % exchanges
+       exchange % exchanges = exchange % exchanges * c % exchanges
 
        part_time = 0.0_dp
        do p = 1, size(hosts, kind = int64)

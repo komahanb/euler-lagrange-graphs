@@ -12,6 +12,7 @@ module operation_continuous_lagrangian
   use operation_storage   , only : storage
   use operation_lagrangian, only : lagrangian
   use graph_incidence     , only : incidence_graph
+  use operation_cost      , only : cost
 
   implicit none
 
@@ -31,6 +32,7 @@ module operation_continuous_lagrangian
      procedure :: nonzeros               => continuous_nonzeros
      procedure :: estimate               => continuous_estimate
      procedure :: structure              => continuous_structure
+     procedure :: cost                   => continuous_cost
   end type continuous_lagrangian
 
 contains
@@ -148,5 +150,15 @@ contains
     error stop
 
   end function continuous_structure
+
+  function continuous_cost(this, part) result(c)
+
+    class(continuous_lagrangian), intent(in) :: this
+    integer(int64)              , intent(in) :: part
+    type(cost)                               :: c
+
+    error stop
+
+  end function continuous_cost
 
 end module operation_continuous_lagrangian

@@ -9,7 +9,7 @@
 program front_end
 
   use operation_field                , only : abstract_field, continuous_field
-  use operation_manifold             , only : continuous_manifold
+  use operation_manifold             , only : continuous_manifold, discrete_manifold
   use operation_lagrangian           , only : lagrangian
   use operation_continuous_lagrangian, only : continuous_lagrangian
   use operation_newton               , only : newton
@@ -24,6 +24,9 @@ program front_end
   type(continuous_field)             :: misfit, motion, activation
   class(abstract_field), allocatable :: z, g, v, Hv, uh, zh, dz, Lh
 
+  ! Omega, and its points
+  allocate(discrete_manifold :: omega % points)
+
   ! The physics: its law and its multiplier; u, which the law reads, is
   ! a state
   call physics % pair(motion, lambda)
@@ -32,6 +35,7 @@ program front_end
   ! in the objective; w, on the manifold's design factor, is the
   ! design, u and act states
   call network % pair(activation, mu)
+  allocate(continuous_field :: network % J)
   call network % J % add(misfit)
 
   ! One Lagrangian, the parts added

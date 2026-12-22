@@ -16,7 +16,6 @@
 module operation_linear_solver
 
   use iso_fortran_env     , only : dp => real64, int64
-  use graph_incidence     , only : incidence_graph
   use operation_cost      , only : cost
   use operation_field     , only : abstract_field
   use operation_manifold  , only : continuous_manifold
@@ -134,7 +133,7 @@ module operation_linear_solver
 
   !=====================================================================!
   ! Type that models the default: the kind, with its inner, of least
-  ! time on a machine and a share of the problem that fits there. Every
+  ! time on a machine and the share z is split by that fits there. Every
   ! kind is first priced alone, a kind that needs an inner not fitting
   ! without one; then every kind with the least so far as its inner,
   ! while a round lowers the least time. inner_solve's inner is
@@ -143,8 +142,8 @@ module operation_linear_solver
   !=====================================================================!
 
   type, extends(linear_solver) :: least_time
-     class(hardware)       , pointer :: machine => null()
-     class(incidence_graph), pointer :: share   => null()
+     class(hardware)      , pointer :: machine => null()
+     class(abstract_field), pointer :: z       => null()   ! the unknowns, split by the share
    contains
      procedure :: solve => least_time_solve
      procedure :: cost  => least_time_cost
@@ -434,7 +433,7 @@ contains
 
       real(dp) :: t
 
-      t = this % machine % elapsed(candidate % cost(L), this % share)
+      t = this % machine % elapsed(candidate % cost(L), this % z)
       if (t >= least) return
 
       least = t

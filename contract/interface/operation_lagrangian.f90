@@ -202,10 +202,10 @@ module operation_lagrangian
   interface
 
      module subroutine minimize(this, z, M, P)
-       class(lagrangian)    , intent(in)           :: this
-       class(abstract_field), intent(inout)        :: z
-       class(minimizer)     , intent(in), optional :: M
-       class(partitioner)   , intent(in), optional :: P
+       class(lagrangian)    , intent(in)            :: this
+       class(abstract_field), intent(inout), target :: z
+       class(minimizer)     , intent(in), optional  :: M
+       class(partitioner)   , intent(in), optional  :: P
      end subroutine minimize
 
   end interface

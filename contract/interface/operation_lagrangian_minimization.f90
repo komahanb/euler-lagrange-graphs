@@ -8,7 +8,8 @@
 ! minimizer is M when present, otherwise Newton by least_time, which
 ! chooses the solver of least time on that share. Either is used only
 ! if its cost fits. Nothing here fills the second partials: a solver
-! whose cost stores them fills them itself.
+! whose cost stores them fills them itself. z is split by the share
+! while the minimization runs, and its halo priced by its own cost.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -26,39 +27,45 @@ contains
 
   module subroutine minimize(this, z, M, P)
 
-    class(lagrangian)    , intent(in)           :: this
-    class(abstract_field), intent(inout)        :: z
-    class(minimizer)     , intent(in), optional :: M
-    class(partitioner)   , intent(in), optional :: P
+    class(lagrangian)    , intent(in)            :: this
+    class(abstract_field), intent(inout), target :: z
+    class(minimizer)     , intent(in), optional  :: M
+    class(partitioner)   , intent(in), optional  :: P
 
     type(images)          , target      :: machine
-    class(incidence_graph), allocatable, target :: share
     class(partitioner)    , allocatable :: partitioning
     class(minimizer)      , allocatable :: figure
     type(least_time)                    :: chooser
     type(newton)                        :: default
 
-    ! The structure of the second partials, partitioned onto the machine
+    ! The partitioner, given or the minimum cut
     if (present(P)) then
        allocate(partitioning, source = P)
     else
        allocate(minimum_cut :: partitioning)
     end if
-    share = partitioning % partition(this % structure(), machine)
+
+    ! The structure of the second partials, partitioned onto the
+    ! machine: z split by the share for this minimization; every field
+    ! L makes from z takes z's share
+    allocate(z % share, source = partitioning % partition(this % structure(), machine))
 
     ! The minimizer, given or Newton by least time
     if (present(M)) then
        allocate(figure, source = M)
     else
        chooser % machine => machine
-       chooser % share   => share
+       chooser % z       => z
        allocate(default % solver, source = chooser)
        allocate(figure, source = default)
     end if
 
-    if (machine % elapsed(figure % cost(this), share) >= huge(1.0_dp)) &
+    if (machine % elapsed(figure % cost(this), z) >= huge(1.0_dp)) &
          & error stop 'minimize: the minimizer does not fit in memory'
     call figure % minimize(this, z)
+
+    ! The share ends with the minimization
+    deallocate(z % share)
 
   end subroutine minimize
 

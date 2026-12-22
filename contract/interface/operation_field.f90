@@ -17,7 +17,9 @@
 
 module operation_field
 
-  use iso_fortran_env, only : dp => real64
+  use iso_fortran_env, only : dp => real64, int64
+  use graph_incidence, only : incidence_graph
+  use operation_cost , only : cost
 
   implicit none
 
@@ -50,13 +52,18 @@ module operation_field
   end type manifold
 
   !=====================================================================!
-  ! Type that models a field on a manifold
+  ! Type that models a field on a manifold, split by a share of the
+  ! problem when one is set: each part owns the values of the members
+  ! of side A it owns, and reads those of its halo, through the share's
+  ! owned and halo. The share is the partition of L % structure(), the
+  ! same for every field of one minimization
   !=====================================================================!
 
   type, abstract :: abstract_field
 
-     class(manifold), pointer :: manifold => null()
-     type(outcome)            :: outcome
+     class(manifold)       , pointer :: manifold => null()
+     class(incidence_graph), pointer :: share    => null()
+     type(outcome)                   :: outcome
 
    contains
 
@@ -64,6 +71,7 @@ module operation_field
      procedure(multiply_interface), deferred :: multiply       ! this = a this
      procedure(map_interface)     , deferred :: restriction    ! this, onto omega
      procedure(map_interface)     , deferred :: prolongation   ! this, back onto omega
+     procedure(cost_interface)    , deferred :: cost           ! one exchange of a part's halo
 
   end type abstract_field
 
@@ -104,6 +112,15 @@ module operation_field
        class(abstract_field), allocatable        :: y
      end function map_interface
 
+     ! One exchange of the halo of a part of the share: the bytes of the
+     ! values its halo reads, one exchange
+     function cost_interface(this, part) result(c)
+       import :: abstract_field, cost, int64
+       class(abstract_field), intent(in) :: this
+       integer(int64)       , intent(in) :: part
+       type(cost)                        :: c
+     end function cost_interface
+
   end interface
 
   !=====================================================================!
@@ -116,6 +133,7 @@ module operation_field
      procedure :: multiply     => continuous_multiply
      procedure :: restriction  => continuous_restriction
      procedure :: prolongation => continuous_prolongation
+     procedure :: cost         => continuous_cost
   end type continuous_field
 
   !=====================================================================!
@@ -128,6 +146,7 @@ module operation_field
      procedure :: multiply     => discrete_multiply
      procedure :: restriction  => discrete_restriction
      procedure :: prolongation => discrete_prolongation
+     procedure :: cost         => discrete_cost
   end type discrete_field
 
 contains
@@ -170,6 +189,16 @@ contains
 
   end function continuous_prolongation
 
+  function continuous_cost(this, part) result(c)
+
+    class(continuous_field), intent(in) :: this
+    integer(int64)       , intent(in) :: part
+    type(cost)                        :: c
+
+    error stop
+
+  end function continuous_cost
+
   subroutine discrete_add(this, other)
 
     class(discrete_field)   , intent(inout) :: this
@@ -207,5 +236,15 @@ contains
     error stop
 
   end function discrete_prolongation
+
+  function discrete_cost(this, part) result(c)
+
+    class(discrete_field), intent(in) :: this
+    integer(int64)       , intent(in) :: part
+    type(cost)                        :: c
+
+    error stop
+
+  end function discrete_cost
 
 end module operation_field
