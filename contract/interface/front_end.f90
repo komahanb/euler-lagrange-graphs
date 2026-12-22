@@ -27,13 +27,13 @@ program front_end
   ! Omega, and its points
   allocate(discrete_manifold :: omega % points)
 
-  ! The physics: its law and its multiplier; u, which the law reads, is
+  ! The physics: its law and its multiplier; u, which the law fixes, is
   ! a state
   call physics % pair(motion, lambda)
 
   ! The network: its activation a law with its multiplier, its misfit
-  ! in the objective; w, on the manifold's design factor, is the
-  ! design, u and act states
+  ! in the objective; act, which the activation fixes, is a state; w,
+  ! which no law fixes, is the design
   call network % pair(activation, mu)
   allocate(continuous_field :: network % J)
   call network % J % add(misfit)

@@ -40,17 +40,16 @@ module operation_field
 
   !=====================================================================!
   ! Type that models a manifold: the measure of the fields defined on
-  ! it, whether it is the design factor, whose fields are design, and
-  ! its degree, which rises by the residual of L against the goal error
+  ! it, and its degree, which rises by the residual of L against the
+  ! goal error
   !=====================================================================!
 
   type, abstract :: manifold
 
    contains
 
-     procedure(inner_product_interface)   , deferred :: inner_product
-     procedure(is_design_factor_interface), deferred :: is_design_factor
-     procedure(raise_interface)           , deferred :: raise
+     procedure(inner_product_interface), deferred :: inner_product
+     procedure(raise_interface)        , deferred :: raise
 
   end type manifold
 
@@ -86,12 +85,6 @@ module operation_field
        class(abstract_field), intent(in) :: x, y
        real(dp)                          :: s
      end function inner_product_interface
-
-     function is_design_factor_interface(this) result(design)
-       import :: manifold
-       class(manifold), intent(in) :: this
-       logical                     :: design
-     end function is_design_factor_interface
 
      ! The degree raised by the residual of L, g, against the goal error,
      ! z % outcome % estimate: at the points where g weighted by z, the

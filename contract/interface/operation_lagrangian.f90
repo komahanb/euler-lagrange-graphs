@@ -6,10 +6,13 @@
 ! and parts are added into one Lagrangian. The sum of two Lagrangians
 ! is their assembly, their shared unknowns identified.
 !
-! Pairing is the only statement; the blocks are deduced. A multiplier
-! is one by its pairing with a law; a field on the manifold's design
-! factor is design; every other field the objective or a law reads is
-! a state.
+! Pairing is the only statement; the blocks are deduced, nothing is
+! flagged. A law paired with its multiplier fixes one field: the
+! multiplier is one by its pairing; a state is a field a paired law
+! fixes; design is every other unknown the objective or a law reads.
+! An inequality, a law at most zero with its multiplier at least zero,
+! fixes no field, and is a condition on the deduced design block alone,
+! as on master.
 !
 ! The Lagrangian states facts: its stationarity over all three blocks
 ! alike, the action of its second partials, their entries into a
@@ -109,9 +112,11 @@ module operation_lagrangian
 
   abstract interface
 
-     ! The unknowns, deduced: the multipliers, lambda; the fields J and
-     ! r read, each in DESIGN when its manifold is the design factor,
-     ! in STATES otherwise; a field read twice is one unknown
+     ! The unknowns, deduced: the multipliers, lambda, in MULTIPLIERS;
+     ! the field each paired law fixes in STATES; every other field J or
+     ! r reads in DESIGN; a field read twice is one unknown. An
+     ! inequality that reads a state is refused: it is a condition on
+     ! the design block alone
      function unknowns_interface(this) result(z)
        import :: lagrangian, abstract_field
        class(lagrangian)    , intent(in)  :: this
@@ -228,6 +233,12 @@ module operation_lagrangian
   end interface
 
 contains
+
+  !=====================================================================!
+  ! A law into r, its multiplier into lambda: the law fixes one field,
+  ! a state, unless it is an inequality, which fixes none and reads
+  ! only the design block
+  !=====================================================================!
 
   subroutine pair(this, law, multiplier)
 
