@@ -6,9 +6,9 @@
 ! product, with its quadrature points. The continuous manifold's
 ! basis is its family (polynomial, spline, Fourier); the discrete
 ! manifold's basis is nodal, one function a point, one at its own
-! point and zero at the others. A basis owns its unisolvent points, where restriction
-! is the identity: they are the discrete manifold. A basis enriches as
-! its family allows. A field restricts itself onto another manifold
+! point and zero at the others. A basis owns its unisolvent points,
+! one a basis function, where restriction is the identity: they are
+! the discrete manifold. A basis enriches as its family allows. A field restricts itself onto another manifold
 ! and prolongs itself back; the target is the argument, so a
 ! continuous field restricted onto the unisolvent points of its basis
 ! is a discrete field. The laws and the Lagrangian are fields too: the
@@ -142,17 +142,19 @@ module operation_field
      end function enrich_interface
 
      ! Its unisolvent points, where restriction is the identity: the
-     ! discrete manifold, made again from the basis as it stands.
-     ! Unallocated for a nodal basis, whose unisolvent points are the
-     ! discrete manifold that holds it
+     ! discrete manifold, one point a basis function, chosen so as to
+     ! drive inverse_error down on the basis as it stands. Unallocated
+     ! for a nodal basis, whose unisolvent points are the discrete
+     ! manifold that holds it
      function unisolvent_points_interface(this) result(unisolvent_points)
        import :: basis, manifold
        class(basis)   , intent(in)  :: this
        class(manifold), allocatable :: unisolvent_points
      end function unisolvent_points_interface
 
-     ! The inner product's quadrature points, more added: enrich calls it
-     ! while adjoint_error, adjointness, fails above round-off; no knob.
+     ! The inner product's quadrature points, more added: enrich calls
+     ! it while adjoint_error, adjointness, fails above round-off; no
+     ! knob.
      ! A discrete inner product is exact at its points and adds none
      subroutine add_quadrature_points_interface(this)
        import :: manifold
@@ -226,8 +228,9 @@ contains
   ! inverse_error, the left inverse, R P = I.
   ! Start discrete. Prolong, then restrict. You get the same discrete
   ! field. The error is the distance from the start, in M_h:
-  ! || R P uh - uh ||_{M_h}. It drives the unisolvent points: above
-  ! round-off, the basis picks them again. Zero on a nodal basis
+  ! || R P uh - uh ||_{M_h}, on the unisolvent points uh is defined
+  ! on. It drives the unisolvent points: whenever it rises, enrich
+  ! calls unisolvent_points again. Zero on a nodal basis
   !=====================================================================!
 
   function inverse_error(this, uh) result(e)
@@ -236,18 +239,13 @@ contains
     class(abstract_field), intent(in)         :: uh
     real(dp)                                  :: e
 
-    class(manifold)      , allocatable, target :: unisolvent_points
-    class(abstract_field), allocatable         :: u, vh
-
-    e = 0.0_dp
-    unisolvent_points = this % basis % unisolvent_points()
-    if (.not. allocated(unisolvent_points)) return
+    class(abstract_field), allocatable :: u, vh
 
     u  = uh % prolongation(this)
-    vh = u % restriction(unisolvent_points)
+    vh = u % restriction(uh % manifold)
     call vh % multiply(-1.0_dp)
     call vh % add(uh)
-    e = sqrt(unisolvent_points % inner_product(vh, vh))
+    e = sqrt(uh % manifold % inner_product(vh, vh))
 
   end function inverse_error
 
@@ -257,9 +255,9 @@ contains
   ! take the discrete inner product. Prolong the discrete one and take
   ! the continuous inner product. You get the same number. The error
   ! is the gap between the two numbers:
-  ! | <R u, vh>_{M_h} - <u, P vh>_M |.
-  ! It drives the quadrature points: above round-off, the inner
-  ! product adds points. Zero on a nodal basis
+  ! | <R u, vh>_{M_h} - <u, P vh>_M |, on the unisolvent points vh is
+  ! defined on. It drives the quadrature points: above round-off, enrich
+  ! calls add_quadrature_points. Zero on a nodal basis
   !=====================================================================!
 
   function adjoint_error(this, u, vh) result(e)
@@ -268,16 +266,11 @@ contains
     class(abstract_field), intent(in)         :: u, vh
     real(dp)                                  :: e
 
-    class(manifold)      , allocatable, target :: unisolvent_points
-    class(abstract_field), allocatable         :: uh, v
+    class(abstract_field), allocatable :: uh, v
 
-    e = 0.0_dp
-    unisolvent_points = this % basis % unisolvent_points()
-    if (.not. allocated(unisolvent_points)) return
-
-    uh = u % restriction(unisolvent_points)
+    uh = u % restriction(vh % manifold)
     v  = vh % prolongation(this)
-    e  = abs(unisolvent_points % inner_product(uh, vh) - this % inner_product(u, v))
+    e  = abs(vh % manifold % inner_product(uh, vh) - this % inner_product(u, v))
 
   end function adjoint_error
 
@@ -313,11 +306,12 @@ contains
   !=====================================================================!
   ! Enrichment, written once, of z against the goal error: while the
   ! projection error of z is above the goal error, the basis enriches
-  ! by the residual g; the left inverse is checked on its unisolvent
-  ! points, made again; the inner product adds quadrature points while
-  ! adjointness fails above round-off. It stops when an enrichment no
-  ! longer lowers the projection error. True when the basis enriched
-  ! anywhere; a nodal basis enriches nothing
+  ! by the residual g; whenever inverse_error then rises above
+  ! round-off on the unisolvent points as they stood, enrich calls
+  ! unisolvent_points again; while adjoint_error is above round-off, it
+  ! calls add_quadrature_points. It stops when an enrichment no longer
+  ! lowers the projection error. True when the basis enriched anywhere;
+  ! a nodal basis enriches nothing
   !=====================================================================!
 
   function enrich(this, z, g, goal_error) result(enriched)
@@ -339,17 +333,22 @@ contains
        e = this % projection_error(z)
        if (e <= goal_error) exit
 
+       ! z on the unisolvent points as they stand
+       unisolvent_points = this % basis % unisolvent_points()
+       zh = z % restriction(unisolvent_points)
+
        ! The basis enriched where a member's share of <z, g> exceeds an
        ! equal share of the goal error
        if (.not. this % basis % enrich(z, g, goal_error)) exit
        enriched = .true.
 
-       ! The left inverse, R P = I, to round-off, on the unisolvent
-       ! points made again
-       unisolvent_points = this % basis % unisolvent_points()
-       zh = z % restriction(unisolvent_points)
-       if (this % inverse_error(zh) > epsilon(1.0_dp) * sqrt(unisolvent_points % inner_product(zh, zh))) &
-            & error stop 'enrich: the unisolvent points fail R P = I above round-off'
+       ! The left inverse, R P = I: the unisolvent points chosen again
+       ! whenever inverse_error rises above round-off on the enriched
+       ! basis
+       if (this % inverse_error(zh) > epsilon(1.0_dp) * sqrt(unisolvent_points % inner_product(zh, zh))) then
+          unisolvent_points = this % basis % unisolvent_points()
+          zh = z % restriction(unisolvent_points)
+       end if
 
        ! Adjointness, R^T M_h = M P, to round-off
        do while (this % adjoint_error(z, zh) > epsilon(1.0_dp) * sqrt(this % inner_product(z, z)))
