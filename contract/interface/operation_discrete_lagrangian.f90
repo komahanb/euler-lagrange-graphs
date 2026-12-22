@@ -11,6 +11,7 @@ module operation_discrete_lagrangian
   use operation_field     , only : manifold, abstract_field
   use operation_storage   , only : storage
   use operation_lagrangian, only : lagrangian
+  use graph_incidence     , only : incidence_graph
 
   implicit none
 
@@ -29,6 +30,7 @@ module operation_discrete_lagrangian
      procedure :: extent                 => discrete_extent
      procedure :: nonzeros               => discrete_nonzeros
      procedure :: estimate               => discrete_estimate
+     procedure :: structure              => discrete_structure
   end type discrete_lagrangian
 
 contains
@@ -137,5 +139,14 @@ contains
     error stop
 
   end function discrete_estimate
+
+  function discrete_structure(this) result(g)
+
+    class(discrete_lagrangian), intent(in)  :: this
+    class(incidence_graph)    , allocatable :: g
+
+    error stop
+
+  end function discrete_structure
 
 end module operation_discrete_lagrangian

@@ -1,8 +1,10 @@
 !=====================================================================!
 ! The minimization of a Lagrangian, written once for both sides.
 !
-! The points of the Lagrangian's manifold are partitioned onto the
-! machine, by P when present, by the minimum cut when absent. The
+! The structure of the Lagrangian's second partials, without values,
+! is partitioned onto the machine, by P when present, by the minimum
+! cut when absent: the coupling comes from the Lagrangian's blocks,
+! the design's included. The
 ! minimizer is M when present, otherwise Newton by least_time, which
 ! chooses the solver of least time on that share. Either is used only
 ! if its cost fits. Nothing here fills the second partials: a solver
@@ -36,13 +38,13 @@ contains
     type(least_time)                    :: chooser
     type(newton)                        :: default
 
-    ! The points, partitioned onto the machine
+    ! The structure of the second partials, partitioned onto the machine
     if (present(P)) then
        allocate(partitioning, source = P)
     else
        allocate(minimum_cut :: partitioning)
     end if
-    share = partitioning % partition(this % manifold % graph(), machine)
+    share = partitioning % partition(this % structure(), machine)
 
     ! The minimizer, given or Newton by least time
     if (present(M)) then

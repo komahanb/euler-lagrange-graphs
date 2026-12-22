@@ -11,6 +11,7 @@ module operation_continuous_lagrangian
   use operation_field     , only : manifold, abstract_field
   use operation_storage   , only : storage
   use operation_lagrangian, only : lagrangian
+  use graph_incidence     , only : incidence_graph
 
   implicit none
 
@@ -29,6 +30,7 @@ module operation_continuous_lagrangian
      procedure :: extent                 => continuous_extent
      procedure :: nonzeros               => continuous_nonzeros
      procedure :: estimate               => continuous_estimate
+     procedure :: structure              => continuous_structure
   end type continuous_lagrangian
 
 contains
@@ -137,5 +139,14 @@ contains
     error stop
 
   end function continuous_estimate
+
+  function continuous_structure(this) result(g)
+
+    class(continuous_lagrangian), intent(in)  :: this
+    class(incidence_graph)      , allocatable :: g
+
+    error stop
+
+  end function continuous_structure
 
 end module operation_continuous_lagrangian

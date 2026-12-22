@@ -18,7 +18,6 @@
 module operation_field
 
   use iso_fortran_env, only : dp => real64
-  use graph_incidence, only : incidence_graph
 
   implicit none
 
@@ -37,9 +36,7 @@ module operation_field
   end type outcome
 
   !=====================================================================!
-  ! Type that models a manifold: the measure of the fields defined on
-  ! it, and the incidence graph of its points (side A) and their faces
-  ! (side B), which a partitioner reads
+  ! Type that models a manifold: the measure of the fields defined on it
   !=====================================================================!
 
   type, abstract :: manifold
@@ -47,7 +44,6 @@ module operation_field
    contains
 
      procedure(inner_product_interface), deferred :: inner_product
-     procedure(graph_interface)        , deferred :: graph
 
   end type manifold
 
@@ -77,12 +73,6 @@ module operation_field
        class(abstract_field), intent(in) :: x, y
        real(dp)                          :: s
      end function inner_product_interface
-
-     function graph_interface(this) result(g)
-       import :: manifold, incidence_graph
-       class(manifold)       , intent(in)  :: this
-       class(incidence_graph), allocatable :: g
-     end function graph_interface
 
      subroutine add_interface(this, other)
        import :: abstract_field

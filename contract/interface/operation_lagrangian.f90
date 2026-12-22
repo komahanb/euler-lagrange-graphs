@@ -10,8 +10,9 @@
 ! The Lagrangian states facts: its stationarity over all three blocks
 ! alike, the action of its second partials, their entries into a
 ! storage the solver owns, the extents and nonzeros a cost model
-! reads, and the estimate of its own discretization error. It names no
-! hardware.
+! reads, the estimate of its own discretization error, and the
+! structure of its second partials, which the partitioner reads. It
+! names no hardware.
 !
 ! The Lagrangian, the minimizer and the partitioner name each other
 ! (L % minimize(z, M, P)), so they share one module. The body of
@@ -73,6 +74,7 @@ module operation_lagrangian
      procedure(extent_interface)        , deferred :: extent                 ! the unknowns of block a
      procedure(nonzeros_interface)      , deferred :: nonzeros               ! the entries of block (a, b)
      procedure(estimate_interface)      , deferred :: estimate               ! the error of the discretization
+     procedure(structure_interface)     , deferred :: structure              ! the entries' places, all blocks
 
      ! The minimization: M and P when present, the least cost when
      ! absent, written once for both sides (operation_lagrangian_minimization)
@@ -162,6 +164,16 @@ module operation_lagrangian
        class(abstract_field), intent(in) :: z
        real(dp)                          :: e
      end function estimate_interface
+
+     ! The structure of the second partials without their values: the
+     ! unknowns in the whole numbering (side A) and the entries of every
+     ! block, the design's included (side B), each entry incident to its
+     ! row and its column. The coupling a partitioner reads
+     function structure_interface(this) result(g)
+       import :: lagrangian, incidence_graph
+       class(lagrangian)     , intent(in)  :: this
+       class(incidence_graph), allocatable :: g
+     end function structure_interface
 
      subroutine minimize_interface(this, L, z)
        import :: minimizer, lagrangian, abstract_field
