@@ -31,17 +31,18 @@
 #      indices of the blocks;
 #   9. every named constant and every component of a type says what it
 #      is, in a trailing comment or a comment on the line before it;
-#  10. in a do loop or an if block, a blank line follows the line that
-#      opens a body (the do line, the line ending in then, an else) and
-#      precedes the line that closes it (end do, end if, else), so the
+#  10. in a do loop, an if block or a select, a blank line follows the
+#      line that opens a body (the do line, the line ending in then, an
+#      else, a class is, a case) and precedes the line that closes it
+#      (end do, end if, end select, else, class is, case), so the
 #      body stands apart and its assignments form a run of their own
 #      under rule 7; only a do loop directly inside another opens and
 #      ends without it, and a body of one statement, an error stop
 #      aside, has no blank line in it;
 #  11. every error stop says why it stops, in a message, and an error
 #      stop on a line of its own has a blank line before and after it;
-#  12. a blank line comes before every do loop and if block and after
-#      its end, except where a comment leads the block, or a block opens
+#  12. a blank line comes before every do loop, if block and select
+#      and after its end, except where a comment leads the block, or a block opens
 #      just before it, or a block ends or continues just after its end;
 #  13. every do loop is named, name: do, and its end do repeats the name;
 #  14. every function and subroutine says whether it is pure or impure;
@@ -240,17 +241,18 @@ ERROR_STOP = re.compile(r'\berror\s+stop\b')
 ALONE = re.compile(r'^\s*error\s+stop\b')
 
 
-END_BLOCK = re.compile(r'^\s*end\s*(do|if)\b')
-BRANCH = re.compile(r'^\s*else\b')
+END_BLOCK = re.compile(r'^\s*end\s*(do|if|select)\b')
+BRANCH = re.compile(r'^\s*(else\b|case\b|class\s+(is|default)\b|type\s+is\b)')
+SELECT = re.compile(r'^\s*(\w+\s*:\s*)?select\s+(type|case)\b')
 OPENS = re.compile(r'^\s*(\w+\s*:\s*)?(do\b|select\b|else\b|case\b|class\s+(is|default)\b|type\s+is\b|block\b|.*\bthen\s*$)')
 CLOSES = re.compile(r'^\s*(end\b|else\b|case\b|class\s+(is|default)\b|type\s+is\b|contains\b)')
 
 
 def opens_block(line):
-    """True when line opens a do loop or an if block."""
+    """True when line opens a do loop, an if block or a select."""
     code = strip_comment(line)
-    return DO.match(code) is not None or (re.search(r'\bthen\s*$', code) is not None
-                                          and BRANCH.match(code) is None)
+    return (DO.match(code) is not None or SELECT.match(code) is not None
+            or (re.search(r'\bthen\s*$', code) is not None and BRANCH.match(code) is None))
 
 
 def find_bodies(lines):
@@ -262,7 +264,9 @@ def find_bodies(lines):
         code = strip_comment(line)
         if END_BLOCK.match(code) or BRANCH.match(code):
             if stack:
-                pairs.append((stack.pop(), number))
+                opening = stack.pop()
+                if any(line.strip() != '' for line in lines[opening + 1:number]):
+                    pairs.append((opening, number))
         if opens_block(line) or BRANCH.match(code):
             stack.append(number)
     return pairs

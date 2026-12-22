@@ -386,6 +386,7 @@ contains
     class is (lagrangian)
        dzh = this % inner % solve(Lh, zh, gh)
     end select
+
     dz = dzh % prolongation(L % manifold)
 
   end function inner_solve_solve

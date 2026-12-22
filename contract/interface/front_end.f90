@@ -120,11 +120,14 @@ program front_end
 
   ! The Lagrangian restricted, and its facts on the unisolvent points
   Lh = L % restriction(omega_h)
+
   select type (Lh)
   class is (lagrangian)
+
      g  = Lh % stationarity(zh)
      v  = g
      Hv = Lh % second_partial(zh, v)
+
   end select
 
 end program front_end
