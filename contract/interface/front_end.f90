@@ -1,7 +1,7 @@
 !=====================================================================!
 ! The front end of the contract: a physics and a network composed
 ! into one Lagrangian and minimized; a study with its own minimizer;
-! a field restricted onto the points of a mesh (Figure 14).
+! a field restricted onto the discrete sibling of the basis (Figure 14).
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -9,7 +9,8 @@
 program front_end
 
   use operation_field                , only : abstract_field, continuous_field
-  use operation_manifold             , only : continuous_manifold, discrete_manifold
+  use operation_manifold             , only : continuous_manifold
+  use operation_basis                , only : polynomial
   use operation_lagrangian           , only : lagrangian
   use operation_continuous_lagrangian, only : continuous_lagrangian
   use operation_newton               , only : newton
@@ -24,8 +25,10 @@ program front_end
   type(continuous_field)             :: misfit, motion, activation
   class(abstract_field), allocatable :: z, g, v, Hv, uh, zh, dz, Lh
 
-  ! Omega, and its points
-  allocate(discrete_manifold :: omega % points)
+  ! Omega, its basis a polynomial family, which places its unisolvent
+  ! points, the discrete sibling
+  allocate(polynomial :: omega % basis)
+  call omega % basis % place()
 
   ! The physics: its law and its multiplier; u, which the law fixes, is
   ! a state
@@ -48,13 +51,13 @@ program front_end
   call L % minimize(z, P = minimum_cut())
   call L % minimize(z, newton(solver = gmres(inner = inner_solve(inner = gmres(inner = leading_part())))))
 
-  ! A field restricted onto the points of the mesh, and prolonged back
-  uh = u % restriction(omega % points)
-  zh = z % restriction(omega % points)
+  ! A field restricted onto the discrete sibling, and prolonged back
+  uh = u % restriction(omega % basis % sibling)
+  zh = z % restriction(omega % basis % sibling)
   dz = zh % prolongation(omega)
 
-  ! The Lagrangian restricted, and its facts on the points
-  Lh = L % restriction(omega % points)
+  ! The Lagrangian restricted, and its facts on the sibling
+  Lh = L % restriction(omega % basis % sibling)
   select type (Lh)
   class is (lagrangian)
      g  = Lh % stationarity(zh)

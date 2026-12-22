@@ -1,6 +1,7 @@
 !=====================================================================!
 ! Module for the discrete Lagrangian: the restriction of a continuous
-! Lagrangian onto the points of a mesh.
+! Lagrangian onto the discrete sibling of its basis, its fields
+! coefficients in the sibling's nodal basis.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!

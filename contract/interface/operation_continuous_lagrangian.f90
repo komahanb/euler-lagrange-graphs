@@ -1,6 +1,6 @@
 !=====================================================================!
-! Module for the continuous Lagrangian: its fields functions of the
-! coordinates of Omega.
+! Module for the continuous Lagrangian: its fields coefficients in the
+! family of the basis of Omega.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!

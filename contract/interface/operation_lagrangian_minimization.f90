@@ -3,11 +3,12 @@
 !
 ! The partitioner is P when present, the minimum cut when absent; the
 ! minimizer is M when present, otherwise Newton by least_time, which
-! chooses the solver of least time on the share. At each degree the
+! chooses the solver of least time on the share. On each basis the
 ! structure of L's second partials, without values, is partitioned
 ! onto the machine, z split by the share, and the minimizer used if
-! the memory model admits its demand. Then the degree is raised by the residual of L
-! against the goal error, while a raise lowers the goal error.
+! the memory model admits its demand. Then the manifold enriches its
+! basis by the residual of L against the goal error, while an
+! enrichment lowers the goal error.
 !
 ! Nothing here fills the second partials: a solver fills the blocks
 ! it stores, each in its form.
@@ -59,7 +60,7 @@ contains
 
     do
 
-       ! The structure at this degree, partitioned onto the machine: z
+       ! The structure on this basis, partitioned onto the machine: z
        ! split by the share; every field L makes from z takes z's share
        allocate(z % share, source = partitioning % partition(this % structure(), machine))
 
@@ -69,11 +70,11 @@ contains
        call figure % minimize(this, z)
        deallocate(z % share)
 
-       ! The degree raised by the residual of L against the goal error,
-       ! while a raise lowers the goal error
+       ! The basis enriched by the residual of L against the goal error,
+       ! while an enrichment lowers the goal error
        if (z % outcome % estimate >= previous) exit
        previous = z % outcome % estimate
-       if (.not. this % manifold % raise(z, this % stationarity(z))) exit
+       if (.not. this % manifold % enrich(z, this % stationarity(z))) exit
 
     end do
 

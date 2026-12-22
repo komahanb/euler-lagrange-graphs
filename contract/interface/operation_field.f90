@@ -1,16 +1,22 @@
 !=====================================================================!
 ! Module for fields and the manifold they are defined on.
 !
-! A field is defined on a manifold. The manifold owns the measure, so
-! the inner product is its binding. A field restricts itself onto
-! another manifold and prolongs itself back; the target is the
-! argument, so a continuous field restricted onto the points of a
-! mesh is a discrete field. The laws and the Lagrangian are fields
+! A field is defined on a manifold. Both siblings, continuous and
+! discrete, have one interface: one member, the basis, and one
+! binding, the inner product. The continuous sibling's basis is its
+! family (polynomial, spline, Fourier); the discrete sibling's basis
+! is nodal, one function a point, one at its own point and zero at
+! the others. A basis owns its unisolvent points, where restriction is
+! the identity: they are the discrete sibling, its member sibling, and
+! a basis enriches itself as its family allows. A field restricts
+! itself onto another manifold and prolongs itself back; the target is
+! the argument, so a continuous field restricted onto the discrete
+! sibling of its basis is a discrete field. The laws and the Lagrangian are fields
 ! too: the laws are a field paired with their multiplier, and the
 ! Lagrangian extends abstract_field (operation_lagrangian).
 !
-! The field and the manifold name each other, so they share one
-! module.
+! The field, the manifold and the basis name each other, so they
+! share one module.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -24,7 +30,7 @@ module operation_field
   implicit none
 
   private
-  public :: outcome, manifold, abstract_field, continuous_field, discrete_field
+  public :: outcome, manifold, basis, abstract_field, continuous_field, discrete_field
 
   !=====================================================================!
   ! Type that models what a minimizer hands back of z beside z itself,
@@ -39,19 +45,53 @@ module operation_field
   end type outcome
 
   !=====================================================================!
-  ! Type that models a manifold: the measure of the fields defined on
-  ! it, and its degree, which rises by the residual of L against the
-  ! goal error
+  ! Type that models a manifold: its basis, and the inner product of
+  ! the fields defined on it. Between the manifold and the discrete
+  ! sibling of its basis stand restriction R, a continuous field
+  ! evaluated at each unisolvent point, and prolongation P, each
+  ! discrete value times its nodal function, summed; M is the inner
+  ! product here, M_h the sibling's. Two axioms: the left inverse,
+  ! R P = I, and adjointness, R^T M_h = M P; P R is then the
+  ! M-orthogonal projection onto the basis. Their three errors, and
+  ! enrich, are written once, from R, P and the inner products alone
   !=====================================================================!
 
   type, abstract :: manifold
 
+     class(basis), allocatable :: basis
+
    contains
 
      procedure(inner_product_interface), deferred :: inner_product
-     procedure(raise_interface)        , deferred :: raise
+     procedure(refine_interface)       , deferred :: refine
+     procedure, non_overridable                 :: inverse_error
+     procedure, non_overridable                 :: adjoint_error
+     procedure, non_overridable                 :: projection_error
+     procedure, non_overridable                 :: enrich
 
   end type manifold
+
+  !=====================================================================!
+  ! Type that models the basis of a manifold: its family (polynomial,
+  ! spline, Fourier), and its unisolvent points, where restriction is
+  ! the identity, which are the discrete sibling. A nodal basis is the
+  ! basis of a discrete sibling, one function a point, one at its own
+  ! point and zero at the others: its points are that sibling, so its
+  ! own sibling is unallocated. A basis supplies only its step of
+  ! enrichment and the placing of its unisolvent points; enrich is the
+  ! manifold's
+  !=====================================================================!
+
+  type, abstract :: basis
+
+     class(manifold), allocatable :: sibling
+
+   contains
+
+     procedure(step_interface) , deferred :: step
+     procedure(place_interface), deferred :: place
+
+  end type basis
 
   !=====================================================================!
   ! Type that models a field on a manifold, split by a share of the
@@ -79,6 +119,10 @@ module operation_field
 
   abstract interface
 
+     ! The inner product of x and y over the manifold: the exact
+     ! integral where the expression closes, otherwise a quadrature at
+     ! points it owns, enough to integrate exactly. Those may coincide
+     ! with the unisolvent points of the basis; nothing forces it
      function inner_product_interface(this, x, y) result(s)
        import :: manifold, abstract_field, dp
        class(manifold)      , intent(in) :: this
@@ -86,18 +130,34 @@ module operation_field
        real(dp)                          :: s
      end function inner_product_interface
 
-     ! The degree raised by the residual of L, g, against the goal error,
-     ! z % outcome % estimate: at the points where g weighted by z, the
-     ! point's term of inner_product(z, g), is above an equal share of
-     ! the goal error; no knob. Its points then are the fewest Lobatto
-     ! points where the restriction onto them is the identity at the
-     ! degree. True when the degree rose anywhere
-     function raise_interface(this, z, g) result(raised)
-       import :: manifold, abstract_field
-       class(manifold)      , intent(inout) :: this
+     ! One step of enrichment, as the family allows (in order, by knot
+     ! insertion, in modes), by the residual of L, g, against the goal
+     ! error, z % outcome % estimate: where a member's share of <z, g>,
+     ! the member being what the family enriches (an element, a knot
+     ! span, a mode), exceeds an equal share of the goal error; no knob.
+     ! It places its unisolvent points again. True when it enriched
+     ! anywhere; a nodal basis enriches nothing
+     function step_interface(this, z, g) result(enriched)
+       import :: basis, abstract_field
+       class(basis)         , intent(inout) :: this
        class(abstract_field), intent(in)    :: z, g
-       logical                              :: raised
-     end function raise_interface
+       logical                              :: enriched
+     end function step_interface
+
+     ! Its unisolvent points placed again: its sibling made again; a
+     ! nodal basis places nothing, its points being its manifold
+     subroutine place_interface(this)
+       import :: basis
+       class(basis), intent(inout) :: this
+     end subroutine place_interface
+
+     ! The inner product's own quadrature, points added where the
+     ! adjointness fails; no knob. A discrete inner product is exact
+     ! at its points and adds none
+     subroutine refine_interface(this)
+       import :: manifold
+       class(manifold), intent(inout) :: this
+     end subroutine refine_interface
 
      subroutine add_interface(this, other)
        import :: abstract_field
@@ -111,9 +171,10 @@ module operation_field
        real(dp)             , intent(in)    :: a
      end subroutine multiply_interface
 
-     ! The field on omega: a restriction onto a coarser manifold, or a
-     ! prolongation onto a finer one. On the field's own manifold both
-     ! are the identity.
+     ! The field on omega. Restriction R onto the discrete sibling of a
+     ! basis evaluates a continuous field at each unisolvent point;
+     ! prolongation P from it sums each discrete value times its nodal
+     ! function. On the field's own manifold both are the identity.
      function map_interface(this, omega) result(y)
        import :: abstract_field, manifold
        class(abstract_field), intent(in)         :: this
@@ -134,7 +195,7 @@ module operation_field
   end interface
 
   !=====================================================================!
-  ! Type that models a continuous field: a function of the coordinates
+  ! Type that models a continuous field: its coefficients in a family
   !=====================================================================!
 
   type, extends(abstract_field) :: continuous_field
@@ -147,7 +208,7 @@ module operation_field
   end type continuous_field
 
   !=====================================================================!
-  ! Type that models a discrete field: its values at the points of a mesh
+  ! Type that models a discrete field: its coefficients in a nodal basis
   !=====================================================================!
 
   type, extends(abstract_field) :: discrete_field
@@ -160,6 +221,137 @@ module operation_field
   end type discrete_field
 
 contains
+
+  !=====================================================================!
+  ! inverse_error, the left inverse, R P = I.
+  ! Start discrete. Prolong, then restrict. You get the same discrete
+  ! field. The error is the distance from the start, in M_h:
+  ! || R P uh - uh ||_{M_h}. It drives the unisolvent points: above
+  ! round-off, the basis places them again. Zero on a nodal basis
+  !=====================================================================!
+
+  function inverse_error(this, uh) result(e)
+
+    class(manifold)      , intent(in), target :: this
+    class(abstract_field), intent(in)         :: uh
+    real(dp)                                  :: e
+
+    class(abstract_field), allocatable :: u, vh
+
+    e = 0.0_dp
+    if (.not. allocated(this % basis % sibling)) return
+
+    u  = uh % prolongation(this)
+    vh = u % restriction(this % basis % sibling)
+    call vh % multiply(-1.0_dp)
+    call vh % add(uh)
+    e = sqrt(this % basis % sibling % inner_product(vh, vh))
+
+  end function inverse_error
+
+  !=====================================================================!
+  ! adjoint_error, adjointness, R^T M_h = M P.
+  ! Start with one field on each side. Restrict the continuous one and
+  ! take the discrete inner product. Prolong the discrete one and take
+  ! the continuous inner product. You get the same number. The error
+  ! is the gap between the two numbers: | <R u, vh>_{M_h} - <u, P vh>_M |.
+  ! It drives the quadrature points: above round-off, the inner
+  ! product adds points. Zero on a nodal basis
+  !=====================================================================!
+
+  function adjoint_error(this, u, vh) result(e)
+
+    class(manifold)      , intent(in), target :: this
+    class(abstract_field), intent(in)         :: u, vh
+    real(dp)                                  :: e
+
+    class(abstract_field), allocatable :: uh, v
+
+    e = 0.0_dp
+    if (.not. allocated(this % basis % sibling)) return
+
+    uh = u % restriction(this % basis % sibling)
+    v  = vh % prolongation(this)
+    e  = abs(this % basis % sibling % inner_product(uh, vh) - this % inner_product(u, v))
+
+  end function adjoint_error
+
+  !=====================================================================!
+  ! projection_error, the projection, P R.
+  ! Start continuous. Restrict, then prolong. You get the projection of
+  ! the field onto the basis. The error is the distance from the start,
+  ! in M: || (I - P R) u ||_M, the discretization error. It drives
+  ! enrichment. Zero on a nodal basis
+  !=====================================================================!
+
+  function projection_error(this, u) result(e)
+
+    class(manifold)      , intent(in), target :: this
+    class(abstract_field), intent(in)         :: u
+    real(dp)                                  :: e
+
+    class(abstract_field), allocatable :: uh, v
+
+    e = 0.0_dp
+    if (.not. allocated(this % basis % sibling)) return
+
+    uh = u % restriction(this % basis % sibling)
+    v  = uh % prolongation(this)
+    call v % multiply(-1.0_dp)
+    call v % add(u)
+    e = sqrt(this % inner_product(v, v))
+
+  end function projection_error
+
+  !=====================================================================!
+  ! Enrichment, written once: the projection error of z measured
+  ! against the goal error, z % outcome % estimate; while it is above,
+  ! the basis takes its step by the residual g, places its unisolvent
+  ! points again while the left inverse fails above round-off, and the
+  ! inner product adds points while adjointness fails above round-off.
+  ! It stops when a step no longer lowers the projection error. True
+  ! when the basis enriched anywhere; a nodal basis enriches nothing
+  !=====================================================================!
+
+  function enrich(this, z, g) result(enriched)
+
+    class(manifold)      , intent(inout), target :: this
+    class(abstract_field), intent(in)            :: z, g
+    logical                                      :: enriched
+
+    class(abstract_field), allocatable :: zh
+    real(dp)                           :: e
+
+    enriched = .false.
+
+    do
+
+       ! The discretization error against the goal error
+       e = this % projection_error(z)
+       if (e <= z % outcome % estimate) exit
+
+       ! The basis's step, where the residual's share exceeds its own
+       if (.not. this % basis % step(z, g)) exit
+       enriched = .true.
+
+       ! The left inverse, R P = I, to round-off
+       zh = z % restriction(this % basis % sibling)
+       do while (this % inverse_error(zh) > epsilon(1.0_dp) * sqrt(this % basis % sibling % inner_product(zh, zh)))
+          call this % basis % place()
+          zh = z % restriction(this % basis % sibling)
+       end do
+
+       ! Adjointness, R^T M_h = M P, to round-off
+       do while (this % adjoint_error(z, zh) > epsilon(1.0_dp) * sqrt(this % inner_product(z, z)))
+          call this % refine()
+       end do
+
+       ! A step that no longer lowers the projection error ends it
+       if (this % projection_error(z) >= e) exit
+
+    end do
+
+  end function enrich
 
   subroutine continuous_add(this, other)
 

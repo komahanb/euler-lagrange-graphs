@@ -27,7 +27,6 @@ module operation_linear_solver
   use operation_cost      , only : cost
   use operation_memory    , only : memory
   use operation_field     , only : abstract_field
-  use operation_manifold  , only : continuous_manifold
   use operation_storage   , only : block_form, dense, sparse
   use operation_hardware  , only : images
   use operation_lagrangian, only : lagrangian, MULTIPLIERS, DESIGN
@@ -96,10 +95,11 @@ module operation_linear_solver
      procedure :: demand => gmres_demand
   end type gmres
 
-  ! the step restricted onto the points of L's manifold, solved there
-  ! by inner, prolonged back. cost: its inner's on the points, and the
-  ! two maps. demand: its inner's on the points, with the restricted z
-  ! and g; without an inner, or on a manifold that is its own points,
+  ! the step restricted onto the discrete sibling of the basis of L's
+  ! manifold, solved there by inner, prolonged back. cost: its inner's
+  ! on the sibling, and the two maps. demand: its inner's on the
+  ! sibling, with the restricted z and g; without an inner, or on a
+  ! nodal basis, its own sibling,
   ! its demand is huge
   type, extends(linear_solver) :: inner_solve
    contains
@@ -167,9 +167,9 @@ module operation_linear_solver
   ! share z is split by. Every kind is first priced alone, a kind that
   ! needs an inner not admitted without one; then every kind with the
   ! least so far as its inner, while a round lowers the least time.
-  ! inner_solve's inner is least_time itself on the points, where
-  ! inner_solve is not admitted, so the descent ends there. Once made,
-  ! the choice is inner.
+  ! inner_solve's inner is least_time itself on the discrete sibling,
+  ! where inner_solve is not admitted, so the descent ends there. Once
+  ! made, the choice is inner.
   !=====================================================================!
 
   type, extends(linear_solver) :: least_time
@@ -306,30 +306,27 @@ contains
 
   function inner_solve_solve(this, L, z, g) result(dz)
 
-    class(inner_solve)    , intent(inout) :: this
+    class(inner_solve)   , intent(inout) :: this
     class(lagrangian)    , intent(in)    :: L
     class(abstract_field), intent(in)    :: z, g
     class(abstract_field), allocatable   :: dz
 
     class(abstract_field), allocatable :: zh, gh, dzh, Lh
 
-    select type (omega => L % manifold)
-    class is (continuous_manifold)
+    if (.not. allocated(L % manifold % basis % sibling)) &
+         & error stop 'inner_solve: a nodal basis is its own discrete sibling'
 
-       zh = z % restriction(omega % points)
-       gh = g % restriction(omega % points)
-       Lh = L % restriction(omega % points)
+    ! z, g and L restricted onto the discrete sibling of the basis
+    zh = z % restriction(L % manifold % basis % sibling)
+    gh = g % restriction(L % manifold % basis % sibling)
+    Lh = L % restriction(L % manifold % basis % sibling)
 
-       select type (Lh)
-       class is (lagrangian)
-          dzh = this % inner % solve(Lh, zh, gh)
-       end select
-
-       dz = dzh % prolongation(omega)
-
-    class default
-       error stop 'inner_solve: the manifold is its own points'
+    ! Solved there by inner, and prolonged back
+    select type (Lh)
+    class is (lagrangian)
+       dzh = this % inner % solve(Lh, zh, gh)
     end select
+    dz = dzh % prolongation(L % manifold)
 
   end function inner_solve_solve
 
@@ -601,7 +598,7 @@ contains
     type(leading_part) :: leading
     type(elimination)  :: eliminated
     type(multigrid)    :: hierarchy
-    type(inner_solve)  :: points
+    type(inner_solve)  :: sibling
     real(dp)           :: least, previous
 
     ! Every kind alone; a kind that needs an inner is not admitted
@@ -613,8 +610,8 @@ contains
     call consider(leading)
     call consider(eliminated)
     call consider(hierarchy)
-    allocate(points % inner, source = this)
-    call consider(points)
+    allocate(sibling % inner, source = this)
+    call consider(sibling)
 
     ! Every kind, its inner the least so far, while a round lowers the
     ! least time

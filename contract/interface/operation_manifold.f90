@@ -1,7 +1,10 @@
 !=====================================================================!
-! Module for the two manifolds: the continuous one, whose inner
-! product is an integral, and the discrete one, its points, whose
-! inner product is a quadrature.
+! Module for the two siblings of the manifold, with one interface: one
+! member, the basis, and one binding of their own, the inner product,
+! with the quadrature it owns. The continuous sibling is Omega, its
+! basis a family; the discrete sibling is the unisolvent points of a
+! basis, its own basis nodal. The errors and enrich are the abstract
+! manifold's, written once (operation_field).
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -16,17 +19,27 @@ module operation_manifold
   private
   public :: continuous_manifold, discrete_manifold
 
+  !=====================================================================!
+  ! Type that models the discrete sibling: its basis nodal, its inner
+  ! product M_h a sum over its points, exact there
+  !=====================================================================!
+
   type, extends(manifold) :: discrete_manifold
    contains
      procedure :: inner_product => quadrature
-     procedure :: raise         => discrete_raise
+     procedure :: refine        => discrete_refine
   end type discrete_manifold
 
+  !=====================================================================!
+  ! Type that models the continuous sibling, Omega: its basis a family,
+  ! its inner product M the exact integral where the expression closes,
+  ! a quadrature of its own otherwise
+  !=====================================================================!
+
   type, extends(manifold) :: continuous_manifold
-     class(discrete_manifold), allocatable :: points   ! the fewest Lobatto points where restriction is the identity
    contains
      procedure :: inner_product => integration
-     procedure :: raise         => continuous_raise
+     procedure :: refine        => continuous_refine
   end type continuous_manifold
 
 contains
@@ -42,6 +55,13 @@ contains
 
   end function quadrature
 
+  ! A sum over its points is exact: no point is added
+  subroutine discrete_refine(this)
+
+    class(discrete_manifold), intent(inout) :: this
+
+  end subroutine discrete_refine
+
   function integration(this, x, y) result(s)
 
     class(continuous_manifold), intent(in) :: this
@@ -53,29 +73,12 @@ contains
 
   end function integration
 
-  ! The points of a discrete Lagrangian are its discretization: their
-  ! degree rises on the continuous manifold they are the points of
-  function discrete_raise(this, z, g) result(raised)
-
-    class(discrete_manifold), intent(inout) :: this
-    class(abstract_field)   , intent(in)    :: z, g
-    logical                                  :: raised
-
-    raised = .false.
-
-  end function discrete_raise
-
-  ! Its points, the fewest Lobatto points where the restriction onto
-  ! them is the identity at its degree, made again at the raised degree
-  function continuous_raise(this, z, g) result(raised)
+  subroutine continuous_refine(this)
 
     class(continuous_manifold), intent(inout) :: this
-    class(abstract_field)     , intent(in)    :: z, g
-    logical                                    :: raised
 
-    raised = .false.
     error stop
 
-  end function continuous_raise
+  end subroutine continuous_refine
 
 end module operation_manifold

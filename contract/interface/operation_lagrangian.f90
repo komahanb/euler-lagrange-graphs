@@ -75,7 +75,7 @@ module operation_lagrangian
      procedure(structure_interface)     , deferred :: structure              ! the entries' places, all blocks
 
      ! The minimization: M and P when present, the least cost when
-     ! absent, the degree raised by the residual of L against the goal
+     ! absent, the basis enriched by the residual of L against the goal
      ! error, written once for both sides (operation_lagrangian_minimization)
      procedure, non_overridable :: minimize
 
