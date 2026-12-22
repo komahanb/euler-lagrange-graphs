@@ -1,7 +1,7 @@
 !=====================================================================!
 ! Module for the discrete Lagrangian: the restriction of a continuous
-! Lagrangian onto the discrete sibling of its basis, its fields
-! coefficients in the sibling's nodal basis.
+! Lagrangian onto the unisolvent points of its basis, its fields
+! coefficients in their nodal basis.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!

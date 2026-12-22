@@ -74,7 +74,7 @@ contains
        ! while an enrichment lowers the goal error
        if (z % outcome % estimate >= previous) exit
        previous = z % outcome % estimate
-       if (.not. this % manifold % enrich(z, this % stationarity(z))) exit
+       if (.not. this % manifold % enrich(z, this % stationarity(z), z % outcome % estimate)) exit
 
     end do
 

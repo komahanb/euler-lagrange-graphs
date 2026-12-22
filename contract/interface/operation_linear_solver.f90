@@ -26,7 +26,7 @@ module operation_linear_solver
   use iso_fortran_env     , only : dp => real64, int64
   use operation_cost      , only : cost
   use operation_memory    , only : memory
-  use operation_field     , only : abstract_field
+  use operation_field     , only : abstract_field, manifold
   use operation_storage   , only : block_form, dense, sparse
   use operation_hardware  , only : images
   use operation_lagrangian, only : lagrangian, MULTIPLIERS, DESIGN
@@ -95,11 +95,11 @@ module operation_linear_solver
      procedure :: demand => gmres_demand
   end type gmres
 
-  ! the step restricted onto the discrete sibling of the basis of L's
+  ! the step restricted onto the unisolvent points of the basis of L's
   ! manifold, solved there by inner, prolonged back. cost: its inner's
-  ! on the sibling, and the two maps. demand: its inner's on the
-  ! sibling, with the restricted z and g; without an inner, or on a
-  ! nodal basis, its own sibling,
+  ! on the unisolvent points, and the two maps. demand: its inner's
+  ! there, with the restricted z and g; without an inner, or on a
+  ! nodal basis, its own unisolvent points,
   ! its demand is huge
   type, extends(linear_solver) :: inner_solve
    contains
@@ -167,7 +167,7 @@ module operation_linear_solver
   ! share z is split by. Every kind is first priced alone, a kind that
   ! needs an inner not admitted without one; then every kind with the
   ! least so far as its inner, while a round lowers the least time.
-  ! inner_solve's inner is least_time itself on the discrete sibling,
+  ! inner_solve's inner is least_time itself on the unisolvent points,
   ! where inner_solve is not admitted, so the descent ends there. Once
   ! made, the choice is inner.
   !=====================================================================!
@@ -311,15 +311,17 @@ contains
     class(abstract_field), intent(in)    :: z, g
     class(abstract_field), allocatable   :: dz
 
-    class(abstract_field), allocatable :: zh, gh, dzh, Lh
+    class(manifold)      , allocatable, target :: unisolvent_points
+    class(abstract_field), allocatable         :: zh, gh, dzh, Lh
 
-    if (.not. allocated(L % manifold % basis % sibling)) &
-         & error stop 'inner_solve: a nodal basis is its own discrete sibling'
+    unisolvent_points = L % manifold % basis % unisolvent_points()
+    if (.not. allocated(unisolvent_points)) &
+         & error stop 'inner_solve: a nodal basis is its own unisolvent points'
 
-    ! z, g and L restricted onto the discrete sibling of the basis
-    zh = z % restriction(L % manifold % basis % sibling)
-    gh = g % restriction(L % manifold % basis % sibling)
-    Lh = L % restriction(L % manifold % basis % sibling)
+    ! z, g and L restricted onto the unisolvent points of the basis
+    zh = z % restriction(unisolvent_points)
+    gh = g % restriction(unisolvent_points)
+    Lh = L % restriction(unisolvent_points)
 
     ! Solved there by inner, and prolonged back
     select type (Lh)
@@ -598,7 +600,7 @@ contains
     type(leading_part) :: leading
     type(elimination)  :: eliminated
     type(multigrid)    :: hierarchy
-    type(inner_solve)  :: sibling
+    type(inner_solve)  :: inner
     real(dp)           :: least, previous
 
     ! Every kind alone; a kind that needs an inner is not admitted
@@ -610,8 +612,8 @@ contains
     call consider(leading)
     call consider(eliminated)
     call consider(hierarchy)
-    allocate(sibling % inner, source = this)
-    call consider(sibling)
+    allocate(inner % inner, source = this)
+    call consider(inner)
 
     ! Every kind, its inner the least so far, while a round lowers the
     ! least time

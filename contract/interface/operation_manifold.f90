@@ -1,8 +1,8 @@
 !=====================================================================!
-! Module for the two siblings of the manifold, with one interface: one
-! member, the basis, and one binding of their own, the inner product,
-! with the quadrature it owns. The continuous sibling is Omega, its
-! basis a family; the discrete sibling is the unisolvent points of a
+! Module for the two manifolds, continuous and discrete, with one
+! interface: one member, the basis, and the inner product, with its
+! quadrature points. The continuous manifold is Omega, its
+! basis a family; the discrete manifold is the unisolvent points of a
 ! basis, its own basis nodal. The errors and enrich are the abstract
 ! manifold's, written once (operation_field).
 !
@@ -20,26 +20,26 @@ module operation_manifold
   public :: continuous_manifold, discrete_manifold
 
   !=====================================================================!
-  ! Type that models the discrete sibling: its basis nodal, its inner
+  ! Type that models the discrete manifold: its basis nodal, its inner
   ! product M_h a sum over its points, exact there
   !=====================================================================!
 
   type, extends(manifold) :: discrete_manifold
    contains
-     procedure :: inner_product => quadrature
-     procedure :: refine        => discrete_refine
+     procedure :: inner_product     => quadrature
+     procedure :: quadrature_points => discrete_quadrature_points
   end type discrete_manifold
 
   !=====================================================================!
-  ! Type that models the continuous sibling, Omega: its basis a family,
+  ! Type that models the continuous manifold, Omega: its basis a family,
   ! its inner product M the exact integral where the expression closes,
-  ! a quadrature of its own otherwise
+  ! quadrature at its own quadrature points otherwise
   !=====================================================================!
 
   type, extends(manifold) :: continuous_manifold
    contains
-     procedure :: inner_product => integration
-     procedure :: refine        => continuous_refine
+     procedure :: inner_product     => integration
+     procedure :: quadrature_points => continuous_quadrature_points
   end type continuous_manifold
 
 contains
@@ -55,12 +55,12 @@ contains
 
   end function quadrature
 
-  ! A sum over its points is exact: no point is added
-  subroutine discrete_refine(this)
+  ! A sum over its points is exact: no quadrature point is added
+  subroutine discrete_quadrature_points(this)
 
     class(discrete_manifold), intent(inout) :: this
 
-  end subroutine discrete_refine
+  end subroutine discrete_quadrature_points
 
   function integration(this, x, y) result(s)
 
@@ -73,12 +73,12 @@ contains
 
   end function integration
 
-  subroutine continuous_refine(this)
+  subroutine continuous_quadrature_points(this)
 
     class(continuous_manifold), intent(inout) :: this
 
     error stop
 
-  end subroutine continuous_refine
+  end subroutine continuous_quadrature_points
 
 end module operation_manifold
