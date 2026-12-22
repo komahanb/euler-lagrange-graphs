@@ -18,12 +18,12 @@ module operation_hardware
   use graph_incidence  , only : incidence_graph, GRAPH_SIDE_A, GRAPH_SIDE_B
   use operation_cost   , only : cost
   use operation_memory , only : memory
-  use operation_field  , only : abstract_field
+  use operation_field  , only : field
 
   implicit none
 
   private
-  public :: hardware, images, PROCESSORS, LINKS
+  public :: hardware, machine, PROCESSORS, LINKS
 
   integer, parameter :: PROCESSORS = GRAPH_SIDE_A, LINKS = GRAPH_SIDE_B
 
@@ -65,18 +65,18 @@ module operation_hardware
   ! a processor, measured at the start, each processor its own part
   !=====================================================================!
 
-  type, extends(hardware) :: images
+  type, extends(hardware) :: machine
    contains
-     procedure :: count             => images_count
-     procedure :: incident          => images_incident
-     procedure :: num_parts         => images_num_parts
-     procedure :: owner_part        => images_owner_part
-     procedure :: owned             => images_owned
-     procedure :: halo              => images_halo
-     procedure :: inner             => images_inner
-     procedure :: time              => images_time
-     procedure :: capacity          => images_capacity
-  end type images
+     procedure :: count             => machine_count
+     procedure :: incident          => machine_incident
+     procedure :: num_parts         => machine_num_parts
+     procedure :: owner_part        => machine_owner_part
+     procedure :: owned             => machine_owned
+     procedure :: halo              => machine_halo
+     procedure :: inner             => machine_inner
+     procedure :: time              => machine_time
+     procedure :: capacity          => machine_capacity
+  end type machine
 
 contains
 
@@ -92,7 +92,7 @@ contains
 
     class(hardware)      , intent(in) :: this
     type(memory)         , intent(in) :: m
-    class(abstract_field), intent(in) :: z
+    class(field), intent(in) :: z
     logical                           :: fits
 
     type(cost)                  :: halo
@@ -135,7 +135,7 @@ contains
 
     class(hardware)      , intent(in) :: this
     type(cost)           , intent(in) :: c
-    class(abstract_field), intent(in) :: z
+    class(field), intent(in) :: z
     real(dp)                          :: t
 
     type(cost)                  :: work, exchange
@@ -173,20 +173,20 @@ contains
 
   end function elapsed
 
-  function images_count(this, side) result(n)
+  function machine_count(this, side) result(n)
 
-    class(images), intent(in) :: this
+    class(machine), intent(in) :: this
     integer        , intent(in) :: side
     integer(int64)              :: n
 
     n = 0
     error stop
 
-  end function images_count
+  end function machine_count
 
-  function images_incident(this, side, member) result(members)
+  function machine_incident(this, side, member) result(members)
 
-    class(images), intent(in) :: this
+    class(machine), intent(in) :: this
     integer        , intent(in) :: side
     integer(int64) , intent(in) :: member
     integer(int64), allocatable :: members(:)
@@ -194,22 +194,22 @@ contains
     allocate(members(0))
     error stop
 
-  end function images_incident
+  end function machine_incident
 
 
-  function images_num_parts(this) result(n)
+  function machine_num_parts(this) result(n)
 
-    class(images), intent(in) :: this
+    class(machine), intent(in) :: this
     integer(int64)              :: n
 
     n = 0
     error stop
 
-  end function images_num_parts
+  end function machine_num_parts
 
-  function images_owner_part(this, side, member) result(part)
+  function machine_owner_part(this, side, member) result(part)
 
-    class(images), intent(in) :: this
+    class(machine), intent(in) :: this
     integer        , intent(in) :: side
     integer(int64) , intent(in) :: member
     integer(int64)              :: part
@@ -217,11 +217,11 @@ contains
     part = 0
     error stop
 
-  end function images_owner_part
+  end function machine_owner_part
 
-  function images_owned(this, side, part) result(members)
+  function machine_owned(this, side, part) result(members)
 
-    class(images), intent(in) :: this
+    class(machine), intent(in) :: this
     integer        , intent(in) :: side
     integer(int64) , intent(in) :: part
     integer(int64), allocatable :: members(:)
@@ -229,11 +229,11 @@ contains
     allocate(members(0))
     error stop
 
-  end function images_owned
+  end function machine_owned
 
-  function images_halo(this, side, part) result(members)
+  function machine_halo(this, side, part) result(members)
 
-    class(images), intent(in) :: this
+    class(machine), intent(in) :: this
     integer        , intent(in) :: side
     integer(int64) , intent(in) :: part
     integer(int64), allocatable :: members(:)
@@ -241,22 +241,22 @@ contains
     allocate(members(0))
     error stop
 
-  end function images_halo
+  end function machine_halo
 
 
-  function images_inner(this, part) result(g)
+  function machine_inner(this, part) result(g)
 
-    class(images), intent(in) :: this
+    class(machine), intent(in) :: this
     integer(int64) , intent(in) :: part
     class(incidence_graph), allocatable :: g
 
     error stop
 
-  end function images_inner
+  end function machine_inner
 
-  function images_time(this, side, member, c) result(t)
+  function machine_time(this, side, member, c) result(t)
 
-    class(images) , intent(in) :: this
+    class(machine) , intent(in) :: this
     integer       , intent(in) :: side
     integer(int64), intent(in) :: member
     type(cost)    , intent(in) :: c
@@ -265,17 +265,17 @@ contains
     t = 0.0_dp
     error stop
 
-  end function images_time
+  end function machine_time
 
-  function images_capacity(this, member) result(bytes)
+  function machine_capacity(this, member) result(bytes)
 
-    class(images) , intent(in) :: this
+    class(machine) , intent(in) :: this
     integer(int64), intent(in) :: member
     real(dp)                   :: bytes
 
     bytes = 0.0_dp
     error stop
 
-  end function images_capacity
+  end function machine_capacity
 
 end module operation_hardware

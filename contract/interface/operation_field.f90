@@ -13,7 +13,7 @@
 ! continuous field restricted onto the unisolvent points of its basis
 ! is a discrete field. The laws and the Lagrangian are fields too: the
 ! laws are a field paired with their multiplier, and the Lagrangian
-! extends abstract_field (operation_lagrangian).
+! extends field (operation_lagrangian).
 !
 ! The field, the manifold and the basis name each other, so they
 ! share one module, with their concretions: the continuous and
@@ -33,7 +33,7 @@ module operation_field
   implicit none
 
   private
-  public :: outcome, manifold, basis, abstract_field, continuous_field, discrete_field
+  public :: outcome, manifold, basis, field, continuous_field, discrete_field
   public :: continuous_manifold, discrete_manifold, nodal
 
   !=====================================================================!
@@ -102,7 +102,7 @@ module operation_field
   ! same for every field of one minimization
   !=====================================================================!
 
-  type, abstract :: abstract_field
+  type, abstract :: field
 
      class(manifold)       , pointer :: manifold => null()
      class(incidence_graph), pointer :: share    => null()
@@ -116,7 +116,7 @@ module operation_field
      procedure(map_interface)     , deferred :: prolongation   ! this, back onto omega
      procedure(cost_interface)    , deferred :: cost           ! one exchange of a part's halo
 
-  end type abstract_field
+  end type field
 
   abstract interface
 
@@ -125,9 +125,9 @@ module operation_field
      ! points it owns, enough to integrate exactly. Those may coincide
      ! with the unisolvent points of the basis; nothing forces it
      function inner_product_interface(this, x, y) result(s)
-       import :: manifold, abstract_field, dp
+       import :: manifold, field, dp
        class(manifold)      , intent(in) :: this
-       class(abstract_field), intent(in) :: x, y
+       class(field), intent(in) :: x, y
        real(dp)                          :: s
      end function inner_product_interface
 
@@ -138,9 +138,9 @@ module operation_field
      ! equal share of the goal error; no knob. True when it enriched
      ! anywhere; a nodal basis enriches nothing
      function enrich_interface(this, z, g, goal_error) result(enriched)
-       import :: basis, abstract_field, dp
+       import :: basis, field, dp
        class(basis)         , intent(inout) :: this
-       class(abstract_field), intent(in)    :: z, g
+       class(field), intent(in)    :: z, g
        real(dp)             , intent(in)    :: goal_error
        logical                              :: enriched
      end function enrich_interface
@@ -166,14 +166,14 @@ module operation_field
      end subroutine add_quadrature_points_interface
 
      subroutine add_interface(this, other)
-       import :: abstract_field
-       class(abstract_field), intent(inout) :: this
-       class(abstract_field), intent(in)    :: other
+       import :: field
+       class(field), intent(inout) :: this
+       class(field), intent(in)    :: other
      end subroutine add_interface
 
      subroutine multiply_interface(this, a)
-       import :: abstract_field, dp
-       class(abstract_field), intent(inout) :: this
+       import :: field, dp
+       class(field), intent(inout) :: this
        real(dp)             , intent(in)    :: a
      end subroutine multiply_interface
 
@@ -182,18 +182,18 @@ module operation_field
      ! prolongation P from it sums each discrete value times its nodal
      ! function. On the field's own manifold both are the identity.
      function map_interface(this, omega) result(y)
-       import :: abstract_field, manifold
-       class(abstract_field), intent(in)         :: this
+       import :: field, manifold
+       class(field), intent(in)         :: this
        class(manifold)      , intent(in), target :: omega
-       class(abstract_field), allocatable        :: y
+       class(field), allocatable        :: y
      end function map_interface
 
      ! One exchange of the halo of a part of the share: one exchange, and
      ! the bytes it sends, the values its halo reads; the part holds as
      ! many bytes of the halo
      function cost_interface(this, part) result(c)
-       import :: abstract_field, cost, int64
-       class(abstract_field), intent(in) :: this
+       import :: field, cost, int64
+       class(field), intent(in) :: this
        integer(int64)       , intent(in) :: part
        type(cost)                        :: c
      end function cost_interface
@@ -204,7 +204,7 @@ module operation_field
   ! Type that models a continuous field: its coefficients in a family
   !=====================================================================!
 
-  type, extends(abstract_field) :: continuous_field
+  type, extends(field) :: continuous_field
    contains
      procedure :: add          => continuous_add
      procedure :: multiply     => continuous_multiply
@@ -217,7 +217,7 @@ module operation_field
   ! Type that models a discrete field: its coefficients in a nodal basis
   !=====================================================================!
 
-  type, extends(abstract_field) :: discrete_field
+  type, extends(field) :: discrete_field
    contains
      procedure :: add          => discrete_add
      procedure :: multiply     => discrete_multiply
@@ -233,7 +233,7 @@ module operation_field
 
   type, extends(manifold) :: discrete_manifold
    contains
-     procedure :: inner_product         => quadrature
+     procedure :: inner_product         => discrete_inner_product
      procedure :: add_quadrature_points => discrete_add_quadrature_points
   end type discrete_manifold
 
@@ -245,7 +245,7 @@ module operation_field
 
   type, extends(manifold) :: continuous_manifold
    contains
-     procedure :: inner_product         => integration
+     procedure :: inner_product         => continuous_inner_product
      procedure :: add_quadrature_points => continuous_add_quadrature_points
   end type continuous_manifold
 
@@ -275,10 +275,10 @@ contains
   function inverse_error(this, uh) result(e)
 
     class(manifold)      , intent(in), target :: this
-    class(abstract_field), intent(in)         :: uh
+    class(field), intent(in)         :: uh
     real(dp)                                  :: e
 
-    class(abstract_field), allocatable :: u, vh
+    class(field), allocatable :: u, vh
 
     u  = uh % prolongation(this)
     vh = u % restriction(uh % manifold)
@@ -302,10 +302,10 @@ contains
   function adjoint_error(this, u, vh) result(e)
 
     class(manifold)      , intent(in), target :: this
-    class(abstract_field), intent(in)         :: u, vh
+    class(field), intent(in)         :: u, vh
     real(dp)                                  :: e
 
-    class(abstract_field), allocatable :: uh, v
+    class(field), allocatable :: uh, v
 
     uh = u % restriction(vh % manifold)
     v  = vh % prolongation(this)
@@ -324,11 +324,11 @@ contains
   function projection_error(this, u) result(e)
 
     class(manifold)      , intent(in), target :: this
-    class(abstract_field), intent(in)         :: u
+    class(field), intent(in)         :: u
     real(dp)                                  :: e
 
     class(manifold)      , allocatable, target :: unisolvent_points
-    class(abstract_field), allocatable         :: uh, v
+    class(field), allocatable         :: uh, v
 
     e = 0.0_dp
     unisolvent_points = this % basis % unisolvent_points()
@@ -356,12 +356,12 @@ contains
   function enrich(this, z, g, goal_error) result(enriched)
 
     class(manifold)      , intent(inout), target :: this
-    class(abstract_field), intent(in)            :: z, g
+    class(field), intent(in)            :: z, g
     real(dp)             , intent(in)            :: goal_error
     logical                                      :: enriched
 
     class(manifold)      , allocatable, target :: unisolvent_points
-    class(abstract_field), allocatable         :: zh
+    class(field), allocatable         :: zh
     real(dp)                                   :: e
 
     enriched = .false.
@@ -404,7 +404,7 @@ contains
   subroutine continuous_add(this, other)
 
     class(continuous_field) , intent(inout) :: this
-    class(abstract_field), intent(in)    :: other
+    class(field), intent(in)    :: other
 
     error stop
 
@@ -423,7 +423,7 @@ contains
 
     class(continuous_field) , intent(in)         :: this
     class(manifold)      , intent(in), target :: omega
-    class(abstract_field), allocatable        :: y
+    class(field), allocatable        :: y
 
     error stop
 
@@ -433,7 +433,7 @@ contains
 
     class(continuous_field) , intent(in)         :: this
     class(manifold)      , intent(in), target :: omega
-    class(abstract_field), allocatable        :: y
+    class(field), allocatable        :: y
 
     error stop
 
@@ -452,7 +452,7 @@ contains
   subroutine discrete_add(this, other)
 
     class(discrete_field)   , intent(inout) :: this
-    class(abstract_field), intent(in)    :: other
+    class(field), intent(in)    :: other
 
     error stop
 
@@ -471,7 +471,7 @@ contains
 
     class(discrete_field)   , intent(in)         :: this
     class(manifold)      , intent(in), target :: omega
-    class(abstract_field), allocatable        :: y
+    class(field), allocatable        :: y
 
     error stop
 
@@ -481,7 +481,7 @@ contains
 
     class(discrete_field)   , intent(in)         :: this
     class(manifold)      , intent(in), target :: omega
-    class(abstract_field), allocatable        :: y
+    class(field), allocatable        :: y
 
     error stop
 
@@ -497,16 +497,16 @@ contains
 
   end function discrete_cost
 
-  function quadrature(this, x, y) result(s)
+  function discrete_inner_product(this, x, y) result(s)
 
     class(discrete_manifold), intent(in) :: this
-    class(abstract_field)   , intent(in) :: x, y
+    class(field)   , intent(in) :: x, y
     real(dp)                             :: s
 
     s = 0.0_dp
     error stop
 
-  end function quadrature
+  end function discrete_inner_product
 
   ! A sum over its points is exact: no quadrature point is added
   subroutine discrete_add_quadrature_points(this)
@@ -515,16 +515,16 @@ contains
 
   end subroutine discrete_add_quadrature_points
 
-  function integration(this, x, y) result(s)
+  function continuous_inner_product(this, x, y) result(s)
 
     class(continuous_manifold), intent(in) :: this
-    class(abstract_field)     , intent(in) :: x, y
+    class(field)     , intent(in) :: x, y
     real(dp)                               :: s
 
     s = 0.0_dp
     error stop
 
-  end function integration
+  end function continuous_inner_product
 
   subroutine continuous_add_quadrature_points(this)
 
@@ -537,7 +537,7 @@ contains
   function nodal_enrich(this, z, g, goal_error) result(enriched)
 
     class(nodal)         , intent(inout) :: this
-    class(abstract_field), intent(in)    :: z, g
+    class(field), intent(in)    :: z, g
     real(dp)             , intent(in)    :: goal_error
     logical                              :: enriched
 

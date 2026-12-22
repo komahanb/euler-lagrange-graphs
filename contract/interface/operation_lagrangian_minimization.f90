@@ -18,7 +18,7 @@
 
 submodule (operation_lagrangian) operation_lagrangian_minimization
 
-  use operation_hardware     , only : images
+  use operation_hardware     , only : machine
   use operation_linear_solver, only : least_time
   use operation_newton       , only : newton
   use operation_partitioner  , only : minimum_cut
@@ -30,11 +30,11 @@ contains
   module subroutine minimize(this, z, M, P)
 
     class(lagrangian)    , intent(in)            :: this
-    class(abstract_field), intent(inout), target :: z
+    class(field), intent(inout), target :: z
     class(minimizer)     , intent(in), optional  :: M
     class(partitioner)   , intent(in), optional  :: P
 
-    type(images)                    :: machine
+    type(machine)                    :: hardware
     class(partitioner), allocatable :: partitioning
     class(minimizer)  , allocatable :: figure
     type(least_time)                :: chooser
@@ -62,10 +62,10 @@ contains
 
        ! The structure on this basis, partitioned onto the machine: z
        ! split by the share; every field L makes from z takes z's share
-       allocate(z % share, source = partitioning % partition(this % structure(), machine))
+       allocate(z % share, source = partitioning % partition(this % structure(), hardware))
 
        ! The minimizer, if the memory model admits it
-       if (.not. machine % admits(figure % demand(this, z), z)) &
+       if (.not. hardware % admits(figure % demand(this, z), z)) &
             & error stop 'minimize: the memory model does not admit the minimizer'
        call figure % minimize(this, z)
        deallocate(z % share)

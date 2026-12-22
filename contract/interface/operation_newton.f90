@@ -14,7 +14,7 @@ module operation_newton
   use iso_fortran_env        , only : dp => real64
   use operation_cost         , only : cost
   use operation_memory       , only : memory
-  use operation_field        , only : abstract_field
+  use operation_field        , only : field
   use operation_lagrangian   , only : lagrangian, minimizer
   use operation_linear_solver, only : linear_solver
 
@@ -37,9 +37,9 @@ contains
 
     class(newton)        , intent(inout) :: this
     class(lagrangian)    , intent(in)    :: L
-    class(abstract_field), intent(inout) :: z
+    class(field), intent(inout) :: z
 
-    class(abstract_field), allocatable :: g, dz
+    class(field), allocatable :: g, dz
 
     real(dp) :: change
 
@@ -70,7 +70,7 @@ contains
 
     class(newton)        , intent(in) :: this
     class(lagrangian)    , intent(in) :: L
-    class(abstract_field), intent(in) :: z
+    class(field), intent(in) :: z
     type(cost)                        :: c
 
     c = this % solver % cost(L, z)
@@ -87,7 +87,7 @@ contains
 
     class(newton)        , intent(in) :: this
     class(lagrangian)    , intent(in) :: L
-    class(abstract_field), intent(in) :: z
+    class(field), intent(in) :: z
     type(memory)                      :: m
 
     m = this % solver % demand(L, z)

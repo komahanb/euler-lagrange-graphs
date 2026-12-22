@@ -32,7 +32,7 @@
 module operation_lagrangian
 
   use iso_fortran_env  , only : dp => real64, int64
-  use operation_field  , only : abstract_field
+  use operation_field  , only : field
   use operation_storage, only : storage
   use operation_cost   , only : cost
   use operation_memory , only : memory
@@ -50,11 +50,11 @@ module operation_lagrangian
   ! Type that models a Lagrangian
   !=====================================================================!
 
-  type, abstract, extends(abstract_field) :: lagrangian
+  type, abstract, extends(field) :: lagrangian
 
-     class(abstract_field), allocatable :: J        ! the objective
-     class(abstract_field), allocatable :: r        ! the laws
-     class(abstract_field), allocatable :: lambda   ! their multipliers, paired
+     class(field), allocatable :: J        ! the objective
+     class(field), allocatable :: r        ! the laws
+     class(field), allocatable :: lambda   ! their multipliers, paired
 
    contains
 
@@ -118,31 +118,31 @@ module operation_lagrangian
      ! inequality that reads a state is refused: it is a condition on
      ! the design block alone
      function unknowns_interface(this) result(z)
-       import :: lagrangian, abstract_field
+       import :: lagrangian, field
        class(lagrangian)    , intent(in)  :: this
-       class(abstract_field), allocatable :: z
+       class(field), allocatable :: z
      end function unknowns_interface
 
      function stationarity_interface(this, z) result(g)
-       import :: lagrangian, abstract_field
+       import :: lagrangian, field
        class(lagrangian)    , intent(in)  :: this
-       class(abstract_field), intent(in)  :: z
-       class(abstract_field), allocatable :: g
+       class(field), intent(in)  :: z
+       class(field), allocatable :: g
      end function stationarity_interface
 
      function second_partial_interface(this, z, v) result(Hv)
-       import :: lagrangian, abstract_field
+       import :: lagrangian, field
        class(lagrangian)    , intent(in)  :: this
-       class(abstract_field), intent(in)  :: z, v
-       class(abstract_field), allocatable :: Hv
+       class(field), intent(in)  :: z, v
+       class(field), allocatable :: Hv
      end function second_partial_interface
 
      ! The entries of block (a, b) at z, added into matrix, the block's
      ! storage in its form, in the block's own rows and columns
      subroutine entries_interface(this, z, a, b, matrix)
-       import :: lagrangian, abstract_field, storage
+       import :: lagrangian, field, storage
        class(lagrangian)    , intent(in)    :: this
-       class(abstract_field), intent(in)    :: z
+       class(field), intent(in)    :: z
        integer              , intent(in)    :: a, b
        class(storage)       , intent(inout) :: matrix
      end subroutine entries_interface
@@ -164,9 +164,9 @@ module operation_lagrangian
      ! The adjoint estimate of the error of the discretization in the
      ! objective: the residual weighted by the multipliers, at z
      function estimate_interface(this, z) result(e)
-       import :: lagrangian, abstract_field, dp
+       import :: lagrangian, field, dp
        class(lagrangian)    , intent(in) :: this
-       class(abstract_field), intent(in) :: z
+       class(field), intent(in) :: z
        real(dp)                          :: e
      end function estimate_interface
 
@@ -184,27 +184,27 @@ module operation_lagrangian
      ! STATES and DESIGN, and the multipliers, in MULTIPLIERS, and
      ! z % outcome the stationarity and the estimate; nothing else
      subroutine minimize_interface(this, L, z)
-       import :: minimizer, lagrangian, abstract_field
+       import :: minimizer, lagrangian, field
        class(minimizer)     , intent(inout) :: this
        class(lagrangian)    , intent(in)    :: L
-       class(abstract_field), intent(inout) :: z
+       class(field), intent(inout) :: z
      end subroutine minimize_interface
 
      ! The cost of minimizing L from z, on z's share
      function cost_interface(this, L, z) result(c)
-       import :: minimizer, lagrangian, abstract_field, cost
+       import :: minimizer, lagrangian, field, cost
        class(minimizer)     , intent(in) :: this
        class(lagrangian)    , intent(in) :: L
-       class(abstract_field), intent(in) :: z
+       class(field), intent(in) :: z
        type(cost)                        :: c
      end function cost_interface
 
      ! The memory a minimization of L from z holds at its peak
      function demand_interface(this, L, z) result(m)
-       import :: minimizer, lagrangian, abstract_field, memory
+       import :: minimizer, lagrangian, field, memory
        class(minimizer)     , intent(in) :: this
        class(lagrangian)    , intent(in) :: L
-       class(abstract_field), intent(in) :: z
+       class(field), intent(in) :: z
        type(memory)                      :: m
      end function demand_interface
 
@@ -225,7 +225,7 @@ module operation_lagrangian
 
      module subroutine minimize(this, z, M, P)
        class(lagrangian)    , intent(in)            :: this
-       class(abstract_field), intent(inout), target :: z
+       class(field), intent(inout), target :: z
        class(minimizer)     , intent(in), optional  :: M
        class(partitioner)   , intent(in), optional  :: P
      end subroutine minimize
@@ -243,8 +243,8 @@ contains
   subroutine pair(this, law, multiplier)
 
     class(lagrangian)    , intent(inout)         :: this
-    class(abstract_field), intent(in)            :: law
-    class(abstract_field), intent(inout), target :: multiplier
+    class(field), intent(in)            :: law
+    class(field), intent(inout), target :: multiplier
 
     error stop
 
@@ -258,7 +258,7 @@ contains
   subroutine lagrangian_add(this, other)
 
     class(lagrangian)    , intent(inout) :: this
-    class(abstract_field), intent(in)    :: other
+    class(field), intent(in)    :: other
 
     select type (other)
     class is (lagrangian)

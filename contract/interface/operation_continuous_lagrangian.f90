@@ -8,7 +8,7 @@
 module operation_continuous_lagrangian
 
   use iso_fortran_env     , only : dp => real64, int64
-  use operation_field     , only : manifold, abstract_field
+  use operation_field     , only : manifold, field
   use operation_storage   , only : storage
   use operation_lagrangian, only : lagrangian
   use graph_incidence     , only : incidence_graph
@@ -41,7 +41,7 @@ contains
 
     class(continuous_lagrangian), intent(in)         :: this
     class(manifold)             , intent(in), target :: omega
-    class(abstract_field)       , allocatable        :: y
+    class(field)       , allocatable        :: y
 
     error stop
 
@@ -51,7 +51,7 @@ contains
 
     class(continuous_lagrangian), intent(in)         :: this
     class(manifold)             , intent(in), target :: omega
-    class(abstract_field)       , allocatable        :: y
+    class(field)       , allocatable        :: y
 
     error stop
 
@@ -60,7 +60,7 @@ contains
   function continuous_unknowns(this) result(z)
 
     class(continuous_lagrangian), intent(in)  :: this
-    class(abstract_field)       , allocatable :: z
+    class(field)       , allocatable :: z
 
     error stop
 
@@ -69,8 +69,8 @@ contains
   function continuous_stationarity(this, z) result(g)
 
     class(continuous_lagrangian), intent(in)  :: this
-    class(abstract_field)       , intent(in)  :: z
-    class(abstract_field)       , allocatable :: g
+    class(field)       , intent(in)  :: z
+    class(field)       , allocatable :: g
 
     error stop
 
@@ -79,8 +79,8 @@ contains
   function continuous_second_partial(this, z, v) result(Hv)
 
     class(continuous_lagrangian), intent(in)  :: this
-    class(abstract_field)       , intent(in)  :: z, v
-    class(abstract_field)       , allocatable :: Hv
+    class(field)       , intent(in)  :: z, v
+    class(field)       , allocatable :: Hv
 
     error stop
 
@@ -89,7 +89,7 @@ contains
   subroutine continuous_block_entries(this, z, a, b, matrix)
 
     class(continuous_lagrangian), intent(in)    :: this
-    class(abstract_field)       , intent(in)    :: z
+    class(field)       , intent(in)    :: z
     integer                     , intent(in)    :: a, b
     class(storage)              , intent(inout) :: matrix
 
@@ -100,7 +100,7 @@ contains
   subroutine continuous_preconditioner_entries(this, z, a, b, matrix)
 
     class(continuous_lagrangian), intent(in)    :: this
-    class(abstract_field)       , intent(in)    :: z
+    class(field)       , intent(in)    :: z
     integer                     , intent(in)    :: a, b
     class(storage)              , intent(inout) :: matrix
 
@@ -134,7 +134,7 @@ contains
   function continuous_estimate(this, z) result(e)
 
     class(continuous_lagrangian), intent(in) :: this
-    class(abstract_field)       , intent(in) :: z
+    class(field)       , intent(in) :: z
     real(dp)                                 :: e
 
     e = 0.0_dp

@@ -16,7 +16,7 @@
 module operation_polynomial
 
   use iso_fortran_env, only : dp => real64
-  use operation_field, only : basis, manifold, abstract_field
+  use operation_field, only : basis, manifold, field
 
   implicit none
 
@@ -39,7 +39,7 @@ contains
   function polynomial_enrich(this, z, g, goal_error) result(enriched)
 
     class(polynomial)    , intent(inout) :: this
-    class(abstract_field), intent(in)    :: z, g
+    class(field), intent(in)    :: z, g
     real(dp)             , intent(in)    :: goal_error
     logical                              :: enriched
 
@@ -61,7 +61,7 @@ end module operation_polynomial
 
 program front_end
 
-  use operation_field                , only : abstract_field, continuous_field, manifold, continuous_manifold
+  use operation_field                , only : field, continuous_field, manifold, continuous_manifold
   use operation_polynomial           , only : polynomial
   use operation_lagrangian           , only : lagrangian
   use operation_continuous_lagrangian, only : continuous_lagrangian
@@ -76,7 +76,7 @@ program front_end
   type(continuous_lagrangian)        :: L, physics, network
   type(continuous_field), target     :: u, lambda, mu
   type(continuous_field)             :: misfit, motion, activation
-  class(abstract_field), allocatable :: z, g, v, Hv, uh, zh, dz, Lh
+  class(field), allocatable :: z, g, v, Hv, uh, zh, dz, Lh
 
   ! Omega, its basis a polynomial family, and its unisolvent points,
   ! the discrete manifold, omega_h

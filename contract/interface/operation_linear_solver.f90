@@ -26,9 +26,9 @@ module operation_linear_solver
   use iso_fortran_env     , only : dp => real64, int64
   use operation_cost      , only : cost
   use operation_memory    , only : memory
-  use operation_field     , only : abstract_field, manifold
+  use operation_field     , only : field, manifold
   use operation_storage   , only : block_form, dense, sparse
-  use operation_hardware  , only : images
+  use operation_hardware  , only : machine
   use operation_lagrangian, only : lagrangian, MULTIPLIERS, DESIGN
 
   implicit none
@@ -56,28 +56,28 @@ module operation_linear_solver
   abstract interface
 
      function solve_interface(this, L, z, g) result(dz)
-       import :: linear_solver, lagrangian, abstract_field
+       import :: linear_solver, lagrangian, field
        class(linear_solver) , intent(inout) :: this
        class(lagrangian)    , intent(in)    :: L
-       class(abstract_field), intent(in)    :: z, g
-       class(abstract_field), allocatable   :: dz
+       class(field), intent(in)    :: z, g
+       class(field), allocatable   :: dz
      end function solve_interface
 
      ! The cost of a solve of L at z, on z's share, in its forms
      function cost_interface(this, L, z) result(c)
-       import :: linear_solver, lagrangian, abstract_field, cost
+       import :: linear_solver, lagrangian, field, cost
        class(linear_solver) , intent(in) :: this
        class(lagrangian)    , intent(in) :: L
-       class(abstract_field), intent(in) :: z
+       class(field), intent(in) :: z
        type(cost)                        :: c
      end function cost_interface
 
      ! The memory a solve of L at z holds at its peak, in its forms
      function demand_interface(this, L, z) result(m)
-       import :: linear_solver, lagrangian, abstract_field, memory
+       import :: linear_solver, lagrangian, field, memory
        class(linear_solver) , intent(in) :: this
        class(lagrangian)    , intent(in) :: L
-       class(abstract_field), intent(in) :: z
+       class(field), intent(in) :: z
        type(memory)                      :: m
      end function demand_interface
 
@@ -193,10 +193,10 @@ contains
 
     class(linear_solver) , intent(inout) :: solver
     class(lagrangian)    , intent(in)    :: L
-    class(abstract_field), intent(in)    :: z
+    class(field), intent(in)    :: z
     real(dp)             , intent(out)   :: t
 
-    type(images)                  :: machine
+    type(machine)                  :: hardware
     type(block_form), allocatable :: least(:,:)
     integer         , allocatable :: a(:), b(:)
     real(dp)                      :: time
@@ -230,8 +230,8 @@ contains
        end do
 
        ! Kept when the memory model admits it and it is faster
-       if (.not. machine % admits(solver % demand(L, z), z)) cycle
-       time = machine % elapsed(solver % cost(L, z), z)
+       if (.not. hardware % admits(solver % demand(L, z), z)) cycle
+       time = hardware % elapsed(solver % cost(L, z), z)
        if (time >= t) cycle
        t     = time
        least = solver % matrix
@@ -251,7 +251,7 @@ contains
   subroutine fill(L, z, matrix)
 
     class(lagrangian)    , intent(in)    :: L
-    class(abstract_field), intent(in)    :: z
+    class(field), intent(in)    :: z
     type(block_form)     , intent(inout) :: matrix(MULTIPLIERS:, MULTIPLIERS:)
 
     integer :: a, b
@@ -271,10 +271,10 @@ contains
 
     class(gmres)          , intent(inout) :: this
     class(lagrangian)    , intent(in)    :: L
-    class(abstract_field), intent(in)    :: z, g
-    class(abstract_field), allocatable   :: dz
+    class(field), intent(in)    :: z, g
+    class(field), allocatable   :: dz
 
-    class(abstract_field), allocatable :: v, Hv
+    class(field), allocatable :: v, Hv
 
     v  = g
     Hv = L % second_partial(z, v)
@@ -286,7 +286,7 @@ contains
 
     class(gmres)          , intent(in) :: this
     class(lagrangian)    , intent(in) :: L
-    class(abstract_field), intent(in) :: z
+    class(field), intent(in) :: z
     type(cost)                        :: c
 
     error stop
@@ -297,7 +297,7 @@ contains
 
     class(gmres)          , intent(in) :: this
     class(lagrangian)    , intent(in) :: L
-    class(abstract_field), intent(in) :: z
+    class(field), intent(in) :: z
     type(memory)                      :: m
 
     error stop
@@ -308,11 +308,11 @@ contains
 
     class(inner_solve)   , intent(inout) :: this
     class(lagrangian)    , intent(in)    :: L
-    class(abstract_field), intent(in)    :: z, g
-    class(abstract_field), allocatable   :: dz
+    class(field), intent(in)    :: z, g
+    class(field), allocatable   :: dz
 
     class(manifold)      , allocatable, target :: unisolvent_points
-    class(abstract_field), allocatable         :: zh, gh, dzh, Lh
+    class(field), allocatable         :: zh, gh, dzh, Lh
 
     unisolvent_points = L % manifold % basis % unisolvent_points()
     if (.not. allocated(unisolvent_points)) &
@@ -336,7 +336,7 @@ contains
 
     class(inner_solve)    , intent(in) :: this
     class(lagrangian)    , intent(in) :: L
-    class(abstract_field), intent(in) :: z
+    class(field), intent(in) :: z
     type(cost)                        :: c
 
     error stop
@@ -347,7 +347,7 @@ contains
 
     class(inner_solve)    , intent(in) :: this
     class(lagrangian)    , intent(in) :: L
-    class(abstract_field), intent(in) :: z
+    class(field), intent(in) :: z
     type(memory)                      :: m
 
     error stop
@@ -358,8 +358,8 @@ contains
 
     class(leading_part)   , intent(inout) :: this
     class(lagrangian)    , intent(in)    :: L
-    class(abstract_field), intent(in)    :: z, g
-    class(abstract_field), allocatable   :: dz
+    class(field), intent(in)    :: z, g
+    class(field), allocatable   :: dz
 
     integer :: a, b
     real(dp) :: t
@@ -387,7 +387,7 @@ contains
 
     class(leading_part)   , intent(in) :: this
     class(lagrangian)    , intent(in) :: L
-    class(abstract_field), intent(in) :: z
+    class(field), intent(in) :: z
     type(cost)                        :: c
 
     error stop
@@ -398,7 +398,7 @@ contains
 
     class(leading_part)   , intent(in) :: this
     class(lagrangian)    , intent(in) :: L
-    class(abstract_field), intent(in) :: z
+    class(field), intent(in) :: z
     type(memory)                      :: m
 
     error stop
@@ -409,8 +409,8 @@ contains
 
     class(elimination)    , intent(inout) :: this
     class(lagrangian)    , intent(in)    :: L
-    class(abstract_field), intent(in)    :: z, g
-    class(abstract_field), allocatable   :: dz
+    class(field), intent(in)    :: z, g
+    class(field), allocatable   :: dz
 
     error stop
 
@@ -420,7 +420,7 @@ contains
 
     class(elimination)    , intent(in) :: this
     class(lagrangian)    , intent(in) :: L
-    class(abstract_field), intent(in) :: z
+    class(field), intent(in) :: z
     type(cost)                        :: c
 
     error stop
@@ -431,7 +431,7 @@ contains
 
     class(elimination)    , intent(in) :: this
     class(lagrangian)    , intent(in) :: L
-    class(abstract_field), intent(in) :: z
+    class(field), intent(in) :: z
     type(memory)                      :: m
 
     error stop
@@ -442,8 +442,8 @@ contains
 
     class(direct)         , intent(inout) :: this
     class(lagrangian)    , intent(in)    :: L
-    class(abstract_field), intent(in)    :: z, g
-    class(abstract_field), allocatable   :: dz
+    class(field), intent(in)    :: z, g
+    class(field), allocatable   :: dz
 
     real(dp) :: t
 
@@ -463,7 +463,7 @@ contains
 
     class(direct)         , intent(in) :: this
     class(lagrangian)    , intent(in) :: L
-    class(abstract_field), intent(in) :: z
+    class(field), intent(in) :: z
     type(cost)                        :: c
 
     error stop
@@ -474,7 +474,7 @@ contains
 
     class(direct)         , intent(in) :: this
     class(lagrangian)    , intent(in) :: L
-    class(abstract_field), intent(in) :: z
+    class(field), intent(in) :: z
     type(memory)                      :: m
 
     error stop
@@ -485,8 +485,8 @@ contains
 
     class(gauss_seidel)   , intent(inout) :: this
     class(lagrangian)    , intent(in)    :: L
-    class(abstract_field), intent(in)    :: z, g
-    class(abstract_field), allocatable   :: dz
+    class(field), intent(in)    :: z, g
+    class(field), allocatable   :: dz
 
     error stop
 
@@ -496,7 +496,7 @@ contains
 
     class(gauss_seidel)   , intent(in) :: this
     class(lagrangian)    , intent(in) :: L
-    class(abstract_field), intent(in) :: z
+    class(field), intent(in) :: z
     type(cost)                        :: c
 
     error stop
@@ -507,7 +507,7 @@ contains
 
     class(gauss_seidel)   , intent(in) :: this
     class(lagrangian)    , intent(in) :: L
-    class(abstract_field), intent(in) :: z
+    class(field), intent(in) :: z
     type(memory)                      :: m
 
     error stop
@@ -518,8 +518,8 @@ contains
 
     class(multigrid)      , intent(inout) :: this
     class(lagrangian)    , intent(in)    :: L
-    class(abstract_field), intent(in)    :: z, g
-    class(abstract_field), allocatable   :: dz
+    class(field), intent(in)    :: z, g
+    class(field), allocatable   :: dz
 
     error stop
 
@@ -529,7 +529,7 @@ contains
 
     class(multigrid)      , intent(in) :: this
     class(lagrangian)    , intent(in) :: L
-    class(abstract_field), intent(in) :: z
+    class(field), intent(in) :: z
     type(cost)                        :: c
 
     error stop
@@ -540,7 +540,7 @@ contains
 
     class(multigrid)      , intent(in) :: this
     class(lagrangian)    , intent(in) :: L
-    class(abstract_field), intent(in) :: z
+    class(field), intent(in) :: z
     type(memory)                      :: m
 
     error stop
@@ -551,8 +551,8 @@ contains
 
     class(least_time)    , intent(inout) :: this
     class(lagrangian)    , intent(in)    :: L
-    class(abstract_field), intent(in)    :: z, g
-    class(abstract_field), allocatable   :: dz
+    class(field), intent(in)    :: z, g
+    class(field), allocatable   :: dz
 
     if (.not. allocated(this % inner)) this % inner = choice(this, L, z)
     dz = this % inner % solve(L, z, g)
@@ -563,7 +563,7 @@ contains
 
     class(least_time)    , intent(in) :: this
     class(lagrangian)    , intent(in) :: L
-    class(abstract_field), intent(in) :: z
+    class(field), intent(in) :: z
     type(cost)                        :: c
 
     class(linear_solver), allocatable :: chosen
@@ -577,7 +577,7 @@ contains
 
     class(least_time)    , intent(in) :: this
     class(lagrangian)    , intent(in) :: L
-    class(abstract_field), intent(in) :: z
+    class(field), intent(in) :: z
     type(memory)                      :: m
 
     class(linear_solver), allocatable :: chosen
@@ -591,7 +591,7 @@ contains
 
     class(least_time)    , intent(in)  :: this
     class(lagrangian)    , intent(in)  :: L
-    class(abstract_field), intent(in)  :: z
+    class(field), intent(in)  :: z
     class(linear_solver) , allocatable :: chosen
 
     type(direct)       :: factored
