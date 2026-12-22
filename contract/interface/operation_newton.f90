@@ -43,11 +43,12 @@ contains
 
     do
 
-       ! The stationarity, and the estimate of the discretization's
-       ! error in the objective, at z
+       ! The stationarity, and the size of the estimate of the
+       ! discretization's error in the objective, at z; its sign is the
+       ! direction of the error, not its size
        g = L % stationarity(z)
        z % outcome % stationarity = sqrt(g % manifold % inner_product(g, g))
-       z % outcome % estimate     = L % estimate(z)
+       z % outcome % estimate     = abs(L % estimate(z))
 
        ! The step, and the change it makes in the Lagrangian, -<g, dz>/2:
        ! the error of the iteration in the objective

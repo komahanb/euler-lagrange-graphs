@@ -63,10 +63,10 @@ module operation_linear_solver
 
   end interface
 
-  ! a Krylov iteration on the action of the second partials, its
-  ! preconditioner inner. cost: its iterations of second_partial, one
-  ! exchange each, and its Krylov basis, an extent by iterations dense
-  ! storage; nothing filled
+  ! a Krylov iteration on the action of the second partials,
+  ! preconditioned by inner when it has one. cost: its iterations of
+  ! second_partial, one exchange each, and its Krylov basis, an extent
+  ! by iterations dense storage; nothing filled
   type, extends(linear_solver) :: gmres
    contains
      procedure :: solve => gmres_solve
@@ -75,7 +75,8 @@ module operation_linear_solver
 
   ! the step restricted onto the points of L's manifold, solved there
   ! by inner, prolonged back. cost: its inner's on the points, and the
-  ! two maps; on a manifold that is its own points it does not fit
+  ! two maps; without an inner, or on a manifold that is its own
+  ! points, it does not fit
   type, extends(linear_solver) :: inner_solve
    contains
      procedure :: solve => inner_solve_solve
@@ -84,7 +85,8 @@ module operation_linear_solver
 
   ! the leading part of the second partials, filled into a sparse
   ! storage, solved by inner. cost: the storage's cost of the leading
-  ! part's nonzeros, with its inner's
+  ! part's nonzeros, with its inner's; without an inner it does not
+  ! fit
   type, extends(linear_solver) :: leading_part
      type(sparse) :: matrix
    contains
@@ -94,7 +96,7 @@ module operation_linear_solver
 
   ! one block eliminated where cost(L) is least, the rest solved by
   ! inner. cost: the dense storage's cost of the block, with its
-  ! inner's
+  ! inner's; without an inner it does not fit
   type, extends(linear_solver) :: elimination
      type(dense) :: matrix
    contains
@@ -102,9 +104,9 @@ module operation_linear_solver
      procedure :: cost  => elimination_cost
   end type elimination
 
-  ! every block in one dense matrix, factored. cost: n**3 / 3
-  ! operations and the dense storage's cost of n by n, n the sum of
-  ! the extents
+  ! every block in one dense matrix, factored; it takes no inner.
+  ! cost: n**3 / 3 operations and the dense storage's cost of n by n,
+  ! n the sum of the extents
   type, extends(linear_solver) :: dense_direct
      type(dense) :: matrix
    contains
@@ -113,8 +115,8 @@ module operation_linear_solver
   end type dense_direct
 
   ! a sweep over the rows of the second partials, filled into a sparse
-  ! storage. cost: its sweeps over the nonzeros, and the storage's
-  ! cost
+  ! storage, inner, when it has one, solving each row's block. cost:
+  ! its sweeps over the nonzeros, and the storage's cost
   type, extends(linear_solver) :: gauss_seidel
      type(sparse) :: matrix
    contains
@@ -123,7 +125,7 @@ module operation_linear_solver
   end type gauss_seidel
 
   ! a hierarchy of manifolds, the coarsest solved by inner. cost: its
-  ! levels, with its inner
+  ! levels, with its inner; without an inner it does not fit
   type, extends(linear_solver) :: multigrid
    contains
      procedure :: solve => multigrid_solve
@@ -132,21 +134,20 @@ module operation_linear_solver
 
   !=====================================================================!
   ! Type that models the default: the kind, with its inner, of least
-  ! time on a machine and a share of the problem that fits there. The
-  ! choice is made bottom up: the leaves first, then each kind with an
-  ! inner, its inner the least so far, again while a round lowers the
-  ! least time. inner_solve's inner is least_time itself on the points,
-  ! where inner_solve does not fit, so the descent ends there. Once
-  ! made, the choice is inner.
+  ! time on a machine and a share of the problem that fits there. Every
+  ! kind is first priced alone, a kind that needs an inner not fitting
+  ! without one; then every kind with the least so far as its inner,
+  ! while a round lowers the least time. inner_solve's inner is
+  ! least_time itself on the points, where inner_solve does not fit, so
+  ! the descent ends there. Once made, the choice is inner.
   !=====================================================================!
 
   type, extends(linear_solver) :: least_time
      class(hardware)       , pointer :: machine => null()
      class(incidence_graph), pointer :: share   => null()
    contains
-     procedure :: solve  => least_time_solve
-     procedure :: cost   => least_time_cost
-     procedure :: choice => least_time_choice
+     procedure :: solve => least_time_solve
+     procedure :: cost  => least_time_cost
   end type least_time
 
 contains
@@ -350,7 +351,7 @@ contains
     class(abstract_field), intent(in)    :: z, g
     class(abstract_field), allocatable   :: dz
 
-    if (.not. allocated(this % inner)) this % inner = this % choice(L)
+    if (.not. allocated(this % inner)) this % inner = choice(this, L)
     dz = this % inner % solve(L, z, g)
 
   end function least_time_solve
@@ -363,12 +364,12 @@ contains
 
     class(linear_solver), allocatable :: chosen
 
-    chosen = this % choice(L)
+    chosen = choice(this, L)
     c = chosen % cost(L)
 
   end function least_time_cost
 
-  recursive function least_time_choice(this, L) result(chosen)
+  recursive function choice(this, L) result(chosen)
 
     class(least_time)   , intent(in)  :: this
     class(lagrangian)   , intent(in)  :: L
@@ -383,25 +384,32 @@ contains
     type(inner_solve)  :: points
     real(dp)           :: least, previous
 
-    ! The leaves
+    ! Every kind alone; a kind that needs an inner does not fit
+    ! without one, by its own cost
     least = huge(1.0_dp)
     call consider(direct)
     call consider(sweep)
+    call consider(krylov)
+    call consider(leading)
+    call consider(eliminated)
+    call consider(hierarchy)
+    allocate(points % inner, source = this)
+    call consider(points)
 
-    ! Each kind with an inner, its inner the least so far, while a
-    ! round lowers the least time
+    ! Every kind, its inner the least so far, while a round lowers the
+    ! least time
     do
-       if (.not. allocated(chosen)) error stop 'least_time: no solver fits'
+       if (.not. allocated(chosen)) exit
        previous = least
+       call nest(direct)
+       call nest(sweep)
        call nest(krylov)
        call nest(leading)
        call nest(eliminated)
        call nest(hierarchy)
-       if (allocated(points % inner)) deallocate(points % inner)
-       allocate(points % inner, source = this)
-       call consider(points)
        if (least >= previous) exit
     end do
+    if (.not. allocated(chosen)) error stop 'least_time: no solver fits'
 
   contains
 
@@ -410,8 +418,11 @@ contains
 
       class(linear_solver), intent(inout) :: candidate
 
+      class(linear_solver), allocatable :: inner
+
+      allocate(inner, source = chosen)
       if (allocated(candidate % inner)) deallocate(candidate % inner)
-      allocate(candidate % inner, source = chosen)
+      call move_alloc(inner, candidate % inner)
       call consider(candidate)
 
     end subroutine nest
@@ -432,6 +443,6 @@ contains
 
     end subroutine consider
 
-  end function least_time_choice
+  end function choice
 
 end module operation_linear_solver
