@@ -62,12 +62,12 @@ module operation_field
 
    contains
 
-     procedure(inner_product_interface)    , deferred :: inner_product
-     procedure(quadrature_points_interface), deferred :: quadrature_points
-     procedure, non_overridable                     :: inverse_error
-     procedure, non_overridable                     :: adjoint_error
-     procedure, non_overridable                     :: projection_error
-     procedure, non_overridable                     :: enrich
+     procedure(inner_product_interface)        , deferred :: inner_product
+     procedure(add_quadrature_points_interface), deferred :: add_quadrature_points
+     procedure, non_overridable                         :: inverse_error
+     procedure, non_overridable                         :: adjoint_error
+     procedure, non_overridable                         :: projection_error
+     procedure, non_overridable                         :: enrich
 
   end type manifold
 
@@ -151,13 +151,13 @@ module operation_field
        class(manifold), allocatable :: unisolvent_points
      end function unisolvent_points_interface
 
-     ! The inner product's quadrature points, more added where
-     ! adjoint_error demands; no knob. A discrete inner product is exact
-     ! at its points and adds none
-     subroutine quadrature_points_interface(this)
+     ! The inner product's quadrature points, more added: enrich calls it
+     ! while adjoint_error, adjointness, fails above round-off; no knob.
+     ! A discrete inner product is exact at its points and adds none
+     subroutine add_quadrature_points_interface(this)
        import :: manifold
        class(manifold), intent(inout) :: this
-     end subroutine quadrature_points_interface
+     end subroutine add_quadrature_points_interface
 
      subroutine add_interface(this, other)
        import :: abstract_field
@@ -353,7 +353,7 @@ contains
 
        ! Adjointness, R^T M_h = M P, to round-off
        do while (this % adjoint_error(z, zh) > epsilon(1.0_dp) * sqrt(this % inner_product(z, z)))
-          call this % quadrature_points()
+          call this % add_quadrature_points()
        end do
 
        ! An enrichment no longer lowering the projection error ends it

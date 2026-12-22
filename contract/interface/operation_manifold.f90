@@ -26,8 +26,8 @@ module operation_manifold
 
   type, extends(manifold) :: discrete_manifold
    contains
-     procedure :: inner_product     => quadrature
-     procedure :: quadrature_points => discrete_quadrature_points
+     procedure :: inner_product         => quadrature
+     procedure :: add_quadrature_points => discrete_add_quadrature_points
   end type discrete_manifold
 
   !=====================================================================!
@@ -38,8 +38,8 @@ module operation_manifold
 
   type, extends(manifold) :: continuous_manifold
    contains
-     procedure :: inner_product     => integration
-     procedure :: quadrature_points => continuous_quadrature_points
+     procedure :: inner_product         => integration
+     procedure :: add_quadrature_points => continuous_add_quadrature_points
   end type continuous_manifold
 
 contains
@@ -56,11 +56,11 @@ contains
   end function quadrature
 
   ! A sum over its points is exact: no quadrature point is added
-  subroutine discrete_quadrature_points(this)
+  subroutine discrete_add_quadrature_points(this)
 
     class(discrete_manifold), intent(inout) :: this
 
-  end subroutine discrete_quadrature_points
+  end subroutine discrete_add_quadrature_points
 
   function integration(this, x, y) result(s)
 
@@ -73,12 +73,12 @@ contains
 
   end function integration
 
-  subroutine continuous_quadrature_points(this)
+  subroutine continuous_add_quadrature_points(this)
 
     class(continuous_manifold), intent(inout) :: this
 
     error stop
 
-  end subroutine continuous_quadrature_points
+  end subroutine continuous_add_quadrature_points
 
 end module operation_manifold
