@@ -440,9 +440,13 @@ contains
   !=====================================================================!
   ! The cost of one exchange of the halo of a part of the share: one
   ! exchange, sending the bytes of the values that the halo reads, one
-  ! value for each side-A member of the halo. It depends only on the
-  ! share, not on whether the field is continuous or discrete, so it is
-  ! written once for every field. A field with no share has no halo.
+  ! real(dp) for each side-A member of the halo. This is exact: the
+  ! share is the partitioned structure, whose side-A members are the
+  ! unknowns, one scalar each, as extent counts them; a field with
+  ! several components at a point has one side-A member for each
+  ! component. It depends only on the share, not on whether the field is
+  ! continuous or discrete, so it is written once for every field. A
+  ! field with no share has no halo.
   !=====================================================================!
 
   pure function field_cost(this, part) result(expense)
