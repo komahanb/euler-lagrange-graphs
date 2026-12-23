@@ -7,8 +7,11 @@
 ! the structure of the second partials of L, without values, is
 ! partitioned onto the machine, z is split by the share, and the
 ! minimizer is used if the memory model admits its demand. The manifold
-! then enriches its basis by the residual of L against the goal error,
-! for as long as an enrichment lowers the goal error.
+! then does one enrichment of its basis by the residual of L against
+! the estimate as the goal error. This is the only loop over
+! enrichments, and its only stopping test is the estimate: it stops
+! when the estimate no longer falls, or when the basis enriches
+! nothing.
 !
 ! Nothing here fills the second partials: a solver fills the blocks it
 ! stores, each in its form.
@@ -28,7 +31,9 @@ submodule (operation_lagrangian) operation_lagrangian_minimization
 contains
 
   !=====================================================================!
-  ! The minimization of L from z, with M and P when present.
+  ! The minimization of L from z, with M and P when present, and the
+  ! only loop over enrichments: a minimization, then one enrichment,
+  ! for as long as the estimate falls.
   !=====================================================================!
 
   module impure subroutine minimize(this, z, M, P)
@@ -77,8 +82,9 @@ contains
        call figure % minimize(this, z)
        deallocate(z % share)
 
-       ! Enrich the basis by the residual of L against the goal error,
-       ! while an enrichment lowers the goal error
+       ! Stop when the estimate no longer falls; otherwise one
+       ! enrichment of the basis by the residual of L, the estimate the
+       ! goal error, and stop when the basis enriches nothing
        if (z % outcome % estimate >= previous) exit
 
        previous = z % outcome % estimate

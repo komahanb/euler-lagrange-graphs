@@ -404,17 +404,16 @@ contains
   end function projection_error
 
   !=====================================================================!
-  ! Enrichment of the basis, written once, for z against the goal error.
-  ! While the projection error of z is above the goal error, the basis
-  ! enriches by the residual g. There is one unisolvent point per basis
-  ! function, and every enrichment adds basis functions, so the old
-  ! points are never unisolvent on the enriched basis: after every
-  ! enrichment, enrich calls unisolvent_points again and restricts z
-  ! onto the new points. inverse_error on the new pick checks only that
-  ! it holds R P = I to round-off. While adjoint_error is above
-  ! round-off, it calls add_quadrature_points. It stops when an
-  ! enrichment no longer lowers the projection error. True when the
-  ! basis enriched anywhere; a nodal basis enriches nothing.
+  ! One enrichment of the basis, written once, for z against the goal
+  ! error: the basis enriches by the residual g, and enrich returns
+  ! whether it did; a nodal basis enriches nothing. There is one
+  ! unisolvent point per basis function, and an enrichment adds basis
+  ! functions, so the old points are never unisolvent on the enriched
+  ! basis: enrich calls unisolvent_points again and restricts z onto the
+  ! new points. inverse_error on the new pick checks only that it holds
+  ! R P = I to round-off. While adjoint_error is above round-off, it
+  ! calls add_quadrature_points. enrich does not loop: the minimization
+  ! is the only loop over enrichments, and it stops on the estimate.
   !=====================================================================!
 
   impure function enrich(this, z, g, goal_error) result(enriched)
@@ -425,41 +424,26 @@ contains
     logical                                :: enriched
     class(manifold), allocatable, target   :: unisolvent_points
     class(field)   , allocatable           :: zh
-    real(dp)                               :: distance
 
-    enriched = .false.
+    ! The basis enriched where a member's share of <z, g> exceeds an
+    ! equal share of the goal error
+    enriched = this % basis % enrich(z, g, goal_error)
 
-    enrichments: do
+    if (.not. enriched) return
 
-       ! The discretization error against the goal error
-       distance = this % projection_error(z)
+    ! The unisolvent points of the enriched basis, picked again, and
+    ! z on them
+    unisolvent_points = this % basis % unisolvent_points()
+    zh                = z % restriction(unisolvent_points)
 
-       if (distance <= goal_error) exit
+    ! The new pick holds the left inverse, R P = I, to round-off
+    if (this % inverse_error(zh) > epsilon(1.0_dp) * sqrt(unisolvent_points % inner_product(zh, zh))) &
+         & error stop 'enrich: the unisolvent points do not hold R P = I'
 
-       ! The basis enriched where a member's share of <z, g> exceeds an
-       ! equal share of the goal error
-       if (.not. this % basis % enrich(z, g, goal_error)) exit
-
-       enriched = .true.
-
-       ! The unisolvent points of the enriched basis, picked again, and
-       ! z on them
-       unisolvent_points = this % basis % unisolvent_points()
-       zh                = z % restriction(unisolvent_points)
-
-       ! The new pick holds the left inverse, R P = I, to round-off
-       if (this % inverse_error(zh) > epsilon(1.0_dp) * sqrt(unisolvent_points % inner_product(zh, zh))) &
-            & error stop 'enrich: the unisolvent points do not hold R P = I'
-
-       ! Adjointness, R^T M_h = M P, to round-off
-       adjointness: do while (this % adjoint_error(z, zh) > epsilon(1.0_dp) * sqrt(this % inner_product(z, z)))
-          call this % add_quadrature_points()
-       end do adjointness
-
-       ! Stop when an enrichment no longer lowers the projection error
-       if (this % projection_error(z) >= distance) exit
-
-    end do enrichments
+    ! Adjointness, R^T M_h = M P, to round-off
+    adjointness: do while (this % adjoint_error(z, zh) > epsilon(1.0_dp) * sqrt(this % inner_product(z, z)))
+       call this % add_quadrature_points()
+    end do adjointness
 
   end function enrich
 
