@@ -104,6 +104,11 @@ module operation_field
   ! members of side A that it owns, and reads the values of its halo,
   ! through owned and halo of the share. The share is the partition of L
   ! % structure(), the same for every field of one minimization.
+  !
+  ! A field lives on its manifold, and the number of its values comes
+  ! from the basis of that manifold, read through manifold every time; a
+  ! field keeps no count of its own. So when its manifold is enriched,
+  ! the field is resized through that connection.
   !=====================================================================!
 
   type, abstract :: field
@@ -405,8 +410,10 @@ contains
   ! holds R P = I to round-off. Then enrich carries z onto the enriched
   ! basis by its prolongation from the new points, before it returns,
   ! so the next minimization starts from z on the enriched basis: z is
-  ! put on the enriched manifold first, and the prolonged field, on the
-  ! same manifold and basis, is added to it; add changes no basis.
+  ! put on the enriched manifold first, which resizes it to the
+  ! enriched basis, since a field reads the number of its values from
+  ! its manifold's basis, and the prolonged field, on the same manifold
+  ! and basis, is added to it; add changes no basis.
   !
   ! While adjoint_error is above round-off and falls, enrich calls
   ! add_quadrature_points: the loop stops at round-off, or when an
@@ -445,7 +452,8 @@ contains
     if (enriched) unisolvent_points = this % basis % unisolvent_points()
     if (enriched) zh                = z % restriction(unisolvent_points)
 
-    ! The copy goes, and z is on the manifold again
+    ! The copy goes, and z is on the manifold again: its values are as
+    ! many as the enriched basis has, read through that connection
     deallocate(z % manifold)
     z % manifold => this
 
@@ -456,8 +464,9 @@ contains
          & error stop 'enrich: the unisolvent points do not hold R P = I'
 
     ! z carried onto the enriched basis by its prolongation from the new
-    ! points: z is already on the enriched manifold, and the prolonged
-    ! field is on it too, so both are on one basis when it is added
+    ! points: z, resized through its manifold, is on the enriched basis,
+    ! and the prolonged field is on it too, so both are on one basis
+    ! when it is added
     call z % multiply(0.0_dp)
     call z % add(zh % prolongation(this))
 

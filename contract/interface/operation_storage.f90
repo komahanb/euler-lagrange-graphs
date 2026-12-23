@@ -38,7 +38,10 @@ module operation_storage
 
      !----------------------------------------------------------------!
      ! Interface for sizing the storage for a matrix of num_rows rows,
-     ! num_columns columns and num_entries entries.
+     ! num_columns columns and num_entries entries. A reserve replaces
+     ! any earlier one, so the size of a storage is always the one that
+     ! its last reserve read from the structure, and none goes stale
+     ! after an enrichment.
      !----------------------------------------------------------------!
 
      pure subroutine reserve_interface(this, num_rows, num_columns, num_entries)
@@ -138,13 +141,15 @@ module operation_storage
 contains
 
   !=====================================================================!
-  ! Sizes the dense matrix, every row by every column, at zero.
+  ! Sizes the dense matrix afresh, every row by every column, at zero.
   !=====================================================================!
 
   pure subroutine dense_reserve(this, num_rows, num_columns, num_entries)
 
     class(dense)  , intent(inout) :: this
     integer(int64), intent(in)    :: num_rows, num_columns, num_entries
+
+    if (allocated(this % values)) deallocate(this % values)
 
     allocate(this % values(num_rows, num_columns), source = 0.0_dp)
 
@@ -190,13 +195,16 @@ contains
   end function dense_demand
 
   !=====================================================================!
-  ! Sizes the sparse matrix: a row, a column and a value for each entry.
+  ! Sizes the sparse matrix afresh: a row, a column and a value for each
+  ! entry.
   !=====================================================================!
 
   pure subroutine sparse_reserve(this, num_rows, num_columns, num_entries)
 
     class(sparse) , intent(inout) :: this
     integer(int64), intent(in)    :: num_rows, num_columns, num_entries
+
+    if (allocated(this % values)) deallocate(this % rows, this % columns, this % values)
 
     allocate(this % rows(num_entries), this % columns(num_entries), this % values(num_entries))
 
