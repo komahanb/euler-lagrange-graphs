@@ -197,7 +197,9 @@ module operation_field
 
      !----------------------------------------------------------------!
      ! Interface for adding another field to this one: this = this +
-     ! other.
+     ! other. other must be on the manifold and the basis of this; add
+     ! never changes a basis. Prolongation onto an enriched basis is
+     ! enrich's alone.
      !----------------------------------------------------------------!
 
      pure subroutine add_interface(this, other)
@@ -402,7 +404,9 @@ contains
   ! the new points. inverse_error on the new pick checks only that it
   ! holds R P = I to round-off. Then enrich carries z onto the enriched
   ! basis by its prolongation from the new points, before it returns,
-  ! so the next minimization starts from z on the enriched basis. While
+  ! so the next minimization starts from z on the enriched basis: z is
+  ! put on the enriched manifold first, and the prolonged field, on the
+  ! same manifold and basis, is added to it; add changes no basis. While
   ! adjoint_error is above round-off, it calls add_quadrature_points.
   !
   ! enrich does not loop: the minimization is the only loop over
@@ -446,7 +450,8 @@ contains
          & error stop 'enrich: the unisolvent points do not hold R P = I'
 
     ! z carried onto the enriched basis by its prolongation from the new
-    ! points
+    ! points: z is already on the enriched manifold, and the prolonged
+    ! field is on it too, so both are on one basis when it is added
     call z % multiply(0.0_dp)
     call z % add(zh % prolongation(this))
 
