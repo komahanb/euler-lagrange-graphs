@@ -6,11 +6,18 @@
 ! which chooses the solver of least time on the share. On each basis,
 ! the structure of the second partials of L, without values, is
 ! partitioned onto the machine, z is split by the share, and the
-! minimizer is used if the memory model admits its demand. The manifold
-! then does one enrichment of its basis by the residual of L against
-! the estimate as the goal error: z is restricted onto the new
-! unisolvent points and prolonged onto the enriched basis, so the next
-! minimization starts from it. This is the only loop over
+! minimizer is used if the memory model admits its demand.
+!
+! The minimizer follows the structure as a field follows its manifold:
+! it is made again on every basis and lives for that basis alone, so
+! its forms and least_time's choice are made once on each basis, from
+! the structure read from the manifold, and nothing on the solver side
+! outlives the basis it was made on. There is no reset and no flag.
+!
+! The manifold then does one enrichment of its basis by the residual of
+! L against the estimate as the goal error: z is restricted onto the
+! new unisolvent points and prolonged onto the enriched basis, so the
+! next minimization starts from it. This is the only loop over
 ! enrichments, and its only stopping test is the estimate: it stops
 ! when the estimate no longer falls, or when the basis enriches
 ! nothing.
@@ -46,9 +53,6 @@ contains
     class(partitioner), intent(in), optional  :: P
     type(machine)                             :: hardware
     class(partitioner), allocatable           :: partitioning
-    class(minimizer)  , allocatable           :: figure
-    type(least_time)                          :: chooser
-    type(newton)                              :: default
     real(dp)                                  :: previous
 
     ! The partitioner: P, or the minimum cut
@@ -57,16 +61,6 @@ contains
     else
        allocate(minimum_cut :: partitioning)
     end if choose_partitioner
-
-    ! The minimizer: M, or Newton with least_time
-    choose_minimizer: if (present(M)) then
-       allocate(figure, source = M)
-    else
-
-       allocate(default % solver, source = chooser)
-       allocate(figure, source = default)
-
-    end if choose_minimizer
 
     previous = huge(1.0_dp)
 
@@ -77,11 +71,33 @@ contains
        ! z's share
        allocate(z % share, source = partitioning % partition(this % structure(), hardware))
 
-       ! The minimizer, if the memory model admits it
-       if (.not. hardware % admits(figure % demand(this, z), z)) &
-            & error stop 'minimize: the memory model does not admit the minimizer'
+       ! The minimizer on this basis, M or Newton with least_time, made
+       ! again on every basis and gone at the end of it, so its forms
+       ! and least_time's choice are made once, from the structure on
+       ! this basis, and none outlives it
+       block
 
-       call figure % minimize(this, z)
+         class(minimizer), allocatable :: figure
+         type(least_time)              :: chooser
+         type(newton)                  :: default
+
+         choose_minimizer: if (present(M)) then
+            allocate(figure, source = M)
+         else
+
+            allocate(default % solver, source = chooser)
+            allocate(figure, source = default)
+
+         end if choose_minimizer
+
+         ! The minimizer, if the memory model admits it
+         if (.not. hardware % admits(figure % demand(this, z), z)) &
+              & error stop 'minimize: the memory model does not admit the minimizer'
+
+         call figure % minimize(this, z)
+
+       end block
+
        deallocate(z % share)
 
        ! Stop when the estimate no longer falls; otherwise one

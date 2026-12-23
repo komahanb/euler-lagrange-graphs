@@ -202,7 +202,9 @@ module operation_linear_solver
   ! Then each kind is tried with the least so far as its inner, while a
   ! round lowers the least time. The inner of inner_solve is least_time
   ! itself on the unisolvent points, where inner_solve is not admitted,
-  ! so the descent ends there. Once made, the choice is its inner.
+  ! so the descent ends there. Once made, the choice is its inner, for
+  ! as long as least_time lives: one basis, since minimize makes its
+  ! minimizer again on every basis.
   !=====================================================================!
 
   type, extends(linear_solver) :: least_time
