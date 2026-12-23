@@ -793,7 +793,9 @@ contains
   end function least_time_solve
 
   !=====================================================================!
-  ! The cost of the default solver, by its chosen kind.
+  ! The cost of the default solver, by its chosen kind: the inner that
+  ! least_time_solve keeps once it has chosen, and otherwise a choice
+  ! made here.
   !=====================================================================!
 
   impure function least_time_cost(this, L, z) result(expense)
@@ -804,13 +806,22 @@ contains
     type(cost)                        :: expense
     class(linear_solver), allocatable :: chosen
 
-    chosen  = choice(this, L, z)
-    expense = chosen % cost(L, z)
+    ! The kind already chosen, or else a choice made here
+    choose_solver: if (allocated(this % inner)) then
+       expense = this % inner % cost(L, z)
+    else
+
+       chosen  = choice(this, L, z)
+       expense = chosen % cost(L, z)
+
+    end if choose_solver
 
   end function least_time_cost
 
   !=====================================================================!
-  ! The peak memory of the default solver, by its chosen kind.
+  ! The peak memory of the default solver, by its chosen kind: the inner
+  ! that least_time_solve keeps once it has chosen, and otherwise a
+  ! choice made here.
   !=====================================================================!
 
   impure function least_time_demand(this, L, z) result(demand)
@@ -821,8 +832,15 @@ contains
     type(memory)                      :: demand
     class(linear_solver), allocatable :: chosen
 
-    chosen = choice(this, L, z)
-    demand = chosen % demand(L, z)
+    ! The kind already chosen, or else a choice made here
+    choose_solver: if (allocated(this % inner)) then
+       demand = this % inner % demand(L, z)
+    else
+
+       chosen = choice(this, L, z)
+       demand = chosen % demand(L, z)
+
+    end if choose_solver
 
   end function least_time_demand
 
