@@ -8,8 +8,9 @@
 ! partitioned onto the machine, z is split by the share, and the
 ! minimizer is used if the memory model admits its demand. The manifold
 ! then does one enrichment of its basis by the residual of L against
-! the estimate as the goal error, and carries z onto the enriched basis,
-! so the next minimization starts from it. This is the only loop over
+! the estimate as the goal error: z is restricted onto the new
+! unisolvent points and prolonged onto the enriched basis, so the next
+! minimization starts from it. This is the only loop over
 ! enrichments, and its only stopping test is the estimate: it stops
 ! when the estimate no longer falls, or when the basis enriches
 ! nothing.
@@ -85,8 +86,9 @@ contains
 
        ! Stop when the estimate no longer falls; otherwise one
        ! enrichment of the basis by the residual of L, the estimate the
-       ! goal error, which carries z onto the enriched basis, and stop
-       ! when the basis enriches nothing
+       ! goal error, in which z is restricted onto the new unisolvent
+       ! points and prolonged onto the enriched basis, and stop when the
+       ! basis enriches nothing
        if (z % outcome % estimate >= previous) exit
 
        previous = z % outcome % estimate

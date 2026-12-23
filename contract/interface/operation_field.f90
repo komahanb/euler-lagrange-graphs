@@ -407,13 +407,13 @@ contains
   ! are never unisolvent on the enriched basis: enrich calls
   ! unisolvent_points again and restricts z, on the basis it is on, onto
   ! the new points. inverse_error on the new pick checks only that it
-  ! holds R P = I to round-off. Then enrich carries z onto the enriched
-  ! basis by its prolongation from the new points, before it returns,
-  ! so the next minimization starts from z on the enriched basis: z is
-  ! put on the enriched manifold first, which resizes it to the
-  ! enriched basis, since a field reads the number of its values from
-  ! its manifold's basis, and the prolonged field, on the same manifold
-  ! and basis, is added to it; add changes no basis.
+  ! holds R P = I to round-off. Then, before it returns, enrich prolongs
+  ! z from the new points onto the enriched basis, so the next
+  ! minimization starts from z on the enriched basis: z is put on the
+  ! enriched manifold first, which resizes it to the enriched basis,
+  ! since a field reads the number of its values from its manifold's
+  ! basis, and the prolonged field, on the same manifold and basis, is
+  ! added to it; add changes no basis.
   !
   ! While adjoint_error is above round-off and falls, enrich calls
   ! add_quadrature_points: the loop stops at round-off, or when an
@@ -463,10 +463,10 @@ contains
     if (this % inverse_error(zh) > epsilon(1.0_dp) * sqrt(unisolvent_points % inner_product(zh, zh))) &
          & error stop 'enrich: the unisolvent points do not hold R P = I'
 
-    ! z carried onto the enriched basis by its prolongation from the new
-    ! points: z, resized through its manifold, is on the enriched basis,
-    ! and the prolonged field is on it too, so both are on one basis
-    ! when it is added
+    ! z, restricted onto the new unisolvent points, prolonged onto the
+    ! enriched basis: z, resized through its manifold, is on the
+    ! enriched basis, and the prolonged field is on it too, so both are
+    ! on one basis when it is added
     call z % multiply(0.0_dp)
     call z % add(zh % prolongation(this))
 

@@ -80,7 +80,7 @@ module graph_incidence
      !----------------------------------------------------------------!
      ! Interface for the role of the incidence between a member of one
      ! side and a member of the other side incident on it: +1 or -1,
-     ! the orientation or position that the incidence carries.
+     ! the orientation or position of the incidence.
      !----------------------------------------------------------------!
 
      pure function incidence_role_interface(this, side, member, opposite_member) result(role)
