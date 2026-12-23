@@ -196,11 +196,14 @@ module operation_lagrangian
      ! Interface for the structure of the second partials, without their
      ! values: the unknowns in the global numbering (side A), and the
      ! entries of every block, the design block included (side B), each
-     ! entry incident on its row and its column. It is read afresh from
-     ! the fields' manifolds at every call and kept by no one across an
-     ! enrichment, so its side-A members are the values of the fields
-     ! on the current basis, and extent, nonzeros and field_cost, which
-     ! read it or its partition, agree with the basis.
+     ! entry incident on its row and its column. Each unknown field has
+     ! as many side-A members as number_of_basis_functions of the basis
+     ! of its own manifold, read through its own manifold pointer, so a
+     ! design on its own manifold is counted by its own basis. It is
+     ! read afresh from the fields' manifolds at every call and kept by
+     ! no one across an enrichment, so its side-A members are the values
+     ! of the fields on the current basis, and extent, nonzeros and
+     ! field_cost, which read it or its partition, agree with the basis.
      !
      ! An entry's row and column are the roles of its incidences: +1 on
      ! its row and -1 on its column. An entry on the diagonal has one

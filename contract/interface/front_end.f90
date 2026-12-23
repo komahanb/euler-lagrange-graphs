@@ -72,12 +72,12 @@ contains
   ! current order.
   !=====================================================================!
 
-  pure function polynomial_number_of_basis_functions(this) result(num_basis_functions)
+  pure function polynomial_number_of_basis_functions(this) result(number_of_basis_functions)
 
     class(polynomial), intent(in) :: this
-    integer(int64)                :: num_basis_functions
+    integer(int64)                :: number_of_basis_functions
 
-    num_basis_functions = 0
+    number_of_basis_functions = 0
 
     error stop 'polynomial_number_of_basis_functions: its body is not written yet; the interface states only its contract'
 

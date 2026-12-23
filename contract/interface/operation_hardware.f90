@@ -107,12 +107,14 @@ contains
 
   !=====================================================================!
   ! The test of the memory model. On every part of z's share, the demand
-  ! on the part is its share, by the members of side A it owns, of the
-  ! bytes of the storages and of the values of each field of the demand,
-  ! as many as the number of basis functions of z's basis, plus the halo
-  ! of each field, which is what one exchange of z's halo sends. The
-  ! demand must fit within the capacity of the processors of the same
-  ! part of the machine.
+  ! on the part is its share of the bytes of the storages, by the
+  ! members of side A it owns, plus, for each field of the demand, the
+  ! values that it owns, one for each side-A member that the part owns,
+  ! and its halo, which is what one exchange of z's halo sends. The
+  ! side-A members are every unknown field's values, each numbered from
+  ! the basis of its own manifold (structure), so a design on its own
+  ! manifold is counted by its own basis. The demand must fit within the
+  ! capacity of the processors of the same part of the machine.
   !=====================================================================!
 
   pure function admits(this, demand, z) result(fits)
@@ -138,14 +140,14 @@ contains
           supply = supply + this % capacity(hosts(host))
        end do capacities
 
-       ! The demand on the part: its share of the storages and of the
-       ! values of each field, as many as the number of basis functions,
-       ! and the halo of each field
+       ! The demand on the part: its share of the storages, the values
+       ! of each field that it owns, one for each side-A member of the
+       ! share, and the halo of each field
        fraction = real(size(z % share % owned(GRAPH_SIDE_A, part)), dp) / real(z % share % count(GRAPH_SIDE_A), dp)
-       values   = real(z % manifold % basis % number_of_basis_functions(), dp) * real(storage_size(1.0_dp) / 8, dp)
+       values   = real(size(z % share % owned(GRAPH_SIDE_A, part)), dp) * real(storage_size(1.0_dp) / 8, dp)
        halo     = z % cost(part)
 
-       exceed_supply: if (fraction * (demand % bytes + real(demand % num_fields, dp) * values) + real(demand % num_fields, dp) * halo % bytes > supply) then
+       exceed_supply: if (fraction * demand % bytes + real(demand % num_fields, dp) * (values + halo % bytes) > supply) then
 
           fits = .false.
           return

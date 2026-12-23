@@ -74,7 +74,9 @@ contains
        ! The minimizer on this basis, M or Newton with least_time, made
        ! again on every basis and gone at the end of it, so its forms
        ! and least_time's choice are made once, from the structure on
-       ! this basis, and none outlives it
+       ! this basis, and none outlives it. M is intent(in) and never
+       ! written: each basis copies M as it was passed in, so the copy
+       ! starts with no pick or forms that a basis before made
        block
 
          class(minimizer), allocatable :: figure

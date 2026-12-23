@@ -107,10 +107,12 @@ module operation_field
   ! % structure(), the same for every field of one minimization.
   !
   ! A field lives on its manifold, and the number of its values is the
-  ! number of basis functions of that manifold's basis,
-  ! manifold % basis % number_of_basis_functions(), read every time; a
-  ! field keeps no count of its own. So when its manifold is enriched,
-  ! the field is resized through that connection.
+  ! number of basis functions of the basis of its own manifold, through
+  ! its own manifold pointer, manifold % basis %
+  ! number_of_basis_functions(), read every time; a field keeps no count
+  ! of its own, and is never counted by another field's basis. So when
+  ! its manifold is enriched, the field is resized through that
+  ! connection.
   !=====================================================================!
 
   type, abstract :: field
@@ -194,12 +196,12 @@ module operation_field
      ! points.
      !----------------------------------------------------------------!
 
-     pure function number_of_basis_functions_interface(this) result(num_basis_functions)
+     pure function number_of_basis_functions_interface(this) result(number_of_basis_functions)
 
        import :: basis, int64
 
        class(basis)  , intent(in) :: this
-       integer(int64)             :: num_basis_functions
+       integer(int64)             :: number_of_basis_functions
 
      end function number_of_basis_functions_interface
 
@@ -733,12 +735,12 @@ contains
   ! discrete manifold that contains it.
   !=====================================================================!
 
-  pure function nodal_number_of_basis_functions(this) result(num_basis_functions)
+  pure function nodal_number_of_basis_functions(this) result(number_of_basis_functions)
 
     class(nodal)  , intent(in) :: this
-    integer(int64)             :: num_basis_functions
+    integer(int64)             :: number_of_basis_functions
 
-    num_basis_functions = 0
+    number_of_basis_functions = 0
 
     error stop 'nodal_number_of_basis_functions: its body is not written yet; the interface states only its contract'
 

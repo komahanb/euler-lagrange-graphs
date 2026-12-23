@@ -4,10 +4,11 @@
 ! held over a solve by every storage, field, halo and solver workspace:
 ! a peak, not a sum. What is held at the same time adds up; what is
 ! held in turn takes the larger. A field is counted, not sized: the
-! memory model reads the number of its values from its basis, as
-! number_of_basis_functions, and its halo from the share. Its supply is
-! the capacity of the hardware on each part of the share, and
-! hardware % admits compares the two (operation_hardware).
+! memory model reads its values and its halo from the share, whose
+! side-A members number every unknown field's values from the basis of
+! its own manifold. Its supply is the capacity of the hardware on each
+! part of the share, and hardware % admits compares the two
+! (operation_hardware).
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!

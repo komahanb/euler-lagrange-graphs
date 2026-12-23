@@ -594,7 +594,7 @@ def check(path):
                 or re.search(r'\bparameter\b', head):
             continue
         for name, array in list_entities(line):
-            if not array and name.endswith('s') and not name.startswith('num_'):
+            if not array and name.endswith('s') and not name.startswith(('num_', 'number_of_')):
                 fail(number, 'a count named without num_, ' + name)
 
     # 16
