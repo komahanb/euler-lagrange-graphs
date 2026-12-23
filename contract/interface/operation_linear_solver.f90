@@ -25,6 +25,7 @@
 module operation_linear_solver
 
   use iso_fortran_env     , only : dp => real64, int64
+  use graph_incidence     , only : incidence_graph, GRAPH_SIDE_A, GRAPH_SIDE_B
   use operation_cost      , only : cost
   use operation_memory    , only : memory
   use operation_field     , only : field, manifold
@@ -219,23 +220,26 @@ contains
 
   impure subroutine forms(solver, L, z, seconds)
 
-    class(linear_solver), intent(inout) :: solver
-    class(lagrangian)   , intent(in)    :: L
-    class(field)        , intent(in)    :: z
-    real(dp)            , intent(out)   :: seconds
-    type(machine)                       :: hardware
-    type(block_form)    , allocatable   :: fastest(:,:)
-    integer             , allocatable   :: rows(:), columns(:)
-    real(dp)                            :: time
-    integer                             :: set, block, row, column
+    class(linear_solver)  , intent(inout) :: solver
+    class(lagrangian)     , intent(in)    :: L
+    class(field)          , intent(in)    :: z
+    real(dp)              , intent(out)   :: seconds
+    type(machine)                         :: hardware
+    type(block_form)      , allocatable   :: fastest(:,:)
+    class(incidence_graph), allocatable   :: structure
+    integer               , allocatable   :: rows(:), columns(:)
+    real(dp)                              :: time
+    integer                               :: set, block, row, column
 
-    ! The blocks with entries; a block with none is zero in every set
+    ! The blocks with entries, read from the structure; a block with
+    ! none is zero in every set
+    structure = L % structure()
     allocate(rows(0), columns(0))
 
     scan_columns: do column = MULTIPLIERS, DESIGN
        scan_rows: do row = MULTIPLIERS, DESIGN
 
-          if (L % nonzeros(row, column) == 0) cycle
+          if (nonzeros(structure, row, column) == 0) cycle
 
           rows    = [rows, row]
           columns = [columns, column]
@@ -258,7 +262,7 @@ contains
 
           if (.not. btest(set, block - 1)) cycle
 
-          choose_form: if (L % nonzeros(rows(block), columns(block)) == L % extent(rows(block)) * L % extent(columns(block))) then
+          choose_form: if (nonzeros(structure, rows(block), columns(block)) == extent(structure, rows(block)) * extent(structure, columns(block))) then
              allocate(dense :: solver % matrix(rows(block), columns(block)) % matrix)
           else
              allocate(sparse :: solver % matrix(rows(block), columns(block)) % matrix)
@@ -290,17 +294,20 @@ contains
 
   pure subroutine fill(L, z, matrix)
 
-    class(lagrangian), intent(in)    :: L
-    class(field)     , intent(in)    :: z
-    type(block_form) , intent(inout) :: matrix(MULTIPLIERS:, MULTIPLIERS:)
-    integer                          :: a, b
+    class(lagrangian)     , intent(in)    :: L
+    class(field)          , intent(in)    :: z
+    type(block_form)      , intent(inout) :: matrix(MULTIPLIERS:, MULTIPLIERS:)
+    class(incidence_graph), allocatable   :: structure
+    integer                               :: a, b
+
+    structure = L % structure()
 
     fill_columns: do b = MULTIPLIERS, DESIGN
        fill_rows: do a = MULTIPLIERS, DESIGN
 
           if (.not. allocated(matrix(a, b) % matrix)) cycle
 
-          call matrix(a, b) % matrix % reserve(L % extent(a), L % extent(b), L % nonzeros(a, b))
+          call matrix(a, b) % matrix % reserve(extent(structure, a), extent(structure, b), nonzeros(structure, a, b))
           call L % block_entries(z, a, b, matrix(a, b) % matrix)
           call matrix(a, b) % matrix % complete()
 
@@ -308,6 +315,51 @@ contains
     end do fill_columns
 
   end subroutine fill
+
+  !=====================================================================!
+  ! The extent of block a: the number of side-A members, the unknowns,
+  ! that part a of the structure owns. The blocks are the first level
+  ! of parts of the structure.
+  !=====================================================================!
+
+  pure function extent(structure, a) result(num_unknowns)
+
+    class(incidence_graph), intent(in) :: structure
+    integer               , intent(in) :: a
+    integer(int64)                     :: num_unknowns
+
+    num_unknowns = size(structure % owned(GRAPH_SIDE_A, int(a, int64)), kind = int64)
+
+  end function extent
+
+  !=====================================================================!
+  ! The nonzeros of block (a, b): the side-B entries that part a of the
+  ! structure owns, the entries of its rows, whose column part b owns.
+  ! Every member incident on such an entry is owned by part a or part
+  ! b, and one of them by part b.
+  !=====================================================================!
+
+  pure function nonzeros(structure, a, b) result(num_entries)
+
+    class(incidence_graph), intent(in)  :: structure
+    integer               , intent(in)  :: a, b
+    integer(int64)                      :: num_entries
+    integer(int64)        , allocatable :: entries(:), members(:), owners(:)
+    integer(int64)                      :: entry, member
+
+    num_entries = 0
+    entries     = structure % owned(GRAPH_SIDE_B, int(a, int64))
+
+    count_entries: do entry = 1, size(entries, kind = int64)
+
+       members = structure % incident(GRAPH_SIDE_B, entries(entry))
+       owners  = [(structure % owner_part(GRAPH_SIDE_A, members(member)), member = 1, size(members, kind = int64))]
+
+       if (all(owners == a .or. owners == b) .and. any(owners == b)) num_entries = num_entries + 1
+
+    end do count_entries
+
+  end function nonzeros
 
   !=====================================================================!
   ! The step dz of GMRES.
@@ -427,12 +479,13 @@ contains
 
   impure function leading_part_solve(this, L, z, g) result(dz)
 
-    class(leading_part), intent(inout) :: this
-    class(lagrangian)  , intent(in)    :: L
-    class(field)       , intent(in)    :: z, g
-    class(field)       , allocatable   :: dz
-    integer                            :: a, b
-    real(dp)                           :: seconds
+    class(leading_part)   , intent(inout) :: this
+    class(lagrangian)     , intent(in)    :: L
+    class(field)          , intent(in)    :: z, g
+    class(field)          , allocatable   :: dz
+    class(incidence_graph), allocatable   :: structure
+    integer                               :: a, b
+    real(dp)                              :: seconds
 
     ! Its forms, when not yet chosen
     form_blocks: if (.not. allocated(this % matrix)) then
@@ -443,13 +496,16 @@ contains
 
     end if form_blocks
 
-    ! The leading part, each block stored in its form
+    ! The leading part, each block stored in its form, sized from the
+    ! structure
+    structure = L % structure()
+
     fill_columns: do b = MULTIPLIERS, DESIGN
        fill_rows: do a = MULTIPLIERS, DESIGN
 
           if (.not. allocated(this % matrix(a, b) % matrix)) cycle
 
-          call this % matrix(a, b) % matrix % reserve(L % extent(a), L % extent(b), L % nonzeros(a, b))
+          call this % matrix(a, b) % matrix % reserve(extent(structure, a), extent(structure, b), nonzeros(structure, a, b))
           call L % preconditioner_entries(z, a, b, this % matrix(a, b) % matrix)
           call this % matrix(a, b) % matrix % complete()
 

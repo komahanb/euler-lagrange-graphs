@@ -16,10 +16,9 @@
 !
 ! The Lagrangian states facts: its stationarity over all three blocks
 ! alike, the action of its second partials, their entries into a
-! storage that the solver owns, the extents and nonzeros that a cost
-! model reads, the estimate of its own discretization error, and the
-! structure of its second partials, which the partitioner reads. It
-! names no hardware.
+! storage that the solver owns, the estimate of its own discretization
+! error, and the structure of its second partials, which the
+! partitioner and the cost model read. It names no hardware.
 !
 ! The Lagrangian, the minimizer and the partitioner name each other (L
 ! % minimize(z, M, P)), so they share one module. The body of minimize
@@ -72,8 +71,6 @@ module operation_lagrangian
      procedure(second_partial_interface), deferred :: second_partial           ! the action on v
      procedure(entries_interface)       , deferred :: block_entries            ! block (a, b) of the second partials
      procedure(entries_interface)       , deferred :: preconditioner_entries   ! its leading part
-     procedure(extent_interface)        , deferred :: extent                   ! the unknowns of block a
-     procedure(nonzeros_interface)      , deferred :: nonzeros                 ! the entries of block (a, b)
      procedure(estimate_interface)      , deferred :: estimate                 ! the error of the discretization
      procedure(structure_interface)     , deferred :: structure                ! the entries' places, all blocks
 
@@ -181,34 +178,6 @@ module operation_lagrangian
      end subroutine entries_interface
 
      !----------------------------------------------------------------!
-     ! Interface for the number of unknowns in block a.
-     !----------------------------------------------------------------!
-
-     pure function extent_interface(this, a) result(num_unknowns)
-
-       import :: lagrangian, int64
-
-       class(lagrangian), intent(in) :: this
-       integer          , intent(in) :: a
-       integer(int64)                :: num_unknowns
-
-     end function extent_interface
-
-     !----------------------------------------------------------------!
-     ! Interface for the number of entries in block (a, b).
-     !----------------------------------------------------------------!
-
-     pure function nonzeros_interface(this, a, b) result(num_entries)
-
-       import :: lagrangian, int64
-
-       class(lagrangian), intent(in) :: this
-       integer          , intent(in) :: a, b
-       integer(int64)                :: num_entries
-
-     end function nonzeros_interface
-
-     !----------------------------------------------------------------!
      ! Interface for the adjoint estimate of the discretization error in
      ! the objective at z: the residual weighted by the multipliers.
      !----------------------------------------------------------------!
@@ -227,8 +196,16 @@ module operation_lagrangian
      ! Interface for the structure of the second partials, without their
      ! values: the unknowns in the global numbering (side A), and the
      ! entries of every block, the design block included (side B), each
-     ! entry incident on its row and its column. This is the coupling
-     ! that a partitioner reads.
+     ! entry incident on its row and its column.
+     !
+     ! The structure marks the blocks itself. Its first level of parts
+     ! is the three blocks, MULTIPLIERS, STATES and DESIGN: part a owns
+     ! the unknowns of block a and the entries of their rows. The extent
+     ! of block a is the number of side-A members that part a owns. The
+     ! nonzeros of block (a, b) are the entries that part a owns whose
+     ! column part b owns. The processor partition nests inside each
+     ! block, through inner(part). This is the coupling that a
+     ! partitioner reads.
      !----------------------------------------------------------------!
 
      pure function structure_interface(this) result(structure)
@@ -381,9 +358,13 @@ contains
   end subroutine lagrangian_multiply
 
   !=====================================================================!
-  ! The problem with its part relation: the owners at this level first,
-  ! then the graph of each part partitioned in the same way onto the
-  ! graph of its processor, machine % inner(part), down to the leaves.
+  ! The problem with its part relation. The first level of parts of the
+  ! problem is the three blocks, which the structure marks itself, and
+  ! the processor partition nests inside each block: the owners of the
+  ! graph of the block, problem % inner(block), on the parts of the
+  ! machine, then the graph of each part partitioned in the same way
+  ! onto the graph of its processor, machine % inner(part), down to the
+  ! leaves.
   !=====================================================================!
 
   recursive pure function partition(this, problem, machine) result(parted)
@@ -393,8 +374,11 @@ contains
     class(hardware)       , intent(in)  :: machine
     class(incidence_graph), allocatable :: parted
     integer(int64)        , allocatable :: owner(:)
+    integer(int64)                      :: block
 
-    call this % owners(problem, machine, owner)
+    blocks: do block = 1, problem % num_parts()
+       call this % owners(problem % inner(block), machine, owner)
+    end do blocks
 
     error stop 'partition: its body is not written yet; the interface states only its contract'
 

@@ -29,8 +29,6 @@ module operation_discrete_lagrangian
      procedure :: second_partial         => discrete_second_partial
      procedure :: block_entries          => discrete_block_entries
      procedure :: preconditioner_entries => discrete_preconditioner_entries
-     procedure :: extent                 => discrete_extent
-     procedure :: nonzeros               => discrete_nonzeros
      procedure :: estimate               => discrete_estimate
      procedure :: structure              => discrete_structure
      procedure :: cost                   => discrete_cost
@@ -137,38 +135,6 @@ contains
     error stop 'discrete_preconditioner_entries: its body is not written yet; the interface states only its contract'
 
   end subroutine discrete_preconditioner_entries
-
-  !=====================================================================!
-  ! The number of unknowns in block a.
-  !=====================================================================!
-
-  pure function discrete_extent(this, a) result(num_unknowns)
-
-    class(discrete_lagrangian), intent(in) :: this
-    integer                   , intent(in) :: a
-    integer(int64)                         :: num_unknowns
-
-    num_unknowns = 0
-
-    error stop 'discrete_extent: its body is not written yet; the interface states only its contract'
-
-  end function discrete_extent
-
-  !=====================================================================!
-  ! The number of entries in block (a, b).
-  !=====================================================================!
-
-  pure function discrete_nonzeros(this, a, b) result(num_entries)
-
-    class(discrete_lagrangian), intent(in) :: this
-    integer                   , intent(in) :: a, b
-    integer(int64)                         :: num_entries
-
-    num_entries = 0
-
-    error stop 'discrete_nonzeros: its body is not written yet; the interface states only its contract'
-
-  end function discrete_nonzeros
 
   !=====================================================================!
   ! The adjoint estimate of the discretization error of the discrete

@@ -28,8 +28,6 @@ module operation_continuous_lagrangian
      procedure :: second_partial         => continuous_second_partial
      procedure :: block_entries          => continuous_block_entries
      procedure :: preconditioner_entries => continuous_preconditioner_entries
-     procedure :: extent                 => continuous_extent
-     procedure :: nonzeros               => continuous_nonzeros
      procedure :: estimate               => continuous_estimate
      procedure :: structure              => continuous_structure
      procedure :: cost                   => continuous_cost
@@ -137,38 +135,6 @@ contains
     error stop 'continuous_preconditioner_entries: its body is not written yet; the interface states only its contract'
 
   end subroutine continuous_preconditioner_entries
-
-  !=====================================================================!
-  ! The number of unknowns in block a.
-  !=====================================================================!
-
-  pure function continuous_extent(this, a) result(num_unknowns)
-
-    class(continuous_lagrangian), intent(in) :: this
-    integer                     , intent(in) :: a
-    integer(int64)                           :: num_unknowns
-
-    num_unknowns = 0
-
-    error stop 'continuous_extent: its body is not written yet; the interface states only its contract'
-
-  end function continuous_extent
-
-  !=====================================================================!
-  ! The number of entries in block (a, b).
-  !=====================================================================!
-
-  pure function continuous_nonzeros(this, a, b) result(num_entries)
-
-    class(continuous_lagrangian), intent(in) :: this
-    integer                     , intent(in) :: a, b
-    integer(int64)                           :: num_entries
-
-    num_entries = 0
-
-    error stop 'continuous_nonzeros: its body is not written yet; the interface states only its contract'
-
-  end function continuous_nonzeros
 
   !=====================================================================!
   ! The adjoint estimate of the discretization error of the continuous
