@@ -198,14 +198,18 @@ module operation_lagrangian
      ! entries of every block, the design block included (side B), each
      ! entry incident on its row and its column.
      !
+     ! An entry's row and column are the roles of its incidences: +1 on
+     ! its row and -1 on its column. An entry on the diagonal has one
+     ! incidence, +1, on the unknown that is both its row and its
+     ! column.
+     !
      ! The structure marks the blocks itself. Its first level of parts
      ! is the three blocks, MULTIPLIERS, STATES and DESIGN: part a owns
-     ! the unknowns of block a and the entries of their rows. The extent
-     ! of block a is the number of side-A members that part a owns. The
-     ! nonzeros of block (a, b) are the entries that part a owns whose
-     ! column part b owns. The processor partition nests inside each
-     ! block, through inner(part). This is the coupling that a
-     ! partitioner reads.
+     ! the unknowns of block a. The extent of block a is the number of
+     ! side-A members that part a owns. The nonzeros of block (a, b) are
+     ! the entries whose row part a owns and whose column part b owns.
+     ! The processor partition nests inside each block, through
+     ! inner(part). This is the coupling that a partitioner reads.
      !----------------------------------------------------------------!
 
      pure function structure_interface(this) result(structure)

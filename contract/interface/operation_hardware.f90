@@ -91,15 +91,16 @@ module operation_hardware
 
   type, extends(hardware) :: machine
    contains
-     procedure :: count      => machine_count
-     procedure :: incident   => machine_incident
-     procedure :: num_parts  => machine_num_parts
-     procedure :: owner_part => machine_owner_part
-     procedure :: owned      => machine_owned
-     procedure :: halo       => machine_halo
-     procedure :: inner      => machine_inner
-     procedure :: time       => machine_time
-     procedure :: capacity   => machine_capacity
+     procedure :: count          => machine_count
+     procedure :: incident       => machine_incident
+     procedure :: incidence_role => machine_incidence_role
+     procedure :: num_parts      => machine_num_parts
+     procedure :: owner_part     => machine_owner_part
+     procedure :: owned          => machine_owned
+     procedure :: halo           => machine_halo
+     procedure :: inner          => machine_inner
+     procedure :: time           => machine_time
+     procedure :: capacity       => machine_capacity
   end type machine
 
 contains
@@ -237,6 +238,24 @@ contains
     error stop 'machine_incident: its body is not written yet; the interface states only its contract'
 
   end function machine_incident
+
+  !=====================================================================!
+  ! The role of the incidence between a member of one side and a member
+  ! of the other side incident on it.
+  !=====================================================================!
+
+  pure function machine_incidence_role(this, side, member, opposite_member) result(role)
+
+    class(machine), intent(in) :: this
+    integer       , intent(in) :: side
+    integer(int64), intent(in) :: member, opposite_member
+    integer                    :: role
+
+    role = 0
+
+    error stop 'machine_incidence_role: its body is not written yet; the interface states only its contract'
+
+  end function machine_incidence_role
 
   !=====================================================================!
   ! The number of parts: one for each processor.

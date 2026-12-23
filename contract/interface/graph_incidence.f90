@@ -34,13 +34,14 @@ module graph_incidence
 
    contains
 
-     procedure(count_interface)     , deferred :: count        ! the number of members on one side
-     procedure(incident_interface)  , deferred :: incident     ! the members incident on one member
-     procedure(num_parts_interface) , deferred :: num_parts    ! the number of parts
-     procedure(owner_part_interface), deferred :: owner_part   ! the part that owns one member
-     procedure(owned_interface)     , deferred :: owned        ! the members one part owns
-     procedure(halo_interface)      , deferred :: halo         ! the members one part reads, another owns
-     procedure(inner_interface)     , deferred :: inner        ! the graph of one part
+     procedure(count_interface)         , deferred :: count            ! the number of members on one side
+     procedure(incident_interface)      , deferred :: incident         ! the members incident on one member
+     procedure(incidence_role_interface), deferred :: incidence_role   ! the role of one incidence, +1 or -1
+     procedure(num_parts_interface)     , deferred :: num_parts        ! the number of parts
+     procedure(owner_part_interface)    , deferred :: owner_part       ! the part that owns one member
+     procedure(owned_interface)         , deferred :: owned            ! the members one part owns
+     procedure(halo_interface)          , deferred :: halo             ! the members one part reads, another owns
+     procedure(inner_interface)         , deferred :: inner            ! the graph of one part
 
   end type incidence_graph
 
@@ -75,6 +76,23 @@ module graph_incidence
        integer(int64)        , allocatable :: members(:)
 
      end function incident_interface
+
+     !----------------------------------------------------------------!
+     ! Interface for the role of the incidence between a member of one
+     ! side and a member of the other side incident on it: +1 or -1,
+     ! the orientation or position that the incidence carries.
+     !----------------------------------------------------------------!
+
+     pure function incidence_role_interface(this, side, member, opposite_member) result(role)
+
+       import :: incidence_graph, int64
+
+       class(incidence_graph), intent(in) :: this
+       integer               , intent(in) :: side
+       integer(int64)        , intent(in) :: member, opposite_member
+       integer                            :: role
+
+     end function incidence_role_interface
 
      !----------------------------------------------------------------!
      ! Interface for the number of parts; one when the graph is whole.

@@ -333,10 +333,12 @@ contains
   end function extent
 
   !=====================================================================!
-  ! The nonzeros of block (a, b): the side-B entries that part a of the
-  ! structure owns, the entries of its rows, whose column part b owns.
-  ! Every member incident on such an entry is owned by part a or part
-  ! b, and one of them by part b.
+  ! The nonzeros of block (a, b): the side-B entries whose row part a of
+  ! the structure owns and whose column part b owns, the row and the
+  ! column read from the roles of the incidences of each entry, +1 on
+  ! its row and -1 on its column. An entry on the diagonal has one
+  ! incidence, +1, so its row is its column. Blocks (a, b) and (b, a)
+  ! are told apart by the roles.
   !=====================================================================!
 
   pure function nonzeros(structure, a, b) result(num_entries)
@@ -344,20 +346,34 @@ contains
     class(incidence_graph), intent(in)  :: structure
     integer               , intent(in)  :: a, b
     integer(int64)                      :: num_entries
-    integer(int64)        , allocatable :: entries(:), members(:), owners(:)
-    integer(int64)                      :: entry, member
+    integer(int64)        , allocatable :: rows(:), entries(:), members(:)
+    integer               , allocatable :: roles(:)
+    integer(int64)                      :: row, entry, member, column
 
     num_entries = 0
-    entries     = structure % owned(GRAPH_SIDE_B, int(a, int64))
+    rows        = structure % owned(GRAPH_SIDE_A, int(a, int64))
 
-    count_entries: do entry = 1, size(entries, kind = int64)
+    count_rows: do row = 1, size(rows, kind = int64)
 
-       members = structure % incident(GRAPH_SIDE_B, entries(entry))
-       owners  = [(structure % owner_part(GRAPH_SIDE_A, members(member)), member = 1, size(members, kind = int64))]
+       entries = structure % incident(GRAPH_SIDE_A, rows(row))
 
-       if (all(owners == a .or. owners == b) .and. any(owners == b)) num_entries = num_entries + 1
+       count_entries: do entry = 1, size(entries, kind = int64)
 
-    end do count_entries
+          ! An entry whose column is this row is counted from its row
+          if (structure % incidence_role(GRAPH_SIDE_A, rows(row), entries(entry)) == -1) cycle
+
+          ! Its column: the member of role -1, or on the diagonal the
+          ! row itself
+          members = structure % incident(GRAPH_SIDE_B, entries(entry))
+          roles   = [(structure % incidence_role(GRAPH_SIDE_B, entries(entry), members(member)), member = 1, size(members, kind = int64))]
+          column  = rows(row)
+
+          if (any(roles == -1)) column = members(findloc(roles, -1, dim = 1))
+
+          if (structure % owner_part(GRAPH_SIDE_A, column) == b) num_entries = num_entries + 1
+
+       end do count_entries
+    end do count_rows
 
   end function nonzeros
 
