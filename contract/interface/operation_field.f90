@@ -182,9 +182,9 @@ module operation_field
 
      !----------------------------------------------------------------!
      ! Interface for adding quadrature points to the inner product.
-     ! enrich calls it while adjoint_error is above round-off. There is
-     ! no knob. A discrete inner product is exact at its points and adds
-     ! none.
+     ! enrich calls it while adjoint_error is above round-off and
+     ! falls. There is no knob. A discrete inner product is exact at
+     ! its points and adds none.
      !----------------------------------------------------------------!
 
      pure subroutine add_quadrature_points_interface(this)
@@ -340,8 +340,8 @@ contains
   ! the continuous inner product. You get the same number.
   ! The error is the gap between the two numbers, | <R u, vh>_{M_h} -
   ! <u, P vh>_M |, on the unisolvent points that vh is defined on. It
-  ! drives the quadrature points: while it is above round-off, enrich
-  ! calls add_quadrature_points. It is zero on a nodal basis.
+  ! drives the quadrature points: while it is above round-off and falls,
+  ! enrich calls add_quadrature_points. It is zero on a nodal basis.
   !=====================================================================!
 
   pure function adjoint_error(this, u, vh) result(gap)
@@ -406,11 +406,16 @@ contains
   ! basis by its prolongation from the new points, before it returns,
   ! so the next minimization starts from z on the enriched basis: z is
   ! put on the enriched manifold first, and the prolonged field, on the
-  ! same manifold and basis, is added to it; add changes no basis. While
-  ! adjoint_error is above round-off, it calls add_quadrature_points.
+  ! same manifold and basis, is added to it; add changes no basis.
   !
-  ! enrich does not loop: the minimization is the only loop over
-  ! enrichments, and it stops on the estimate.
+  ! While adjoint_error is above round-off and falls, enrich calls
+  ! add_quadrature_points: the loop stops at round-off, or when an
+  ! addition no longer lowers the adjoint error, the same exit as the
+  ! enrichment loop in minimize, so it ends when the integrand does not
+  ! close. There is no knob and no tolerance.
+  !
+  ! enrich does not loop over enrichments: the minimization is the only
+  ! loop over enrichments, and it stops on the estimate.
   !=====================================================================!
 
   impure function enrich(this, z, g, goal_error) result(enriched)
@@ -422,6 +427,7 @@ contains
     logical                                :: enriched
     class(manifold), allocatable, target   :: unisolvent_points
     class(field)   , allocatable           :: zh
+    real(dp)                               :: gap, previous
 
     ! Nothing to enrich when the projection error of z is at round-off
     enriched = .false.
@@ -455,9 +461,21 @@ contains
     call z % multiply(0.0_dp)
     call z % add(zh % prolongation(this))
 
-    ! Adjointness, R^T M_h = M P, to round-off
-    adjointness: do while (this % adjoint_error(z, zh) > epsilon(1.0_dp) * sqrt(this % inner_product(z, z)))
+    ! Adjointness, R^T M_h = M P: quadrature points are added until the
+    ! adjoint error is at round-off or no longer falls, the same exit
+    ! as the enrichment loop in minimize; no knob, no tolerance
+    previous = huge(1.0_dp)
+
+    adjointness: do
+
+       gap = this % adjoint_error(z, zh)
+
+       if (gap <= epsilon(1.0_dp) * sqrt(this % inner_product(z, z))) exit
+       if (gap >= previous) exit
+
+       previous = gap
        call this % add_quadrature_points()
+
     end do adjointness
 
   end function enrich
