@@ -12,7 +12,9 @@
 ! nest: a node of a cluster is a graph of cores, and a share of a
 ! problem is a graph of unknowns. A problem partitioned onto a machine
 ! shares the machine's part relation: part k of the problem is placed
-! on the processors that part k of the machine owns.
+! on the processors that part k of the machine owns. owned and halo are
+! written once here, from owner_part and incident; a concrete graph
+! states only its incidences and its owner_part.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -34,14 +36,14 @@ module graph_incidence
 
    contains
 
-     procedure(count_interface)         , deferred :: count            ! the number of members on one side
-     procedure(incident_interface)      , deferred :: incident         ! the members incident on one member
-     procedure(incidence_role_interface), deferred :: incidence_role   ! the role of one incidence, +1 or -1
-     procedure(num_parts_interface)     , deferred :: num_parts        ! the number of parts
-     procedure(owner_part_interface)    , deferred :: owner_part       ! the part that owns one member
-     procedure(owned_interface)         , deferred :: owned            ! the members one part owns
-     procedure(halo_interface)          , deferred :: halo             ! the members one part reads, another owns
-     procedure(inner_interface)         , deferred :: inner            ! the graph of one part
+     procedure(count_interface)         , deferred        :: count            ! the number of members on one side
+     procedure(incident_interface)      , deferred        :: incident         ! the members incident on one member
+     procedure(incidence_role_interface), deferred        :: incidence_role   ! the role of one incidence, +1 or -1
+     procedure(num_parts_interface)     , deferred        :: num_parts        ! the number of parts
+     procedure(owner_part_interface)    , deferred        :: owner_part       ! the part that owns one member
+     procedure                          , non_overridable :: owned            ! the members one part owns
+     procedure                          , non_overridable :: halo             ! the members one part reads, another owns
+     procedure(inner_interface)         , deferred        :: inner            ! the graph of one part
 
   end type incidence_graph
 
@@ -123,37 +125,6 @@ module graph_incidence
      end function owner_part_interface
 
      !----------------------------------------------------------------!
-     ! Interface for the members that one part owns.
-     !----------------------------------------------------------------!
-
-     pure function owned_interface(this, side, part) result(members)
-
-       import :: incidence_graph, int64
-
-       class(incidence_graph), intent(in)  :: this
-       integer               , intent(in)  :: side
-       integer(int64)        , intent(in)  :: part
-       integer(int64)        , allocatable :: members(:)
-
-     end function owned_interface
-
-     !----------------------------------------------------------------!
-     ! Interface for the halo of one part: the members it reads that
-     ! another part owns.
-     !----------------------------------------------------------------!
-
-     pure function halo_interface(this, side, part) result(members)
-
-       import :: incidence_graph, int64
-
-       class(incidence_graph), intent(in)  :: this
-       integer               , intent(in)  :: side
-       integer(int64)        , intent(in)  :: part
-       integer(int64)        , allocatable :: members(:)
-
-     end function halo_interface
-
-     !----------------------------------------------------------------!
      ! Interface for the graph of one part; unallocated at a leaf.
      !----------------------------------------------------------------!
 
@@ -168,5 +139,59 @@ module graph_incidence
      end function inner_interface
 
   end interface
+
+contains
+
+  !=====================================================================!
+  ! The members of one side that one part owns: every member whose
+  ! owner_part is that part. Written once, from owner_part.
+  !=====================================================================!
+
+  pure function owned(this, side, part) result(members)
+
+    class(incidence_graph), intent(in)  :: this
+    integer               , intent(in)  :: side
+    integer(int64)        , intent(in)  :: part
+    integer(int64)        , allocatable :: members(:)
+    integer(int64)                      :: member
+
+    members = pack([(member, member = 1, this % count(side))], &
+         & [(this % owner_part(side, member) == part, member = 1, this % count(side))])
+
+  end function owned
+
+  !=====================================================================!
+  ! The halo of one part on one side: the members of that side incident,
+  ! through the other side, on the members that the part owns, and that
+  ! another part owns. Written once, from owner_part and incident.
+  !=====================================================================!
+
+  pure function halo(this, side, part) result(members)
+
+    class(incidence_graph), intent(in)  :: this
+    integer               , intent(in)  :: side
+    integer(int64)        , intent(in)  :: part
+    integer(int64)        , allocatable :: members(:), entries(:), opposite_members(:)
+    integer(int64)                      :: member, entry, opposite_member
+
+    allocate(members(0))
+
+    owned: do member = 1, this % count(side)
+
+       if (this % owner_part(side, member) /= part) cycle
+
+       entries = this % incident(side, member)
+
+       incident: do entry = 1, size(entries, kind = int64)
+
+          opposite_members = this % incident(merge(GRAPH_SIDE_B, GRAPH_SIDE_A, side == GRAPH_SIDE_A), entries(entry))
+          members          = [members, pack(opposite_members, &
+               & [(this % owner_part(side, opposite_members(opposite_member)) /= part .and. &
+               & .not. any(members == opposite_members(opposite_member)), opposite_member = 1, size(opposite_members, kind = int64))])]
+
+       end do incident
+    end do owned
+
+  end function halo
 
 end module graph_incidence
