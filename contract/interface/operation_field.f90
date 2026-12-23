@@ -387,24 +387,33 @@ contains
   end function projection_error
 
   !=====================================================================!
-  ! One enrichment of the basis, written once, for z against the goal
-  ! error. When the projection error of z is at round-off, there is
-  ! nothing to enrich and enrich returns false. Otherwise the basis
-  ! enriches by the residual g, and enrich returns whether it did; a
-  ! nodal basis enriches nothing. There is one
-  ! unisolvent point per basis function, and an enrichment adds basis
-  ! functions, so the old points are never unisolvent on the enriched
-  ! basis: enrich calls unisolvent_points again and restricts z onto the
-  ! new points. inverse_error on the new pick checks only that it holds
-  ! R P = I to round-off. While adjoint_error is above round-off, it
-  ! calls add_quadrature_points. enrich does not loop: the minimization
-  ! is the only loop over enrichments, and it stops on the estimate.
+  ! One enrichment of the basis, written once, for z on this manifold
+  ! against the goal error. When the projection error of z is at
+  ! round-off, there is nothing to enrich and enrich returns false.
+  ! Otherwise the basis enriches by the residual g, and enrich returns
+  ! whether it did; a nodal basis enriches nothing.
+  !
+  ! The basis enriches in place, so enrich is the only place that holds
+  ! both bases: while the basis enriches, z keeps the basis it is on in
+  ! a copy of the manifold. There is one unisolvent point per basis
+  ! function, and an enrichment adds basis functions, so the old points
+  ! are never unisolvent on the enriched basis: enrich calls
+  ! unisolvent_points again and restricts z, on the basis it is on, onto
+  ! the new points. inverse_error on the new pick checks only that it
+  ! holds R P = I to round-off. Then enrich carries z onto the enriched
+  ! basis by its prolongation from the new points, before it returns,
+  ! so the next minimization starts from z on the enriched basis. While
+  ! adjoint_error is above round-off, it calls add_quadrature_points.
+  !
+  ! enrich does not loop: the minimization is the only loop over
+  ! enrichments, and it stops on the estimate.
   !=====================================================================!
 
   impure function enrich(this, z, g, goal_error) result(enriched)
 
     class(manifold), intent(inout), target :: this
-    class(field)   , intent(in)            :: z, g
+    class(field)   , intent(inout)         :: z
+    class(field)   , intent(in)            :: g
     real(dp)       , intent(in)            :: goal_error
     logical                                :: enriched
     class(manifold), allocatable, target   :: unisolvent_points
@@ -415,20 +424,31 @@ contains
 
     if (this % projection_error(z) <= epsilon(1.0_dp) * sqrt(this % inner_product(z, z))) return
 
-    ! The basis enriched where a member's share of <z, g> exceeds an
-    ! equal share of the goal error
+    ! z keeps the basis it is on, in a copy of the manifold, while the
+    ! basis enriches where a member's share of <z, g> exceeds an equal
+    ! share of the goal error
+    allocate(z % manifold, source = this)
     enriched = this % basis % enrich(z, g, goal_error)
 
-    if (.not. enriched) return
+    ! The unisolvent points of the enriched basis, picked again, and z
+    ! on them, from the basis it is on
+    if (enriched) unisolvent_points = this % basis % unisolvent_points()
+    if (enriched) zh                = z % restriction(unisolvent_points)
 
-    ! The unisolvent points of the enriched basis, picked again, and
-    ! z on them
-    unisolvent_points = this % basis % unisolvent_points()
-    zh                = z % restriction(unisolvent_points)
+    ! The copy goes, and z is on the manifold again
+    deallocate(z % manifold)
+    z % manifold => this
+
+    if (.not. enriched) return
 
     ! The new pick holds the left inverse, R P = I, to round-off
     if (this % inverse_error(zh) > epsilon(1.0_dp) * sqrt(unisolvent_points % inner_product(zh, zh))) &
          & error stop 'enrich: the unisolvent points do not hold R P = I'
+
+    ! z carried onto the enriched basis by its prolongation from the new
+    ! points
+    call z % multiply(0.0_dp)
+    call z % add(zh % prolongation(this))
 
     ! Adjointness, R^T M_h = M P, to round-off
     adjointness: do while (this % adjoint_error(z, zh) > epsilon(1.0_dp) * sqrt(this % inner_product(z, z)))
