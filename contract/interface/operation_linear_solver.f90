@@ -29,9 +29,9 @@ module operation_linear_solver
   use operation_cost      , only : cost
   use operation_memory    , only : memory
   use operation_field     , only : field, manifold
-  use operation_storage   , only : block_form, dense, sparse
+  use operation_storage   , only : block_form, dense, sparse, storage
   use operation_hardware  , only : machine
-  use operation_lagrangian, only : lagrangian, MULTIPLIERS, DESIGN
+  use operation_lagrangian, only : lagrangian, MULTIPLIERS, DESIGN, entries_interface
 
   implicit none
 
@@ -288,17 +288,19 @@ contains
   end subroutine forms
 
   !=====================================================================!
-  ! The stored blocks of the second partials of L at z, each sized and
-  ! filled by L.
+  ! The stored blocks of L at z, each reserved from the structure,
+  ! filled by L with entries, and completed: the one loop over the
+  ! stored blocks, for block_entries and preconditioner_entries alike.
   !=====================================================================!
 
-  pure subroutine fill(L, z, matrix)
+  pure subroutine fill(L, z, matrix, entries)
 
-    class(lagrangian)     , intent(in)    :: L
-    class(field)          , intent(in)    :: z
-    type(block_form)      , intent(inout) :: matrix(MULTIPLIERS:, MULTIPLIERS:)
-    class(incidence_graph), allocatable   :: structure
-    integer                               :: a, b
+    class(lagrangian)           , intent(in)    :: L
+    class(field)                , intent(in)    :: z
+    type(block_form)            , intent(inout) :: matrix(MULTIPLIERS:, MULTIPLIERS:)
+    procedure(entries_interface)                :: entries
+    class(incidence_graph)      , allocatable   :: structure
+    integer                                     :: a, b
 
     structure = L % structure()
 
@@ -308,13 +310,46 @@ contains
           if (.not. allocated(matrix(a, b) % matrix)) cycle
 
           call matrix(a, b) % matrix % reserve(extent(structure, a), extent(structure, b), nonzeros(structure, a, b))
-          call L % block_entries(z, a, b, matrix(a, b) % matrix)
+          call entries(L, z, a, b, matrix(a, b) % matrix)
           call matrix(a, b) % matrix % complete()
 
        end do fill_rows
     end do fill_columns
 
   end subroutine fill
+
+  !=====================================================================!
+  ! The entries of block (a, b) of the second partials of L at z, added
+  ! into matrix: L % block_entries, as a procedure that fill takes.
+  !=====================================================================!
+
+  pure subroutine block_entries(L, z, a, b, matrix)
+
+    class(lagrangian), intent(in)    :: L
+    class(field)     , intent(in)    :: z
+    integer          , intent(in)    :: a, b
+    class(storage)   , intent(inout) :: matrix
+
+    call L % block_entries(z, a, b, matrix)
+
+  end subroutine block_entries
+
+  !=====================================================================!
+  ! The entries of the leading part of block (a, b) of L at z, added
+  ! into matrix: L % preconditioner_entries, as a procedure that fill
+  ! takes.
+  !=====================================================================!
+
+  pure subroutine preconditioner_entries(L, z, a, b, matrix)
+
+    class(lagrangian), intent(in)    :: L
+    class(field)     , intent(in)    :: z
+    integer          , intent(in)    :: a, b
+    class(storage)   , intent(inout) :: matrix
+
+    call L % preconditioner_entries(z, a, b, matrix)
+
+  end subroutine preconditioner_entries
 
   !=====================================================================!
   ! The extent of block a: the number of side-A members, the unknowns,
@@ -495,13 +530,11 @@ contains
 
   impure function leading_part_solve(this, L, z, g) result(dz)
 
-    class(leading_part)   , intent(inout) :: this
-    class(lagrangian)     , intent(in)    :: L
-    class(field)          , intent(in)    :: z, g
-    class(field)          , allocatable   :: dz
-    class(incidence_graph), allocatable   :: structure
-    integer                               :: a, b
-    real(dp)                              :: seconds
+    class(leading_part), intent(inout) :: this
+    class(lagrangian)  , intent(in)    :: L
+    class(field)       , intent(in)    :: z, g
+    class(field)       , allocatable   :: dz
+    real(dp)                           :: seconds
 
     ! Its forms, when not yet chosen
     form_blocks: if (.not. allocated(this % matrix)) then
@@ -512,21 +545,8 @@ contains
 
     end if form_blocks
 
-    ! The leading part, each block stored in its form, sized from the
-    ! structure
-    structure = L % structure()
-
-    fill_columns: do b = MULTIPLIERS, DESIGN
-       fill_rows: do a = MULTIPLIERS, DESIGN
-
-          if (.not. allocated(this % matrix(a, b) % matrix)) cycle
-
-          call this % matrix(a, b) % matrix % reserve(extent(structure, a), extent(structure, b), nonzeros(structure, a, b))
-          call L % preconditioner_entries(z, a, b, this % matrix(a, b) % matrix)
-          call this % matrix(a, b) % matrix % complete()
-
-       end do fill_rows
-    end do fill_columns
+    ! The leading part, each block stored in its form
+    call fill(L, z, this % matrix, preconditioner_entries)
 
     error stop 'leading_part_solve: its body is not written yet; the interface states only its contract'
 
@@ -629,7 +649,7 @@ contains
     end if form_blocks
 
     ! Every block stored in its form
-    call fill(L, z, this % matrix)
+    call fill(L, z, this % matrix, block_entries)
 
     error stop 'direct_solve: its body is not written yet; the interface states only its contract'
 

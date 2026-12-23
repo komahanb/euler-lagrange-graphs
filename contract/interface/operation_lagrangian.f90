@@ -41,7 +41,7 @@ module operation_lagrangian
   implicit none
 
   private
-  public :: lagrangian, minimizer, partitioner, MULTIPLIERS, STATES, DESIGN
+  public :: lagrangian, minimizer, partitioner, MULTIPLIERS, STATES, DESIGN, entries_interface
 
   ! The three blocks of the unknowns z, treated alike
   integer, parameter :: MULTIPLIERS = 1   ! the multipliers lambda, by pairing
