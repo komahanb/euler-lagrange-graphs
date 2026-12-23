@@ -75,10 +75,10 @@ contains
 
   impure function newton_cost(this, L, z) result(expense)
 
-    class(newton)    , intent(in) :: this
-    class(lagrangian), intent(in) :: L
-    class(field)     , intent(in) :: z
-    type(cost)                    :: expense
+    class(newton)    , intent(inout) :: this
+    class(lagrangian), intent(in)    :: L
+    class(field)     , intent(in)    :: z
+    type(cost)                       :: expense
 
     expense = this % solver % cost(L, z)
 
@@ -94,10 +94,10 @@ contains
 
   impure function newton_demand(this, L, z) result(demand)
 
-    class(newton)    , intent(in) :: this
-    class(lagrangian), intent(in) :: L
-    class(field)     , intent(in) :: z
-    type(memory)                  :: demand
+    class(newton)    , intent(inout) :: this
+    class(lagrangian), intent(in)    :: L
+    class(field)     , intent(in)    :: z
+    type(memory)                     :: demand
 
     demand              = this % solver % demand(L, z)
     demand % num_fields = demand % num_fields + 3

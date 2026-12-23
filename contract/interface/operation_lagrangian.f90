@@ -239,33 +239,36 @@ module operation_lagrangian
      end subroutine minimize_interface
 
      !----------------------------------------------------------------!
-     ! Interface for the cost of minimizing L from z, on z's share.
+     ! Interface for the cost of minimizing L from z, on z's share. A
+     ! minimizer may keep what its cost decides, as Newton's solver
+     ! does.
      !----------------------------------------------------------------!
 
      impure function cost_interface(this, L, z) result(expense)
 
        import :: minimizer, lagrangian, field, cost
 
-       class(minimizer) , intent(in) :: this
-       class(lagrangian), intent(in) :: L
-       class(field)     , intent(in) :: z
-       type(cost)                    :: expense
+       class(minimizer) , intent(inout) :: this
+       class(lagrangian), intent(in)    :: L
+       class(field)     , intent(in)    :: z
+       type(cost)                       :: expense
 
      end function cost_interface
 
      !----------------------------------------------------------------!
      ! Interface for the peak memory that a minimization of L from z
-     ! holds.
+     ! holds. A minimizer may keep what its demand decides, as Newton's
+     ! solver does.
      !----------------------------------------------------------------!
 
      impure function demand_interface(this, L, z) result(demand)
 
        import :: minimizer, lagrangian, field, memory
 
-       class(minimizer) , intent(in) :: this
-       class(lagrangian), intent(in) :: L
-       class(field)     , intent(in) :: z
-       type(memory)                  :: demand
+       class(minimizer) , intent(inout) :: this
+       class(lagrangian), intent(in)    :: L
+       class(field)     , intent(in)    :: z
+       type(memory)                     :: demand
 
      end function demand_interface
 

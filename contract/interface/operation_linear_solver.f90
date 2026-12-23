@@ -77,33 +77,35 @@ module operation_linear_solver
      ! solver's forms. When a block's entries are added, an entry whose
      ! row another part owns is sent to that part over the partition's
      ! cut, in one exchange that this cost counts, beside the halo
-     ! exchange that field_cost counts.
+     ! exchange that field_cost counts. A solver may keep what its cost
+     ! decides, as least_time keeps its choice.
      !----------------------------------------------------------------!
 
      impure function cost_interface(this, L, z) result(expense)
 
        import :: linear_solver, lagrangian, field, cost
 
-       class(linear_solver), intent(in) :: this
-       class(lagrangian)   , intent(in) :: L
-       class(field)        , intent(in) :: z
-       type(cost)                       :: expense
+       class(linear_solver), intent(inout) :: this
+       class(lagrangian)   , intent(in)    :: L
+       class(field)        , intent(in)    :: z
+       type(cost)                          :: expense
 
      end function cost_interface
 
      !----------------------------------------------------------------!
      ! Interface for the peak memory of a solve of L at z, in the
-     ! solver's forms.
+     ! solver's forms. A solver may keep what its demand decides, as
+     ! least_time keeps its choice.
      !----------------------------------------------------------------!
 
      impure function demand_interface(this, L, z) result(demand)
 
        import :: linear_solver, lagrangian, field, memory
 
-       class(linear_solver), intent(in) :: this
-       class(lagrangian)   , intent(in) :: L
-       class(field)        , intent(in) :: z
-       type(memory)                     :: demand
+       class(linear_solver), intent(inout) :: this
+       class(lagrangian)   , intent(in)    :: L
+       class(field)        , intent(in)    :: z
+       type(memory)                        :: demand
 
      end function demand_interface
 
@@ -438,12 +440,12 @@ contains
   ! The cost of GMRES.
   !=====================================================================!
 
-  pure function gmres_cost(this, L, z) result(expense)
+  impure function gmres_cost(this, L, z) result(expense)
 
-    class(gmres)     , intent(in) :: this
-    class(lagrangian), intent(in) :: L
-    class(field)     , intent(in) :: z
-    type(cost)                    :: expense
+    class(gmres)     , intent(inout) :: this
+    class(lagrangian), intent(in)    :: L
+    class(field)     , intent(in)    :: z
+    type(cost)                       :: expense
 
     error stop 'gmres_cost: its body is not written yet; the interface states only its contract'
 
@@ -453,12 +455,12 @@ contains
   ! The peak memory of GMRES.
   !=====================================================================!
 
-  pure function gmres_demand(this, L, z) result(demand)
+  impure function gmres_demand(this, L, z) result(demand)
 
-    class(gmres)     , intent(in) :: this
-    class(lagrangian), intent(in) :: L
-    class(field)     , intent(in) :: z
-    type(memory)                  :: demand
+    class(gmres)     , intent(inout) :: this
+    class(lagrangian), intent(in)    :: L
+    class(field)     , intent(in)    :: z
+    type(memory)                     :: demand
 
     error stop 'gmres_demand: its body is not written yet; the interface states only its contract'
 
@@ -501,12 +503,12 @@ contains
   ! The cost of the solve on the unisolvent points.
   !=====================================================================!
 
-  pure function inner_solve_cost(this, L, z) result(expense)
+  impure function inner_solve_cost(this, L, z) result(expense)
 
-    class(inner_solve), intent(in) :: this
-    class(lagrangian) , intent(in) :: L
-    class(field)      , intent(in) :: z
-    type(cost)                     :: expense
+    class(inner_solve), intent(inout) :: this
+    class(lagrangian) , intent(in)    :: L
+    class(field)      , intent(in)    :: z
+    type(cost)                        :: expense
 
     error stop 'inner_solve_cost: its body is not written yet; the interface states only its contract'
 
@@ -516,12 +518,12 @@ contains
   ! The peak memory of the solve on the unisolvent points.
   !=====================================================================!
 
-  pure function inner_solve_demand(this, L, z) result(demand)
+  impure function inner_solve_demand(this, L, z) result(demand)
 
-    class(inner_solve), intent(in) :: this
-    class(lagrangian) , intent(in) :: L
-    class(field)      , intent(in) :: z
-    type(memory)                   :: demand
+    class(inner_solve), intent(inout) :: this
+    class(lagrangian) , intent(in)    :: L
+    class(field)      , intent(in)    :: z
+    type(memory)                      :: demand
 
     error stop 'inner_solve_demand: its body is not written yet; the interface states only its contract'
 
@@ -559,12 +561,12 @@ contains
   ! The cost of the solve of the leading part.
   !=====================================================================!
 
-  pure function leading_part_cost(this, L, z) result(expense)
+  impure function leading_part_cost(this, L, z) result(expense)
 
-    class(leading_part), intent(in) :: this
-    class(lagrangian)  , intent(in) :: L
-    class(field)       , intent(in) :: z
-    type(cost)                      :: expense
+    class(leading_part), intent(inout) :: this
+    class(lagrangian)  , intent(in)    :: L
+    class(field)       , intent(in)    :: z
+    type(cost)                         :: expense
 
     error stop 'leading_part_cost: its body is not written yet; the interface states only its contract'
 
@@ -574,12 +576,12 @@ contains
   ! The peak memory of the solve of the leading part.
   !=====================================================================!
 
-  pure function leading_part_demand(this, L, z) result(demand)
+  impure function leading_part_demand(this, L, z) result(demand)
 
-    class(leading_part), intent(in) :: this
-    class(lagrangian)  , intent(in) :: L
-    class(field)       , intent(in) :: z
-    type(memory)                    :: demand
+    class(leading_part), intent(inout) :: this
+    class(lagrangian)  , intent(in)    :: L
+    class(field)       , intent(in)    :: z
+    type(memory)                       :: demand
 
     error stop 'leading_part_demand: its body is not written yet; the interface states only its contract'
 
@@ -604,12 +606,12 @@ contains
   ! The cost of block elimination.
   !=====================================================================!
 
-  pure function elimination_cost(this, L, z) result(expense)
+  impure function elimination_cost(this, L, z) result(expense)
 
-    class(elimination), intent(in) :: this
-    class(lagrangian) , intent(in) :: L
-    class(field)      , intent(in) :: z
-    type(cost)                     :: expense
+    class(elimination), intent(inout) :: this
+    class(lagrangian) , intent(in)    :: L
+    class(field)      , intent(in)    :: z
+    type(cost)                        :: expense
 
     error stop 'elimination_cost: its body is not written yet; the interface states only its contract'
 
@@ -619,12 +621,12 @@ contains
   ! The peak memory of block elimination.
   !=====================================================================!
 
-  pure function elimination_demand(this, L, z) result(demand)
+  impure function elimination_demand(this, L, z) result(demand)
 
-    class(elimination), intent(in) :: this
-    class(lagrangian) , intent(in) :: L
-    class(field)      , intent(in) :: z
-    type(memory)                   :: demand
+    class(elimination), intent(inout) :: this
+    class(lagrangian) , intent(in)    :: L
+    class(field)      , intent(in)    :: z
+    type(memory)                      :: demand
 
     error stop 'elimination_demand: its body is not written yet; the interface states only its contract'
 
@@ -662,12 +664,12 @@ contains
   ! The cost of the direct solve.
   !=====================================================================!
 
-  pure function direct_cost(this, L, z) result(expense)
+  impure function direct_cost(this, L, z) result(expense)
 
-    class(direct)    , intent(in) :: this
-    class(lagrangian), intent(in) :: L
-    class(field)     , intent(in) :: z
-    type(cost)                    :: expense
+    class(direct)    , intent(inout) :: this
+    class(lagrangian), intent(in)    :: L
+    class(field)     , intent(in)    :: z
+    type(cost)                       :: expense
 
     error stop 'direct_cost: its body is not written yet; the interface states only its contract'
 
@@ -677,12 +679,12 @@ contains
   ! The peak memory of the direct solve.
   !=====================================================================!
 
-  pure function direct_demand(this, L, z) result(demand)
+  impure function direct_demand(this, L, z) result(demand)
 
-    class(direct)    , intent(in) :: this
-    class(lagrangian), intent(in) :: L
-    class(field)     , intent(in) :: z
-    type(memory)                  :: demand
+    class(direct)    , intent(inout) :: this
+    class(lagrangian), intent(in)    :: L
+    class(field)     , intent(in)    :: z
+    type(memory)                     :: demand
 
     error stop 'direct_demand: its body is not written yet; the interface states only its contract'
 
@@ -707,12 +709,12 @@ contains
   ! The cost of Gauss-Seidel.
   !=====================================================================!
 
-  pure function gauss_seidel_cost(this, L, z) result(expense)
+  impure function gauss_seidel_cost(this, L, z) result(expense)
 
-    class(gauss_seidel), intent(in) :: this
-    class(lagrangian)  , intent(in) :: L
-    class(field)       , intent(in) :: z
-    type(cost)                      :: expense
+    class(gauss_seidel), intent(inout) :: this
+    class(lagrangian)  , intent(in)    :: L
+    class(field)       , intent(in)    :: z
+    type(cost)                         :: expense
 
     error stop 'gauss_seidel_cost: its body is not written yet; the interface states only its contract'
 
@@ -722,12 +724,12 @@ contains
   ! The peak memory of Gauss-Seidel.
   !=====================================================================!
 
-  pure function gauss_seidel_demand(this, L, z) result(demand)
+  impure function gauss_seidel_demand(this, L, z) result(demand)
 
-    class(gauss_seidel), intent(in) :: this
-    class(lagrangian)  , intent(in) :: L
-    class(field)       , intent(in) :: z
-    type(memory)                    :: demand
+    class(gauss_seidel), intent(inout) :: this
+    class(lagrangian)  , intent(in)    :: L
+    class(field)       , intent(in)    :: z
+    type(memory)                       :: demand
 
     error stop 'gauss_seidel_demand: its body is not written yet; the interface states only its contract'
 
@@ -752,12 +754,12 @@ contains
   ! The cost of multigrid.
   !=====================================================================!
 
-  pure function multigrid_cost(this, L, z) result(expense)
+  impure function multigrid_cost(this, L, z) result(expense)
 
-    class(multigrid) , intent(in) :: this
-    class(lagrangian), intent(in) :: L
-    class(field)     , intent(in) :: z
-    type(cost)                    :: expense
+    class(multigrid) , intent(inout) :: this
+    class(lagrangian), intent(in)    :: L
+    class(field)     , intent(in)    :: z
+    type(cost)                       :: expense
 
     error stop 'multigrid_cost: its body is not written yet; the interface states only its contract'
 
@@ -767,12 +769,12 @@ contains
   ! The peak memory of multigrid.
   !=====================================================================!
 
-  pure function multigrid_demand(this, L, z) result(demand)
+  impure function multigrid_demand(this, L, z) result(demand)
 
-    class(multigrid) , intent(in) :: this
-    class(lagrangian), intent(in) :: L
-    class(field)     , intent(in) :: z
-    type(memory)                  :: demand
+    class(multigrid) , intent(inout) :: this
+    class(lagrangian), intent(in)    :: L
+    class(field)     , intent(in)    :: z
+    type(memory)                     :: demand
 
     error stop 'multigrid_demand: its body is not written yet; the interface states only its contract'
 
@@ -796,54 +798,40 @@ contains
   end function least_time_solve
 
   !=====================================================================!
-  ! The cost of the default solver, by its chosen kind: the inner that
-  ! least_time_solve keeps once it has chosen, and otherwise a choice
-  ! made here.
+  ! The cost of the default solver, by its chosen kind, its inner: the
+  ! choice is made once, by whichever of solve, cost and demand is
+  ! called first, and kept as this % inner.
   !=====================================================================!
 
   impure function least_time_cost(this, L, z) result(expense)
 
-    class(least_time)   , intent(in)  :: this
-    class(lagrangian)   , intent(in)  :: L
-    class(field)        , intent(in)  :: z
-    type(cost)                        :: expense
-    class(linear_solver), allocatable :: chosen
+    class(least_time), intent(inout) :: this
+    class(lagrangian), intent(in)    :: L
+    class(field)     , intent(in)    :: z
+    type(cost)                       :: expense
 
-    ! The kind already chosen, or else a choice made here
-    choose_solver: if (allocated(this % inner)) then
-       expense = this % inner % cost(L, z)
-    else
+    if (.not. allocated(this % inner)) this % inner = choice(this, L, z)
 
-       chosen  = choice(this, L, z)
-       expense = chosen % cost(L, z)
-
-    end if choose_solver
+    expense = this % inner % cost(L, z)
 
   end function least_time_cost
 
   !=====================================================================!
-  ! The peak memory of the default solver, by its chosen kind: the inner
-  ! that least_time_solve keeps once it has chosen, and otherwise a
-  ! choice made here.
+  ! The peak memory of the default solver, by its chosen kind, its
+  ! inner: the choice is made once, by whichever of solve, cost and
+  ! demand is called first, and kept as this % inner.
   !=====================================================================!
 
   impure function least_time_demand(this, L, z) result(demand)
 
-    class(least_time)   , intent(in)  :: this
-    class(lagrangian)   , intent(in)  :: L
-    class(field)        , intent(in)  :: z
-    type(memory)                      :: demand
-    class(linear_solver), allocatable :: chosen
+    class(least_time), intent(inout) :: this
+    class(lagrangian), intent(in)    :: L
+    class(field)     , intent(in)    :: z
+    type(memory)                     :: demand
 
-    ! The kind already chosen, or else a choice made here
-    choose_solver: if (allocated(this % inner)) then
-       demand = this % inner % demand(L, z)
-    else
+    if (.not. allocated(this % inner)) this % inner = choice(this, L, z)
 
-       chosen = choice(this, L, z)
-       demand = chosen % demand(L, z)
-
-    end if choose_solver
+    demand = this % inner % demand(L, z)
 
   end function least_time_demand
 
