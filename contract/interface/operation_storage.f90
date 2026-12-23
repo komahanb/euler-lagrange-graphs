@@ -12,13 +12,12 @@
 module operation_storage
 
   use iso_fortran_env , only : dp => real64, int64
-  use graph_incidence , only : incidence_graph
   use operation_memory, only : memory
 
   implicit none
 
   private
-  public :: storage, block_form, dense, sparse, distributed, resident
+  public :: storage, block_form, dense, sparse
 
   !=====================================================================!
   ! Type that models the storage of the entries of a matrix.
@@ -136,30 +135,6 @@ module operation_storage
      procedure :: demand   => sparse_demand
   end type sparse
 
-  !=====================================================================!
-  ! Type that models a sparse matrix whose rows are owned by the parts
-  ! of a share. complete sends each entry of a row that another part
-  ! owns to that part, in one exchange, which the solver that completes
-  ! it counts.
-  !=====================================================================!
-
-  type, extends(sparse) :: distributed
-     class(incidence_graph), pointer :: share => null()   ! the share whose parts own the rows
-   contains
-     procedure :: complete => distributed_complete
-  end type distributed
-
-  !=====================================================================!
-  ! Type that models a sparse matrix on a device. complete moves its
-  ! entries to the device in one exchange, which the solver that
-  ! completes it counts.
-  !=====================================================================!
-
-  type, extends(sparse) :: resident
-   contains
-     procedure :: complete => resident_complete
-  end type resident
-
 contains
 
   !=====================================================================!
@@ -267,31 +242,5 @@ contains
     demand % bytes = real(num_entries, dp) * (real(storage_size(1.0_dp) / 8, dp) + 2 * real(storage_size(1_int64) / 8, dp))
 
   end function sparse_demand
-
-  !=====================================================================!
-  ! Completes the distributed matrix: each entry of a row that another
-  ! part owns is sent to that part, in one exchange.
-  !=====================================================================!
-
-  pure subroutine distributed_complete(this)
-
-    class(distributed), intent(inout) :: this
-
-    error stop 'distributed_complete: its body is not written yet; the interface states only its contract'
-
-  end subroutine distributed_complete
-
-  !=====================================================================!
-  ! Completes the resident matrix: its entries are moved to the device,
-  ! in one exchange.
-  !=====================================================================!
-
-  pure subroutine resident_complete(this)
-
-    class(resident), intent(inout) :: this
-
-    error stop 'resident_complete: its body is not written yet; the interface states only its contract'
-
-  end subroutine resident_complete
 
 end module operation_storage
