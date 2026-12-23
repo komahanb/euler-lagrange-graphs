@@ -74,7 +74,10 @@ module operation_linear_solver
 
      !----------------------------------------------------------------!
      ! Interface for the cost of a solve of L at z on z's share, in the
-     ! solver's forms.
+     ! solver's forms. When a block's entries are added, an entry whose
+     ! row another part owns is sent to that part over the partition's
+     ! cut, in one exchange that this cost counts, beside the halo
+     ! exchange that field_cost counts.
      !----------------------------------------------------------------!
 
      impure function cost_interface(this, L, z) result(expense)
