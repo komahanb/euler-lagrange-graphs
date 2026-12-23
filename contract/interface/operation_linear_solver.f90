@@ -202,8 +202,9 @@ module operation_linear_solver
   ! Then each kind is tried with the least so far as its inner, while a
   ! round lowers the least time. The inner of inner_solve is least_time
   ! itself on the unisolvent points, where inner_solve is not admitted,
-  ! so the descent ends there. Once made, the choice is its inner, for
-  ! as long as least_time lives: one basis, since minimize makes its
+  ! so the descent ends there. The choice is made once, by whichever of
+  ! solve, cost and demand is called first, and kept as its inner for as
+  ! long as least_time lives: one basis, since minimize makes its
   ! minimizer again on every basis.
   !=====================================================================!
 
@@ -222,7 +223,8 @@ contains
   ! and the set of least time, seconds, among those the memory model
   ! admits is taken. No block is favoured by its position. If the memory
   ! model admits no set, solver % matrix is unallocated and seconds is
-  ! huge.
+  ! huge. This choice replaces master's operator_form, with its dense,
+  ! sparse and matrix-free kinds in operation_newton.
   !=====================================================================!
 
   impure subroutine forms(solver, L, z, seconds)
@@ -800,9 +802,7 @@ contains
   end function least_time_solve
 
   !=====================================================================!
-  ! The cost of the default solver, by its chosen kind, its inner: the
-  ! choice is made once, by whichever of solve, cost and demand is
-  ! called first, and kept as this % inner.
+  ! The cost of the default solver, by its chosen kind, its inner.
   !=====================================================================!
 
   impure function least_time_cost(this, L, z) result(expense)
@@ -820,8 +820,7 @@ contains
 
   !=====================================================================!
   ! The peak memory of the default solver, by its chosen kind, its
-  ! inner: the choice is made once, by whichever of solve, cost and
-  ! demand is called first, and kept as this % inner.
+  ! inner.
   !=====================================================================!
 
   impure function least_time_demand(this, L, z) result(demand)

@@ -14,8 +14,8 @@
 ! multiplier at least zero, fixes no field, and is a condition on the
 ! deduced design block alone, as on master.
 !
-! The Lagrangian states facts: its stationarity over all three blocks
-! alike, the action of its second partials, their entries into a
+! The Lagrangian states facts: its partial over all three blocks alike,
+! the action of its second partials, their entries into a
 ! storage that the solver owns, the estimate of its own discretization
 ! error, and the structure of its second partials, which the
 ! partitioner and the cost model read. It names no hardware.
@@ -67,7 +67,7 @@ module operation_lagrangian
 
      ! The facts the Lagrangian states
      procedure(unknowns_interface)      , deferred :: unknowns                 ! every unknown, one field
-     procedure(stationarity_interface)  , deferred :: stationarity             ! dL/dz, all three blocks
+     procedure(partial_interface)       , deferred :: partial                  ! dL/dz, all three blocks
      procedure(second_partial_interface), deferred :: second_partial           ! the action on v
      procedure(entries_interface)       , deferred :: block_entries            ! block (a, b) of the second partials
      procedure(entries_interface)       , deferred :: preconditioner_entries   ! its leading part
@@ -132,11 +132,12 @@ module operation_lagrangian
      end function unknowns_interface
 
      !----------------------------------------------------------------!
-     ! Interface for the stationarity of L, dL/dz, over all three
-     ! blocks.
+     ! Interface for the partial of L, dL/dz, over all three blocks.
+     ! Stationarity is the condition that it vanishes, which Newton
+     ! drives to the estimate.
      !----------------------------------------------------------------!
 
-     pure function stationarity_interface(this, z) result(g)
+     pure function partial_interface(this, z) result(g)
 
        import :: lagrangian, field
 
@@ -144,7 +145,7 @@ module operation_lagrangian
        class(field)     , intent(in)  :: z
        class(field)     , allocatable :: g
 
-     end function stationarity_interface
+     end function partial_interface
 
      !----------------------------------------------------------------!
      ! Interface for the action of the second partials of L on v.
@@ -232,7 +233,8 @@ module operation_lagrangian
      ! Interface for the stationary point of L, starting from z. On
      ! return, z holds the solution in STATES and DESIGN and the
      ! multipliers in MULTIPLIERS, and z % outcome holds the
-     ! stationarity and the estimate; nothing else is returned.
+     ! stationarity, the estimate and the adjoint error left; nothing
+     ! else is returned.
      !----------------------------------------------------------------!
 
      impure subroutine minimize_interface(this, L, z)

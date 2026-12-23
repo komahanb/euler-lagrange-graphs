@@ -24,7 +24,7 @@ module operation_discrete_lagrangian
      procedure :: restriction            => discrete_restriction
      procedure :: prolongation           => discrete_prolongation
      procedure :: unknowns               => discrete_unknowns
-     procedure :: stationarity           => discrete_stationarity
+     procedure :: partial                => discrete_partial
      procedure :: second_partial         => discrete_second_partial
      procedure :: block_entries          => discrete_block_entries
      procedure :: preconditioner_entries => discrete_preconditioner_entries
@@ -76,18 +76,18 @@ contains
   end function discrete_unknowns
 
   !=====================================================================!
-  ! The stationarity of the discrete Lagrangian at z.
+  ! The partial of the discrete Lagrangian at z, dL/dz.
   !=====================================================================!
 
-  pure function discrete_stationarity(this, z) result(g)
+  pure function discrete_partial(this, z) result(g)
 
     class(discrete_lagrangian), intent(in)  :: this
     class(field)              , intent(in)  :: z
     class(field)              , allocatable :: g
 
-    error stop 'discrete_stationarity: its body is not written yet; the interface states only its contract'
+    error stop 'discrete_partial: its body is not written yet; the interface states only its contract'
 
-  end function discrete_stationarity
+  end function discrete_partial
 
   !=====================================================================!
   ! The action of the second partials of the discrete Lagrangian on v.

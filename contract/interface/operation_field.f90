@@ -42,13 +42,16 @@ module operation_field
   !=====================================================================!
   ! Type that models what a minimizer reports about z besides z itself
   ! (the solution and the multipliers): the norm of the stationarity,
-  ! and the estimate of the discretization error in the objective, which
-  ! is zero until a discretization estimates it.
+  ! the estimate of the discretization error in the objective, which is
+  ! zero until a discretization estimates it, and the adjoint error left
+  ! where enrich's adjointness loop stopped above round-off, zero when
+  ! it reached round-off.
   !=====================================================================!
 
   type :: outcome
-     real(dp) :: stationarity = huge(1.0_dp)   ! the norm of the stationarity
-     real(dp) :: estimate     = 0.0_dp         ! the discretization error in the objective
+     real(dp) :: stationarity  = huge(1.0_dp)   ! the norm of the stationarity
+     real(dp) :: estimate      = 0.0_dp         ! the discretization error in the objective
+     real(dp) :: adjoint_error = 0.0_dp         ! left where adjointness stopped above round-off
   end type outcome
 
   !=====================================================================!
@@ -493,7 +496,9 @@ contains
 
     ! Adjointness, R^T M_h = M P: quadrature points are added until the
     ! adjoint error is at round-off or no longer falls, the same exit
-    ! as the enrichment loop in minimize; no knob, no tolerance
+    ! as the enrichment loop in minimize; no knob, no tolerance. Where
+    ! it stops above round-off, the adjoint error left is reported in
+    ! z % outcome
     previous = huge(1.0_dp)
 
     adjointness: do
@@ -507,6 +512,9 @@ contains
        call this % add_quadrature_points()
 
     end do adjointness
+
+    ! The adjoint error left, when the loop stopped above round-off
+    z % outcome % adjoint_error = merge(gap, 0.0_dp, gap >= previous)
 
   end function enrich
 

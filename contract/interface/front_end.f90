@@ -141,7 +141,7 @@ program front_end
   select type (Lh)
   class is (lagrangian)
 
-     g  = Lh % stationarity(zh)
+     g  = Lh % partial(zh)
      v  = g
      Hv = Lh % second_partial(zh, v)
 

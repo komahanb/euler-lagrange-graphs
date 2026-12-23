@@ -14,13 +14,12 @@
 ! shares the machine's part relation: part k of the problem is placed
 ! on the processors that part k of the machine owns.
 !
-! owned and halo follow one rule, which every concrete graph implements:
-! owned(side, part) is the members of that side whose owner_part is the
-! part; halo(side, part) is the members of the same side reached through
-! the other side from the members the part owns, that another part
-! owns. A concrete graph returns each as the slice it stores, made when
-! its parts are set, so a call is proportional to the degree, with no
-! scan.
+! owned and halo are stored on no graph, and every concrete graph
+! follows one rule. The partition numbers the members part by part, so
+! owned(side, part) is one contiguous range of members, read off the
+! partition. halo(side, part) is the field's reading: the columns of
+! the off-diagonal blocks of the structure, the side-A members that the
+! rows of the part touch and that another part owns.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -132,7 +131,7 @@ module graph_incidence
 
      !----------------------------------------------------------------!
      ! Interface for the members that one part owns, by the rule above:
-     ! the members of that side whose owner_part is the part.
+     ! one contiguous range, read off the partition.
      !----------------------------------------------------------------!
 
      pure function owned_interface(this, side, part) result(members)
@@ -148,8 +147,8 @@ module graph_incidence
 
      !----------------------------------------------------------------!
      ! Interface for the halo of one part, by the rule above: the
-     ! members of the same side reached through the other side from the
-     ! members the part owns, that another part owns.
+     ! columns of the off-diagonal blocks of the structure, the side-A
+     ! members that its rows touch and that another part owns.
      !----------------------------------------------------------------!
 
      pure function halo_interface(this, side, part) result(members)

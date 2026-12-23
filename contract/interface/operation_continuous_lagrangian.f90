@@ -23,7 +23,7 @@ module operation_continuous_lagrangian
      procedure :: restriction            => continuous_restriction
      procedure :: prolongation           => continuous_prolongation
      procedure :: unknowns               => continuous_unknowns
-     procedure :: stationarity           => continuous_stationarity
+     procedure :: partial                => continuous_partial
      procedure :: second_partial         => continuous_second_partial
      procedure :: block_entries          => continuous_block_entries
      procedure :: preconditioner_entries => continuous_preconditioner_entries
@@ -76,18 +76,18 @@ contains
   end function continuous_unknowns
 
   !=====================================================================!
-  ! The stationarity of the continuous Lagrangian at z.
+  ! The partial of the continuous Lagrangian at z, dL/dz.
   !=====================================================================!
 
-  pure function continuous_stationarity(this, z) result(g)
+  pure function continuous_partial(this, z) result(g)
 
     class(continuous_lagrangian), intent(in)  :: this
     class(field)                , intent(in)  :: z
     class(field)                , allocatable :: g
 
-    error stop 'continuous_stationarity: its body is not written yet; the interface states only its contract'
+    error stop 'continuous_partial: its body is not written yet; the interface states only its contract'
 
-  end function continuous_stationarity
+  end function continuous_partial
 
   !=====================================================================!
   ! The action of the second partials of the continuous Lagrangian on v.

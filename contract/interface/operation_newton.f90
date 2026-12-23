@@ -1,6 +1,7 @@
 !=====================================================================!
 ! Module for Newton's method. Each step solves the second partials
-! against the stationarity with the linear solver, until the change
+! against the partial with the linear solver, driving stationarity,
+! the condition that the partial vanishes, until the change
 ! that a step makes in the Lagrangian, which is the error of the
 ! iteration in the objective, is below the Lagrangian's estimate of its
 ! discretization error in the objective. Both are errors in the
@@ -47,10 +48,11 @@ contains
 
     steps: do
 
-       ! The stationarity at z, and the size of the estimate of the
-       ! discretization error in the objective; the sign of the estimate
-       ! is the direction of the error, not its size
-       g                          = L % stationarity(z)
+       ! The partial at z, whose norm is the stationarity, and the size
+       ! of the estimate of the discretization error in the objective;
+       ! the sign of the estimate is the direction of the error, not its
+       ! size
+       g                          = L % partial(z)
        z % outcome % stationarity = sqrt(g % manifold % inner_product(g, g))
        z % outcome % estimate     = abs(L % estimate(z))
 
@@ -88,7 +90,7 @@ contains
 
   !=====================================================================!
   ! The peak memory of Newton: the peak of its solver, plus three
-  ! fields, z, the stationarity g and the step dz, which Newton holds
+  ! fields, z, the partial g and the step dz, which Newton holds
   ! while its solver solves.
   !=====================================================================!
 

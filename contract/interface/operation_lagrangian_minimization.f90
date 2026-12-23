@@ -111,7 +111,7 @@ contains
 
        previous = z % outcome % estimate
 
-       if (.not. this % manifold % enrich(z, this % stationarity(z), z % outcome % estimate)) exit
+       if (.not. this % manifold % enrich(z, this % partial(z), z % outcome % estimate)) exit
 
     end do enrichments
 
