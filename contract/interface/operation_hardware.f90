@@ -96,6 +96,8 @@ module operation_hardware
      procedure :: incidence_role => machine_incidence_role
      procedure :: num_parts      => machine_num_parts
      procedure :: owner_part     => machine_owner_part
+     procedure :: owned          => machine_owned
+     procedure :: halo           => machine_halo
      procedure :: inner          => machine_inner
      procedure :: time           => machine_time
      procedure :: capacity       => machine_capacity
@@ -293,6 +295,40 @@ contains
     error stop 'machine_owner_part: its body is not written yet; the interface states only its contract'
 
   end function machine_owner_part
+
+  !=====================================================================!
+  ! The members that one part owns.
+  !=====================================================================!
+
+  pure function machine_owned(this, side, part) result(members)
+
+    class(machine), intent(in)  :: this
+    integer       , intent(in)  :: side
+    integer(int64), intent(in)  :: part
+    integer(int64), allocatable :: members(:)
+
+    allocate(members(0))
+
+    error stop 'machine_owned: its body is not written yet; the interface states only its contract'
+
+  end function machine_owned
+
+  !=====================================================================!
+  ! The halo of one part: the members it reads that another part owns.
+  !=====================================================================!
+
+  pure function machine_halo(this, side, part) result(members)
+
+    class(machine), intent(in)  :: this
+    integer       , intent(in)  :: side
+    integer(int64), intent(in)  :: part
+    integer(int64), allocatable :: members(:)
+
+    allocate(members(0))
+
+    error stop 'machine_halo: its body is not written yet; the interface states only its contract'
+
+  end function machine_halo
 
   !=====================================================================!
   ! The graph of one part.
