@@ -328,9 +328,10 @@ contains
   ! Start discrete. Prolong, then restrict. You get the same discrete
   ! field.
   ! The error is the distance from the start in M_h, || R P uh - uh
-  ! ||_{M_h}, on the unisolvent points that uh is defined on. It drives
-  ! the unisolvent points: when it rises above round-off, enrich calls
-  ! unisolvent_points again. It is zero on a nodal basis.
+  ! ||_{M_h}, on the unisolvent points that uh is defined on. It checks
+  ! a pick of unisolvent points: after every enrichment, enrich picks
+  ! the points again, and inverse_error on the new pick must be at
+  ! round-off. It is zero on a nodal basis.
   !=====================================================================!
 
   pure function inverse_error(this, uh) result(distance)
@@ -405,12 +406,15 @@ contains
   !=====================================================================!
   ! Enrichment of the basis, written once, for z against the goal error.
   ! While the projection error of z is above the goal error, the basis
-  ! enriches by the residual g. If inverse_error then rises above
-  ! round-off on the unisolvent points as they were, enrich calls
-  ! unisolvent_points again. While adjoint_error is above round-off, it
-  ! calls add_quadrature_points. It stops when an enrichment no longer
-  ! lowers the projection error. True when the basis enriched anywhere;
-  ! a nodal basis enriches nothing.
+  ! enriches by the residual g. There is one unisolvent point per basis
+  ! function, and every enrichment adds basis functions, so the old
+  ! points are never unisolvent on the enriched basis: after every
+  ! enrichment, enrich calls unisolvent_points again and restricts z
+  ! onto the new points. inverse_error on the new pick checks only that
+  ! it holds R P = I to round-off. While adjoint_error is above
+  ! round-off, it calls add_quadrature_points. It stops when an
+  ! enrichment no longer lowers the projection error. True when the
+  ! basis enriched anywhere; a nodal basis enriches nothing.
   !=====================================================================!
 
   impure function enrich(this, z, g, goal_error) result(enriched)
@@ -432,24 +436,20 @@ contains
 
        if (distance <= goal_error) exit
 
-       ! z on the current unisolvent points
-       unisolvent_points = this % basis % unisolvent_points()
-       zh                = z % restriction(unisolvent_points)
-
        ! The basis enriched where a member's share of <z, g> exceeds an
        ! equal share of the goal error
        if (.not. this % basis % enrich(z, g, goal_error)) exit
 
        enriched = .true.
 
-       ! The left inverse, R P = I: new unisolvent points when
-       ! inverse_error rises above round-off on the enriched basis
-       choose_points: if (this % inverse_error(zh) > epsilon(1.0_dp) * sqrt(unisolvent_points % inner_product(zh, zh))) then
+       ! The unisolvent points of the enriched basis, picked again, and
+       ! z on them
+       unisolvent_points = this % basis % unisolvent_points()
+       zh                = z % restriction(unisolvent_points)
 
-          unisolvent_points = this % basis % unisolvent_points()
-          zh                = z % restriction(unisolvent_points)
-
-       end if choose_points
+       ! The new pick holds the left inverse, R P = I, to round-off
+       if (this % inverse_error(zh) > epsilon(1.0_dp) * sqrt(unisolvent_points % inner_product(zh, zh))) &
+            & error stop 'enrich: the unisolvent points do not hold R P = I'
 
        ! Adjointness, R^T M_h = M P, to round-off
        adjointness: do while (this % adjoint_error(z, zh) > epsilon(1.0_dp) * sqrt(this % inner_product(z, z)))
