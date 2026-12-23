@@ -107,10 +107,12 @@ contains
 
   !=====================================================================!
   ! The test of the memory model. On every part of z's share, the demand
-  ! on the part is its share of the bytes of the demand, by the members
-  ! of side A it owns, plus the halo of each field of the demand, which
-  ! is what one exchange of z's halo sends. The demand must fit within
-  ! the capacity of the processors of the same part of the machine.
+  ! on the part is its share, by the members of side A it owns, of the
+  ! bytes of the storages and of the values of each field of the demand,
+  ! as many as the number of basis functions of z's basis, plus the halo
+  ! of each field, which is what one exchange of z's halo sends. The
+  ! demand must fit within the capacity of the processors of the same
+  ! part of the machine.
   !=====================================================================!
 
   pure function admits(this, demand, z) result(fits)
@@ -120,7 +122,7 @@ contains
     class(field)   , intent(in)  :: z
     logical                      :: fits
     type(cost)                   :: halo
-    real(dp)                     :: fraction, supply
+    real(dp)                     :: fraction, supply, values
     integer(int64) , allocatable :: hosts(:)
     integer(int64)               :: part, host
 
@@ -136,11 +138,14 @@ contains
           supply = supply + this % capacity(hosts(host))
        end do capacities
 
-       ! The demand on the part
+       ! The demand on the part: its share of the storages and of the
+       ! values of each field, as many as the number of basis functions,
+       ! and the halo of each field
        fraction = real(size(z % share % owned(GRAPH_SIDE_A, part)), dp) / real(z % share % count(GRAPH_SIDE_A), dp)
+       values   = real(z % manifold % basis % number_of_basis_functions(), dp) * real(storage_size(1.0_dp) / 8, dp)
        halo     = z % cost(part)
 
-       exceed_supply: if (fraction * demand % bytes + real(demand % num_fields, dp) * halo % bytes > supply) then
+       exceed_supply: if (fraction * (demand % bytes + real(demand % num_fields, dp) * values) + real(demand % num_fields, dp) * halo % bytes > supply) then
 
           fits = .false.
           return

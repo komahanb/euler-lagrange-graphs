@@ -93,8 +93,9 @@ module operation_field
 
    contains
 
-     procedure(enrich_interface)           , deferred :: enrich
-     procedure(unisolvent_points_interface), deferred :: unisolvent_points
+     procedure(enrich_interface)                   , deferred :: enrich
+     procedure(unisolvent_points_interface)        , deferred :: unisolvent_points
+     procedure(number_of_basis_functions_interface), deferred :: number_of_basis_functions
 
   end type basis
 
@@ -105,8 +106,9 @@ module operation_field
   ! through owned and halo of the share. The share is the partition of L
   ! % structure(), the same for every field of one minimization.
   !
-  ! A field lives on its manifold, and the number of its values comes
-  ! from the basis of that manifold, read through manifold every time; a
+  ! A field lives on its manifold, and the number of its values is the
+  ! number of basis functions of that manifold's basis,
+  ! manifold % basis % number_of_basis_functions(), read every time; a
   ! field keeps no count of its own. So when its manifold is enriched,
   ! the field is resized through that connection.
   !=====================================================================!
@@ -184,6 +186,22 @@ module operation_field
        class(manifold), allocatable :: unisolvent_points
 
      end function unisolvent_points_interface
+
+     !----------------------------------------------------------------!
+     ! Interface for the number of basis functions, read every time
+     ! from the basis as it is. It is the number of the values of every
+     ! field on a manifold with this basis, and of its unisolvent
+     ! points.
+     !----------------------------------------------------------------!
+
+     pure function number_of_basis_functions_interface(this) result(num_basis_functions)
+
+       import :: basis, int64
+
+       class(basis)  , intent(in) :: this
+       integer(int64)             :: num_basis_functions
+
+     end function number_of_basis_functions_interface
 
      !----------------------------------------------------------------!
      ! Interface for adding quadrature points to the inner product.
@@ -306,8 +324,9 @@ module operation_field
 
   type, extends(basis) :: nodal
    contains
-     procedure :: enrich            => nodal_enrich
-     procedure :: unisolvent_points => nodal_unisolvent_points
+     procedure :: enrich                    => nodal_enrich
+     procedure :: unisolvent_points         => nodal_unisolvent_points
+     procedure :: number_of_basis_functions => nodal_number_of_basis_functions
   end type nodal
 
 contains
@@ -708,5 +727,21 @@ contains
     class(manifold), allocatable :: unisolvent_points
 
   end function nodal_unisolvent_points
+
+  !=====================================================================!
+  ! The number of basis functions of a nodal basis: one per point of the
+  ! discrete manifold that contains it.
+  !=====================================================================!
+
+  pure function nodal_number_of_basis_functions(this) result(num_basis_functions)
+
+    class(nodal)  , intent(in) :: this
+    integer(int64)             :: num_basis_functions
+
+    num_basis_functions = 0
+
+    error stop 'nodal_number_of_basis_functions: its body is not written yet; the interface states only its contract'
+
+  end function nodal_number_of_basis_functions
 
 end module operation_field

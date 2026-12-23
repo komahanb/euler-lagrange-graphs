@@ -15,7 +15,7 @@
 
 module operation_polynomial
 
-  use iso_fortran_env, only : dp => real64
+  use iso_fortran_env, only : dp => real64, int64
   use operation_field, only : basis, manifold, field
 
   implicit none
@@ -30,8 +30,9 @@ module operation_polynomial
 
   type, extends(basis) :: polynomial
    contains
-     procedure :: enrich            => polynomial_enrich
-     procedure :: unisolvent_points => polynomial_unisolvent_points
+     procedure :: enrich                    => polynomial_enrich
+     procedure :: unisolvent_points         => polynomial_unisolvent_points
+     procedure :: number_of_basis_functions => polynomial_number_of_basis_functions
   end type polynomial
 
 contains
@@ -65,6 +66,22 @@ contains
     error stop 'polynomial_unisolvent_points: its body is not written yet; the interface states only its contract'
 
   end function polynomial_unisolvent_points
+
+  !=====================================================================!
+  ! The number of basis functions of the polynomial family at its
+  ! current order.
+  !=====================================================================!
+
+  pure function polynomial_number_of_basis_functions(this) result(num_basis_functions)
+
+    class(polynomial), intent(in) :: this
+    integer(int64)                :: num_basis_functions
+
+    num_basis_functions = 0
+
+    error stop 'polynomial_number_of_basis_functions: its body is not written yet; the interface states only its contract'
+
+  end function polynomial_number_of_basis_functions
 
 end module operation_polynomial
 

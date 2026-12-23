@@ -3,9 +3,11 @@
 ! operation_cost is the cost model. Its demand is the peak of the bytes
 ! held over a solve by every storage, field, halo and solver workspace:
 ! a peak, not a sum. What is held at the same time adds up; what is
-! held in turn takes the larger. Its supply is the capacity of the
-! hardware on each part of the share, and hardware % admits compares
-! the two (operation_hardware).
+! held in turn takes the larger. A field is counted, not sized: the
+! memory model reads the number of its values from its basis, as
+! number_of_basis_functions, and its halo from the share. Its supply is
+! the capacity of the hardware on each part of the share, and
+! hardware % admits compares the two (operation_hardware).
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -20,8 +22,8 @@ module operation_memory
   public :: memory
 
   type :: memory
-     real(dp)       :: bytes      = 0.0_dp   ! at the peak, whole problem, split by the share
-     integer(int64) :: num_fields = 0        ! fields at the peak, each with its halo
+     real(dp)       :: bytes      = 0.0_dp   ! storages and workspace at the peak, whole problem
+     integer(int64) :: num_fields = 0        ! fields at the peak, each with its values and halo
   end type memory
 
 end module operation_memory
