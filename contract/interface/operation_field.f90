@@ -30,7 +30,7 @@
 module operation_field
 
   use iso_fortran_env, only : dp => real64, int64
-  use graph_incidence, only : incidence_graph
+  use graph_incidence, only : incidence_graph, GRAPH_SIDE_A
   use operation_cost , only : cost
 
   implicit none
@@ -114,11 +114,11 @@ module operation_field
 
    contains
 
-     procedure(add_interface)     , deferred :: add            ! this = this + other
-     procedure(multiply_interface), deferred :: multiply       ! this = factor * this
-     procedure(map_interface)     , deferred :: restriction    ! this, restricted onto omega
-     procedure(map_interface)     , deferred :: prolongation   ! this, prolonged onto omega
-     procedure(cost_interface)    , deferred :: cost           ! one exchange of a part's halo
+     procedure(add_interface)     , deferred        :: add                  ! this = this + other
+     procedure(multiply_interface), deferred        :: multiply             ! this = factor * this
+     procedure(map_interface)     , deferred        :: restriction          ! this, restricted onto omega
+     procedure(map_interface)     , deferred        :: prolongation         ! this, prolonged onto omega
+     procedure                    , non_overridable :: cost => field_cost   ! one exchange of a part's halo
 
   end type field
 
@@ -240,22 +240,6 @@ module operation_field
 
      end function map_interface
 
-     !----------------------------------------------------------------!
-     ! Interface for the cost of one exchange of the halo of a part of
-     ! the share: one exchange, sending the bytes of the values that the
-     ! halo reads.
-     !----------------------------------------------------------------!
-
-     pure function cost_interface(this, part) result(expense)
-
-       import :: field, cost, int64
-
-       class(field)  , intent(in) :: this
-       integer(int64), intent(in) :: part
-       type(cost)                 :: expense
-
-     end function cost_interface
-
   end interface
 
   !=====================================================================!
@@ -268,7 +252,6 @@ module operation_field
      procedure :: multiply     => continuous_multiply
      procedure :: restriction  => continuous_restriction
      procedure :: prolongation => continuous_prolongation
-     procedure :: cost         => continuous_cost
   end type continuous_field
 
   !=====================================================================!
@@ -282,7 +265,6 @@ module operation_field
      procedure :: multiply     => discrete_multiply
      procedure :: restriction  => discrete_restriction
      procedure :: prolongation => discrete_prolongation
-     procedure :: cost         => discrete_cost
   end type discrete_field
 
   !=====================================================================!
@@ -378,8 +360,9 @@ contains
   ! Start continuous. Restrict, then prolong. You get the projection of
   ! the field onto the basis.
   ! The error is the distance from the start in M, || (I - P R) u ||_M:
-  ! the discretization error. It drives enrichment. It is zero on a
-  ! nodal basis.
+  ! the discretization error. It drives enrichment: enrich returns
+  ! without enriching when it is at round-off, the same test as
+  ! inverse_error and adjoint_error. It is zero on a nodal basis.
   !=====================================================================!
 
   pure function projection_error(this, u) result(distance)
@@ -405,8 +388,10 @@ contains
 
   !=====================================================================!
   ! One enrichment of the basis, written once, for z against the goal
-  ! error: the basis enriches by the residual g, and enrich returns
-  ! whether it did; a nodal basis enriches nothing. There is one
+  ! error. When the projection error of z is at round-off, there is
+  ! nothing to enrich and enrich returns false. Otherwise the basis
+  ! enriches by the residual g, and enrich returns whether it did; a
+  ! nodal basis enriches nothing. There is one
   ! unisolvent point per basis function, and an enrichment adds basis
   ! functions, so the old points are never unisolvent on the enriched
   ! basis: enrich calls unisolvent_points again and restricts z onto the
@@ -424,6 +409,11 @@ contains
     logical                                :: enriched
     class(manifold), allocatable, target   :: unisolvent_points
     class(field)   , allocatable           :: zh
+
+    ! Nothing to enrich when the projection error of z is at round-off
+    enriched = .false.
+
+    if (this % projection_error(z) <= epsilon(1.0_dp) * sqrt(this % inner_product(z, z))) return
 
     ! The basis enriched where a member's share of <z, g> exceeds an
     ! equal share of the goal error
@@ -446,6 +436,27 @@ contains
     end do adjointness
 
   end function enrich
+
+  !=====================================================================!
+  ! The cost of one exchange of the halo of a part of the share: one
+  ! exchange, sending the bytes of the values that the halo reads, one
+  ! value for each side-A member of the halo. It depends only on the
+  ! share, not on whether the field is continuous or discrete, so it is
+  ! written once for every field. A field with no share has no halo.
+  !=====================================================================!
+
+  pure function field_cost(this, part) result(expense)
+
+    class(field)  , intent(in) :: this
+    integer(int64), intent(in) :: part
+    type(cost)                 :: expense
+
+    if (.not. associated(this % share)) return
+
+    expense % num_exchanges = 1
+    expense % bytes         = real(size(this % share % halo(GRAPH_SIDE_A, part), kind = int64), dp) * real(storage_size(1.0_dp) / 8, dp)
+
+  end function field_cost
 
   !=====================================================================!
   ! Adds another field to this continuous field.
@@ -503,21 +514,6 @@ contains
   end function continuous_prolongation
 
   !=====================================================================!
-  ! The cost of one exchange of the halo of this continuous field on a
-  ! part.
-  !=====================================================================!
-
-  pure function continuous_cost(this, part) result(expense)
-
-    class(continuous_field), intent(in) :: this
-    integer(int64)         , intent(in) :: part
-    type(cost)                          :: expense
-
-    error stop 'continuous_cost: its body is not written yet; the interface states only its contract'
-
-  end function continuous_cost
-
-  !=====================================================================!
   ! Adds another field to this discrete field.
   !=====================================================================!
 
@@ -571,21 +567,6 @@ contains
     error stop 'discrete_prolongation: its body is not written yet; the interface states only its contract'
 
   end function discrete_prolongation
-
-  !=====================================================================!
-  ! The cost of one exchange of the halo of this discrete field on a
-  ! part.
-  !=====================================================================!
-
-  pure function discrete_cost(this, part) result(expense)
-
-    class(discrete_field), intent(in) :: this
-    integer(int64)       , intent(in) :: part
-    type(cost)                        :: expense
-
-    error stop 'discrete_cost: its body is not written yet; the interface states only its contract'
-
-  end function discrete_cost
 
   !=====================================================================!
   ! The continuous inner product M: the exact integral where the

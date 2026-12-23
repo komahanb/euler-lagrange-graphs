@@ -12,7 +12,6 @@ module operation_continuous_lagrangian
   use operation_storage   , only : storage
   use operation_lagrangian, only : lagrangian
   use graph_incidence     , only : incidence_graph
-  use operation_cost      , only : cost
 
   implicit none
 
@@ -30,7 +29,6 @@ module operation_continuous_lagrangian
      procedure :: preconditioner_entries => continuous_preconditioner_entries
      procedure :: estimate               => continuous_estimate
      procedure :: structure              => continuous_structure
-     procedure :: cost                   => continuous_cost
   end type continuous_lagrangian
 
 contains
@@ -166,20 +164,5 @@ contains
     error stop 'continuous_structure: its body is not written yet; the interface states only its contract'
 
   end function continuous_structure
-
-  !=====================================================================!
-  ! The cost of one exchange of the halo of the continuous Lagrangian on
-  ! a part.
-  !=====================================================================!
-
-  pure function continuous_cost(this, part) result(expense)
-
-    class(continuous_lagrangian), intent(in) :: this
-    integer(int64)              , intent(in) :: part
-    type(cost)                               :: expense
-
-    error stop 'continuous_cost: its body is not written yet; the interface states only its contract'
-
-  end function continuous_cost
 
 end module operation_continuous_lagrangian

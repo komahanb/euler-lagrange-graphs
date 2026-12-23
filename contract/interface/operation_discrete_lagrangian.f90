@@ -13,7 +13,6 @@ module operation_discrete_lagrangian
   use operation_storage   , only : storage
   use operation_lagrangian, only : lagrangian
   use graph_incidence     , only : incidence_graph
-  use operation_cost      , only : cost
 
   implicit none
 
@@ -31,7 +30,6 @@ module operation_discrete_lagrangian
      procedure :: preconditioner_entries => discrete_preconditioner_entries
      procedure :: estimate               => discrete_estimate
      procedure :: structure              => discrete_structure
-     procedure :: cost                   => discrete_cost
   end type discrete_lagrangian
 
 contains
@@ -166,20 +164,5 @@ contains
     error stop 'discrete_structure: its body is not written yet; the interface states only its contract'
 
   end function discrete_structure
-
-  !=====================================================================!
-  ! The cost of one exchange of the halo of the discrete Lagrangian on a
-  ! part.
-  !=====================================================================!
-
-  pure function discrete_cost(this, part) result(expense)
-
-    class(discrete_lagrangian), intent(in) :: this
-    integer(int64)            , intent(in) :: part
-    type(cost)                             :: expense
-
-    error stop 'discrete_cost: its body is not written yet; the interface states only its contract'
-
-  end function discrete_cost
 
 end module operation_discrete_lagrangian
