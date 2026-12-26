@@ -1553,7 +1553,8 @@ contains
   ! each after the one before it, every value they store retained
   ! within the memory given; huge where none is stated, or where no
   ! schedule meets the memory, whether counted or beyond the size the
-  ! time expansion is formed at
+  ! time expansion is formed at. Where no cost is negative it is their
+  ! sum, the closed form of optimum, and no Lagrangian is formed.
   !===================================================================!
 
   function costs_least(this, within) result(objective)
@@ -1566,6 +1567,8 @@ contains
     type(execution_vertex), allocatable :: vertex(:)
     type(execution_lagrangian)          :: execution
     type(execution_optimum)             :: optimum
+    real(dp), allocatable               :: cost(:), memory(:)
+    real(dp)                            :: total, resident
     integer                             :: v
 
     objective = huge(1.0_dp)
@@ -1573,6 +1576,32 @@ contains
 
     objective = 0.0_dp
     if (size(this % per_vertex) == 0) return
+
+    ! the cost and the memory of each vertex
+    cost = this % per_vertex
+    if (allocated(this % iterations)) cost = real(this % iterations, dp) * cost
+    cost = cost + this % operand_read
+
+    allocate(memory(size(cost)), source=this % word)
+    if (allocated(this % stored)) memory = this % stored
+
+    ! no cost negative: each vertex once, every value retained
+    if (all(cost >= 0.0_dp .and. cost < huge(1.0_dp)) .and. all(this % scratch == 0.0_dp)) then
+
+       total    = this % preparation
+       resident = this % reserved
+
+       do v = 1, size(cost)
+          total    = total    + cost(v)
+          resident = resident + memory(v)
+       end do
+
+       objective = total
+       if (resident - within > 64 * epsilon(1.0_dp) * max(1.0_dp, abs(within))) objective = huge(1.0_dp)
+
+       return
+
+    end if
 
     ! the vertices, each reading the one before
     allocate(vertex(size(this % per_vertex)))

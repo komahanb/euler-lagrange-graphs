@@ -628,7 +628,7 @@ contains
     integer                    , intent(in), optional :: reaction_rows(:)
 
     logical, allocatable :: reads(:,:,:), unrelaxed(:), tried(:)
-    integer, allocatable :: row_of(:)
+    integer, allocatable :: row_of(:), first(:), column(:)
     integer :: k, p, r, head, tail
 
     allocate(reads(width, width, over % num_vertices() / width), unrelaxed(over % num_vertices()), source=.false.)
@@ -650,8 +650,18 @@ contains
     end if
 
     relaxed = .true.
-    allocate(row_of(width), tried(width))
+    allocate(row_of(width), tried(width), first(width + 1))
     do p = 1, size(reads, 3)
+       ! the unknowns each row of the point reads, in their order
+       first(1) = 1
+       do r = 1, width
+          first(r + 1) = first(r) + count(reads(r, :, p))
+       end do
+       if (allocated(column)) deallocate(column)
+       allocate(column(first(width + 1) - 1))
+       do r = 1, width
+          column(first(r):first(r + 1) - 1) = pack([(k, k = 1, width)], reads(r, :, p))
+       end do
        row_of = 0
        do r = 1, width
           if (unrelaxed((p - 1) * width + r)) cycle
@@ -667,10 +677,11 @@ contains
     ! before moved to another of its own
     recursive logical function paired(r) result(found)
       integer, intent(in) :: r
-      integer :: c
+      integer :: c, j
       found = .false.
-      do c = 1, width
-         if (.not. reads(r, c, p) .or. tried(c)) cycle
+      do j = first(r), first(r + 1) - 1
+         c = column(j)
+         if (tried(c)) cycle
          tried(c) = .true.
          found = row_of(c) == 0
          if (.not. found) found = paired(row_of(c))
