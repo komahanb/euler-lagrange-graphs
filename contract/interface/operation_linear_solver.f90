@@ -1,0 +1,935 @@
+!=====================================================================!
+! Module for the linear solvers of a Newton step, H dz = -g, where H is
+! the second partials of a Lagrangian at z. A solver that solves part
+! of the problem with another solver names that solver inner; inner is
+! unallocated at a leaf. Each kind reports its cost on z's share, the
+! operations it performs and the exchanges it makes, and its demand on
+! the memory model, the bytes and fields it holds at its peak, its
+! storage counted by the storage's own demand.
+!
+! A solver owns its storage, one block in its form for each block,
+! which its cost and demand read. forms chooses the forms of all blocks
+! together, with nothing set by hand and no block favoured by its
+! position. A block with no entries is zero. Every other block is
+! either stored, dense when its entries fill it and sparse otherwise,
+! or matrix-free, applied through the action of the second partials. Of
+! all such sets, forms takes the one of least time among those the
+! memory model admits. L fills only the blocks that are stored.
+!
+! All kinds are here, and least_time chooses among them, each in its
+! forms: a new kind is added in this module alone.
+!
+! Author: Komahan Boopathy (komahan@gatech.edu)
+!=====================================================================!
+
+module operation_linear_solver
+
+  use iso_fortran_env     , only : dp => real64, int64
+  use graph_incidence     , only : incidence_graph, GRAPH_SIDE_A, GRAPH_SIDE_B
+  use operation_cost      , only : cost
+  use operation_memory    , only : memory
+  use operation_field     , only : field, manifold
+  use operation_storage   , only : block_form, dense, sparse, storage
+  use operation_hardware  , only : machine
+  use operation_lagrangian, only : lagrangian, MULTIPLIERS, DESIGN, entries_interface
+
+  implicit none
+
+  private
+  public :: linear_solver, gmres, inner_solve, leading_part, elimination, direct, gauss_seidel, multigrid, least_time
+
+  !=====================================================================!
+  ! Type that models a linear solver.
+  !=====================================================================!
+
+  type, abstract :: linear_solver
+
+     class(linear_solver), allocatable :: inner         ! the solver of a part; unallocated at a leaf
+     type(block_form)    , allocatable :: matrix(:,:)   ! its storage, each block in its form
+
+   contains
+
+     procedure(solve_interface) , deferred :: solve
+     procedure(cost_interface)  , deferred :: cost
+     procedure(demand_interface), deferred :: demand
+
+  end type linear_solver
+
+  abstract interface
+
+     !----------------------------------------------------------------!
+     ! Interface for the step dz of the linear solve H dz = -g at z.
+     !----------------------------------------------------------------!
+
+     impure function solve_interface(this, L, z, g) result(dz)
+
+       import :: linear_solver, lagrangian, field
+
+       class(linear_solver), intent(inout) :: this
+       class(lagrangian)   , intent(in)    :: L
+       class(field)        , intent(in)    :: z, g
+       class(field)        , allocatable   :: dz
+
+     end function solve_interface
+
+     !----------------------------------------------------------------!
+     ! Interface for the cost of a solve of L at z on z's share, in the
+     ! solver's forms. When a block's entries are added, an entry whose
+     ! row another part owns is sent to that part over the partition's
+     ! cut, in one exchange that this cost counts, beside the halo
+     ! exchange that field_cost counts. A solver may keep what its cost
+     ! decides, as least_time keeps its choice.
+     !----------------------------------------------------------------!
+
+     impure function cost_interface(this, L, z) result(expense)
+
+       import :: linear_solver, lagrangian, field, cost
+
+       class(linear_solver), intent(inout) :: this
+       class(lagrangian)   , intent(in)    :: L
+       class(field)        , intent(in)    :: z
+       type(cost)                          :: expense
+
+     end function cost_interface
+
+     !----------------------------------------------------------------!
+     ! Interface for the peak memory of a solve of L at z, in the
+     ! solver's forms. A solver may keep what its demand decides, as
+     ! least_time keeps its choice.
+     !----------------------------------------------------------------!
+
+     impure function demand_interface(this, L, z) result(demand)
+
+       import :: linear_solver, lagrangian, field, memory
+
+       class(linear_solver), intent(inout) :: this
+       class(lagrangian)   , intent(in)    :: L
+       class(field)        , intent(in)    :: z
+       type(memory)                        :: demand
+
+     end function demand_interface
+
+  end interface
+
+  ! Type that models GMRES: a Krylov iteration on the action of the
+  ! second partials, preconditioned by inner when it has one. Its cost
+  ! is its iterations of second_partial, one exchange each, plus its
+  ! inner's. Its demand is its Krylov basis, one field for each
+  ! iteration, plus its inner's; it stores no block.
+  type, extends(linear_solver) :: gmres
+   contains
+     procedure :: solve  => gmres_solve
+     procedure :: cost   => gmres_cost
+     procedure :: demand => gmres_demand
+  end type gmres
+
+  ! Type that models a solve on the unisolvent points: the step is
+  ! restricted onto the unisolvent points of the basis of L's manifold,
+  ! solved there by inner, and prolonged back. Its cost is its inner's
+  ! on the unisolvent points plus the two maps. Its demand is its
+  ! inner's there, plus the restricted z and g. Without an inner, or on
+  ! a nodal basis, which is its own unisolvent points, its demand is
+  ! huge.
+  type, extends(linear_solver) :: inner_solve
+   contains
+     procedure :: solve  => inner_solve_solve
+     procedure :: cost   => inner_solve_cost
+     procedure :: demand => inner_solve_demand
+  end type inner_solve
+
+  ! Type that models a solve of the leading part of the second partials,
+  ! each block in its form, by inner. Its cost is its fill plus its
+  ! inner's. Its demand is the storage of its blocks plus its inner's;
+  ! without an inner, its demand is huge.
+  type, extends(linear_solver) :: leading_part
+   contains
+     procedure :: solve  => leading_part_solve
+     procedure :: cost   => leading_part_cost
+     procedure :: demand => leading_part_demand
+  end type leading_part
+
+  ! Type that models block elimination: the block where cost(L, z) is
+  ! least is eliminated, and the rest is solved by inner. Its cost is
+  ! the factorization of that block plus its inner's. Its demand is the
+  ! storage of the block plus its inner's; without an inner, or with the
+  ! block matrix-free, its demand is huge.
+  type, extends(linear_solver) :: elimination
+   contains
+     procedure :: solve  => elimination_solve
+     procedure :: cost   => elimination_cost
+     procedure :: demand => elimination_demand
+  end type elimination
+
+  ! Type that models a direct solve: every block in its form, factored
+  ! together; it takes no inner. Its cost is the factorization of its
+  ! blocks. Its demand is their storage and factors; with any block
+  ! matrix-free, its demand is huge.
+  type, extends(linear_solver) :: direct
+   contains
+     procedure :: solve  => direct_solve
+     procedure :: cost   => direct_cost
+     procedure :: demand => direct_demand
+  end type direct
+
+  ! Type that models Gauss-Seidel: sweeps over the rows of the second
+  ! partials, each block in its form, a matrix-free block through its
+  ! action; inner, when present, solves the block of each row. Its cost
+  ! is its sweeps over the entries plus its inner's. Its demand is the
+  ! storage of its blocks plus its inner's.
+  type, extends(linear_solver) :: gauss_seidel
+   contains
+     procedure :: solve  => gauss_seidel_solve
+     procedure :: cost   => gauss_seidel_cost
+     procedure :: demand => gauss_seidel_demand
+  end type gauss_seidel
+
+  ! Type that models multigrid: a hierarchy of manifolds, the coarsest
+  ! solved by inner. Its cost is its levels plus its inner's. Its demand
+  ! is a field and its residual on each level, plus its inner's; without
+  ! an inner, its demand is huge.
+  type, extends(linear_solver) :: multigrid
+   contains
+     procedure :: solve  => multigrid_solve
+     procedure :: cost   => multigrid_cost
+     procedure :: demand => multigrid_demand
+  end type multigrid
+
+  !=====================================================================!
+  ! Type that models the default solver: of all kinds, each in its forms
+  ! and with its inner, the one of least time among those the memory
+  ! model admits on the share that z is split by. First each kind is
+  ! timed alone; a kind that needs an inner is not admitted without one.
+  ! Then each kind is tried with the least so far as its inner, while a
+  ! round lowers the least time. The inner of inner_solve is least_time
+  ! itself on the unisolvent points, where inner_solve is not admitted,
+  ! so the descent ends there. The choice is made once, by whichever of
+  ! solve, cost and demand is called first, and kept as its inner for as
+  ! long as least_time lives: one basis, since minimize makes its
+  ! minimizer again on every basis.
+  !=====================================================================!
+
+  type, extends(linear_solver) :: least_time
+   contains
+     procedure :: solve  => least_time_solve
+     procedure :: cost   => least_time_cost
+     procedure :: demand => least_time_demand
+  end type least_time
+
+contains
+
+  !=====================================================================!
+  ! The forms of all blocks of solver, chosen together. Every set, each
+  ! block with entries either stored or matrix-free, is timed in solver,
+  ! and the set of least time, seconds, among those the memory model
+  ! admits is taken. No block is favoured by its position. If the memory
+  ! model admits no set, solver % matrix is unallocated and seconds is
+  ! huge. This choice replaces master's operator_form, with its dense,
+  ! sparse and matrix-free kinds in operation_newton.
+  !=====================================================================!
+
+  impure subroutine forms(solver, L, z, seconds)
+
+    class(linear_solver)  , intent(inout) :: solver
+    class(lagrangian)     , intent(in)    :: L
+    class(field)          , intent(in)    :: z
+    real(dp)              , intent(out)   :: seconds
+    type(machine)                         :: hardware
+    type(block_form)      , allocatable   :: fastest(:,:)
+    class(incidence_graph), allocatable   :: structure
+    integer               , allocatable   :: rows(:), columns(:)
+    real(dp)                              :: time
+    integer                               :: set, block, row, column
+
+    ! The blocks with entries, read from the structure; a block with
+    ! none is zero in every set
+    structure = L % structure()
+    allocate(rows(0), columns(0))
+
+    scan_columns: do column = MULTIPLIERS, DESIGN
+       scan_rows: do row = MULTIPLIERS, DESIGN
+
+          if (nonzeros(structure, row, column) == 0) cycle
+
+          rows    = [rows, row]
+          columns = [columns, column]
+
+       end do scan_rows
+    end do scan_columns
+
+    seconds = huge(1.0_dp)
+
+    sets: do set = 0, 2**size(rows) - 1
+
+       ! The set: each block stored when its bit is set, dense when its
+       ! entries fill it and sparse otherwise, and matrix-free when its
+       ! bit is clear
+       if (allocated(solver % matrix)) deallocate(solver % matrix)
+
+       allocate(solver % matrix(MULTIPLIERS:DESIGN, MULTIPLIERS:DESIGN))
+
+       blocks: do block = 1, size(rows)
+
+          if (.not. btest(set, block - 1)) cycle
+
+          choose_form: if (nonzeros(structure, rows(block), columns(block)) == extent(structure, rows(block)) * extent(structure, columns(block))) then
+             allocate(dense :: solver % matrix(rows(block), columns(block)) % matrix)
+          else
+             allocate(sparse :: solver % matrix(rows(block), columns(block)) % matrix)
+          end if choose_form
+
+       end do blocks
+
+       ! Take the set when the memory model admits it and it is faster
+       if (.not. hardware % admits(solver % demand(L, z), z)) cycle
+
+       time = hardware % elapsed(solver % cost(L, z), z)
+
+       if (time >= seconds) cycle
+
+       seconds = time
+       fastest = solver % matrix
+
+    end do sets
+
+    if (allocated(solver % matrix)) deallocate(solver % matrix)
+    if (allocated(fastest)) call move_alloc(fastest, solver % matrix)
+
+  end subroutine forms
+
+  !=====================================================================!
+  ! The stored blocks of L at z, each reserved from the structure,
+  ! filled by L with entries, and completed: the one loop over the
+  ! stored blocks, for block_entries and preconditioner_entries alike.
+  !=====================================================================!
+
+  pure subroutine fill(L, z, matrix, entries)
+
+    class(lagrangian)           , intent(in)    :: L
+    class(field)                , intent(in)    :: z
+    type(block_form)            , intent(inout) :: matrix(MULTIPLIERS:, MULTIPLIERS:)
+    procedure(entries_interface)                :: entries
+    class(incidence_graph)      , allocatable   :: structure
+    integer                                     :: a, b
+
+    structure = L % structure()
+
+    fill_columns: do b = MULTIPLIERS, DESIGN
+       fill_rows: do a = MULTIPLIERS, DESIGN
+
+          if (.not. allocated(matrix(a, b) % matrix)) cycle
+
+          call matrix(a, b) % matrix % reserve(extent(structure, a), extent(structure, b), nonzeros(structure, a, b))
+          call entries(L, z, a, b, matrix(a, b) % matrix)
+          call matrix(a, b) % matrix % complete()
+
+       end do fill_rows
+    end do fill_columns
+
+  end subroutine fill
+
+  !=====================================================================!
+  ! The entries of block (a, b) of the second partials of L at z, added
+  ! into matrix: L % block_entries, as a procedure that fill takes.
+  !=====================================================================!
+
+  pure subroutine block_entries(L, z, a, b, matrix)
+
+    class(lagrangian), intent(in)    :: L
+    class(field)     , intent(in)    :: z
+    integer          , intent(in)    :: a, b
+    class(storage)   , intent(inout) :: matrix
+
+    call L % block_entries(z, a, b, matrix)
+
+  end subroutine block_entries
+
+  !=====================================================================!
+  ! The entries of the leading part of block (a, b) of L at z, added
+  ! into matrix: L % preconditioner_entries, as a procedure that fill
+  ! takes.
+  !=====================================================================!
+
+  pure subroutine preconditioner_entries(L, z, a, b, matrix)
+
+    class(lagrangian), intent(in)    :: L
+    class(field)     , intent(in)    :: z
+    integer          , intent(in)    :: a, b
+    class(storage)   , intent(inout) :: matrix
+
+    call L % preconditioner_entries(z, a, b, matrix)
+
+  end subroutine preconditioner_entries
+
+  !=====================================================================!
+  ! The extent of block a: the number of side-A members, the unknowns,
+  ! that part a of the structure owns. The blocks are the first level
+  ! of parts of the structure.
+  !=====================================================================!
+
+  pure function extent(structure, a) result(num_unknowns)
+
+    class(incidence_graph), intent(in) :: structure
+    integer               , intent(in) :: a
+    integer(int64)                     :: num_unknowns
+
+    num_unknowns = size(structure % owned(GRAPH_SIDE_A, int(a, int64)), kind = int64)
+
+  end function extent
+
+  !=====================================================================!
+  ! The nonzeros of block (a, b): the side-B entries whose row part a of
+  ! the structure owns and whose column part b owns, the row and the
+  ! column read from the roles of the incidences of each entry, +1 on
+  ! its row and -1 on its column. An entry on the diagonal has one
+  ! incidence, +1, so its row is its column. Blocks (a, b) and (b, a)
+  ! are told apart by the roles.
+  !=====================================================================!
+
+  pure function nonzeros(structure, a, b) result(num_entries)
+
+    class(incidence_graph), intent(in)  :: structure
+    integer               , intent(in)  :: a, b
+    integer(int64)                      :: num_entries
+    integer(int64)        , allocatable :: rows(:), entries(:), members(:)
+    integer               , allocatable :: roles(:)
+    integer(int64)                      :: row, entry, member, column
+
+    num_entries = 0
+    rows        = structure % owned(GRAPH_SIDE_A, int(a, int64))
+
+    count_rows: do row = 1, size(rows, kind = int64)
+
+       entries = structure % incident(GRAPH_SIDE_A, rows(row))
+
+       count_entries: do entry = 1, size(entries, kind = int64)
+
+          ! An entry whose column is this row is counted from its row
+          if (structure % incidence_role(GRAPH_SIDE_A, rows(row), entries(entry)) == -1) cycle
+
+          ! Its column: the member of role -1, or on the diagonal the
+          ! row itself
+          members = structure % incident(GRAPH_SIDE_B, entries(entry))
+          roles   = [(structure % incidence_role(GRAPH_SIDE_B, entries(entry), members(member)), member = 1, size(members, kind = int64))]
+          column  = rows(row)
+
+          if (any(roles == -1)) column = members(findloc(roles, -1, dim = 1))
+
+          if (structure % owner_part(GRAPH_SIDE_A, column) == b) num_entries = num_entries + 1
+
+       end do count_entries
+    end do count_rows
+
+  end function nonzeros
+
+  !=====================================================================!
+  ! The step dz of GMRES.
+  !=====================================================================!
+
+  impure function gmres_solve(this, L, z, g) result(dz)
+
+    class(gmres)     , intent(inout) :: this
+    class(lagrangian), intent(in)    :: L
+    class(field)     , intent(in)    :: z, g
+    class(field)     , allocatable   :: dz
+    class(field)     , allocatable   :: v, Hv
+
+    v  = g
+    Hv = L % second_partial(z, v)
+
+    error stop 'gmres_solve: its body is not written yet; the interface states only its contract'
+
+  end function gmres_solve
+
+  !=====================================================================!
+  ! The cost of GMRES.
+  !=====================================================================!
+
+  impure function gmres_cost(this, L, z) result(expense)
+
+    class(gmres)     , intent(inout) :: this
+    class(lagrangian), intent(in)    :: L
+    class(field)     , intent(in)    :: z
+    type(cost)                       :: expense
+
+    error stop 'gmres_cost: its body is not written yet; the interface states only its contract'
+
+  end function gmres_cost
+
+  !=====================================================================!
+  ! The peak memory of GMRES.
+  !=====================================================================!
+
+  impure function gmres_demand(this, L, z) result(demand)
+
+    class(gmres)     , intent(inout) :: this
+    class(lagrangian), intent(in)    :: L
+    class(field)     , intent(in)    :: z
+    type(memory)                     :: demand
+
+    error stop 'gmres_demand: its body is not written yet; the interface states only its contract'
+
+  end function gmres_demand
+
+  !=====================================================================!
+  ! The step dz of the solve on the unisolvent points.
+  !=====================================================================!
+
+  impure function inner_solve_solve(this, L, z, g) result(dz)
+
+    class(inner_solve), intent(inout)       :: this
+    class(lagrangian) , intent(in)          :: L
+    class(field)      , intent(in)          :: z, g
+    class(field)      , allocatable         :: dz
+    class(manifold)   , allocatable, target :: unisolvent_points
+    class(field)      , allocatable         :: zh, gh, dzh, Lh
+
+    unisolvent_points = L % manifold % basis % unisolvent_points()
+
+    if (.not. allocated(unisolvent_points)) &
+         & error stop 'inner_solve: a nodal basis is its own unisolvent points'
+
+    ! z, g and L restricted onto the unisolvent points of the basis
+    zh = z % restriction(unisolvent_points)
+    gh = g % restriction(unisolvent_points)
+    Lh = L % restriction(unisolvent_points)
+
+    ! Solved there by inner, and prolonged back
+    select type (Lh)
+    class is (lagrangian)
+       dzh = this % inner % solve(Lh, zh, gh)
+    end select
+
+    dz = dzh % prolongation(L % manifold)
+
+  end function inner_solve_solve
+
+  !=====================================================================!
+  ! The cost of the solve on the unisolvent points.
+  !=====================================================================!
+
+  impure function inner_solve_cost(this, L, z) result(expense)
+
+    class(inner_solve), intent(inout) :: this
+    class(lagrangian) , intent(in)    :: L
+    class(field)      , intent(in)    :: z
+    type(cost)                        :: expense
+
+    error stop 'inner_solve_cost: its body is not written yet; the interface states only its contract'
+
+  end function inner_solve_cost
+
+  !=====================================================================!
+  ! The peak memory of the solve on the unisolvent points.
+  !=====================================================================!
+
+  impure function inner_solve_demand(this, L, z) result(demand)
+
+    class(inner_solve), intent(inout) :: this
+    class(lagrangian) , intent(in)    :: L
+    class(field)      , intent(in)    :: z
+    type(memory)                      :: demand
+
+    error stop 'inner_solve_demand: its body is not written yet; the interface states only its contract'
+
+  end function inner_solve_demand
+
+  !=====================================================================!
+  ! The step dz of the solve of the leading part.
+  !=====================================================================!
+
+  impure function leading_part_solve(this, L, z, g) result(dz)
+
+    class(leading_part), intent(inout) :: this
+    class(lagrangian)  , intent(in)    :: L
+    class(field)       , intent(in)    :: z, g
+    class(field)       , allocatable   :: dz
+    real(dp)                           :: seconds
+
+    ! Its forms, when not yet chosen
+    form_blocks: if (.not. allocated(this % matrix)) then
+
+       call forms(this, L, z, seconds)
+
+       if (.not. allocated(this % matrix)) error stop 'leading_part: no forms the memory model admits'
+
+    end if form_blocks
+
+    ! The leading part, each block stored in its form
+    call fill(L, z, this % matrix, preconditioner_entries)
+
+    error stop 'leading_part_solve: its body is not written yet; the interface states only its contract'
+
+  end function leading_part_solve
+
+  !=====================================================================!
+  ! The cost of the solve of the leading part.
+  !=====================================================================!
+
+  impure function leading_part_cost(this, L, z) result(expense)
+
+    class(leading_part), intent(inout) :: this
+    class(lagrangian)  , intent(in)    :: L
+    class(field)       , intent(in)    :: z
+    type(cost)                         :: expense
+
+    error stop 'leading_part_cost: its body is not written yet; the interface states only its contract'
+
+  end function leading_part_cost
+
+  !=====================================================================!
+  ! The peak memory of the solve of the leading part.
+  !=====================================================================!
+
+  impure function leading_part_demand(this, L, z) result(demand)
+
+    class(leading_part), intent(inout) :: this
+    class(lagrangian)  , intent(in)    :: L
+    class(field)       , intent(in)    :: z
+    type(memory)                       :: demand
+
+    error stop 'leading_part_demand: its body is not written yet; the interface states only its contract'
+
+  end function leading_part_demand
+
+  !=====================================================================!
+  ! The step dz of block elimination.
+  !=====================================================================!
+
+  impure function elimination_solve(this, L, z, g) result(dz)
+
+    class(elimination), intent(inout) :: this
+    class(lagrangian) , intent(in)    :: L
+    class(field)      , intent(in)    :: z, g
+    class(field)      , allocatable   :: dz
+
+    error stop 'elimination_solve: its body is not written yet; the interface states only its contract'
+
+  end function elimination_solve
+
+  !=====================================================================!
+  ! The cost of block elimination.
+  !=====================================================================!
+
+  impure function elimination_cost(this, L, z) result(expense)
+
+    class(elimination), intent(inout) :: this
+    class(lagrangian) , intent(in)    :: L
+    class(field)      , intent(in)    :: z
+    type(cost)                        :: expense
+
+    error stop 'elimination_cost: its body is not written yet; the interface states only its contract'
+
+  end function elimination_cost
+
+  !=====================================================================!
+  ! The peak memory of block elimination.
+  !=====================================================================!
+
+  impure function elimination_demand(this, L, z) result(demand)
+
+    class(elimination), intent(inout) :: this
+    class(lagrangian) , intent(in)    :: L
+    class(field)      , intent(in)    :: z
+    type(memory)                      :: demand
+
+    error stop 'elimination_demand: its body is not written yet; the interface states only its contract'
+
+  end function elimination_demand
+
+  !=====================================================================!
+  ! The step dz of the direct solve.
+  !=====================================================================!
+
+  impure function direct_solve(this, L, z, g) result(dz)
+
+    class(direct)    , intent(inout) :: this
+    class(lagrangian), intent(in)    :: L
+    class(field)     , intent(in)    :: z, g
+    class(field)     , allocatable   :: dz
+    real(dp)                         :: seconds
+
+    ! Its forms, when not yet chosen
+    form_blocks: if (.not. allocated(this % matrix)) then
+
+       call forms(this, L, z, seconds)
+
+       if (.not. allocated(this % matrix)) error stop 'direct: no forms the memory model admits'
+
+    end if form_blocks
+
+    ! Every block stored in its form
+    call fill(L, z, this % matrix, block_entries)
+
+    error stop 'direct_solve: its body is not written yet; the interface states only its contract'
+
+  end function direct_solve
+
+  !=====================================================================!
+  ! The cost of the direct solve.
+  !=====================================================================!
+
+  impure function direct_cost(this, L, z) result(expense)
+
+    class(direct)    , intent(inout) :: this
+    class(lagrangian), intent(in)    :: L
+    class(field)     , intent(in)    :: z
+    type(cost)                       :: expense
+
+    error stop 'direct_cost: its body is not written yet; the interface states only its contract'
+
+  end function direct_cost
+
+  !=====================================================================!
+  ! The peak memory of the direct solve.
+  !=====================================================================!
+
+  impure function direct_demand(this, L, z) result(demand)
+
+    class(direct)    , intent(inout) :: this
+    class(lagrangian), intent(in)    :: L
+    class(field)     , intent(in)    :: z
+    type(memory)                     :: demand
+
+    error stop 'direct_demand: its body is not written yet; the interface states only its contract'
+
+  end function direct_demand
+
+  !=====================================================================!
+  ! The step dz of Gauss-Seidel.
+  !=====================================================================!
+
+  impure function gauss_seidel_solve(this, L, z, g) result(dz)
+
+    class(gauss_seidel), intent(inout) :: this
+    class(lagrangian)  , intent(in)    :: L
+    class(field)       , intent(in)    :: z, g
+    class(field)       , allocatable   :: dz
+
+    error stop 'gauss_seidel_solve: its body is not written yet; the interface states only its contract'
+
+  end function gauss_seidel_solve
+
+  !=====================================================================!
+  ! The cost of Gauss-Seidel.
+  !=====================================================================!
+
+  impure function gauss_seidel_cost(this, L, z) result(expense)
+
+    class(gauss_seidel), intent(inout) :: this
+    class(lagrangian)  , intent(in)    :: L
+    class(field)       , intent(in)    :: z
+    type(cost)                         :: expense
+
+    error stop 'gauss_seidel_cost: its body is not written yet; the interface states only its contract'
+
+  end function gauss_seidel_cost
+
+  !=====================================================================!
+  ! The peak memory of Gauss-Seidel.
+  !=====================================================================!
+
+  impure function gauss_seidel_demand(this, L, z) result(demand)
+
+    class(gauss_seidel), intent(inout) :: this
+    class(lagrangian)  , intent(in)    :: L
+    class(field)       , intent(in)    :: z
+    type(memory)                       :: demand
+
+    error stop 'gauss_seidel_demand: its body is not written yet; the interface states only its contract'
+
+  end function gauss_seidel_demand
+
+  !=====================================================================!
+  ! The step dz of multigrid.
+  !=====================================================================!
+
+  impure function multigrid_solve(this, L, z, g) result(dz)
+
+    class(multigrid) , intent(inout) :: this
+    class(lagrangian), intent(in)    :: L
+    class(field)     , intent(in)    :: z, g
+    class(field)     , allocatable   :: dz
+
+    error stop 'multigrid_solve: its body is not written yet; the interface states only its contract'
+
+  end function multigrid_solve
+
+  !=====================================================================!
+  ! The cost of multigrid.
+  !=====================================================================!
+
+  impure function multigrid_cost(this, L, z) result(expense)
+
+    class(multigrid) , intent(inout) :: this
+    class(lagrangian), intent(in)    :: L
+    class(field)     , intent(in)    :: z
+    type(cost)                       :: expense
+
+    error stop 'multigrid_cost: its body is not written yet; the interface states only its contract'
+
+  end function multigrid_cost
+
+  !=====================================================================!
+  ! The peak memory of multigrid.
+  !=====================================================================!
+
+  impure function multigrid_demand(this, L, z) result(demand)
+
+    class(multigrid) , intent(inout) :: this
+    class(lagrangian), intent(in)    :: L
+    class(field)     , intent(in)    :: z
+    type(memory)                     :: demand
+
+    error stop 'multigrid_demand: its body is not written yet; the interface states only its contract'
+
+  end function multigrid_demand
+
+  !=====================================================================!
+  ! The step dz of the default solver, by its chosen kind.
+  !=====================================================================!
+
+  impure function least_time_solve(this, L, z, g) result(dz)
+
+    class(least_time), intent(inout) :: this
+    class(lagrangian), intent(in)    :: L
+    class(field)     , intent(in)    :: z, g
+    class(field)     , allocatable   :: dz
+
+    if (.not. allocated(this % inner)) this % inner = choice(this, L, z)
+
+    dz = this % inner % solve(L, z, g)
+
+  end function least_time_solve
+
+  !=====================================================================!
+  ! The cost of the default solver, by its chosen kind, its inner.
+  !=====================================================================!
+
+  impure function least_time_cost(this, L, z) result(expense)
+
+    class(least_time), intent(inout) :: this
+    class(lagrangian), intent(in)    :: L
+    class(field)     , intent(in)    :: z
+    type(cost)                       :: expense
+
+    if (.not. allocated(this % inner)) this % inner = choice(this, L, z)
+
+    expense = this % inner % cost(L, z)
+
+  end function least_time_cost
+
+  !=====================================================================!
+  ! The peak memory of the default solver, by its chosen kind, its
+  ! inner.
+  !=====================================================================!
+
+  impure function least_time_demand(this, L, z) result(demand)
+
+    class(least_time), intent(inout) :: this
+    class(lagrangian), intent(in)    :: L
+    class(field)     , intent(in)    :: z
+    type(memory)                     :: demand
+
+    if (.not. allocated(this % inner)) this % inner = choice(this, L, z)
+
+    demand = this % inner % demand(L, z)
+
+  end function least_time_demand
+
+  !=====================================================================!
+  ! The kind of least time that the memory model admits on the share of
+  ! z, chosen as least_time describes: each kind alone first, then
+  ! nested while a round lowers the least time.
+  !=====================================================================!
+
+  recursive impure function choice(this, L, z) result(chosen)
+
+    class(least_time)   , intent(in)  :: this
+    class(lagrangian)   , intent(in)  :: L
+    class(field)        , intent(in)  :: z
+    class(linear_solver), allocatable :: chosen
+    type(direct)                      :: factored
+    type(gauss_seidel)                :: sweep
+    type(gmres)                       :: krylov
+    type(leading_part)                :: leading
+    type(elimination)                 :: eliminated
+    type(multigrid)                   :: hierarchy
+    type(inner_solve)                 :: inner
+    real(dp)                          :: least, previous
+
+    ! Each kind alone; a kind that needs an inner is refused without
+    ! one, by its own demand
+    least = huge(1.0_dp)
+    call consider(factored)
+    call consider(sweep)
+    call consider(krylov)
+    call consider(leading)
+    call consider(eliminated)
+    call consider(hierarchy)
+    allocate(inner % inner, source = this)
+    call consider(inner)
+
+    ! Each kind with the least so far as its inner, while a round lowers
+    ! the least time
+    rounds: do
+
+       if (.not. allocated(chosen)) exit
+
+       previous = least
+       call nest(factored)
+       call nest(sweep)
+       call nest(krylov)
+       call nest(leading)
+       call nest(eliminated)
+       call nest(hierarchy)
+
+       if (least >= previous) exit
+
+    end do rounds
+
+    if (.not. allocated(chosen)) error stop 'least_time: the memory model admits no solver'
+
+  contains
+
+    !----------------------------------------------------------------!
+    ! Tries candidate with the least so far as its inner.
+    !----------------------------------------------------------------!
+
+    impure subroutine nest(candidate)
+
+      class(linear_solver), intent(inout) :: candidate
+      class(linear_solver), allocatable   :: inner
+
+      allocate(inner, source = chosen)
+
+      if (allocated(candidate % inner)) deallocate(candidate % inner)
+
+      call move_alloc(inner, candidate % inner)
+      call consider(candidate)
+
+    end subroutine nest
+
+    !----------------------------------------------------------------!
+    ! Takes candidate in its forms when it is faster than the least so
+    ! far.
+    !----------------------------------------------------------------!
+
+    recursive impure subroutine consider(candidate)
+
+      class(linear_solver), intent(in)  :: candidate
+      class(linear_solver), allocatable :: trial
+      real(dp)                          :: seconds
+
+      allocate(trial, source = candidate)
+      call forms(trial, L, z, seconds)
+
+      if (seconds >= least) return
+
+      least = seconds
+      call move_alloc(trial, chosen)
+
+    end subroutine consider
+
+  end function choice
+
+end module operation_linear_solver
