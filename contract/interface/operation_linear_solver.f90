@@ -302,7 +302,7 @@ contains
   ! stored blocks, for block_entries and preconditioner_entries alike.
   !=====================================================================!
 
-  pure subroutine fill(L, z, matrix, entries)
+  impure subroutine fill(L, z, matrix, entries)
 
     class(lagrangian)           , intent(in)    :: L
     class(field)                , intent(in)    :: z

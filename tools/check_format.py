@@ -62,7 +62,11 @@
 #  20. no blank line between a do line and the do line just inside it,
 #      nor between an end do and the end do just outside it;
 #  21. no blank line between two declarations: the arguments, the
-#      result and the locals of a procedure form one run under rule 7.
+#      result and the locals of a procedure form one run under rule 7;
+#  22. no object of a derived type is on both sides of an assignment:
+#      h = f + g and call f % add(g), never f = f + g. gfortran releases
+#      a polymorphic f before it reads the right side, so the result is
+#      wrong. A number is not concerned: count = count + 1.
 #
 # Author: Komahan Boopathy (komahan@gatech.edu)
 
@@ -72,7 +76,8 @@ import sys
 
 FIELD = r'(type|class)\((field|continuous_field|discrete_field)\)'
 SYMBOLS = {
-    'z': FIELD, 'g': FIELD, 'r': FIELD, 'u': FIELD, 'v': FIELD, 'J': FIELD,
+    'z': FIELD, 'g': FIELD, 'u': FIELD, 'v': FIELD, 'J': FIELD,
+    'r': r'(type|class)\((residual|continuous_residual|discrete_residual)\)',
     'L': r'(type|class)\((lagrangian|continuous_lagrangian|discrete_lagrangian)\)',
     'M': r'(type|class)\((minimizer|newton)\)',
     'P': r'(type|class)\((partitioner|minimum_cut)\)',
@@ -514,7 +519,101 @@ def list_names(line):
     return [re.split(r'\s*=', name.strip())[0].strip() for name in found if name.strip()]
 
 
-def check(path):
+UNIT = re.compile(r'^\s*(program|module|submodule)\b(?!\s+(procedure|subroutine|function|pure|impure))')
+END_UNIT = re.compile(r'^\s*end\s+(program|module|submodule|function|subroutine)\b')
+DERIVED = re.compile(r'^\s*(type|class)\s*\(')
+SELECTED = re.compile(r'\bselect\s+type\s*\(\s*(\w+)\s*=>')
+
+
+def join_statements(lines):
+    """The statements of the lines, as pairs of the first line of each
+    and its code, without comments, literals and continuation marks."""
+    found, start, code = [], None, ''
+    for number, line in enumerate(lines):
+        part = re.sub(r"'[^']*'|\"[^\"]*\"", "''", strip_comment(line)).strip()
+        if part == '':
+            continue
+        if start is None:
+            start = number
+        code += ' ' + part.lstrip('&').rstrip('&').strip()
+        if not part.endswith('&'):
+            found.append((start, code.strip()))
+            start, code = None, ''
+    return found
+
+
+def find_components(paths):
+    """The names that are components of a derived type in the files, and
+    never components of an intrinsic one."""
+    derived, intrinsic = set(), set()
+    for path in paths:
+        with open(path) as handle:
+            lines = handle.read().split('\n')
+        definition = False
+        for line in lines:
+            if TYPE_DEFINITION.match(line):
+                definition = True
+            elif re.match(r'^\s*(contains|end type)\b', line):
+                definition = False
+            elif definition and is_declaration(line):
+                names = [name.lower() for name in list_names(line)]
+                (derived if DERIVED.match(line) else intrinsic).update(names)
+    return derived - intrinsic
+
+
+def find_repeated_objects(lines, components):
+    """The assignments that have one object of a derived type on both
+    sides, as pairs of the line and the object."""
+    found, scopes, definition = [], [{}], False
+    for number, code in join_statements(lines):
+        if TYPE_DEFINITION.match(code):
+            definition = True
+        elif re.match(r'^\s*end type\b', code):
+            definition = False
+        if definition:
+            continue
+        if END_UNIT.match(code):
+            if len(scopes) > 1:
+                scopes.pop()
+        elif UNIT.match(code) or PROCEDURE.match(code):
+            scopes.append({})
+        if is_declaration(code):
+            for name in list_names(code):
+                scopes[-1][name.lower()] = DERIVED.match(code) is not None
+            continue
+        selected = SELECTED.search(code)
+        if selected:
+            scopes[-1][selected.group(1).lower()] = True
+        assignment = find_assignment(re.sub(r'^\s*if\s*\(', 'if (', code), '=')
+        if assignment is None and SHORT_IF.match(code):
+            condition, rest = split_condition(code)
+            assignment = find_assignment(rest, '=') if rest else None
+        if assignment is None:
+            continue
+        target = re.sub(r'\s+', '', assignment[0]).lower()
+        path = re.sub(r'\([^()]*\)', '', target).split('%')
+        if len(path) == 1:
+            known = next((scope[path[0]] for scope in reversed(scopes) if path[0] in scope), False)
+        else:
+            known = path[-1] in components
+        value = re.sub(r'\s+', '', assignment[1]).lower()
+        if known and re.search(r'(?<![\w%])' + re.escape(target) + r'(?!\w)(?!=(?!=))', value):
+            found.append((number, assignment[0].strip()))
+    return found
+
+
+def split_condition(code):
+    """The condition of a short if, and the statement that follows it."""
+    start = code.index('(')
+    depth = 0
+    for i in range(start, len(code)):
+        depth += {'(': 1, ')': -1}.get(code[i], 0)
+        if depth == 0:
+            return code[start + 1:i], code[i + 1:].strip()
+    return code[start + 1:], ''
+
+
+def check(path, components):
     with open(path) as handle:
         lines = handle.read().split('\n')
     if lines and lines[-1] == '':
@@ -674,6 +773,10 @@ def check(path):
         if lacks_condition_closing_gap(lines, number):
             fail(number, 'no blank line after the short if')
 
+    # 22
+    for number, name in find_repeated_objects(lines, components):
+        fail(number, name + ' on both sides of an assignment: name the result, or call ' + name + ' % add')
+
     # 21
     for number in range(1, len(lines) - 1):
         if lines[number].strip() == '' and is_declaration(lines[number - 1]) \
@@ -755,11 +858,12 @@ def main():
             with open(path, 'w') as handle:
                 handle.write('\n'.join(align_lines(space_lines(lines))) + ending)
         return 0
+    paths = [os.path.join(folder, name) for folder, _, names in os.walk(sys.argv[2])
+             for name in sorted(names) if name.endswith('.f90')]
+    components = find_components(paths)
     failures = []
-    for folder, _, names in os.walk(sys.argv[2]):
-        for name in sorted(names):
-            if name.endswith('.f90'):
-                failures += check(os.path.join(folder, name))
+    for path in paths:
+        failures += check(path, components)
     for failure in failures:
         print(' ' + failure)
     if failures:

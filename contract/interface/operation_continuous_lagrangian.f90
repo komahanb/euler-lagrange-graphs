@@ -37,7 +37,7 @@ contains
   ! Restricts the continuous Lagrangian onto omega.
   !=====================================================================!
 
-  pure function continuous_restriction(this, omega) result(mapped)
+  impure function continuous_restriction(this, omega) result(mapped)
 
     class(continuous_lagrangian), intent(in)         :: this
     class(manifold)             , intent(in), target :: omega
@@ -51,7 +51,7 @@ contains
   ! Prolongs the continuous Lagrangian onto omega.
   !=====================================================================!
 
-  pure function continuous_prolongation(this, omega) result(mapped)
+  impure function continuous_prolongation(this, omega) result(mapped)
 
     class(continuous_lagrangian), intent(in)         :: this
     class(manifold)             , intent(in), target :: omega
@@ -66,7 +66,7 @@ contains
   ! statement.
   !=====================================================================!
 
-  pure function continuous_unknowns(this) result(z)
+  impure function continuous_unknowns(this) result(z)
 
     class(continuous_lagrangian), intent(in)  :: this
     class(field)                , allocatable :: z
@@ -79,7 +79,7 @@ contains
   ! The partial of the continuous Lagrangian at z, dL/dz.
   !=====================================================================!
 
-  pure function continuous_partial(this, z) result(g)
+  impure function continuous_partial(this, z) result(g)
 
     class(continuous_lagrangian), intent(in)  :: this
     class(field)                , intent(in)  :: z
@@ -93,7 +93,7 @@ contains
   ! The action of the second partials of the continuous Lagrangian on v.
   !=====================================================================!
 
-  pure function continuous_second_partial(this, z, v) result(Hv)
+  impure function continuous_second_partial(this, z, v) result(Hv)
 
     class(continuous_lagrangian), intent(in)  :: this
     class(field)                , intent(in)  :: z, v
@@ -156,7 +156,7 @@ contains
   ! without values.
   !=====================================================================!
 
-  pure function continuous_structure(this) result(structure)
+  impure function continuous_structure(this) result(structure)
 
     class(continuous_lagrangian), intent(in)  :: this
     class(incidence_graph)      , allocatable :: structure

@@ -38,7 +38,7 @@ contains
   ! Restricts the discrete Lagrangian onto omega.
   !=====================================================================!
 
-  pure function discrete_restriction(this, omega) result(mapped)
+  impure function discrete_restriction(this, omega) result(mapped)
 
     class(discrete_lagrangian), intent(in)         :: this
     class(manifold)           , intent(in), target :: omega
@@ -52,7 +52,7 @@ contains
   ! Prolongs the discrete Lagrangian onto omega.
   !=====================================================================!
 
-  pure function discrete_prolongation(this, omega) result(mapped)
+  impure function discrete_prolongation(this, omega) result(mapped)
 
     class(discrete_lagrangian), intent(in)         :: this
     class(manifold)           , intent(in), target :: omega
@@ -66,7 +66,7 @@ contains
   ! The unknowns of the discrete Lagrangian, deduced from its statement.
   !=====================================================================!
 
-  pure function discrete_unknowns(this) result(z)
+  impure function discrete_unknowns(this) result(z)
 
     class(discrete_lagrangian), intent(in)  :: this
     class(field)              , allocatable :: z
@@ -79,7 +79,7 @@ contains
   ! The partial of the discrete Lagrangian at z, dL/dz.
   !=====================================================================!
 
-  pure function discrete_partial(this, z) result(g)
+  impure function discrete_partial(this, z) result(g)
 
     class(discrete_lagrangian), intent(in)  :: this
     class(field)              , intent(in)  :: z
@@ -93,7 +93,7 @@ contains
   ! The action of the second partials of the discrete Lagrangian on v.
   !=====================================================================!
 
-  pure function discrete_second_partial(this, z, v) result(Hv)
+  impure function discrete_second_partial(this, z, v) result(Hv)
 
     class(discrete_lagrangian), intent(in)  :: this
     class(field)              , intent(in)  :: z, v
@@ -156,7 +156,7 @@ contains
   ! without values.
   !=====================================================================!
 
-  pure function discrete_structure(this) result(structure)
+  impure function discrete_structure(this) result(structure)
 
     class(discrete_lagrangian), intent(in)  :: this
     class(incidence_graph)    , allocatable :: structure

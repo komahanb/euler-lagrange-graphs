@@ -166,7 +166,7 @@ module graph_incidence
      ! Interface for the graph of one part; unallocated at a leaf.
      !----------------------------------------------------------------!
 
-     pure function inner_interface(this, part) result(graph)
+     impure function inner_interface(this, part) result(graph)
 
        import :: incidence_graph, int64
 

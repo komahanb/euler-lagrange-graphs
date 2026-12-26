@@ -1,8 +1,9 @@
 !=====================================================================!
 ! The front end of the contract, with an example family, polynomial. A
 ! physics and a network are composed into one Lagrangian and minimized,
-! a study is run with its own minimizer, and a field is restricted onto
-! the unisolvent points of the basis (Figure 14).
+! the last instant is a slice with its own multiplier, a study is run
+! with its own minimizer, and a field is restricted onto the unisolvent
+! points of the basis (Figure 14).
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -58,7 +59,7 @@ contains
   ! The unisolvent points of the polynomial family at its current order.
   !=====================================================================!
 
-  pure function polynomial_unisolvent_points(this) result(unisolvent_points)
+  impure function polynomial_unisolvent_points(this) result(unisolvent_points)
 
     class(polynomial), intent(in)  :: this
     class(manifold)  , allocatable :: unisolvent_points
@@ -87,9 +88,11 @@ end module operation_polynomial
 
 program front_end
 
-  use operation_field                , only : field, continuous_field, manifold, continuous_manifold
+  use iso_fortran_env                , only : dp => real64
+  use operation_field                , only : field, residual, manifold, continuous_manifold
+  use operation_field_functions      , only : integral, sin, tanh
   use operation_polynomial           , only : polynomial
-  use operation_lagrangian           , only : lagrangian
+  use operation_lagrangian           , only : lagrangian, assignment(=)
   use operation_continuous_lagrangian, only : continuous_lagrangian
   use operation_newton               , only : newton
   use operation_linear_solver        , only : gmres, inner_solve, leading_part
@@ -97,32 +100,60 @@ program front_end
 
   implicit none
 
-  type(continuous_manifold)  , target              :: omega
-  class(manifold)            , allocatable, target :: omega_h
-  type(continuous_lagrangian)                      :: L, physics, network
-  type(continuous_field)     , target              :: u, lambda, mu
-  type(continuous_field)                           :: misfit, motion, activation
-  class(field)               , allocatable         :: z, g, v, Hv, uh, zh, dz, Lh
+  type(continuous_manifold)                        :: time, design
+  type(continuous_lagrangian)                      :: physics
+  class(manifold)            , allocatable, target :: whole, omega, omega_h, first, last, weights
+  class(lagrangian)          , allocatable         :: L
+  class(residual)            , allocatable         :: motion, start, activation
+  class(field)               , allocatable         :: instant, final, u, act, weight, lambda, nu, mu, kappa, misfit
+  class(field)               , allocatable         :: network, ending, z, g, v, Hv, uh, zh, dz, Lh
+  real(dp)                                         :: amount
 
-  ! Omega, with a polynomial family as its basis, and its unisolvent
-  ! points, the discrete manifold omega_h
+  ! The product of time and design, whose last instant tf is a design
+  ! variable. Omega is the part up to tf, and last is where it ends
+  whole   = time * design
+  instant = whole % coordinate('t')
+  final   = whole % coordinate('tf')
+  omega   = whole % slice(whole % inequality(instant - final))
+  last    = whole % slice(instant - final)
+
+  ! Omega has a polynomial family as its basis, whose unisolvent points
+  ! are the discrete manifold omega_h
   allocate(polynomial :: omega % basis)
   omega_h = omega % basis % unisolvent_points()
 
-  ! The physics: its law and its multiplier; u, which the law fixes, is
-  ! a state
-  call physics % pair(motion, lambda)
+  ! The physics, a damped pendulum: the term of the law of its angle u
+  ! and its multiplier, and the law of the first instant; u, which the
+  ! laws fix, is a state
+  first  = whole % slice(instant)
+  u      = omega % unknown('u')
+  lambda = omega % unknown('lambda')
+  nu     = first % unknown('nu')
+  motion = omega % residual(u % derivative(instant) + sin(u))
+  start  = first % residual(u - 1.0_dp)
+  call physics % construct(motion, lambda)
 
-  ! The network: its activation is a law with its multiplier, and its
-  ! misfit is in the objective. act, which the activation fixes, is a
-  ! state; w, which no law fixes, is the design
-  call network % pair(activation, mu)
-  allocate(continuous_field :: network % J)
-  call network % J % add(misfit)
+  ! The network, written by the operators: its misfit is in the
+  ! objective, and its activation is a law with its multiplier. act,
+  ! which the activation fixes, is a state; weight, an unknown of the
+  ! factor design that no law fixes, is the design
+  weights    = omega % design()
+  weight     = weights % unknown('weight')
+  act        = omega % unknown('act')
+  mu         = omega % unknown('mu')
+  activation = omega % residual(act - tanh(weight * u))
+  misfit     = (act - u) ** 2
+  network    = integral(misfit, omega) + mu * activation
 
-  ! One Lagrangian, with the parts added
-  call L % add(physics)
-  call L % add(network)
+  ! The points of the last instant satisfy a law, so it has a multiplier
+  ! too, which tells what the objective gains when tf moves. A quantity
+  ! is read on it by the inner product
+  kappa  = last % unknown('kappa')
+  ending = kappa * last
+  amount = last % inner_product(misfit, misfit)
+
+  ! One Lagrangian, the sum of its parts
+  L = physics + nu * start + network + ending
 
   ! The default minimization, one with a partitioner given, and a study
   z = L % unknowns()

@@ -17,6 +17,9 @@ files="graph_incidence \
        operation_storage \
        operation_hardware \
        operation_lagrangian \
+       operation_field_arithmetic \
+       operation_field_functions \
+       material_body \
        operation_linear_solver \
        operation_newton \
        operation_partitioner \
@@ -30,5 +33,6 @@ for f in $files; do
     sources="$sources $here/$f.f90"
 done
 
-${FC:-gfortran-15} -std=f2023 -Wall -Wno-unused-dummy-argument -J "$build" $sources -o "$build/front_end"
+# The functions of a field have the names of the intrinsic ones, by intent
+${FC:-gfortran-15} -std=f2023 -Wall -Wno-unused-dummy-argument -Wno-intrinsic-shadow -J "$build" $sources -o "$build/front_end"
 echo " PASS : the interface compiles"

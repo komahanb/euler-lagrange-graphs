@@ -334,7 +334,7 @@ contains
   ! The graph of one part.
   !=====================================================================!
 
-  pure function machine_inner(this, part) result(graph)
+  impure function machine_inner(this, part) result(graph)
 
     class(machine)        , intent(in)  :: this
     integer(int64)        , intent(in)  :: part
