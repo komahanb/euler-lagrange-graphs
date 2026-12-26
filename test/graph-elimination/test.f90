@@ -11,7 +11,8 @@
 module elimination_fixture
   use iso_fortran_env, only : int64
   use util_precision, only : dp
-  use operation_elimination, only : elimination, entry_bytes
+  use operation_elimination, only : elimination
+  use operation_minimizer  , only : entry_bytes
   use operation_dense_direct, only : dense_direct
   use operation_gmres, only : gmres
   use operation_minimizer, only : solve_result, SOLVE_STORAGE_EXCEEDED, absolute
