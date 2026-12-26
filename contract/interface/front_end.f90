@@ -122,9 +122,9 @@ program front_end
   allocate(polynomial :: omega % basis)
   omega_h = omega % basis % unisolvent_points()
 
-  ! The physics, a damped pendulum: the term of the law of its angle u
-  ! and its multiplier, and the law of the first instant; u, which the
-  ! laws fix, is a state
+  ! The physics, an overdamped pendulum: the term of the law of its
+  ! angle u and its multiplier, and the law of the first instant; u,
+  ! which the laws fix, is a state
   first  = whole % slice(instant)
   u      = omega % unknown('u')
   lambda = omega % unknown('lambda')
