@@ -101,7 +101,7 @@ module operation_manifold
   use operation_spline   , only : spline_patch
   use view_directed_stored , only : stored_directed_graph
   use view_directed_product, only : product_graph, FIRST_FACTOR, SECOND_FACTOR
-  use operation_expression , only : expression, constant, operator(+), operator(*)
+  use operation_expression , only : expression, constant, coordinate, jet_form, operator(+), operator(*), operator(/)
   use operation_reference_element, only : quadrature_rule, CELL_SEGMENT
   use operation_family               , only : chain
   use operation_derivative_approximation, only : derivative_approximation
@@ -261,6 +261,9 @@ module operation_manifold
      procedure, private :: read_from
      procedure :: partition       => manifold_partition
      procedure :: coordinate      => manifold_coordinate
+     procedure :: parametrization => manifold_parametrization
+     procedure, private :: place_coordinate
+     procedure, private :: place_normal
      procedure :: integrate       => manifold_integrate
      procedure :: boundary        => manifold_boundary
      procedure :: submanifold     => manifold_submanifold
@@ -1192,9 +1195,151 @@ contains
     if (axis == 0) then
        error stop 'operation_manifold: the manifold has no coordinate named ' // trim(name)
     end if
+
+    place: if (this % parametrized() .and. trim(name) /= 't') then
+
+       c = this % place_coordinate(name, at)
+       return
+
+    end if place
+
     c = coordinate_field(this, name, axis)
 
   end function manifold_coordinate
+
+  !===================================================================!
+  ! Returns the coordinate x, y or z of a parametrized manifold, by its
+  ! name and its place among them: a function of the parameters, with
+  ! the derivative of each parameter by it, and the determinant.
+  !
+  ! Invalid input: a coordinate the manifold does not have.
+  !===================================================================!
+
+  impure function place_coordinate(this, name, row) result(coordinate_x)
+
+    class(continuous_manifold), intent(in) :: this
+    character(len=*)          , intent(in) :: name
+    integer                   , intent(in) :: row
+    type(continuous_field)                 :: coordinate_x
+    type(expression)                       :: determinant
+    integer                                :: num_parameters
+    integer                                :: column
+
+    num_parameters = size(this % place)
+
+    absent: if (row > num_parameters) then
+
+       error stop 'operation_manifold: the parametrized manifold has no coordinate named ' // trim(name)
+
+    end if absent
+
+    determinant = this % determinant()
+
+    coordinate_x % on              = this % identity
+    coordinate_x % name            = trim(name)
+    coordinate_x % index           = [0]
+    coordinate_x % component       = [this % place(row)]
+    coordinate_x % first_parameter = this % first_parameter
+
+    allocate(coordinate_x % parameter_slope(num_parameters + 1))
+
+    columns: do column = 1, num_parameters
+       coordinate_x % parameter_slope(column) = this % cofactor(row, column) / determinant
+    end do columns
+
+    coordinate_x % parameter_slope(num_parameters + 1) = determinant
+
+  end function place_coordinate
+
+  !===================================================================!
+  ! Returns the points of this manifold at the coordinates given, one
+  ! field for each coordinate of space in their order. All are fields of
+  ! one other manifold, a box, whose coordinates of space are the
+  ! parameters p, as many as the fields; they may read the design. The
+  ! manifold returned has the coordinates x, y and z of this one, and
+  ! the shape is exact at every mesh of the box:
+  !
+  !      box   = continuous_manifold(space=region('box'), design=a)
+  !      omega = space % parametrization(r * cos(b), r * sin(b), l).
+  !
+  ! With J_ik = dx_i/dp_k, D its determinant and C_ik its cofactors, and
+  ! m the normal of a face of the box:
+  !
+  !      dp_k/dx_i = C_ik / D    the derivative along x_i (derivative)
+  !      dV        = D dp        the integral (integral)
+  !      n dA      = C m dA_p    the normal of a face (normal).
+  !
+  ! The law of a density is its stationarity along x, y and z, stated
+  ! per unit of the parameters (stationarity). The manifold is
+  ! discretized as the box is, by a mesh of the parameters. Its unknowns
+  ! are declared on it and not on the box, whose identity it takes, so
+  ! that a face is where a parameter of the box takes a value:
+  !
+  !      inner = omega % boundary(box % coordinate('x'), 0.0_dp).
+  !
+  ! The determinant is above zero where the parametrization is one to
+  ! one and keeps the orientation; it is not tested here. This manifold
+  ! has the time and the design of the box.
+  !
+  ! Invalid input: a manifold without a region, fields of several
+  ! manifolds, or fields that read an unknown.
+  !===================================================================!
+
+  impure function manifold_parametrization(this, first, second, third) result(omega)
+
+    class(continuous_manifold), intent(in)           :: this
+    type(continuous_field)    , intent(in)           :: first
+    type(continuous_field)    , intent(in), optional :: second
+    type(continuous_field)    , intent(in), optional :: third
+    type(continuous_manifold)                        :: omega
+    type(continuous_field)    , allocatable          :: point(:)   ! the fields given
+    integer                                          :: row
+
+    space: if (.not. this % with_space .or. this % part /= WHOLE .or. this % parametrized()) then
+
+       error stop 'operation_manifold: a parametrization is of the points of a manifold of space'
+
+    end if space
+
+    order: if (present(third) .and. .not. present(second)) then
+
+       error stop 'operation_manifold: a parametrization gives the coordinates in their order'
+
+    end if order
+
+    given: if (present(third)) then
+       point = [first, second, third]
+    else if (present(second)) then
+       point = [first, second]
+    else
+       point = [first]
+    end if given
+
+    omega                   = this
+    omega % identity        = first % on
+    omega % first_parameter = merge(2, 1, this % with_time)
+
+    allocate(omega % place(size(point)))
+
+    rows: do row = 1, size(point)
+
+       several: if (.not. point(row) % on % matches(first % on)) then
+
+          error stop 'operation_manifold: a parametrization is by fields of one manifold'
+
+       end if several
+
+       omega % place(row) = jet_form(point(row) % graph(1))
+
+       unknowns: if (omega % place(row) % reads_state()) then
+
+          error stop 'operation_manifold: a parametrization reads the parameters and the design, and no unknown'
+
+       end if unknowns
+
+    end do rows
+
+  end function manifold_parametrization
 
   !===================================================================!
   ! Returns the integral of a field along one coordinate of the
@@ -1430,8 +1575,11 @@ contains
   ! data of a natural condition on the face. Each is a field of the
   ! region the face is a part of, as the fields a condition reads are.
   ! A component along a coordinate the region does not have is zero at
-  ! every site. Invalid input: a manifold that is no face of space, or
-  ! an intersection of faces.
+  ! every site. Of a face of a parametrized manifold it is the normal
+  ! times the area of the face over that of the box's, C m, so that a
+  ! force stated by it is per unit of the parameters, as the law is.
+  ! Invalid input: a manifold that is no face of space, or an
+  ! intersection of faces.
   !
   !      inner = omega % submanifold([r], [0.0_dp])
   !      n     = inner % normal()
@@ -1456,7 +1604,36 @@ contains
        n(a) % on = this % parent
     end do
 
+    if (this % parametrized()) n = this % place_normal()
+
   end function manifold_normal
+
+  !===================================================================!
+  ! Returns the normal of a face of a parametrized manifold times the
+  ! area of the face over that of the box's: C m, C the cofactors and m
+  ! the normal of the face of the box.
+  !===================================================================!
+
+  impure function place_normal(this) result(normal)
+
+    class(continuous_manifold), intent(in) :: this
+    type(continuous_field)                 :: normal(3)
+    integer                                :: row
+    integer                                :: column
+
+    rows: do row = 1, 3
+
+       normal(row)      = continuous_field(this, [0.0_dp])
+       normal(row) % on = this % parent
+
+       columns: do column = 1, merge(size(this % place), 0, row <= size(this % place))
+          normal(row) % component(1) = normal(row) % component(1) &
+               &                     + this % cofactor(row, column) * coordinate(this % normal_coordinate(column))
+       end do columns
+
+    end do rows
+
+  end function place_normal
 
   !===================================================================!
   ! Returns the coordinate of the component a of the normal of a face
@@ -1495,6 +1672,10 @@ contains
     if (allocated(this % design_parameter)) sub % design_parameter = this % design_parameter
     sub % part        = part
     sub % parent      = this % identity
+    sub % first_parameter = this % first_parameter
+
+    if (this % parametrized()) sub % place = this % place
+
     allocate(sub % unknown_name(0), sub % unknown_token(0), sub % pulled_back(0), sub % of_time_alone(0))
     allocate(sub % across_axis(0), sub % across_value(0))
 

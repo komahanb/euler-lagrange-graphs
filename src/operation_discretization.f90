@@ -2644,6 +2644,14 @@ contains
     coefficient = -1
     on_face     = this % points_on_face(j)
     position    = this % points % position(this % points % point_of(1, on_face(1)))
+
+    ! a condition that reads the normal, as in natural_condition: its
+    ! field alone is read here, for a natural condition takes no row
+    along_normal: if (this % reads_normal(j, i)) then
+       position = [position, spread(1.0_dp, 1, this % condition(j) % manifold % normal_coordinate(1) - 1 &
+            & - size(position)), spread(1.0_dp, 1, 3)]
+    end if along_normal
+
     call this % condition_relation(this % condition(j) % equation(i), this % points % expansion % values(), position, &
          & column_of, slopes, given, leaves)
     field = this % face_field(leaves)
@@ -3700,7 +3708,7 @@ contains
     real(dp), allocatable    :: slopes(:), flux_slopes(:), values(:), position(:), load_value(:), load_rate(:,:)
     real(dp), allocatable    :: rate(:), rate_slopes(:), force_slopes(:)
     real(dp)                 :: given, flux_given, alpha, data, outward, rate_given, force_given, alpha_rate, factor
-    integer                  :: reference, flux_reference
+    integer                  :: reference, flux_reference, num_loads
     logical                  :: designed, affine, along_normal
     integer                  :: j, i, g, a, b, r, q, dk, start, top, face_axis, m, s, node, k, f, highest, c
     logical                  :: found, formed, summed
@@ -3884,6 +3892,21 @@ contains
           if (.not. along_normal) placed(meet) = order
           dk = faces % derivative_index(placed)
           deallocate(placed, order)
+
+          ! the places of this condition's loads, one for each moment
+          ! but those of the history, site, node and coefficient
+          num_loads = size(load_point)
+          r         = count([(moment_kind(m, first, depth, instant_moment, implicit_moment) /= MOMENT_HISTORY, m = 1, nm)]) &
+               &    * faces % num_cells() * faces % num_nodes() * faces % num_coefficients()
+          load_point     = [load_point    , spread(0, 1, r)]
+          load_row       = [load_row      , spread(0, 1, r)]
+          load_value     = [load_value    , spread(0.0_dp, 1, r)]
+          load_condition = [load_condition, spread(j, 1, r)]
+          load_equation  = [load_equation , spread(i, 1, r)]
+          load_moment    = [load_moment   , spread(0, 1, r)]
+          load_unit      = [load_unit     , spread(0.0_dp, 1, r)]
+          load_rate      = reshape([load_rate, spread(0.0_dp, 1, r * size(values))], [size(values), size(load_value)])
+
           do m = 1, nm
              if (moment_kind(m, first, depth, instant_moment, implicit_moment) == MOMENT_HISTORY) cycle
              do s = 1, faces % num_cells()
@@ -3909,8 +3932,9 @@ contains
                 do c = 1, faces % num_nodes()
                    node = faces % node(c, s)
                    do k = 0, faces % num_coefficients() - 1
-                      load_point = [load_point, graph % vertex_of(m, node)]
-                      load_row   = [load_row, projected % coefficient_row(k, f)]
+                      num_loads             = num_loads + 1
+                      load_point(num_loads) = graph % vertex_of(m, node)
+                      load_row(num_loads)   = projected % coefficient_row(k, f)
                       if (along_normal) then
                          factor = faces % weight(1, s) * faces % basis(dk, k, c, 1, s) / this % elements % moment(k, node)
                       else if (size(meet) == 1) then
@@ -3920,15 +3944,13 @@ contains
                          factor = outward * faces % weight(1, s) * faces % basis(dk, k, c, 1, s) &
                               & / this % elements % moment(k, node)
                       end if
-                      load_value = [load_value, factor * data]
-                      load_rate = reshape([load_rate, factor * rate], [size(values), size(load_value)])
+                      load_value(num_loads)   = factor * data
+                      load_rate(:, num_loads) = factor * rate
                       ! the load's partial in the condition's value r, through
                       ! D = given / alpha - F_given and given = -r at zero
                       ! state
-                      load_condition = [load_condition, j]
-                      load_equation  = [load_equation, i]
-                      load_moment    = [load_moment, m]
-                      load_unit      = [load_unit, -factor / alpha]
+                      load_moment(num_loads) = m
+                      load_unit(num_loads)   = -factor / alpha
                    end do
                 end do
              end do

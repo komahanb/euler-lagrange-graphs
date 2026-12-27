@@ -90,9 +90,17 @@ module operation_field
      ! on, their coordinates and values; none for a face alone
      integer , allocatable :: meets_axis(:)
      real(dp), allocatable :: meets_value(:)
+     ! of a parametrized manifold and of its parts: its coordinates x,
+     ! y and z as functions of the parameters, the coordinates of space
+     ! of a box
+     type(expression), allocatable :: place(:)
+     integer                       :: first_parameter = 0   ! its number among the coordinates of the box
 
    contains
 
+     procedure :: parametrized => support_parametrized
+     procedure :: cofactor     => support_cofactor
+     procedure :: determinant  => support_determinant
      procedure :: same_support
 
   end type continuous_support
@@ -245,6 +253,12 @@ module operation_field
      logical                       :: design_coordinate = .false.
      logical                       :: chart_coordinate = .false.
      logical                       :: normal_component = .false.
+     ! Of a coordinate x of a parametrized manifold, a function of the
+     ! parameters and no parameter itself, so its number is zero: the
+     ! derivative of each parameter by x, after them the determinant of
+     ! the parametrization, and the number of the first parameter
+     type(expression), allocatable :: parameter_slope(:)
+     integer                       :: first_parameter = 0   ! its number among the coordinates of the box
      ! A direction in the design: its vector over the design
      ! coordinates
      real(dp)        , allocatable :: direction(:)
@@ -289,6 +303,10 @@ module operation_field
 
      ! The derivatives, the partials and the stationarity
      procedure :: derivative     => field_derivative
+     procedure, private :: parameter_field
+     procedure, private :: parameter_derivative
+     procedure, private :: parameter_stationarity
+     procedure, private :: forget_parameters
      procedure, private :: jet_component => field_jet_component
      procedure :: jet_form       => field_jet_form
      procedure :: partial        => field_partial
@@ -654,6 +672,89 @@ contains
   end function same_support
 
   !===================================================================!
+  ! Returns whether the coordinates of the support are functions of the
+  ! parameters of a box (place).
+  !===================================================================!
+
+  pure logical function support_parametrized(this)
+
+    class(continuous_support), intent(in) :: this
+
+    support_parametrized = allocated(this % place)
+
+  end function support_parametrized
+
+  !===================================================================!
+  ! Returns the cofactor of the derivative of the coordinate row of a
+  ! parametrized support by the parameter column.
+  !===================================================================!
+
+  impure function support_cofactor(this, row, column) result(cofactor)
+
+    class(continuous_support), intent(in) :: this
+    integer                  , intent(in) :: row
+    integer                  , intent(in) :: column
+    type(expression)                      :: cofactor
+    integer                               :: rows(2)      ! the coordinates after row, in turn
+    integer                               :: columns(2)   ! the numbers of the parameters after column, in turn
+
+    select case (size(this % place))
+    case (1)
+       cofactor = constant(1.0_dp)
+    case (2)
+
+       rows(1)    = 3 - row
+       columns(1) = this % first_parameter + 2 - column
+
+       sign: if (row == column) then
+          cofactor = partial_in_coordinate(this % place(rows(1)), columns(1))
+       else
+          cofactor = (-1.0_dp) * partial_in_coordinate(this % place(rows(1)), columns(1))
+       end if sign
+
+    case default
+
+       rows    = [mod(row, 3) + 1, mod(row + 1, 3) + 1]
+       columns = this % first_parameter + [mod(column, 3), mod(column + 1, 3)]
+
+       cofactor = partial_in_coordinate(this % place(rows(1)), columns(1)) &
+            &   * partial_in_coordinate(this % place(rows(2)), columns(2)) &
+            &   - partial_in_coordinate(this % place(rows(1)), columns(2)) &
+            &   * partial_in_coordinate(this % place(rows(2)), columns(1))
+
+    end select
+
+  end function support_cofactor
+
+  !===================================================================!
+  ! Returns the determinant of the derivatives of the coordinates of a
+  ! parametrized support by the parameters: its volume over that of the
+  ! box.
+  !===================================================================!
+
+  impure function support_determinant(this) result(determinant)
+
+    class(continuous_support), intent(in) :: this
+    type(expression)                      :: determinant
+    type(expression)                      :: term(size(this % place))   ! the expansion along the first coordinate
+    integer                               :: column
+
+    columns: do column = 1, size(this % place)
+       term(column) = partial_in_coordinate(this % place(1), this % first_parameter + column - 1) * this % cofactor(1, column)
+    end do columns
+
+    select case (size(this % place))
+    case (1)
+       determinant = term(1)
+    case (2)
+       determinant = term(1) + term(2)
+    case default
+       determinant = term(1) + term(2) + term(3)
+    end select
+
+  end function support_determinant
+
+  !===================================================================!
   ! Creates an unknown of a manifold: one expression leaf per
   ! component, numbered from first, a function of the coordinates
   ! named by its arguments
@@ -898,7 +999,36 @@ contains
     real(dp)                 , intent(in), optional :: from, to
     type(continuous_field)                          :: this
 
+    type(expression) :: determinant
+    integer          :: component_index
+
     this = f
+    call this % forget_parameters()
+
+    ! over a parametrized manifold, the integral over the parameters of
+    ! the field times the determinant
+    volume: if (over % parametrized() .and. .not. (over % part == TIME_FACTOR .or. over % part == DESIGN_FACTOR)) then
+
+       face: if (over % part == SPACE_FACE) then
+
+          error stop 'operation_field: the integral over a face of space of a parametrized manifold is not stated'
+
+       end if face
+
+       nested: if (allocated(this % integrand)) then
+
+          error stop 'operation_field: an integral over a parametrized manifold is of a field without an integral'
+
+       end if nested
+
+       determinant = over % determinant()
+
+       components: do component_index = 1, size(this % component)
+          this % component(component_index) = determinant * this % component(component_index)
+       end do components
+
+    end if volume
+
     this % declaration       = undeclared()
     this % integrated_over   = over % identity
     this % integrated_part   = over % part
@@ -3001,12 +3131,15 @@ contains
   !      u % derivative([t, x])  =  D_x D_t u,   replaced by u_tx
   !
   ! A field of several components: each component differentiated.
+  ! Along a coordinate of a parametrized manifold, the chain rule over
+  ! the parameters (parameter_derivative).
+  !
   ! Invalid input: an empty multi-index, an entry that is not a time or
   ! space coordinate of the field's manifold, or a field of several
   ! components with an integral over the region.
   !===================================================================!
 
-  function field_derivative(this, along) result(d)
+  recursive impure function field_derivative(this, along) result(d)
 
     class(continuous_field), intent(in) :: this
     type(continuous_field) , intent(in) :: along(:)
@@ -3017,6 +3150,14 @@ contains
     if (size(along) < 1) then
        error stop 'operation_field: derivative requires one coordinate at least'
     end if
+
+    parametrized: if (any([(allocated(along(k) % parameter_slope), k = 1, size(along))])) then
+
+       d = this % parameter_derivative(along)
+       return
+
+    end if parametrized
+
     do k = 1, size(along)
        if (along(k) % design_coordinate .or. along(k) % chart_coordinate .or. along(k) % normal_component .or. &
             & along(k) % coordinate < 1) then
@@ -3036,6 +3177,7 @@ contains
     ! the operator, one order per entry of the multi-index, replaced by
     ! jet components when the law is discretized
     d = this
+    call d % forget_parameters()
     d % index         = [(0, j = 1, size(this % component))]
     d % declaration   = undeclared()
     d % constant_term = 0.0_dp
@@ -3059,6 +3201,162 @@ contains
     end if
 
   end function field_derivative
+
+  !===================================================================!
+  ! Returns the derivative of the field along coordinates of which some
+  ! are of a parametrized manifold: along the first of these, x, by the
+  ! chain rule over the parameters p_1, p_2 and p_3, between the
+  ! entries of along before it and those after it:
+  !
+  !      du/dx = du/dp_1 dp_1/dx + du/dp_2 dp_2/dx + du/dp_3 dp_3/dx.
+  !
+  ! Invalid input: a coordinate of another manifold, and a field with an
+  ! integral over the region.
+  !===================================================================!
+
+  recursive impure function parameter_derivative(this, along) result(slope)
+
+    class(continuous_field), intent(in) :: this
+    type(continuous_field) , intent(in) :: along(:)
+    type(continuous_field)              :: slope
+    type(continuous_field)              :: before      ! the derivative along the entries before x
+    type(continuous_field)              :: term        ! that along one parameter
+    integer                             :: entry       ! the place of x in along
+    integer                             :: parameter   ! the place of p among the parameters
+    integer                             :: component_index
+
+    entry = findloc([(allocated(along(entry) % parameter_slope), entry = 1, size(along))], .true., dim=1)
+
+    another: if (.not. along(entry) % on % matches(this % on)) then
+
+       error stop 'operation_field: the derivative is along a coordinate of the field''s manifold'
+
+    end if another
+
+    nested: if (allocated(this % integrand)) then
+
+       error stop 'operation_field: a field with an integral over the region is differentiated along time alone'
+
+    end if nested
+
+    later: if (entry > 1) then
+
+       before = this % derivative(along(:entry - 1))
+       slope  = before % derivative(along(entry:))
+       return
+
+    end if later
+
+    first: if (size(along) > 1) then
+
+       before = this % derivative(along(:1))
+       slope  = before % derivative(along(2:))
+       return
+
+    end if first
+
+    parameters: do parameter = 1, size(along(1) % parameter_slope) - 1
+
+       term = this % derivative([along(1) % parameter_field(parameter)])
+
+       slopes: do component_index = 1, size(term % component)
+          term % component(component_index) = along(1) % parameter_slope(parameter) * term % component(component_index)
+       end do slopes
+
+       accumulate: if (parameter == 1) then
+          slope = term
+       else
+
+          components: do component_index = 1, size(term % component)
+             slope % component(component_index) = slope % component(component_index) + term % component(component_index)
+          end do components
+
+       end if accumulate
+
+    end do parameters
+
+  end function parameter_derivative
+
+  !===================================================================!
+  ! Returns the stationarity of a scalar field in an unknown along the
+  ! coordinates of a parametrized manifold, all of them, and any other:
+  ! that along the parameters of the field times the determinant, per
+  ! unit of the parameters.
+  !
+  ! Invalid input: some but not all of the coordinates of the manifold.
+  !===================================================================!
+
+  recursive impure function parameter_stationarity(this, in, along) result(slope)
+
+    class(continuous_field), intent(in) :: this
+    type(continuous_field) , intent(in) :: in
+    type(continuous_field) , intent(in) :: along(:)
+    type(continuous_field)              :: slope
+    type(continuous_field)              :: density               ! the field times the determinant
+    logical                             :: mapped(size(along))   ! which entries are of the parametrized manifold
+    integer                             :: entry
+    integer                             :: num_parameters
+    integer                             :: parameter             ! the place of one among them
+
+    mapped         = [(allocated(along(entry) % parameter_slope), entry = 1, size(along))]
+    entry          = findloc(mapped, .true., dim=1)
+    num_parameters = size(along(entry) % parameter_slope) - 1
+
+    some: if (count(mapped) /= num_parameters) then
+
+       error stop 'operation_field: the stationarity on a parametrized manifold is along all its coordinates'
+
+    end if some
+
+    density = this
+    call density % forget_parameters()
+
+    density % index       = [0]
+    density % declaration = undeclared()
+    density % component   = [along(entry) % parameter_slope(num_parameters + 1) * this % component(1)]
+
+    slope = density % stationarity(in, [pack(along, .not. mapped), &
+         &                          (along(entry) % parameter_field(parameter), parameter = 1, num_parameters)])
+
+  end function parameter_stationarity
+
+  !===================================================================!
+  ! Returns a parameter of the parametrized manifold that this field is
+  ! a coordinate of, by its place among them: a coordinate of the box.
+  !===================================================================!
+
+  impure function parameter_field(this, place) result(parameter)
+
+    class(continuous_field), intent(in) :: this
+    integer                , intent(in) :: place
+    type(continuous_field)              :: parameter                    ! the coordinate of the box
+    character(len=1)       , parameter  :: names(3) = ['x', 'y', 'z']   ! of the coordinates of the box
+
+    parameter % on         = this % on
+    parameter % name       = names(place)
+    parameter % coordinate = this % first_parameter + place - 1
+    parameter % index      = [0]
+    parameter % component  = [coordinate(parameter % coordinate)]
+
+    allocate(parameter % argument(1))
+    parameter % argument(1) = names(place)
+
+  end function parameter_field
+
+  !===================================================================!
+  ! Removes what makes a field a coordinate of a parametrized manifold,
+  ! of a field formed from such a coordinate.
+  !===================================================================!
+
+  pure subroutine forget_parameters(this)
+
+    class(continuous_field), intent(inout) :: this
+
+    if (allocated(this % parameter_slope)) deallocate(this % parameter_slope)
+
+    this % first_parameter = 0
+
+  end subroutine forget_parameters
 
   !===================================================================!
   ! Returns the field with every derivative operator of its components
@@ -3210,6 +3508,7 @@ contains
        error stop 'operation_field: the partial derivative is in a scalar component'
     end if
     d = this
+    call d % forget_parameters()
     d % index       = [(0, k = 1, size(this % component))]
     d % declaration = undeclared()
 
@@ -3284,6 +3583,7 @@ contains
     orders(:size(rate_order)) = rate_order
 
     d = this
+    call d % forget_parameters()
     d % index       = [(0, k = 1, size(this % component))]
     d % declaration = undeclared()
     do k = 1, size(this % component)
@@ -3384,10 +3684,17 @@ contains
   !                              + D_x D_x (df/du_xx) + ...
   !      along [x, y]      ... + D_x D_y (df/du_xy)
   !
-  ! Invalid input as for one coordinate.
+  ! Along the coordinates of a parametrized manifold, all of them, it is
+  ! the stationarity along the parameters of the field times the
+  ! determinant, per unit of the parameters: the determinant is inside
+  ! the outer derivatives, so that they stay fluxes. A term added to it
+  ! is times the determinant too.
+  !
+  ! Invalid input as for one coordinate, and some but not all of the
+  ! coordinates of a parametrized manifold.
   !===================================================================!
 
-  function field_stationarity_along(this, in, along) result(d)
+  recursive impure function field_stationarity_along(this, in, along) result(d)
 
     class(continuous_field), intent(in) :: this
     type(continuous_field) , intent(in) :: in, along(:)
@@ -3405,6 +3712,14 @@ contains
     if (size(in % component) /= 1 .or. (in % index(1) < 1 .and. .not. in % design_coordinate)) then
        error stop 'operation_field: the stationarity is in a scalar unknown of the manifold or a design coordinate'
     end if
+
+    parametrized: if (any([(allocated(along(k) % parameter_slope), k = 1, size(along))])) then
+
+       d = this % parameter_stationarity(in, along)
+       return
+
+    end if parametrized
+
     form = jet_form(this % component(1))
     d = this % partial(in)
     do k = 1, size(along)

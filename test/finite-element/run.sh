@@ -1,5 +1,5 @@
 #!/bin/bash
-# build the library, the element suite and its four programs; make the
+# build the library, the element suite and its six programs; make the
 # meshes by gmsh from the square of graph-scheme, from mixed.geo and
 # from periodic.geo, by hybrid.py through gmsh's python api, and the
 # periodic cube by box_3d.py of the Taylor-Green vortex; run the laws,
@@ -8,7 +8,7 @@
 # the clamped beam and plate and the elastic plate, by splines and by
 # the Hermite cubic, then the law of the sixth order by splines and by
 # triangles, then the laws of flow and of periodic regions, then the
-# naming law.
+# laws on a parametrized manifold, then the naming law.
 set -e
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -45,5 +45,6 @@ done
 ./run_fourth
 ./run_sixth
 ./run_flow
+./run_parametrized
 
 bash "$here/../../check_naming.sh" "$here/../.."
