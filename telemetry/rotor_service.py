@@ -1,4 +1,4 @@
-"""The rotorcraft, airfoil, cantilever and stem programs as a claude.ai connector.
+"""The rotorcraft, airfoil, cantilever, stem and airplane programs as a claude.ai connector.
 
 The service runs fixed executables, one run at a time: programs that declare their own setup
 (telemetry_link), rotorcraft_dynamics, pitching_plunging_airfoil, cantilever_topology, flower_stem,
@@ -503,6 +503,21 @@ def stem_designs(values, entries):
     return values['analysis'] == 'design'
 
 
+def airplane_results(records, log):
+    """The results of the airplane: every record by its kind, the points of the skins and their motions to a
+    tenth of a millimetre. With more than 8 cells the motions are left out, so that the answer stays of a
+    size that a page reads; run.json's directory holds every record."""
+    out = declared_results(records, log)
+    skins = out['records'].get('geometry', [])
+    if skins and max(len(r['x']) for r in skins) > 128:
+        out['records'].pop('motion', None)
+    for kind in ('geometry', 'motion'):
+        if kind in out['records']:
+            out['records'][kind] = [{k: [round(x, 4) for x in v] if isinstance(v, list) else v
+                                     for k, v in r.items()} for r in out['records'][kind]]
+    return out
+
+
 AZIMUTHS = (0, 90, 180, 270)
 SCENARIOS = ('collective', 'longitudinal', 'lateral', 'custom')
 
@@ -743,6 +758,8 @@ PROGRAMS = {
     'cantilever': Declared('cantilever', 'cantilever_topology', {'spans': 32, 'material': 16},
                            lambda values, entries: True, declared_results, images=True),
     'stem': Declared('stem', 'flower_stem', {'spans': 48, 'elements': 32}, stem_designs, declared_results),
+    'airplane': Declared('airplane', 'airplane_geometry_lagrangian', {'cells': 16},
+                         lambda values, entries: values['task'] == 'least_drag', airplane_results),
     'van_der_pol': Declared('van_der_pol', 'van_der_pol_studies', {}, lambda values, entries: False,
                             declared_results, instants=van_der_pol_instants,
                             scenarios=lambda values: [values['study']]),
@@ -1063,7 +1080,7 @@ def server(args, runs, secret):
         fixed by the service (flight_a and satellite_a: one rigid body, the parts its mass properties;
         flight_b: each control surface a rigid body on its hinge; satellite_b: each reaction wheel a rigid
         body on its axle), airfoil (the pitching and plunging airfoil), cantilever (the material of a cantilever),
-        stem (the stem of a flower) or van_der_pol (the studies of the van der Pol oscillator in the paper
+        stem (the stem of a flower), airplane (the geometry of an airplane as one Lagrangian) or van_der_pol (the studies of the van der Pol oscillator in the paper
         on graph time integrators). For each entry, its name, its group, its kind (real,
         integer, choice, points, text), its default, its bounds (low, high, open_low, open_high, step) or
         its choices, the choice of another entry under which alone it applies, and its meaning. An entry
@@ -1142,6 +1159,28 @@ def server(args, runs, secret):
         first, then a radius to each span from it, and the saving of volume. With analysis = margin the
         stem of one radius (radius in m; 0: r_s, at which the head alone buckles at safety times its
         weight) reports its margin and the rate of the margin along each span's radius.
+
+        airplane: the geometry of an airplane as one Lagrangian: the fuselage, wing, tail, fin, engine and
+        pylon, their skins and their joints. airplane is the airplane to start from, and changes gives its
+        numbers other values, a row each: the place of the number among the records number, from 1, and the
+        value. The records: corner (name, value: at most zero where a joint exists; with one above zero the
+        program stops there), measures (volume, area, length of the joints), number (name, value, the
+        derivatives volume, area and length by the adjoint, tangent_volume and tangent_area by the tangent),
+        geometry (the points of each skin) and motion (the derivatives of the points of a skin by a number).
+        With task = minimize the airplane is first changed, in stages (stage), to the one of least area of
+        skin whose numbers are within the limits given by the airplane bounds, and then measured.
+        aerodynamics = strip_theory or lifting_line adds the balance of a flight: three forces and three
+        moments are zero for the thrust, the bank, the angle of attack, the elevator, the aileron and the
+        rudder. structure = beam deforms the wing by its lift and gives its stress; rigid does not. method,
+        degree and span_points are the discretization along the span; speed, air_density, sideslip (degrees),
+        load_factor and engines the flight; payload_mass, engine_mass, payload_place and skin_thickness (mm)
+        the masses. The records: flight (thrust and drag in N, the angles in rad, mass, weight, stability over
+        the mean chord), strip (per surface and side along its span: circulation, downwash, with a beam the
+        deflection, twist and stress) and drag (its derivatives by every number, kN per unit). task =
+        least_drag needs an air model and structure = beam: least drag whose lift is the weight, the stress at
+        most the yield stress over stress_factor, the stability at least least_stability, and the bounds of
+        the shape; the records least (names, start, values) and constraint (value at most zero, multiplier).
+        It takes some minutes.
 
         flight: the flight of a rigid aircraft whose skins are NURBS, trimmed level at the speed stated
         (its pitch, a constant deflection of the elevator and the thrust the design of a Lagrangian on the
