@@ -411,6 +411,7 @@ module airplane_geometry
      procedure          :: area                   => airplane_area
      procedure          :: length                 => airplane_length
      procedure          :: check_joints           => airplane_check_joints
+     procedure          :: estimate_joints        => airplane_estimate_joints
      procedure          :: constraints            => airplane_constraints
      procedure          :: free                   => airplane_free
      procedure          :: send_geometries        => airplane_send_geometries
@@ -1877,7 +1878,91 @@ contains
 
     end do gaps
 
+    if (all(this % gaps <= 1.0e-6_dp)) call this % estimate_joints()
+
   end subroutine airplane_check_joints
+
+  !===================================================================!
+  ! Estimates each joint at the leading and at the trailing edge of its
+  ! surface, where the law of the host is zero. The law has no square
+  ! root, so an estimate ahead of the host still has a value there. The
+  ! skin of the joint is then computed from these two distances.
+  !===================================================================!
+
+  impure subroutine airplane_estimate_joints(this)
+
+    class(airplane)            , intent(inout) :: this
+    class(component)           , pointer       :: host
+    class(component)           , pointer       :: surface
+    type(continuous_manifold)                  :: omega
+    type(discrete_manifold)                    :: omega_h
+    type(surface_point)                        :: corner
+    type(continuous_field)                     :: one
+    type(continuous_field)                     :: distance
+    type(continuous_field)     , allocatable   :: laws(:)
+    type(continuous_residual)                  :: edge_laws
+    type(continuous_residual)                  :: design_laws
+    type(continuous_lagrangian)                :: L
+    type(discrete_lagrangian)                  :: Lh
+    type(discrete_field)                       :: solution
+    type(discrete_field)                       :: edge
+    character(len=32)          , allocatable   :: names(:)
+    real(dp)                   , allocatable   :: estimates(:)
+    integer                                    :: entry
+    integer                                    :: choice
+    integer                                    :: place
+
+    omega = this % omega
+    one   = continuous_field(omega, [1.0_dp])
+    allocate(laws(2 * size(this % joints)), names(2 * size(this % joints)), estimates(2 * size(this % joints)))
+
+    joints: do entry = 1, size(this % joints)
+
+       host    => this % component(trim(this % joints(entry) % host))
+       surface => this % component(trim(this % joints(entry) % surface))
+
+       select type (surface)
+       class is (lifting_surface)
+
+          edges: do choice = 1, 2
+
+             place            = 2 * (entry - 1) + choice
+             names(place)     = surface % name // '_' // trim(this % joints(entry) % host) // '_' // trim(CORNER_NAMES(choice)) // '_edge'
+             estimates(place) = this % joints(entry) % estimate(choice)
+             distance         = omega % unknown(trim(names(place)))
+             corner           = surface % point(CORNER_ANGLES(choice) * one, distance, one)
+
+             ways: if (surface % direction == 'z') then
+                laws(place) = host % law(corner % axial, corner % lateral, surface % number(2) + distance)
+             else
+                laws(place) = host % law(corner % axial, surface % number(2) + distance, corner % lateral)
+             end if ways
+
+          end do edges
+
+       end select
+
+    end do joints
+
+    omega_h     = this % discretize(1, 0)
+    edge_laws   = continuous_residual(omega, laws)
+    design_laws = this % design_values()
+    L = integral(this % densities(1, 0), over = omega) + edge_laws % multiplier('lambda') * edge_laws &
+         & + design_laws % multiplier('kappa') * design_laws
+    Lh = restriction(L, onto = omega_h)
+
+    call Lh % minimize(solution, from = restriction(continuous_field(omega, estimates), onto = omega_h))
+
+    values: do entry = 1, size(this % joints)
+       both: do choice = 1, 2
+
+          edge                                    = solution % fields([names(2 * (entry - 1) + choice)])
+          this % joints(entry) % estimate(choice) = edge % value(1, 1)
+
+       end do both
+    end do values
+
+  end subroutine airplane_estimate_joints
 
   !===================================================================!
   ! Sends the points of every skin at a solution to a page, with the two
