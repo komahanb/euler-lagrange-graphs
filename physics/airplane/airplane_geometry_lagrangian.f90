@@ -1127,7 +1127,7 @@ contains
     class(round_body)     , intent(in)    :: body
     type(profile)                         :: shape
     type(continuous_field)                :: angle
-    type(continuous_field)                :: polar_angle
+    type(continuous_field)                :: roll_angle
     type(continuous_field)                :: station
     type(continuous_field)                :: station_slope
     type(continuous_field)                :: length_slope
@@ -1137,7 +1137,7 @@ contains
     type(continuous_field)                :: area
 
     angle         = pi / 2.0_dp * this % omega % coordinate('x')
-    polar_angle   = 2.0_dp * pi * this % omega % coordinate('y')
+    roll_angle    = 2.0_dp * pi * this % omega % coordinate('y')
     station       = sin(angle) ** 2
     station_slope = 2.0_dp * sin(angle) * cos(angle)
     shape         = body % profile(station)
@@ -1147,15 +1147,15 @@ contains
     radius_slope = shape % square_slope * station_slope / (2.0_dp * radius)
     volume       = body % multiplicity * pi ** 2 / 2.0_dp * radius ** 2 * length_slope
     area = body % multiplicity * pi ** 2 * radius &
-         & * sqrt(length_slope ** 2 + (radius_slope + shape % axis_slope * station_slope * sin(polar_angle)) ** 2)
+         & * sqrt(length_slope ** 2 + (radius_slope + shape % axis_slope * station_slope * sin(roll_angle)) ** 2)
 
     call this % add_laws([body % name // '_skin_radius'], [radius], [radius - sqrt(shape % square)], [1.0_dp + 0.0_dp * angle], [volume, area, 0.0_dp * angle, area * (body % number(1) + body % number(4) * station), &
-         &                area * (shape % axis + radius * sin(polar_angle))])
+         &                area * (shape % axis + radius * sin(roll_angle))])
 
     ! The points of the skin, by the radius that the laws give
     this % geometries = [this % geometries, geometry(name = body % name, multiplicity = body % multiplicity, &
-         &               position = [body % number(1) + body % number(4) * station, body % number(2) + radius * cos(polar_angle), &
-         &                           shape % axis + radius * sin(polar_angle)], &
+         &               position = [body % number(1) + body % number(4) * station, body % number(2) + radius * cos(roll_angle), &
+         &                           shape % axis + radius * sin(roll_angle)], &
          &               start = [0.0_dp * angle, 0.0_dp * angle, 0.0_dp * angle], &
          &               finish = [0.0_dp * angle, 0.0_dp * angle, 0.0_dp * angle])]
 

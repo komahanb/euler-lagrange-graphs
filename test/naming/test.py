@@ -53,6 +53,14 @@ class NamingChecks(unittest.TestCase):
         self.check_source("src/util_example.f90", "integer :: ceiling\n", False)
         self.check_source("test/example.f90", "integer :: ceiling_gb\n", False)
 
+    def test_mechanical_term(self):
+        for source in ["real :: roll_angle\n", "real :: wing_roll_angle\n", "real :: roll_angle_slope\n", "! the roll angle\nreal :: angle\n"]:
+            with self.subTest(source=source):
+                self.check_source("src/util_example.f90", source, True)
+        for source in ["real :: roll\n", "real :: roll_kept\n", "real :: kept_roll_angle\n", "! a roll\nreal :: angle\n"]:
+            with self.subTest(source=source):
+                self.check_source("src/util_example.f90", source, False)
+
     def test_shell_declarations(self):
         for source in ["kept_inner=1\n", "f() { local kept_inner; }\n", "local x kept_inner=1\n",
                        "declare -i kept_inner=1\n", "true; kept_inner=1\n", "if true; then kept_inner=1; fi\n",

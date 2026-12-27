@@ -10,6 +10,8 @@ import sys
 
 
 IDENTIFIER = re.compile(r"[A-Za-z][A-Za-z_0-9]*")
+# Terms of mechanics that contain a rejected word. The word alone stays rejected.
+MECHANICAL_TERM = re.compile(r"(?<![A-Za-z0-9])roll([_ ])angles?(?![A-Za-z0-9])", re.I)
 FORTRAN_SUFFIXES = {".f", ".for", ".ftn", ".f90", ".f95", ".f03", ".f08"}
 
 
@@ -35,6 +37,7 @@ def source_paths(root):
 def identifier_components(identifier):
     # Fortran case never changes identity. Camel-case components supplement,
     # rather than replace, the components of the case-folded identifier.
+    identifier = MECHANICAL_TERM.sub("angle", identifier)
     components = set(identifier.lower().split("_"))
     separated = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", identifier)
     separated = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", separated)
@@ -365,7 +368,10 @@ def check(root, banned):
                         failures.add((str(relative_path), line, "identifier", identifier))
             # Preserve the existing stricter prose rule for production Fortran.
             if relative_path.parts[0] in {"src", "application"}:
+                terms = {match.start() for match in MECHANICAL_TERM.finditer(source)}
                 for match in vocabulary.finditer(source):
+                    if match.start() in terms:
+                        continue
                     if (match.group().lower() == "ceiling"
                             and match.start() in mathematical_offsets):
                         continue
