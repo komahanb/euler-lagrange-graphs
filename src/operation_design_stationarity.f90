@@ -939,8 +939,7 @@ contains
   ! members: kappa(:, :, p), the multipliers of the design of its p-th
   ! member, and, by BFGS, functional_kappa(:, m, p), -dc_m/ds of the
   ! m-th functional of an inequality of its p-th member; solved false
-  ! where a block of its march did not converge, a join stopping the
-  ! program there instead
+  ! where a block of its march did not converge
   !===================================================================!
 
   subroutine marched(this, k, solutions, kappa, functional_kappa, solved)
@@ -961,9 +960,9 @@ contains
       if (allocated(iterate % parts)) then
          if (this % quasi) then
             call iterate % joined_zero_at_design(this % estimates(e1:e2), solutions(e1:e2), kappa, &
-                 & functional_kappa, this % by)
+                 & functional_kappa, solved, this % by)
          else
-            call iterate % joined_zero_at_design(this % estimates(e1:e2), solutions(e1:e2), kappa, by=this % by)
+            call iterate % joined_zero_at_design(this % estimates(e1:e2), solutions(e1:e2), kappa, converged=solved, by=this % by)
          end if
          return
       end if

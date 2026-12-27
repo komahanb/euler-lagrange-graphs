@@ -1225,16 +1225,19 @@ contains
   ! sweep, every part's objective removed and the functional the
   ! objective alone, the parts' multipliers summed: a functional of one
   ! part reads the others through the unknowns they share. Zero for an
-  ! inequality on the design alone.
+  ! inequality on the design alone. With converged present, a block that
+  ! does not converge ends the march, converged false and no solution
+  ! formed, where it stops the program without it.
   !===================================================================!
 
-  subroutine joined_zero_at_design(this, estimates, solutions, kappa, functional_kappa, by)
+  subroutine joined_zero_at_design(this, estimates, solutions, kappa, functional_kappa, converged, by)
 
     class(discrete_minimand), intent(in)            :: this
     type(discrete_field)    , intent(in)            :: estimates(:)
     type(discrete_field)    , intent(out)           :: solutions(:)
     real(dp), allocatable   , intent(out)           :: kappa(:,:,:)
     real(dp), allocatable   , intent(out), optional :: functional_kappa(:,:,:)
+    logical                 , intent(out), optional :: converged
     type(discrete_minimizer), intent(in) , optional :: by
 
     type(discrete_minimizer)        :: M_h
@@ -1248,7 +1251,10 @@ contains
     call system_clock(tick, rate)
     M_h = this % minimizer_paired(by)
     if (verbosity >= 2) print '(a)', M_h % tree()
-    call M_h % marched(this, estimates, solutions, state=state)
+    call M_h % marched(this, estimates, solutions, converged, state)
+    if (present(converged)) then
+       if (.not. converged) return
+    end if
     call system_clock(tock)
     if (verbosity >= 1) print '(a,f10.3,a,i0,a)', 'the march with its expansions and its adjoint took ', &
          & real(tock - tick, dp) / real(rate, dp), ' s; resident memory ', resident_kilobytes() / 1024, ' MB'
