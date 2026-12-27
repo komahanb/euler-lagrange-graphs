@@ -47,6 +47,116 @@
 ! side, so the result is wrong. omega = omega * line is the same case.
 ! tools/check_format.py refuses both.
 !
+! Four errors tell whether a manifold and its basis can be trusted. Each
+! is one call on any kind of manifold, written once, and zero to
+! round-off where its property is satisfied. Use them before a result is
+! believed, and again after a mesh, a basis, a scheme or a shape is
+! changed. The tables state what each one checks on the manifolds of an
+! application.
+!
+! inverse_error(uh): restriction undoes prolongation, R P = I. A field
+! given by its values gives the same values back.
+!
+!  manifold      zero when                  a larger value shows
+!  ------------- -------------------------- --------------------------
+!  time          the values at the          instants that coincide, or
+!                instants determine the     a wrong order of the
+!                polynomial of the scheme   stages
+!  finite        the reconstruction in a    a reconstruction that
+!  volumes       cell keeps the value of    loses mass
+!                the cell
+!  finite        a shape function is one    a wrong shape function, or
+!  elements      at its own node and zero   nodes numbered in a wrong
+!                at the others              order
+!  splines       the points determine       a point missing in a knot
+!                every control value        span
+!  tiers         a rigid motion, read back  a coarse tier that its
+!                from the elastic body, is  fine tier does not contain
+!                the same motion
+!  processors    a value sent to a halo     a halo that names the
+!                and read back is the same  wrong member
+!                value
+!  design        the shape gives back the   two sets of numbers that
+!                numbers it was made from   make one shape.
+!
+! adjoint_error(u, vh): restriction and prolongation are adjoint,
+! R^T M_h = M P. The two inner products of a field and a discrete field
+! are the same number.
+!
+!  manifold      zero when                  a larger value shows
+!  ------------- -------------------------- --------------------------
+!  time          the weights of the         a reverse march that is
+!                instants are those of the  not the adjoint of the
+!                scheme                     march
+!  finite        a cell weighs its value    wrong volumes of the cells
+!  volumes       by its volume
+!  finite        the loads at the nodes do  too few quadrature points,
+!  elements      the work of the load on    or loads that are not
+!                the element                consistent
+!  tiers         the force passed down      work gained or lost
+!                does the work of the       between two fidelities
+!                motion passed up
+!  shared skin   the load on the structure  energy made where fluid
+!                does the work of the flow  and structure meet
+!                on it
+!  processors    the sum of the shares is   a share that is lost, or
+!                the adjoint of the copy    counted twice
+!                to the halo
+!  design        the gradient at the        a wrong gradient of the
+!                points is passed to the    objective, with a correct
+!                numbers by the adjoint of  state
+!                the shape.
+!
+! projection_error(u): what the basis loses of a field, the norm of
+! (I - P R) u. It is the discretization error, so it need not be zero:
+! it must fall when the basis is enriched.
+!
+!  manifold      small when                 a large value shows
+!  ------------- -------------------------- --------------------------
+!  time          the polynomials of the     steps too long for a fast
+!                scheme contain the motion  change
+!  finite        the reconstruction         cells too large at a shock
+!  volumes       contains the field         or in a boundary layer
+!  finite        the shape functions        elements too large, or a
+!  elements      contain the field          degree too low
+!  shape         the mesh contains the      cells too large where the
+!                curved skin and its        skin bends, or at a joint
+!                joints
+!  tiers         the coarse tier contains   a motion that needs the
+!                the motion                 finer tier
+!  design        the numbers can make the   an optimum that the
+!                shape                      numbers cannot reach.
+!
+! closure_error(u, x): the manifold is closed by its boundary. The
+! integral of a derivative is that of the values on the boundary,
+! < du/dx, 1 > = < u, n_x >, which is Gauss's theorem.
+!
+!  manifold      zero when                  a larger value shows
+!  ------------- -------------------------- --------------------------
+!  time          the integral of du/dt is   a derivative and a
+!                u(T) - u(0)                quadrature of the scheme
+!                                           that do not match
+!  finite        the normals of a cell add  a uniform flow that
+!  volumes       up to zero                 produces a false force
+!  finite        integration by parts is    too few quadrature points,
+!  elements      satisfied                  or a wrong boundary term
+!  space * time  the change inside is the   mass gained or lost as the
+!                flux through the walls     mesh moves
+!  processors    the faces that two parts   a face that is missing, or
+!                share cancel               counted twice
+!  design        the integral of dJ/ds is   a wrong derivative of the
+!                the difference of J at     objective
+!                the two ends.
+!
+! On a nodal basis restriction and prolongation change nothing, so the
+! first three are zero there and show nothing: call them on the manifold
+! whose basis is a family. The first two show that the discrete side
+! agrees with itself, not that it is accurate. projection_error can fall
+! while the derivative by a design variable stays wrong, when the pieces
+! do not meet: closure_error and its derivative by that variable show
+! it. No error shows that a law is stated wrongly; a second computation,
+! apart from the first, does.
+!
 ! The field, the manifold and the basis name each other, so they share
 ! one module, together with their concretions: the continuous and
 ! discrete field, the continuous and discrete residual, the continuous
@@ -198,6 +308,7 @@ module operation_field
      procedure                    , non_overridable :: inverse_error
      procedure                    , non_overridable :: adjoint_error
      procedure                    , non_overridable :: projection_error
+     procedure                    , non_overridable :: closure_error
      procedure                    , non_overridable :: enrich
 
      ! The operators on manifolds
@@ -1141,6 +1252,42 @@ contains
     distance = sqrt(this % inner_product(v, v))
 
   end function projection_error
+
+  !=====================================================================!
+  ! closure_error: Gauss's theorem, < du/dx, 1 > = < u, n_x >.
+  ! Differentiate u along a coordinate and integrate over the manifold.
+  ! Take u on the boundary and integrate it times the component of the
+  ! outward normal along that coordinate. You get the same number.
+  ! The error is the gap between the two numbers. It is above round-off
+  ! when the derivative, the quadrature, the normal and the boundary do
+  ! not belong together.
+  !
+  ! For u = 1 the derivative is zero, so the normals of the boundary add
+  ! up to zero. A skin that has no volume behind it is checked by that
+  ! sum alone, skin % inner_product(skin % normal(x), one): for any
+  ! other u on a curved skin the theorem has a term in the curvature.
+  !
+  ! The sum must be zero for every design, so its derivative by a design
+  ! variable must be zero too. Check both where components are joined: a
+  ! gap that falls with the mesh can still move with the design.
+  !=====================================================================!
+
+  impure function closure_error(this, u, coordinate) result(gap)
+
+    class(manifold), intent(in), target  :: this
+    class(field)   , intent(in)          :: u, coordinate
+    real(dp)                             :: gap
+    class(manifold), allocatable, target :: ends
+    class(field)   , allocatable         :: slope, one, edge, component
+
+    slope     = u % derivative(coordinate)
+    one       = u ** 0
+    ends      = this % boundary()
+    edge      = u % restriction(ends)
+    component = ends % normal(coordinate)
+    gap       = abs(this % inner_product(slope, one) - ends % inner_product(edge, component))
+
+  end function closure_error
 
   !=====================================================================!
   ! One enrichment of the basis, written once, for z on this manifold
