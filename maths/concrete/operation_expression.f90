@@ -20,8 +20,10 @@
 !
 ! The variables of an expression are its coordinates, its unknowns and
 ! the derivatives of its unknowns. evaluate returns the value, the
-! gradient and the hessian in them, at many points together. Every
-! derivative of a Lagrangian is made from these three.
+! gradient and the hessian in them, at many points together. A
+! coordinate is given at the points, so its entries in the last two are
+! zero; differentiate gives the derivative along it. Every derivative of
+! a Lagrangian is made from these three.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -663,7 +665,8 @@ contains
   ! its hessian in its variables. x has a row for each point and a
   ! column for each variable, in the order of variables(). The gradient
   ! is one pass backward; the hessian is one pass forward and one
-  ! backward for each variable.
+  ! backward for each unknown. The passes leave out the nodes that read
+  ! no unknown, since their derivatives are zero.
   !=====================================================================!
 
   pure subroutine evaluate(this, variable_values, value, gradient, hessian)
@@ -674,12 +677,19 @@ contains
     real(dp)         , intent(out), optional                                 :: gradient(:,:), hessian(:,:,:)
     integer                                                                  :: place(size(variable_values, 2))
     real(dp)         , dimension(size(variable_values, 1), this % num_nodes) :: forward, adjoint, increment, curvature, slope, bend
-    logical          , dimension(this % num_nodes)                           :: read, is_moving, is_curved
+    logical          , dimension(this % num_nodes)                           :: read, is_free, is_moving, is_curved
     integer                                                                  :: num_operands(this % num_nodes)
-    integer                                                                  :: column, item, left, right
+    logical                                                                  :: is_arriving(2)   ! the curvature, at each operand
+    integer                                                                  :: column, item, left, right, side
 
     place = this % variables()
     read  = this % reads()
+
+    ! A sum, a product, a quotient and the greater have two operands, a
+    ! power and the functions after it one
+    num_operands = merge(1, 0, this % node(1, :this % num_nodes) >= POWER)
+
+    where (any(spread(this % node(1, :this % num_nodes), 2, 4) == spread([SUM, PRODUCT, QUOTIENT, GREATER], 1, this % num_nodes), 2)) num_operands = 2
 
     seeds: do column = 1, size(place)
        forward(:, place(column)) = variable_values(:, column)
@@ -713,12 +723,17 @@ contains
 
     if (.not. present(gradient)) return
 
+    ! The nodes that read an unknown, the only ones with a derivative
+    unknowns: do item = 1, this % root
+       is_free(item) = read(item) .and. (any(this % node(1, item) == [UNKNOWN, DERIVATIVE]) .or. any(is_free(this % node(2:1 + num_operands(item), item))))
+    end do unknowns
+
     adjoint                 = 0.0_dp
     adjoint(:, this % root) = 1.0_dp
 
     adjoints: do item = this % root, 1, -1
 
-       if (.not. read(item)) cycle adjoints
+       if (.not. is_free(item)) cycle adjoints
 
        left  = this % node(2, item)
        right = this % node(3, item)
@@ -751,21 +766,18 @@ contains
     end do adjoints
 
     gradient_columns: do column = 1, size(place)
-       gradient(:, column) = adjoint(:, place(column))
+       gradient(:, column) = merge(adjoint(:, place(column)), 0.0_dp, is_free(place(column)))
     end do gradient_columns
 
     if (.not. present(hessian)) return
 
+    hessian   = 0.0_dp
     increment = 0.0_dp
     curvature = 0.0_dp
 
-    ! A sum, a product, a quotient and the greater have two operands, a
-    ! power and the functions after it one
-    num_operands = merge(1, 0, this % node(1, :this % num_nodes) >= POWER)
-
-    where (any(spread(this % node(1, :this % num_nodes), 2, 4) == spread([SUM, PRODUCT, QUOTIENT, GREATER], 1, this % num_nodes), 2)) num_operands = 2
-
     columns: do column = 1, size(place)
+
+       if (.not. is_free(place(column))) cycle columns
 
        increment(:, place(column)) = 1.0_dp
 
@@ -775,7 +787,7 @@ contains
 
        tangents: do item = 1, this % root
 
-          if (.not. read(item)) cycle tangents
+          if (.not. is_free(item)) cycle tangents
 
           left  = this % node(2, item)
           right = this % node(3, item)
@@ -803,46 +815,61 @@ contains
 
        curvatures: do item = this % root, 1, -1
 
-          if (.not. read(item)) cycle curvatures
-
           ! Where nothing moves and no curvature arrives, none goes on
           if (.not. (is_moving(item) .or. is_curved(item))) cycle curvatures
 
           left  = this % node(2, item)
           right = this % node(3, item)
 
-          is_curved(this % node(2:1 + num_operands(item), item)) = .true.
+          ! What arrives goes on to the operands that read an unknown.
+          ! A sum and the greater add none of their own, and a product
+          ! adds to one operand where the other moves
+          sides: do side = 1, num_operands(item)
+
+             is_arriving(side) = is_curved(item)
+
+             if (this % node(1, item) == PRODUCT)  is_arriving(side) = is_arriving(side) .or. is_moving(this % node(4 - side, item))
+             if (this % node(1, item) == QUOTIENT) is_arriving(side) = is_arriving(side) .or. is_moving(item)
+             if (this % node(1, item) >= POWER)    is_arriving(side) = is_arriving(side) .or. is_moving(item)
+
+             associate (operand => this % node(1 + side, item))
+               is_arriving(side)  = is_arriving(side) .and. is_free(operand)
+               is_curved(operand) = is_curved(operand) .or. is_arriving(side)
+             end associate
+
+          end do sides
 
           select case (this % node(1, item))
           case (SUM)
 
-             curvature(:, left)  = curvature(:, left)  + curvature(:, item)
-             curvature(:, right) = curvature(:, right) + curvature(:, item)
+             if (is_arriving(1)) curvature(:, left)  = curvature(:, left)  + curvature(:, item)
+             if (is_arriving(2)) curvature(:, right) = curvature(:, right) + curvature(:, item)
 
           case (PRODUCT)
 
-             curvature(:, left)  = curvature(:, left)  + curvature(:, item) * forward(:, right) + adjoint(:, item) * increment(:, right)
-             curvature(:, right) = curvature(:, right) + curvature(:, item) * forward(:, left)  + adjoint(:, item) * increment(:, left)
+             if (is_arriving(1)) curvature(:, left)  = curvature(:, left)  + curvature(:, item) * forward(:, right) + adjoint(:, item) * increment(:, right)
+             if (is_arriving(2)) curvature(:, right) = curvature(:, right) + curvature(:, item) * forward(:, left)  + adjoint(:, item) * increment(:, left)
 
           case (QUOTIENT)
 
-             slope(:, item)      = 1.0_dp / forward(:, right)
-             curvature(:, left)  = curvature(:, left)  + (curvature(:, item) - adjoint(:, item) * increment(:, right) * slope(:, item)) * slope(:, item)
-             curvature(:, right) = curvature(:, right) - (curvature(:, item) * forward(:, item) + adjoint(:, item) * increment(:, item) - adjoint(:, item) * forward(:, item) * increment(:, right) * slope(:, item)) * slope(:, item)
+             slope(:, item) = 1.0_dp / forward(:, right)
+
+             if (is_arriving(1)) curvature(:, left)  = curvature(:, left)  + (curvature(:, item) - adjoint(:, item) * increment(:, right) * slope(:, item)) * slope(:, item)
+             if (is_arriving(2)) curvature(:, right) = curvature(:, right) - (curvature(:, item) * forward(:, item) + adjoint(:, item) * increment(:, item) - adjoint(:, item) * forward(:, item) * increment(:, right) * slope(:, item)) * slope(:, item)
 
           case (GREATER)
 
-             curvature(:, left)  = curvature(:, left)  + merge(curvature(:, item), 0.0_dp, forward(:, left) >= forward(:, right))
-             curvature(:, right) = curvature(:, right) + merge(curvature(:, item), 0.0_dp, forward(:, left) < forward(:, right))
+             if (is_arriving(1)) curvature(:, left)  = curvature(:, left)  + merge(curvature(:, item), 0.0_dp, forward(:, left) >= forward(:, right))
+             if (is_arriving(2)) curvature(:, right) = curvature(:, right) + merge(curvature(:, item), 0.0_dp, forward(:, left) < forward(:, right))
 
           case (POWER:)
-             curvature(:, left) = curvature(:, left) + curvature(:, item) * slope(:, item) + adjoint(:, item) * bend(:, item) * increment(:, left)
+             if (is_arriving(1)) curvature(:, left) = curvature(:, left) + curvature(:, item) * slope(:, item) + adjoint(:, item) * bend(:, item) * increment(:, left)
           end select
 
        end do curvatures
 
        rows: do item = 1, size(place)
-          hessian(:, item, column) = curvature(:, place(item))
+          if (is_free(place(item))) hessian(:, item, column) = curvature(:, place(item))
        end do rows
 
        ! Only the places that were used are cleared for the next one

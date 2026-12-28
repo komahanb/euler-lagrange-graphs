@@ -47,7 +47,10 @@ program test_expression
   step = 1.0e-5_dp
   error = 0.0_dp
 
+  ! In the unknowns; the place is given
   differences: do item = 1, size(variables)
+
+     if (formula % node(1, variables(item)) == COORDINATE) cycle differences
 
      points(:, item) = points(:, item) + step
      call formula % evaluate(points, above, upper)
@@ -127,9 +130,12 @@ program test_expression
   state = formula
   call formula % raise(0.0_dp)
   call formula % combine(SUM, state)
-  call formula % evaluate(reshape([0.0_dp, 2.0_dp], [2, 1]), value, gradient(:, :1))
+  state = formula
+  call state % differentiate('x')
+  call formula % evaluate(reshape([0.0_dp, 2.0_dp], [2, 1]), value)
+  call state % evaluate(reshape([(0.0_dp, item = 1, 2 * size(state % variables()))], [2, size(state % variables())]), above)
 
-  if (any(value /= [1, 3]) .or. any(gradient(:, 1) /= 1)) error stop ' FAIL : the power 0 of an expression'
+  if (any(value /= [1, 3]) .or. any(above /= 1)) error stop ' FAIL : the power 0 of an expression'
 
   print '(a)', ' PASS : the functions of an expression'
 
