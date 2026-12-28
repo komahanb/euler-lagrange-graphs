@@ -5,10 +5,11 @@
 ! The entries are added in any order. complete puts them column after
 ! column, and sums those of one place. The factors are P A Q = L U: Q
 ! orders the columns so that neighbours stand close together (the
-! reverse order of Cuthill and McKee), and P exchanges rows for the
-! largest pivot, so an indefinite matrix, such as that of a Lagrangian,
-! is factored safely. Each column of the factors is found by one sparse
-! solve with those before it (Gilbert and Peierls).
+! reverse order of Cuthill and McKee). P exchanges rows for a pivot of
+! at least a tenth of the largest one, so an indefinite matrix, such as
+! that of a Lagrangian, is factored safely; of such rows it takes one
+! with the fewest entries. Each column of the factors is found by one
+! sparse solve with those before it (Gilbert and Peierls).
 !
 ! The rows are scaled to a largest entry of one first. solve corrects
 ! its answer with what is left of the right side, b - A x, until that
@@ -363,7 +364,7 @@ contains
     logical      , intent(out)   :: singular
     integer      , allocatable   :: place(:)   ! the pivot of each row, zero before it has one
     integer                      :: stack(this % num_rows), next(this % num_rows), last(this % num_rows), reached(this % num_rows)
-    integer                      :: mark(this % num_rows)
+    integer                      :: mark(this % num_rows), degree(this % num_rows)
     real(dp)                     :: column_values(this % num_rows), largest, size_of_column
     integer                      :: item, entry, row, column, top, depth, num_lower, num_upper, pivot_row
 
@@ -374,6 +375,8 @@ contains
     if (allocated(this % scale)) deallocate(this % scale)
 
     allocate(this % scale(this % num_rows), source = 0.0_dp)
+
+    degree = this % first(2:) - this % first(:this % num_rows)
 
     scales: do entry = 1, int(this % num_entries)
        this % scale(this % rows(entry)) = max(this % scale(this % rows(entry)), abs(this % values(entry)))
@@ -478,8 +481,7 @@ contains
 
        end do eliminations
 
-       ! The pivot: the largest entry of the rows without one, or the
-       ! diagonal when it is not much smaller, which keeps the order
+       ! The largest entry of the rows without a pivot
        largest   = 0.0_dp
        pivot_row = 0
 
@@ -503,7 +505,19 @@ contains
 
        end if singularity
 
-       if (mark(column) == item .and. place(column) == 0 .and. abs(column_values(column)) >= 0.1_dp * largest) pivot_row = column
+       ! The pivot: of the rows not much smaller, the one with the
+       ! fewest entries, since a full row that is a pivot early fills
+       ! all that follow. The diagonal is preferred, which keeps the
+       ! order
+       choices: do entry = top, this % num_rows
+
+          row = reached(entry)
+
+          if (place(row) == 0 .and. abs(column_values(row)) >= 0.1_dp * largest .and. degree(row) < degree(pivot_row)) pivot_row = row
+
+       end do choices
+
+       if (mark(column) == item .and. place(column) == 0 .and. abs(column_values(column)) >= 0.1_dp * largest .and. degree(column) <= degree(pivot_row)) pivot_row = column
 
        if (num_lower + this % num_rows > size(this % lower)) call grow(this % lower_row, this % lower, 2 * num_lower + this % num_rows)
        if (num_upper + this % num_rows > size(this % upper)) call grow(this % upper_row, this % upper, 2 * num_upper + this % num_rows)
