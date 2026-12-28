@@ -190,7 +190,7 @@ contains
   end function machine_time
 
   !=====================================================================!
-  ! The bytes that one processor, member, can store.
+  ! The bytes that one processor, member, can hold.
   !=====================================================================!
 
   pure function machine_capacity(this, member) result(bytes)

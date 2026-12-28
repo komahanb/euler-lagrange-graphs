@@ -10,7 +10,7 @@ module operation_discrete_lagrangian
 
   use iso_fortran_env     , only : dp => real64, int64
   use operation_field     , only : manifold, field
-  use operation_storage   , only : storage
+  use operation_matrix    , only : matrix
   use operation_lagrangian, only : lagrangian
   use graph_incidence     , only : incidence_graph
 
@@ -104,15 +104,15 @@ contains
   end function discrete_second_partial
 
   !=====================================================================!
-  ! The entries of block (a, b) at z, added into matrix.
+  ! The entries of block (a, b) at z, added into block.
   !=====================================================================!
 
-  pure subroutine discrete_block_entries(this, z, a, b, matrix)
+  pure subroutine discrete_block_entries(this, z, a, b, block)
 
     class(discrete_lagrangian), intent(in)    :: this
     class(field)              , intent(in)    :: z
     integer                   , intent(in)    :: a, b
-    class(storage)            , intent(inout) :: matrix
+    class(matrix)             , intent(inout) :: block
 
     error stop 'discrete_block_entries: its body is not written yet; the interface states only its contract'
 
@@ -123,12 +123,12 @@ contains
   ! matrix.
   !=====================================================================!
 
-  pure subroutine discrete_preconditioner_entries(this, z, a, b, matrix)
+  pure subroutine discrete_preconditioner_entries(this, z, a, b, block)
 
     class(discrete_lagrangian), intent(in)    :: this
     class(field)              , intent(in)    :: z
     integer                   , intent(in)    :: a, b
-    class(storage)            , intent(inout) :: matrix
+    class(matrix)             , intent(inout) :: block
 
     error stop 'discrete_preconditioner_entries: its body is not written yet; the interface states only its contract'
 

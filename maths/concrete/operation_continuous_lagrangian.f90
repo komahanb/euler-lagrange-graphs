@@ -9,7 +9,7 @@ module operation_continuous_lagrangian
 
   use iso_fortran_env              , only : dp => real64, int64
   use operation_field              , only : manifold, field
-  use operation_storage            , only : storage
+  use operation_matrix             , only : matrix
   use operation_lagrangian         , only : lagrangian
   use graph_incidence              , only : incidence_graph
   use operation_expression         , only : expression, NAME_LENGTH, UNKNOWN, COORDINATE, PRODUCT
@@ -314,15 +314,15 @@ contains
   end function continuous_second_partial
 
   !=====================================================================!
-  ! The entries of block (a, b) at z, added into matrix.
+  ! The entries of block (a, b) at z, added into block.
   !=====================================================================!
 
-  pure subroutine continuous_block_entries(this, z, a, b, matrix)
+  pure subroutine continuous_block_entries(this, z, a, b, block)
 
     class(continuous_lagrangian), intent(in)    :: this
     class(field)                , intent(in)    :: z
     integer                     , intent(in)    :: a, b
-    class(storage)              , intent(inout) :: matrix
+    class(matrix)               , intent(inout) :: block
 
     error stop 'continuous_block_entries: its body is not written yet; the interface states only its contract'
 
@@ -333,12 +333,12 @@ contains
   ! matrix.
   !=====================================================================!
 
-  pure subroutine continuous_preconditioner_entries(this, z, a, b, matrix)
+  pure subroutine continuous_preconditioner_entries(this, z, a, b, block)
 
     class(continuous_lagrangian), intent(in)    :: this
     class(field)                , intent(in)    :: z
     integer                     , intent(in)    :: a, b
-    class(storage)              , intent(inout) :: matrix
+    class(matrix)               , intent(inout) :: block
 
     error stop 'continuous_preconditioner_entries: its body is not written yet; the interface states only its contract'
 
@@ -409,7 +409,7 @@ contains
 
                   cell  = given % basis(direction) % cell(node(point))
                   start = given % first + given % basis(direction) % first_function(cell)
-                  numbers = [numbers, matmul(given % basis(direction) % table(cell, node(point:point), 0), &
+                  numbers = [numbers, matmul(given % basis(direction) % derivative(cell, node(point:point), 0), &
                        &                     z % numbers(start:start + given % basis(direction) % degree))]
 
                end do points

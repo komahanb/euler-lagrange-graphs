@@ -18,7 +18,7 @@
 !
 ! The Lagrangian states facts: its partial over all three blocks alike,
 ! the action of its second partials, their entries into a
-! storage that the solver owns, the estimate of its own discretization
+! matrix that the solver owns, the estimate of its own discretization
 ! error, and the structure of its second partials, which the
 ! partitioner and the cost model read. It names no hardware.
 !
@@ -34,7 +34,7 @@ module operation_lagrangian
 
   use iso_fortran_env   , only : dp => real64, int64
   use operation_field   , only : field, residual
-  use operation_storage , only : storage
+  use operation_matrix  , only : matrix
   use operation_cost    , only : cost
   use operation_memory  , only : memory
   use graph_incidence   , only : incidence_graph
@@ -177,18 +177,18 @@ module operation_lagrangian
 
      !----------------------------------------------------------------!
      ! Interface for the entries of block (a, b) at z, added into
-     ! matrix, the block's storage in its form, in the block's own rows
+     ! block, the block's matrix in its form, in the block's own rows
      ! and columns.
      !----------------------------------------------------------------!
 
-     pure subroutine entries_interface(this, z, a, b, matrix)
+     pure subroutine entries_interface(this, z, a, b, block)
 
-       import :: lagrangian, field, storage
+       import :: lagrangian, field, matrix
 
        class(lagrangian), intent(in)    :: this
        class(field)     , intent(in)    :: z
        integer          , intent(in)    :: a, b
-       class(storage)   , intent(inout) :: matrix
+       class(matrix)    , intent(inout) :: block
 
      end subroutine entries_interface
 

@@ -2,7 +2,7 @@
 ! Module for the sparse matrix and its direct solve.
 !
 ! The entries of a matrix are added in any order, and those of one place
-! are summed. complete stores them column after column. The factors are
+! are summed. complete puts them column after column. The factors are
 ! P A Q = L U: Q orders the columns so that neighbours stand close
 ! together (the reverse order of Cuthill and McKee), and P exchanges
 ! rows for the largest pivot, so an indefinite matrix, such as that of a
@@ -33,7 +33,7 @@ module operation_sparse_matrix
   type :: sparse_matrix
 
      integer               :: num_rows    = 0     ! and of columns
-     integer               :: num_entries = 0     ! in use, of those stored
+     integer               :: num_entries = 0     ! in use, of those allocated
      integer , allocatable :: row(:), column(:)   ! of the entries, as they are added
      real(dp), allocatable :: weight(:)           ! of the entries, as they are added
      integer , allocatable :: first(:)            ! the first entry of each column, once complete
@@ -101,7 +101,7 @@ contains
   end subroutine add
 
   !=====================================================================!
-  ! Stores the entries column after column, the rows of each column in
+  ! Puts the entries column after column, the rows of each column in
   ! their order, and sums those of one place. Two sorts by counting, by
   ! row and then by column, take a time proportional to the entries.
   !=====================================================================!
@@ -478,7 +478,7 @@ contains
        if (num_lower + this % num_rows > size(this % lower)) call grow(this % lower_row, this % lower, 2 * num_lower + this % num_rows)
        if (num_upper + this % num_rows > size(this % upper)) call grow(this % upper_row, this % upper, 2 * num_upper + this % num_rows)
 
-       store: do entry = top, this % num_rows
+       places: do entry = top, this % num_rows
 
           row = reached(entry)
 
@@ -496,7 +496,7 @@ contains
 
           end if side
 
-       end do store
+       end do places
 
        ! The pivot is the last entry of its column of the upper factor
        num_upper                   = num_upper + 1

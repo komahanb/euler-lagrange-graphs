@@ -11,15 +11,15 @@
 !      z = the numbers of all unknowns: states, multipliers, design.
 !
 ! Each unknown has a basis along each of its arguments. At the points of
-! a quadrature the tables of the bases turn numbers into values, the
-! expression gives its derivatives there, and the same tables turn them
-! back into the partials of L in z:
+! a quadrature the functions T of the bases turn numbers into values,
+! the expression gives its derivatives there, and the same functions
+! turn them back into the partials of L in z:
 !
 !      dL/dz    = sum of T' w (dl/dv)
 !      d2L/dz2  = sum of T' w (d2l/dv2) T.
 !
 ! So a time scheme, a finite element and a design variable differ in
-! their tables, and share this one loop.
+! their functions, and share this one loop.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -342,8 +342,8 @@ contains
       real(dp)             , intent(inout), optional :: partial(:)
       type(sparse_matrix)  , intent(inout), optional :: second_partials
       real(dp)             , allocatable             :: points(:,:), weights(:), x(:,:), v(:), g(:,:), h(:,:,:)
-      real(dp)             , allocatable             :: table(:,:), weighted(:,:)
-      real(dp)             , allocatable             :: tables(:,:,:)
+      real(dp)             , allocatable             :: derivative(:,:), weighted(:,:)
+      real(dp)             , allocatable             :: derivatives(:,:,:)
       integer              , allocatable             :: places(:,:), num_local(:)
       integer                                        :: row, column, point
 
@@ -356,7 +356,7 @@ contains
               &                                         this % unknown(reads(row)) % argument))
       end do widths
 
-      allocate(tables(size(weights), maxval([num_local, 1]), size(reads)), places(maxval([num_local, 1]), size(reads)))
+      allocate(derivatives(size(weights), maxval([num_local, 1]), size(reads)), places(maxval([num_local, 1]), size(reads)))
 
       values: do row = 1, size(reads)
 
@@ -364,9 +364,9 @@ contains
             x(:, row) = points(:, -reads(row))
          else
 
-            call unknown_table(this % unknown(reads(row)), points, orders(:, row), &
-                 &             tables(:, 1:num_local(row), row), places(1:num_local(row), row))
-            x(:, row) = matmul(tables(:, 1:num_local(row), row), z(places(1:num_local(row), row)))
+            call unknown_derivative(this % unknown(reads(row)), points, orders(:, row), &
+                 &             derivatives(:, 1:num_local(row), row), places(1:num_local(row), row))
+            x(:, row) = matmul(derivatives(:, 1:num_local(row), row), z(places(1:num_local(row), row)))
 
          end if source
 
@@ -390,7 +390,7 @@ contains
          if (reads(row) < 0) cycle rows
 
          associate (to => places(1:num_local(row), row))
-           partial(to) = partial(to) + matmul(weights * g(:, row), tables(:, 1:num_local(row), row))
+           partial(to) = partial(to) + matmul(weights * g(:, row), derivatives(:, 1:num_local(row), row))
          end associate
 
          if (.not. present(second_partials)) cycle rows
@@ -400,15 +400,15 @@ contains
             if (reads(column) < 0) cycle columns
             if (all(h(:, row, column) == 0.0_dp) .and. all(h(:, column, row) == 0.0_dp)) cycle columns
 
-            table    = tables(:, 1:num_local(column), column)
-            weighted = tables(:, 1:num_local(row), row)
+            derivative = derivatives(:, 1:num_local(column), column)
+            weighted   = derivatives(:, 1:num_local(row), row)
 
             scaling: do point = 1, size(weights)
                weighted(point, :) = weighted(point, :) * weights(point) * h(point, row, column)
             end do scaling
 
             call second_partials % add(places(1:num_local(row), row), places(1:num_local(column), column), &
-                 &                     matmul(transpose(weighted), table))
+                 &                     matmul(transpose(weighted), derivative))
 
          end do columns
       end do rows
@@ -464,24 +464,25 @@ contains
     end subroutine cell_points
 
     !===================================================================!
-    ! The table of an unknown, or of a derivative of it, at the points
+    ! The functions of an unknown, or a derivative of them, at the
+    ! points
     ! of a cell, and the places of its numbers in z.
     !===================================================================!
 
-    pure subroutine unknown_table(unknown, points, orders, table, places)
+    pure subroutine unknown_derivative(unknown, points, orders, derivative, places)
 
       type(unknown_basis), intent(in)  :: unknown
       real(dp)           , intent(in)  :: points(:,:)
       integer            , intent(in)  :: orders(:)
-      real(dp)           , intent(out) :: table(:,:)
+      real(dp)           , intent(out) :: derivative(:,:)
       integer            , intent(out) :: places(:)
       real(dp)           , allocatable :: along(:,:)
       integer                          :: direction, cell, column, local, repeat, stride
 
-      table  = 1.0_dp
-      places = unknown % first + 1
-      repeat = 1
-      stride = 1
+      derivative = 1.0_dp
+      places     = unknown % first + 1
+      repeat     = 1
+      stride     = 1
 
       axes: do direction = 1, size(orders)
 
@@ -490,13 +491,13 @@ contains
          associate (basis => unknown % basis(direction))
 
            cell  = basis % cell(points(1, direction))
-           along = basis % table(cell, points(:, direction), orders(direction))
+           along = basis % derivative(cell, points(:, direction), orders(direction))
 
            functions: do column = 1, size(places)
 
-              local            = mod((column - 1) / repeat, basis % degree + 1) + 1
-              table(:, column) = table(:, column) * along(:, local)
-              places(column)   = places(column) + stride * (basis % first_function(cell) + local - 2)
+              local                 = mod((column - 1) / repeat, basis % degree + 1) + 1
+              derivative(:, column) = derivative(:, column) * along(:, local)
+              places(column)        = places(column) + stride * (basis % first_function(cell) + local - 2)
 
            end do functions
 
@@ -507,7 +508,7 @@ contains
 
       end do axes
 
-    end subroutine unknown_table
+    end subroutine unknown_derivative
 
   end subroutine evaluate
 

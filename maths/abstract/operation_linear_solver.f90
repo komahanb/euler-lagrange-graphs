@@ -5,7 +5,7 @@
 ! unallocated at a leaf. Each kind reports its cost on z's share, the
 ! operations it performs and the exchanges it makes, and its demand on
 ! the memory model, the bytes and fields it holds at its peak, its
-! storage counted by the storage's own demand.
+! matrix counted by the matrix's own demand.
 !
 ! The kinds are in operation_least_time, which chooses among them.
 !
@@ -17,7 +17,7 @@ module operation_linear_solver
   use operation_cost      , only : cost
   use operation_memory    , only : memory
   use operation_field     , only : field
-  use operation_storage   , only : block_form
+  use operation_matrix    , only : matrix_block
   use operation_lagrangian, only : lagrangian
 
   implicit none
@@ -32,7 +32,7 @@ module operation_linear_solver
   type, abstract :: linear_solver
 
      class(linear_solver), allocatable :: inner         ! the solver of a part; unallocated at a leaf
-     type(block_form)    , allocatable :: matrix(:,:)   ! its storage, each block in its form
+     type(matrix_block)  , allocatable :: matrix(:,:)   ! its blocks, each in its form
 
    contains
 

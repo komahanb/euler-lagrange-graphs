@@ -1,15 +1,15 @@
 !=====================================================================!
-! Module for the sparse matrix, a storage of a value for each entry,
-! with its row and its column.
+! Module for the sparse matrix, a kind of matrix: a value for each
+! entry, with its row and its column.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
 
 module operation_sparse
 
-  use iso_fortran_env  , only : dp => real64, int64
-  use operation_memory , only : memory
-  use operation_storage, only : storage
+  use iso_fortran_env , only : dp => real64, int64
+  use operation_memory, only : memory
+  use operation_matrix, only : matrix
 
   implicit none
 
@@ -21,7 +21,7 @@ module operation_sparse
   ! row and column.
   !=====================================================================!
 
-  type, extends(storage) :: sparse
+  type, extends(matrix) :: sparse
      integer(int64), allocatable :: rows(:)      ! the row of each entry
      integer(int64), allocatable :: columns(:)   ! the column of each entry
      real(dp)      , allocatable :: values(:)    ! the value of each entry

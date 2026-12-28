@@ -13,9 +13,9 @@
 ! of its cell. The nodes are the points of Gauss and Lobatto, or, for
 ! functions that are not continuous, the points of Gauss.
 !
-! A basis states one table alone: at a point of a cell, the values of
+! A basis states one thing alone: at a point of a cell, the values of
 ! the functions of that cell, or of a derivative of them. Every law, in
-! time and in space, is assembled from such tables.
+! time and in space, is assembled from these.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -50,7 +50,7 @@ module operation_polynomial
      procedure          :: first_function   ! the first function of a cell
      procedure          :: cell             ! the cell that contains a point
      procedure          :: nodes            ! where each function is one
-     procedure          :: table            ! a derivative of the functions of a cell
+     procedure          :: derivative       ! a derivative of the functions of a cell
      procedure, private :: cell_nodes
 
   end type polynomial
@@ -145,12 +145,12 @@ contains
   ! one by one with all their derivatives.
   !=====================================================================!
 
-  pure function table(this, cell, points, order)
+  pure function derivative(this, cell, points, order)
 
     class(polynomial), intent(in) :: this
     integer          , intent(in) :: cell, order
     real(dp)         , intent(in) :: points(:)
-    real(dp)                      :: table(size(points), this % degree + 1)
+    real(dp)                      :: derivative(size(points), this % degree + 1)
     real(dp)                      :: node(this % degree + 1), place(size(points)), product_slope(size(points), 0:order)
     real(dp)                      :: length
     integer                       :: column, item, level
@@ -176,11 +176,11 @@ contains
 
        end do factors
 
-       table(:, column) = product_slope(:, order) * (2.0_dp / length) ** order
+       derivative(:, column) = product_slope(:, order) * (2.0_dp / length) ** order
 
     end do functions
 
-  end function table
+  end function derivative
 
   !=====================================================================!
   ! The points and the weights of a quadrature on the line from -1 to 1:

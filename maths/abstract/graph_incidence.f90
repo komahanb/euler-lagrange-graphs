@@ -14,7 +14,7 @@
 ! shares the machine's part relation: part k of the problem is placed
 ! on the processors that part k of the machine owns.
 !
-! owned and halo are stored on no graph, and every concrete graph
+! owned and halo are data of no graph, and every concrete graph
 ! follows one rule. The partition numbers the members part by part, so
 ! owned(side, part) is one contiguous range of members, read off the
 ! partition. halo(side, part) is the field's reading: the columns of

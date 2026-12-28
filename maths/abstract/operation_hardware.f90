@@ -39,7 +39,7 @@ module operation_hardware
    contains
 
      procedure(time_interface)    , deferred        :: time       ! seconds that one member takes for a cost
-     procedure(capacity_interface), deferred        :: capacity   ! bytes that one processor can store
+     procedure(capacity_interface), deferred        :: capacity   ! bytes that one processor can hold
      procedure                    , non_overridable :: admits     ! whether a demand fits on every part
      procedure                    , non_overridable :: elapsed    ! seconds that a cost takes on z's share
 
@@ -67,7 +67,7 @@ module operation_hardware
      end function time_interface
 
      !----------------------------------------------------------------!
-     ! Interface for the bytes that one processor can store: the supply
+     ! Interface for the bytes that one processor can hold: the supply
      ! of the memory model.
      !----------------------------------------------------------------!
 
@@ -87,7 +87,7 @@ contains
 
   !=====================================================================!
   ! The test of the memory model. On every part of z's share, the demand
-  ! on the part is its share of the bytes of the storages, by the
+  ! on the part is its share of the bytes of the matrices, by the
   ! members of side A it owns, plus, for each field of the demand, the
   ! values that it owns, one for each side-A member that the part owns,
   ! and its halo, which is what one exchange of z's halo sends. The
@@ -120,7 +120,7 @@ contains
           supply = supply + this % capacity(hosts(host))
        end do capacities
 
-       ! The demand on the part: its share of the storages, the values
+       ! The demand on the part: its share of the matrices, the values
        ! of each field that it owns, one for each side-A member of the
        ! share, and the halo of each field
        fraction = real(size(z % share % owned(GRAPH_SIDE_A, part)), dp) / real(z % share % count(GRAPH_SIDE_A), dp)

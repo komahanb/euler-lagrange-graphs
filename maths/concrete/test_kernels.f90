@@ -33,9 +33,9 @@ program test_kernels
   places    = [1.6_dp, 1.75_dp, 1.9_dp]
   cell      = basis % cell(places(2))
   first     = basis % first_function(cell)
-  value     = matmul(basis % table(cell, places, 0), node(first:first + 5) ** 5)
-  slope     = matmul(basis % table(cell, places, 1), node(first:first + 5) ** 5)
-  curvature = matmul(basis % table(cell, places, 2), node(first:first + 5) ** 5)
+  value     = matmul(basis % derivative(cell, places, 0), node(first:first + 5) ** 5)
+  slope     = matmul(basis % derivative(cell, places, 1), node(first:first + 5) ** 5)
+  curvature = matmul(basis % derivative(cell, places, 2), node(first:first + 5) ** 5)
   error(3)  = maxval(abs(value - places ** 5))
   error(4)  = maxval(abs(slope - 5 * places ** 4))
   error(5)  = maxval(abs(curvature - 20 * places ** 3))

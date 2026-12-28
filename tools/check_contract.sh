@@ -32,7 +32,7 @@ compile() {
 # The abstractions of mathematics, in dependency order
 mkdir -p "$build/maths/abstract"
 for file in graph_incidence operation_cost operation_memory operation_field \
-            operation_storage operation_hardware operation_lagrangian \
+            operation_matrix operation_hardware operation_lagrangian \
             operation_field_arithmetic operation_field_functions operation_linear_solver; do
     $compiler -J "$build/maths/abstract" -c "$here/maths/abstract/$file.f90" -o "$build/$file.o"
 done

@@ -4,7 +4,7 @@
 ! An expression is a list of nodes in plain arrays. A node has an
 ! operation and its operands, which stand before it in the list, so one
 ! pass forward evaluates it and one pass backward differentiates it.
-! Equal nodes are stored once. Nothing is nested, so the copy of an
+! Equal nodes appear once. Nothing is nested, so the copy of an
 ! expression is the copy of three arrays and compiles to few
 ! instructions, whatever the expression states.
 !
@@ -64,7 +64,7 @@ module operation_expression
 
   type :: expression
 
-     integer                                 :: num_nodes = 0   ! in use, of those stored
+     integer                                 :: num_nodes = 0   ! in use, of those allocated
      integer                                 :: root      = 0   ! the node whose value is that of the expression
      integer                   , allocatable :: node(:,:)       ! operation, left, right
      real(dp)                  , allocatable :: number(:)       ! of a constant or a power
@@ -95,7 +95,7 @@ module operation_expression
 contains
 
   !=====================================================================!
-  ! Appends a node, and returns its place. An equal node is not stored
+  ! Appends a node, and returns its place. An equal node is not added
   ! again.
   !=====================================================================!
 
@@ -187,7 +187,7 @@ contains
 
   !=====================================================================!
   ! Appends an operator on two nodes, and returns its place. Sums with
-  ! zero, and products with zero and one, are not stored; two constants
+  ! zero, and products with zero and one, are not added; two constants
   ! give a constant.
   !=====================================================================!
 
@@ -291,7 +291,7 @@ contains
   !=====================================================================!
   ! Differentiates this expression along a coordinate, by the chain
   ! rule. The slope of a node is a node after it; a slope of zero is not
-  ! stored.
+  ! added.
   !=====================================================================!
 
   impure subroutine differentiate(this, name)

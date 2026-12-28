@@ -23,7 +23,7 @@
 ! nothing.
 !
 ! Nothing here fills the second partials: a solver fills the blocks it
-! stores, each in its form.
+! holds, each in its form.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!

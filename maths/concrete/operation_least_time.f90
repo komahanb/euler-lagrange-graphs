@@ -2,14 +2,14 @@
 ! Module for the kinds of linear solver (operation_linear_solver), and
 ! for least_time, the default, which chooses among them.
 !
-! A solver owns its storage, one block in its form for each block,
+! A solver owns its matrix, one block in its form for each block,
 ! which its cost and demand read. forms chooses the forms of all blocks
 ! together, with nothing set by hand and no block favoured by its
 ! position. A block with no entries is zero. Every other block is
-! either stored, dense when its entries fill it and sparse otherwise,
+! either filled, dense when its entries fill it and sparse otherwise,
 ! or matrix-free, applied through the action of the second partials. Of
 ! all such sets, forms takes the one of least time among those the
-! memory model admits. L fills only the blocks that are stored.
+! memory model admits. L fills only the blocks that are not matrix-free.
 !
 ! All kinds are here, and least_time chooses among them, each in its
 ! forms: a new kind is added in this module alone.
@@ -24,7 +24,7 @@ module operation_least_time
   use operation_cost         , only : cost
   use operation_memory       , only : memory
   use operation_field        , only : field, manifold
-  use operation_storage      , only : block_form, storage
+  use operation_matrix       , only : matrix_block, matrix
   use operation_dense        , only : dense
   use operation_sparse       , only : sparse
   use operation_machine      , only : machine
@@ -40,7 +40,7 @@ module operation_least_time
   ! second partials, preconditioned by inner when it has one. Its cost
   ! is its iterations of second_partial, one exchange each, plus its
   ! inner's. Its demand is its Krylov basis, one field for each
-  ! iteration, plus its inner's; it stores no block.
+  ! iteration, plus its inner's; it holds no block.
   type, extends(linear_solver) :: gmres
    contains
      procedure :: solve  => gmres_solve
@@ -64,7 +64,7 @@ module operation_least_time
 
   ! Type that models a solve of the leading part of the second partials,
   ! each block in its form, by inner. Its cost is its fill plus its
-  ! inner's. Its demand is the storage of its blocks plus its inner's;
+  ! inner's. Its demand is that of its blocks plus its inner's;
   ! without an inner, its demand is huge.
   type, extends(linear_solver) :: leading_part
    contains
@@ -76,7 +76,7 @@ module operation_least_time
   ! Type that models block elimination: the block where cost(L, z) is
   ! least is eliminated, and the rest is solved by inner. Its cost is
   ! the factorization of that block plus its inner's. Its demand is the
-  ! storage of the block plus its inner's; without an inner, or with the
+  ! demand of the block plus its inner's; without an inner, or with the
   ! block matrix-free, its demand is huge.
   type, extends(linear_solver) :: elimination
    contains
@@ -87,7 +87,7 @@ module operation_least_time
 
   ! Type that models a direct solve: every block in its form, factored
   ! together; it takes no inner. Its cost is the factorization of its
-  ! blocks. Its demand is their storage and factors; with any block
+  ! blocks. Its demand is their bytes and factors; with any block
   ! matrix-free, its demand is huge.
   type, extends(linear_solver) :: direct
    contains
@@ -100,7 +100,7 @@ module operation_least_time
   ! partials, each block in its form, a matrix-free block through its
   ! action; inner, when present, solves the block of each row. Its cost
   ! is its sweeps over the entries plus its inner's. Its demand is the
-  ! storage of its blocks plus its inner's.
+  ! demand of its blocks plus its inner's.
   type, extends(linear_solver) :: gauss_seidel
    contains
      procedure :: solve  => gauss_seidel_solve
@@ -144,7 +144,7 @@ contains
 
   !=====================================================================!
   ! The forms of all blocks of solver, chosen together. Every set, each
-  ! block with entries either stored or matrix-free, is timed in solver,
+  ! block with entries either filled or matrix-free, is timed in solver,
   ! and the set of least time, seconds, among those the memory model
   ! admits is taken. No block is favoured by its position. If the memory
   ! model admits no set, solver % matrix is unallocated and seconds is
@@ -159,7 +159,7 @@ contains
     class(field)          , intent(in)    :: z
     real(dp)              , intent(out)   :: seconds
     type(machine)                         :: hardware
-    type(block_form)      , allocatable   :: fastest(:,:)
+    type(matrix_block)    , allocatable   :: fastest(:,:)
     class(incidence_graph), allocatable   :: structure
     integer               , allocatable   :: rows(:), columns(:)
     real(dp)                              :: time
@@ -185,7 +185,7 @@ contains
 
     sets: do set = 0, 2**size(rows) - 1
 
-       ! The set: each block stored when its bit is set, dense when its
+       ! The set: each block filled when its bit is set, dense when its
        ! entries fill it and sparse otherwise, and matrix-free when its
        ! bit is clear
        if (allocated(solver % matrix)) deallocate(solver % matrix)
@@ -222,16 +222,16 @@ contains
   end subroutine forms
 
   !=====================================================================!
-  ! The stored blocks of L at z, each reserved from the structure,
+  ! The filled blocks of L at z, each reserved from the structure,
   ! filled by L with entries, and completed: the one loop over the
-  ! stored blocks, for block_entries and preconditioner_entries alike.
+  ! filled blocks, for block_entries and preconditioner_entries alike.
   !=====================================================================!
 
   impure subroutine fill(L, z, matrix, entries)
 
     class(lagrangian)           , intent(in)    :: L
     class(field)                , intent(in)    :: z
-    type(block_form)            , intent(inout) :: matrix(MULTIPLIERS:, MULTIPLIERS:)
+    type(matrix_block)          , intent(inout) :: matrix(MULTIPLIERS:, MULTIPLIERS:)
     procedure(entries_interface)                :: entries
     class(incidence_graph)      , allocatable   :: structure
     integer                                     :: a, b
@@ -257,14 +257,14 @@ contains
   ! into matrix: L % block_entries, as a procedure that fill takes.
   !=====================================================================!
 
-  pure subroutine block_entries(L, z, a, b, matrix)
+  pure subroutine block_entries(L, z, a, b, block)
 
     class(lagrangian), intent(in)    :: L
     class(field)     , intent(in)    :: z
     integer          , intent(in)    :: a, b
-    class(storage)   , intent(inout) :: matrix
+    class(matrix)    , intent(inout) :: block
 
-    call L % block_entries(z, a, b, matrix)
+    call L % block_entries(z, a, b, block)
 
   end subroutine block_entries
 
@@ -274,14 +274,14 @@ contains
   ! takes.
   !=====================================================================!
 
-  pure subroutine preconditioner_entries(L, z, a, b, matrix)
+  pure subroutine preconditioner_entries(L, z, a, b, block)
 
     class(lagrangian), intent(in)    :: L
     class(field)     , intent(in)    :: z
     integer          , intent(in)    :: a, b
-    class(storage)   , intent(inout) :: matrix
+    class(matrix)    , intent(inout) :: block
 
-    call L % preconditioner_entries(z, a, b, matrix)
+    call L % preconditioner_entries(z, a, b, block)
 
   end subroutine preconditioner_entries
 
@@ -549,7 +549,7 @@ contains
 
     end if form_blocks
 
-    ! The leading part, each block stored in its form
+    ! The leading part, each block in its form
     call fill(L, z, this % matrix, preconditioner_entries)
 
     error stop 'leading_part_solve: its body is not written yet; the interface states only its contract'
@@ -652,7 +652,7 @@ contains
 
     end if form_blocks
 
-    ! Every block stored in its form
+    ! Every block in its form
     call fill(L, z, this % matrix, block_entries)
 
     error stop 'direct_solve: its body is not written yet; the interface states only its contract'

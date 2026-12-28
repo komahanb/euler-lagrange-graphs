@@ -1,15 +1,15 @@
 !=====================================================================!
-! Module for the dense matrix, a storage of one value for every row and
-! every column.
+! Module for the dense matrix, a kind of matrix: one value for every
+! row and every column.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
 
 module operation_dense
 
-  use iso_fortran_env  , only : dp => real64, int64
-  use operation_memory , only : memory
-  use operation_storage, only : storage
+  use iso_fortran_env , only : dp => real64, int64
+  use operation_memory, only : memory
+  use operation_matrix, only : matrix
 
   implicit none
 
@@ -21,7 +21,7 @@ module operation_dense
   ! column.
   !=====================================================================!
 
-  type, extends(storage) :: dense
+  type, extends(matrix) :: dense
      real(dp), allocatable :: values(:,:)   ! the value of every row and column
    contains
      procedure :: reserve  => dense_reserve
