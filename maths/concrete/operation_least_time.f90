@@ -241,17 +241,16 @@ contains
   ! and preconditioner_entries alike.
   !=====================================================================!
 
-  impure subroutine fill(problem, solution, matrix, entries)
+  impure subroutine fill(problem, solution, structure, matrix, entries)
 
     class(lagrangian)           , intent(in)    :: problem
     class(field)                , intent(in)    :: solution
     type(matrix_block)          , intent(inout) :: matrix(MULTIPLIERS:, MULTIPLIERS:)
+    class(incidence_graph)      , intent(in)    :: structure
     procedure(entries_interface)                :: entries
-    class(incidence_graph)      , allocatable   :: structure
     integer(int64)                              :: num_entries(MULTIPLIERS:DESIGN, MULTIPLIERS:DESIGN)
     integer                                     :: row_block, column_block
 
-    structure   = problem % structure()
     num_entries = nonzeros(structure)
 
     fill_columns: do column_block = MULTIPLIERS, DESIGN
@@ -573,7 +572,7 @@ contains
     end if form_blocks
 
     ! The leading part, each block in its form
-    call fill(problem, solution, this % matrix, preconditioner_entries)
+    call fill(problem, solution, this % structure, this % matrix, preconditioner_entries)
 
     error stop 'leading_part_solve: its body is not written yet; the interface states only its contract'
 
@@ -663,15 +662,14 @@ contains
 
   impure function direct_solve(this, problem, solution, gradient) result(increment)
 
-    class(direct)         , intent(inout) :: this
-    class(lagrangian)     , intent(in)    :: problem
-    class(field)          , intent(in)    :: solution, gradient
-    class(field)          , allocatable   :: increment
-    class(incidence_graph), allocatable   :: structure
-    type(sparse)                          :: whole
-    real(dp)                              :: seconds, remainder
-    integer                               :: row_block, column_block, item, column, first(MULTIPLIERS:DESIGN + 1)
-    logical                               :: singular
+    class(direct)    , intent(inout) :: this
+    class(lagrangian), intent(in)    :: problem
+    class(field)     , intent(in)    :: solution, gradient
+    class(field)     , allocatable   :: increment
+    type(sparse)                     :: whole
+    real(dp)                         :: seconds, remainder
+    integer                          :: row_block, column_block, item, column, first(MULTIPLIERS:DESIGN + 1)
+    logical                          :: singular
 
     ! Its forms, when not yet chosen
     form_blocks: if (.not. allocated(this % matrix)) then
@@ -682,15 +680,16 @@ contains
 
     end if form_blocks
 
+    if (this % structure % count(GRAPH_SIDE_A) /= size(solution % numbers)) error stop 'direct: a solver lives for one basis, and this one was made on another'
+
     ! Every block in its form
-    call fill(problem, solution, this % matrix, block_entries)
+    call fill(problem, solution, this % structure, this % matrix, block_entries)
 
     ! The numbers before each block
-    allocate(structure, source = problem % structure())
     first = 0
 
     extents: do row_block = MULTIPLIERS, DESIGN
-       first(row_block + 1) = first(row_block) + int(extent(structure, row_block))
+       first(row_block + 1) = first(row_block) + int(extent(this % structure, row_block))
     end do extents
 
     call whole % reserve(int(first(DESIGN + 1), int64), int(first(DESIGN + 1), int64), int(first(DESIGN + 1), int64))
@@ -951,18 +950,22 @@ contains
 
   recursive impure function choice(this, problem, solution) result(fastest_solver)
 
-    class(least_time)   , intent(in)  :: this
-    class(lagrangian)   , intent(in)  :: problem
-    class(field)        , intent(in)  :: solution
-    class(linear_solver), allocatable :: fastest_solver
-    type(direct)                      :: factored
-    type(gauss_seidel)                :: sweep
-    type(gmres)                       :: krylov
-    type(leading_part)                :: leading
-    type(elimination)                 :: eliminated
-    type(multigrid)                   :: hierarchy
-    class(linear_solver), allocatable :: inner
-    real(dp)                          :: least, previous
+    class(least_time)     , intent(in)  :: this
+    class(lagrangian)     , intent(in)  :: problem
+    class(field)          , intent(in)  :: solution
+    class(linear_solver)  , allocatable :: fastest_solver
+    type(direct)                        :: factored
+    type(gauss_seidel)                  :: sweep
+    type(gmres)                         :: krylov
+    type(leading_part)                  :: leading
+    type(elimination)                   :: eliminated
+    type(multigrid)                     :: hierarchy
+    class(linear_solver)  , allocatable :: inner
+    class(incidence_graph), allocatable :: structure
+    real(dp)                            :: least, previous
+
+    ! One structure of the problem, which every kind reads
+    allocate(structure, source = problem % structure())
 
     ! Each kind alone; a kind that needs an inner is refused without
     ! one, by its own demand
@@ -1028,6 +1031,9 @@ contains
       real(dp)                          :: seconds
 
       allocate(trial, source = candidate)
+
+      if (.not. allocated(trial % structure)) allocate(trial % structure, source = structure)
+
       call forms(trial, problem, solution, seconds)
 
       if (seconds >= least) return

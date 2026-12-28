@@ -246,6 +246,10 @@ contains
     logical                       :: reads(this % count(side))
     integer(int64)                :: item, member
 
+    ! One part owns every member, and reads none of another
+    if (this % num_owners == 1) allocate(members(0))
+    if (this % num_owners == 1) return
+
     reads = .false.
 
     incidences: do item = 1, size(this % role)
