@@ -27,7 +27,7 @@
 ! ended with an error of the arithmetic.
 !
 ! The region has the area 1, so the multiplier of the law of the volume
-! is the rate at which the least work falls as the share grows. The
+! is the rate at which the least work falls as the volume grows. The
 ! depth is symmetric about its middle, so the upper half is computed.
 !
 ! The reference is a separate computation, on elements that are finer
@@ -53,7 +53,7 @@ program cantilever_sheet
   real(dp)                 , parameter           :: half_depth      = 0.5_dp                      ! above the middle
   real(dp)                 , parameter           :: ratio           = 0.3_dp                      ! of Poisson, and the modulus of Young is 1
   real(dp)                 , parameter           :: least_stiffness = 1.0e-3_dp                   ! where the thickness is 0
-  real(dp)                 , parameter           :: share           = 0.5_dp                      ! of the greatest volume
+  real(dp)                 , parameter           :: volume_fraction = 0.5_dp                      ! of the greatest volume
   real(dp)                 , parameter           :: load            = 0.1_dp                      ! on the upper half
   real(dp)                 , parameter           :: margin(3)       = [1.0_dp, 0.1_dp, 0.01_dp]   ! the weight of the logarithms
   type(continuous_manifold)                      :: across, upwards, design
@@ -100,7 +100,7 @@ program cantilever_sheet
   ! The volume, the fixed end, and the middle, which does not stretch.
   ! The corner is in the law of the fixed end, so that of the middle is
   ! differentiated in x
-  laws = volume_multiplier * plane % residual(thickness - share)
+  laws = volume_multiplier * plane % residual(thickness - volume_fraction)
   call laws % add(fixed_end % unknown('fixed_u') * fixed_end % residual(u))
   call laws % add(fixed_end % unknown('fixed_v') * fixed_end % residual(v))
   call laws % add(middle % unknown('middle_u') * middle % residual(u % derivative(x)))

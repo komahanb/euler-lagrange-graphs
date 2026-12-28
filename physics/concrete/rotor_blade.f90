@@ -30,7 +30,8 @@
 ! An inequality that reads the stress at every place is refused, and one
 ! that reads the peak is not, since the peak is a number. The mean is
 ! below the largest stress, so the limit is on the mean of the power 8
-! and not on every point.
+! and not on every point. In the blade found the largest stress, at the
+! hub, is 1.16 times the limit.
 !
 ! The lift and the powers of the stress are summed along the blade by
 ! unknowns of their own, whose values at the tip fix the pitch and the
@@ -74,7 +75,7 @@ program rotor_blade
   real(dp)                 , parameter           :: given_design(3) = [2.0_dp, -1.0_dp, 0.0_dp]              ! the taper, in cm
   type(continuous_manifold)                      :: space, design
   class(manifold)          , allocatable, target :: beyond, span, hub, tip
-  class(field)             , allocatable         :: radius, place, tension, deflection, slope, moment, shear, thrust_share, power_sum, pitch, peak
+  class(field)             , allocatable         :: radius, place, tension, deflection, slope, moment, shear, thrust_sum, power_sum, pitch, peak
   class(field)             , allocatable         :: thickness, weight, angle, lift, pulled, bent
   class(field)             , allocatable         :: mass, tapered, solution, rest
   class(lagrangian)        , allocatable         :: laws, problem
@@ -94,15 +95,15 @@ program rotor_blade
 
   ! The unknowns: the tension in 1e5 N, the moment and the shear in
   ! 1e3 N m and 1e3 N, the thickness in cm
-  tension      = span % unknown('tension')
-  deflection   = span % unknown('deflection')
-  slope        = span % unknown('slope')
-  moment       = span % unknown('moment')
-  shear        = span % unknown('shear')
-  thrust_share = span % unknown('thrust_share')
-  power_sum    = span % unknown('power_sum')
-  pitch        = design % unknown('pitch')
-  peak         = design % unknown('peak')
+  tension    = span % unknown('tension')
+  deflection = span % unknown('deflection')
+  slope      = span % unknown('slope')
+  moment     = span % unknown('moment')
+  shear      = span % unknown('shear')
+  thrust_sum = span % unknown('thrust_sum')
+  power_sum  = span % unknown('power_sum')
+  pitch      = design % unknown('pitch')
+  peak       = design % unknown('peak')
 
   ! The blade, its lift, and the two parts of its stress
   thickness = design % unknown('d1') + design % unknown('d2') * place + design % unknown('d3') * place ** 2
@@ -120,16 +121,16 @@ program rotor_blade
   call laws % add(span % unknown('lambda_slope') * span % residual(young_modulus * chord * 1.0e-9_dp / 12 * thickness ** 3 * slope % derivative(radius) - moment))
   call laws % add(span % unknown('lambda_moment') * span % residual(moment % derivative(radius) - shear - 100.0_dp * tension * slope))
   call laws % add(span % unknown('lambda_shear') * span % residual(shear % derivative(radius) - 1.0e-3_dp * (lift - gravity * weight)))
-  call laws % add(span % unknown('lambda_thrust') * span % residual(thrust_share % derivative(radius) - 4 / thrust * lift))
+  call laws % add(span % unknown('lambda_thrust') * span % residual(thrust_sum % derivative(radius) - 4 / thrust * lift))
   call laws % add(span % unknown('lambda_power') * span % residual(power_sum % derivative(radius) - (((pulled + bent) / peak) ** 8 + ((pulled - bent) / peak) ** 8) / (2 * length)))
   call laws % add(tip % unknown('tip_tension') * tip % residual(tension))
   call laws % add(hub % unknown('hub_deflection') * hub % residual(deflection))
   call laws % add(hub % unknown('hub_slope') * hub % residual(slope))
   call laws % add(tip % unknown('tip_moment') * tip % residual(moment))
   call laws % add(tip % unknown('tip_shear') * tip % residual(shear))
-  call laws % add(hub % unknown('hub_thrust') * hub % residual(thrust_share))
+  call laws % add(hub % unknown('hub_thrust') * hub % residual(thrust_sum))
   call laws % add(hub % unknown('hub_power') * hub % residual(power_sum))
-  call laws % add(tip % unknown('tip_thrust') * tip % residual(thrust_share - 1.0_dp))
+  call laws % add(tip % unknown('tip_thrust') * tip % residual(thrust_sum - 1.0_dp))
   call laws % add(tip % unknown('tip_power') * tip % residual(power_sum - 1.0_dp))
 
   ! The peak of the taper, whose design is fixed by laws

@@ -84,9 +84,9 @@ program lifting_wing
 
   real(dp)                 , parameter           :: quarter_turn      = acos(-1.0_dp) / 2                                                               ! the angle of the quarter of the disk
   real(dp)                 , parameter           :: largest_half_span = 1.15_dp                                                                         ! of the second and the third wing
-  real(dp)                 , parameter           :: weight_share(4)   = [0.0_dp, 0.0_dp, 0.2_dp, 0.0_dp]                                                ! of the sum of the moments, for each wing
+  real(dp)                 , parameter           :: weight_ratio(4)   = [0.0_dp, 0.0_dp, 0.2_dp, 0.0_dp]                                                ! of the sum of the moments, for each wing
   real(dp)                 , parameter           :: root_chord        = 0.35_dp                                                                         ! of the fourth wing
-  real(dp)                 , parameter           :: tip_share         = 0.4_dp                                                                          ! of the chord of the root
+  real(dp)                 , parameter           :: tip_ratio         = 0.4_dp                                                                          ! of the chord of the root
   real(dp)                 , parameter           :: speed             = 150.0_dp                                                                        ! of the airplane, in m/s
   real(dp)                 , parameter           :: air_density       = 0.9_dp                                                                          ! in kg/m**3
   real(dp)                 , parameter           :: gravity           = 9.81_dp                                                                         ! in m/s**2
@@ -111,19 +111,19 @@ program lifting_wing
   class(field)             , allocatable         :: shear, bending, weight, skin, skin_weight, area, longest_multiplier, chord_length
   class(lagrangian)        , allocatable         :: laws, problem
   integer                                        :: item
-  real(dp)                                       :: found(3), reference(3, 4), airplane_values(5), square, share
+  real(dp)                                       :: found(3), reference(3, 4), airplane_values(5), square, bending_ratio
 
   ! The drag, the multiplier of the lift and that of the span. Those of
   ! the second and the third wing are the closed forms.
   square          = 1 / largest_half_span ** 2
-  share           = weight_share(3) * largest_half_span ** 2
+  bending_ratio   = weight_ratio(3) * largest_half_span ** 2
   reference       = 0.0_dp
   reference(:, 1) = [1.0_dp, -2.0_dp, 2.0_dp]
   reference(1, 2) = 3 * square ** 3 - 6 * square ** 2 + 4 * square
   reference(3, 2) = 2 * (3 * square - 2) ** 2 / largest_half_span ** 3
-  reference(1, 3) = weight_share(3) / (share - 2 * share ** 2 + 4 * share ** 3 / 3)
+  reference(1, 3) = weight_ratio(3) / (bending_ratio - 2 * bending_ratio ** 2 + 4 * bending_ratio ** 3 / 3)
   reference(2, 3) = -2 * reference(1, 3)
-  reference(3, 3) = 2 * largest_half_span * reference(1, 3) ** 2 * (1 - 2 * share) ** 2
+  reference(3, 3) = 2 * largest_half_span * reference(1, 3) ** 2 * (1 - 2 * bending_ratio) ** 2
   reference(1, 4) = 1.013319793_dp
   reference(2, 4) = -4 * 2.564926565_dp
 
@@ -149,7 +149,7 @@ program lifting_wing
   drag            = integral(2 / quarter_turn * radius * ((stream + radius * stream % derivative(radius)) ** 2 + stream % derivative(angle) ** 2), disk)
   lift            = 2 / quarter_turn * half_span * stream * sine(angle)
   moment          = 8 / quarter_turn * half_span ** 3 * stream * cosine(angle) ** 2 * sine(angle)
-  chord           = root_chord * (1.0_dp - (1.0_dp - tip_share) * cosine(angle))
+  chord           = root_chord * (1.0_dp - (1.0_dp - tip_ratio) * cosine(angle))
 
   wings: do item = 1, 4
 
@@ -161,7 +161,7 @@ program lifting_wing
      if (item == 4) call objective % add(integral(4 / quarter_turn ** 2 * stream ** 2 * sine(angle) / chord, wing))
 
      ! The lift, less the weight of the wing, is 1 in all
-     laws = lift_multiplier * wing % residual(lift - weight_share(item) * moment - 1.0_dp / quarter_turn)
+     laws = lift_multiplier * wing % residual(lift - weight_ratio(item) * moment - 1.0_dp / quarter_turn)
      call laws % add(mirror % unknown('mirror_multiplier') * mirror % residual(stream))
 
      ! The span, and the moments of the second wing
