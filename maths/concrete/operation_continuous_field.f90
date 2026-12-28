@@ -243,15 +243,8 @@ contains
 
        if (.not. associated(this % manifold)) this % manifold => other % manifold
 
-       if (allocated(this % numbers) .neqv. allocated(other % numbers)) &
-            & error stop 'continuous_add: the numbers of unknowns and an expression are not added'
-
-       numbers: if (allocated(this % numbers)) then
-
-          if (size(this % numbers) /= size(other % numbers)) error stop 'continuous_add: the two fields are on two bases'
-
-          this % numbers = this % numbers + other % numbers
-
+       numbers: if (allocated(this % numbers) .or. allocated(other % numbers)) then
+          call this % combine_numbers(1.0_dp, other)
        else
 
           call this % formula % combine(ADDITION, other % formula)
@@ -324,7 +317,7 @@ contains
 
     numbers: if (allocated(this % numbers)) then
 
-       this % numbers = factor * this % numbers
+       call this % combine_numbers(factor)
        return
 
     end if numbers

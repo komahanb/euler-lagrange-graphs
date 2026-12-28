@@ -385,24 +385,25 @@ module operation_field
 
    contains
 
-     procedure(add_interface)      , deferred        :: add                                      ! this = this + other
-     procedure(multiply_interface) , deferred        :: multiply                                 ! this = factor * this
-     procedure                                       :: add_constant   => field_add_constant     ! this = this + value
-     procedure                                       :: multiply_field => field_multiply_field   ! this = this * other
-     procedure                                       :: divide_field   => field_divide_field     ! this = this / other
-     procedure                                       :: raise          => field_raise            ! this = this ** exponent
-     procedure(transform_interface), deferred        :: transform                                ! this = a function of this
-     procedure                                       :: equals         => field_equals           ! whether other is the same field
-     procedure                                       :: derivative     => field_derivative       ! along one coordinate or several
-     procedure(slope_interface)    , deferred        :: slope                                    ! along one coordinate
-     procedure(partial_interface)  , deferred        :: partial                                  ! in an unknown
-     procedure                                       :: dot            => field_dot              ! the products of the components, summed
-     procedure(value_interface)    , deferred        :: value                                    ! this, where the unknowns are those of the solution
-     procedure                                       :: values         => field_values           ! its numbers, point after point
-     procedure(provide_interface)  , deferred        :: provide_values                           ! to the unknowns of the solution
-     procedure(map_interface)      , deferred        :: restriction                              ! this, restricted onto omega
-     procedure(map_interface)      , deferred        :: prolongation                             ! this, prolonged onto omega
-     procedure                     , non_overridable :: cost           => field_cost             ! one exchange of a part's halo
+     procedure(add_interface)      , deferred        :: add                                        ! this = this + other
+     procedure(multiply_interface) , deferred        :: multiply                                   ! this = factor * this
+     procedure                                       :: add_constant    => field_add_constant      ! this = this + value
+     procedure                                       :: multiply_field  => field_multiply_field    ! this = this * other
+     procedure                                       :: divide_field    => field_divide_field      ! this = this / other
+     procedure                                       :: raise           => field_raise             ! this = this ** exponent
+     procedure(transform_interface), deferred        :: transform                                  ! this = a function of this
+     procedure                                       :: equals          => field_equals            ! whether other is the same field
+     procedure                                       :: derivative      => field_derivative        ! along one coordinate or several
+     procedure(slope_interface)    , deferred        :: slope                                      ! along one coordinate
+     procedure(partial_interface)  , deferred        :: partial                                    ! in an unknown
+     procedure                                       :: dot             => field_dot               ! the products of the components, summed
+     procedure(value_interface)    , deferred        :: value                                      ! this, where the unknowns are those of the solution
+     procedure                                       :: values          => field_values            ! its numbers, point after point
+     procedure                                       :: combine_numbers => field_combine_numbers   ! this = factor * this + other, both of numbers
+     procedure(provide_interface)  , deferred        :: provide_values                             ! to the unknowns of the solution
+     procedure(map_interface)      , deferred        :: restriction                                ! this, restricted onto omega
+     procedure(map_interface)      , deferred        :: prolongation                               ! this, prolonged onto omega
+     procedure                     , non_overridable :: cost            => field_cost              ! one exchange of a part's halo
 
      ! The operators, for two fields, a field and a real, and a real
      ! and a field
@@ -1703,6 +1704,30 @@ contains
     end if orders
 
   end function field_derivative
+
+  !=====================================================================!
+  ! Scales the numbers of this field by factor, and adds those of
+  ! another field, when it is present.
+  !=====================================================================!
+
+  pure subroutine field_combine_numbers(this, factor, other)
+
+    class(field), intent(inout)        :: this
+    real(dp)    , intent(in)           :: factor
+    class(field), intent(in), optional :: other
+
+    if (.not. allocated(this % numbers)) error stop 'field_combine_numbers: the numbers of unknowns and an expression are not added'
+
+    this % numbers = factor * this % numbers
+
+    if (.not. present(other)) return
+
+    if (.not. allocated(other % numbers)) error stop 'field_combine_numbers: the numbers of unknowns and an expression are not added'
+    if (size(this % numbers) /= size(other % numbers)) error stop 'field_combine_numbers: the two fields are on two bases, or on two sets of points'
+
+    this % numbers = this % numbers + other % numbers
+
+  end subroutine field_combine_numbers
 
   !=====================================================================!
   ! The numbers of this field, point after point.

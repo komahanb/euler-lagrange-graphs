@@ -124,15 +124,8 @@ contains
     select type (other)
     class is (discrete_field)
 
-       if (allocated(this % numbers) .neqv. allocated(other % numbers)) &
-            & error stop 'discrete_add: the numbers of unknowns and an expression are not added'
-
-       numbers: if (allocated(this % numbers)) then
-
-          if (size(this % numbers) /= size(other % numbers)) error stop 'discrete_add: the two fields are on two sets of points'
-
-          this % numbers = this % numbers + other % numbers
-
+       numbers: if (allocated(this % numbers) .or. allocated(other % numbers)) then
+          call this % combine_numbers(1.0_dp, other)
        else
           call this % origin % add(other % origin)
        end if numbers
@@ -153,7 +146,7 @@ contains
     real(dp)             , intent(in)    :: factor
 
     numbers: if (allocated(this % numbers)) then
-       this % numbers = factor * this % numbers
+       call this % combine_numbers(factor)
     else
        call this % origin % multiply(factor)
     end if numbers
