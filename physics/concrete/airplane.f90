@@ -257,7 +257,7 @@ program airplane
   integer                                        :: corner
   integer                                        :: stage                                     = 2                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              ! of a question: how many of its first two free numbers are free
   real(dp)                                       :: body_slope(6, num_bodies), surface_slope(9, num_surfaces)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  ! the derivatives of the volume
-  real(dp)                                       :: whole_volume, given_skin, given_depth(4, most_joints), found(3)
+  real(dp)                                       :: whole_volume, given_skin, given_depth(4, most_joints), stationary_values(3)
 
   ! The flight. Forces are divided by the density of the air times the
   ! square of the speed
@@ -293,7 +293,7 @@ program airplane
   character(len=17)                      :: free_numbers(4)             = ''                                                                                                          ! those that no law fixes, the first two only from the stages 2 and 1
   character(len=17)                      :: unknown_numbers(8)          = ''                                                                                                          ! those that are unknowns, or none where all are
   real(dp)                               :: given_thickness             = 6.0_dp                                                                                                      ! of the skin, in mm
-  real(dp)                               :: flight_result(13), flight_reference(13, num_questions), tolerance(13, num_questions), tip_reference(3, 6:num_questions)
+  real(dp)                               :: flight_values(13), flight_reference(13, num_questions), tolerance(13, num_questions), tip_reference(3, 6:num_questions)
 
   ! The square whose two coordinates cover each part of the airplane
   x      = along % coordinate('x')
@@ -402,13 +402,13 @@ program airplane
 
   free_numbers = ''
 
-  found(1) = total(integral(skin, square), former)
-  found(2) = total(design % unknown('fuselage_length'), former)
-  found(3) = total(design % unknown('fuselage_radius'), former)
-  print '(a, 2f15.8, a, 2f14.9)', ' the skin, given and least', given_skin, found(1), '   length and radius', found(2:)
+  stationary_values(1) = total(integral(skin, square), former)
+  stationary_values(2) = total(design % unknown('fuselage_length'), former)
+  stationary_values(3) = total(design % unknown('fuselage_radius'), former)
+  print '(a, 2f15.8, a, 2f14.9)', ' the skin, given and least', given_skin, stationary_values(1), '   length and radius', stationary_values(2:)
 
-  if (abs(found(1) / 792.9277441_dp - 1) > 2.0e-4_dp) error stop ' FAIL : the least skin'
-  if (any(abs(found(2:) / [35.5800808_dp, 2.0114998_dp] - 1) > 1.0e-6_dp)) error stop ' FAIL : the fuselage of the least skin'
+  if (abs(stationary_values(1) / 792.9277441_dp - 1) > 2.0e-4_dp) error stop ' FAIL : the least skin'
+  if (any(abs(stationary_values(2:) / [35.5800808_dp, 2.0114998_dp] - 1) > 1.0e-6_dp)) error stop ' FAIL : the fuselage of the least skin'
 
   ! The given airplane in flight
   flights: do question = 1, num_questions
@@ -1846,22 +1846,22 @@ contains
     real(dp) :: tip(3)     ! its rise in m, its turn in radians, and the stress in the middle
 
     is_given         = all(free_numbers == '')
-    flight_result    = 0.0_dp
-    flight_result(1) = total(integral(drag, omega), former)
+    flight_values    = 0.0_dp
+    flight_values(1) = total(integral(drag, omega), former)
 
     values: do item = 1, 12
 
        if (is_symmetric(question) .and. item > 3 .and. item < 7) cycle values
 
-       if (item < 7) flight_result(item + 1) = total(design % unknown(trim(balance(min(item, 6)))), former)
-       if (item > 6 .and. is_given) flight_result(item + 1) = -total(design % unknown('kappa_' // trim(printed_numbers(max(item, 7) - 6))), former)
-       if (item > 6 .and. .not. is_given) flight_result(item + 1) = total(design % unknown(trim(printed_numbers(max(item, 7) - 6))), former)
+       if (item < 7) flight_values(item + 1) = total(design % unknown(trim(balance(min(item, 6)))), former)
+       if (item > 6 .and. is_given) flight_values(item + 1) = -total(design % unknown('kappa_' // trim(printed_numbers(max(item, 7) - 6))), former)
+       if (item > 6 .and. .not. is_given) flight_values(item + 1) = total(design % unknown(trim(printed_numbers(max(item, 7) - 6))), former)
 
     end do values
 
-    print '(a, i0, a, f13.8, a, 3f12.8)', ' flight ', question, '   drag', flight_result(1), '   attack, elevator and thrust', flight_result(2:4)
-    print '(a, 3f12.8)', '   bank, aileron and rudder    ', flight_result(5:7)
-    print '(a, 6f14.8)', merge('   the derivatives of the drag ', '   the places and the spans    ', is_given), flight_result(8:)
+    print '(a, i0, a, f13.8, a, 3f12.8)', ' flight ', question, '   drag', flight_values(1), '   attack, elevator and thrust', flight_values(2:4)
+    print '(a, 3f12.8)', '   bank, aileron and rudder    ', flight_values(5:7)
+    print '(a, 6f14.8)', merge('   the derivatives of the drag ', '   the places and the spans    ', is_given), flight_values(8:)
 
     ! How far the tip of the wing goes up, how much it turns, and the
     ! stress in the middle over the largest allowed
@@ -1874,7 +1874,7 @@ contains
 
     end if deflections
 
-    if (any(abs(flight_result - flight_reference(:, question)) > tolerance(:, question))) error stop ' FAIL : the balance of the airplane'
+    if (any(abs(flight_values - flight_reference(:, question)) > tolerance(:, question))) error stop ' FAIL : the balance of the airplane'
 
   end subroutine report
 

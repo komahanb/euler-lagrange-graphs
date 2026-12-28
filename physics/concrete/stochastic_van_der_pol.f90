@@ -55,7 +55,7 @@ program stochastic_van_der_pol
   class(field)             , allocatable         :: first_objective, objective, first_solution, solution, amount, rest
   class(lagrangian)        , allocatable         :: laws, first_problem, problem
   integer                                        :: item
-  real(dp)                                       :: found(4), error(4, 2)
+  real(dp)                                       :: stationary_values(4), error(4, 2)
 
   ! The time and the values of y, their product, and its first and its
   ! last instant
@@ -107,21 +107,21 @@ program stochastic_van_der_pol
      solution = problem % unknowns()
      call problem % minimize(solution, guess = first_solution)
 
-     amount   = mean % value(solution)
-     found(1) = sum(amount % values())
-     amount   = root % value(solution)
-     found(2) = sum(amount % values()) ** 2
-     amount   = objective % value(solution)
-     found(3) = sum(amount % values())
+     amount               = mean % value(solution)
+     stationary_values(1) = sum(amount % values())
+     amount               = root % value(solution)
+     stationary_values(2) = sum(amount % values()) ** 2
+     amount               = objective % value(solution)
+     stationary_values(3) = sum(amount % values())
 
      if (item == 1) amount = kappa % value(solution)
      if (item == 2) amount = damping % value(solution)
 
-     found(4) = merge(-1, 1, item == 1) * sum(amount % values())
+     stationary_values(4) = merge(-1, 1, item == 1) * sum(amount % values())
      print '(a, 4f13.8)', merge(' with e = 1, the mean, the deviation, the objective and its derivative', &
-          &                     ' at the least objective, the mean, the deviation, the objective and e ', item == 1), found
+          &                     ' at the least objective, the mean, the deviation, the objective and e ', item == 1), stationary_values
 
-     error(:, item) = abs(found - merge(reference, least, item == 1))
+     error(:, item) = abs(stationary_values - merge(reference, least, item == 1))
      print '(a, 4es13.2)', '                                              their errors           ', error(:, item)
 
   end do questions

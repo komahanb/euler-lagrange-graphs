@@ -59,7 +59,7 @@ program triple_pendulum
   class(field)             , allocatable         :: along, across, up, joint, centre, solution, previous, amount, rest, kappa
   class(lagrangian)        , allocatable         :: laws, problem
   integer                                        :: direction, bar, item, load
-  real(dp)                                       :: found(3), error(3)
+  real(dp)                                       :: stationary_values(3), error(3)
 
   ! The line of time, and its first instant
   instant  = time % coordinate('t')
@@ -139,19 +139,19 @@ program triple_pendulum
 
   end do loads
 
-  amount   = objective % value(solution)
-  found(1) = sum(amount % values())
+  amount               = objective % value(solution)
+  stationary_values(1) = sum(amount % values())
 
   designs: do item = 1, 2
 
      kappa  = design % unknown('kappa' // merge('1', '2', item == 1))
      amount = kappa % value(solution)
-     found(item + 1) = -sum(amount % values())
+     stationary_values(item + 1) = -sum(amount % values())
 
   end do designs
 
-  error = abs(found - reference)
-  print '(a, 3es20.11)', ' three bars that swing, J and its two derivatives', found
+  error = abs(stationary_values - reference)
+  print '(a, 3es20.11)', ' three bars that swing, J and its two derivatives', stationary_values
   print '(a, 3es20.2)', '                                    their errors ', error
 
   if (any(error > 1.0e-3_dp * abs(reference))) error stop ' FAIL : three bars that swing'

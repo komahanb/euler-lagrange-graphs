@@ -62,7 +62,7 @@ program cantilever_sheet
   class(field)             , allocatable         :: objective, solution, amount, former, volume_multiplier
   class(lagrangian)        , allocatable         :: laws, problem
   integer                                        :: level
-  real(dp)                                       :: found(2), reference(2, 3)
+  real(dp)                                       :: stationary_values(2), reference(2, 3)
 
   ! The work of the load and the multiplier, at each margin
   reference(:, 1) = [0.205265147_dp, 0.358672428_dp]
@@ -120,15 +120,15 @@ program cantilever_sheet
      deallocate(former, objective)
      allocate(former, source = solution)
 
-     objective = integral(load_work, plane)
-     amount    = objective % value(solution)
-     found(1)  = sum(amount % values())
-     amount    = volume_multiplier % value(solution)
-     found(2)  = sum(amount % values())
+     objective            = integral(load_work, plane)
+     amount               = objective % value(solution)
+     stationary_values(1) = sum(amount % values())
+     amount               = volume_multiplier % value(solution)
+     stationary_values(2) = sum(amount % values())
 
-     print '(a, f6.2, a, 2f14.9, a, 2es10.2)', ' cantilever, margin', margin(level), '   work and multiplier', found, '   relative errors', abs(found / reference(:, level) - 1.0_dp)
+     print '(a, f6.2, a, 2f14.9, a, 2es10.2)', ' cantilever, margin', margin(level), '   work and multiplier', stationary_values, '   relative errors', abs(stationary_values / reference(:, level) - 1.0_dp)
 
-     if (any(abs(found / reference(:, level) - 1.0_dp) > 5.0e-3_dp)) error stop ' FAIL : the thickness of the cantilever'
+     if (any(abs(stationary_values / reference(:, level) - 1.0_dp) > 5.0e-3_dp)) error stop ' FAIL : the thickness of the cantilever'
 
   end do margins
 

@@ -98,7 +98,7 @@ program rotor_blade
   class(lagrangian)        , allocatable         :: laws, problem
   character(len=1)                               :: number                                                         ! of the design, in its name
   integer                                        :: item, blade, level
-  real(dp)                                       :: found(5), reference(5)
+  real(dp)                                       :: stationary_values(5), reference(5)
 
   ! The blade, and its two ends
   radius = space % coordinate('r')
@@ -179,16 +179,16 @@ program rotor_blade
         solution = problem % unknowns()
         call problem % minimize(solution, guess = rest)
 
-        found(1)     = number_value('peak', solution)
-        found(2)     = -number_value('kappa1', solution)
-        found(3)     = -number_value('kappa2', solution)
-        found(4)     = -number_value('kappa3', solution)
-        found(5)     = number_value('pitch', solution)
-        reference(1) = 1.034963317315_dp
-        reference(2) = 0.01045604820_dp
-        reference(3) = 0.21621880029_dp
-        reference(4) = 0.17358969453_dp
-        reference(5) = 0.127072227870_dp
+        stationary_values(1) = number_value('peak', solution)
+        stationary_values(2) = -number_value('kappa1', solution)
+        stationary_values(3) = -number_value('kappa2', solution)
+        stationary_values(4) = -number_value('kappa3', solution)
+        stationary_values(5) = number_value('pitch', solution)
+        reference(1)         = 1.034963317315_dp
+        reference(2)         = 0.01045604820_dp
+        reference(3)         = 0.21621880029_dp
+        reference(4)         = 0.17358969453_dp
+        reference(5)         = 0.127072227870_dp
 
         call compare(' the peak of the taper, its derivatives, the pitch', 5)
 
@@ -214,21 +214,21 @@ program rotor_blade
            deallocate(former)
            allocate(former, source = solution)
 
-           rest     = mass % value(solution)
-           found(1) = sum(rest % values())
-           print '(a, f7.3, a, f12.8)', ' margin', margin(level), '   mass', found(1)
+           rest                 = mass % value(solution)
+           stationary_values(1) = sum(rest % values())
+           print '(a, f7.3, a, f12.8)', ' margin', margin(level), '   mass', stationary_values(1)
 
         end do margins
 
         ! How far the stress of a face is from its field
         deallocate(objective)
-        objective = integral((1.0_dp - pulled - bent - exponential(above)) ** 8 / length, span)
-        rest      = objective % value(solution)
-        found(2)  = sum(rest % values()) ** 0.125_dp
-        print '(a, f9.6, a, es9.2)', ' the mass over the least', found(1) / least_mass, '   the stress from its field, over the limit', found(2)
+        objective            = integral((1.0_dp - pulled - bent - exponential(above)) ** 8 / length, span)
+        rest                 = objective % value(solution)
+        stationary_values(2) = sum(rest % values()) ** 0.125_dp
+        print '(a, f9.6, a, es9.2)', ' the mass over the least', stationary_values(1) / least_mass, '   the stress from its field, over the limit', stationary_values(2)
 
-        if (found(1) < least_mass .or. found(1) > 1.005_dp * least_mass) error stop ' FAIL : the least mass of the blade'
-        if (found(2) > 2.0e-3_dp) error stop ' FAIL : the stress of the blade'
+        if (stationary_values(1) < least_mass .or. stationary_values(1) > 1.005_dp * least_mass) error stop ' FAIL : the least mass of the blade'
+        if (stationary_values(2) > 2.0e-3_dp) error stop ' FAIL : the stress of the blade'
 
      end if questions
 
@@ -265,10 +265,10 @@ contains
     integer         , intent(in) :: num_values
 
     print '(a)', title
-    print '(6f16.9)', found(:num_values)
-    print '(a, es10.2)', '   largest error', maxval(abs(found(:num_values) - reference(:num_values)))
+    print '(6f16.9)', stationary_values(:num_values)
+    print '(a, es10.2)', '   largest error', maxval(abs(stationary_values(:num_values) - reference(:num_values)))
 
-    if (any(abs(found(:num_values) - reference(:num_values)) > 1.0e-5_dp)) error stop ' FAIL : the blade of a rotor'
+    if (any(abs(stationary_values(:num_values) - reference(:num_values)) > 1.0e-5_dp)) error stop ' FAIL : the blade of a rotor'
 
   end subroutine compare
 

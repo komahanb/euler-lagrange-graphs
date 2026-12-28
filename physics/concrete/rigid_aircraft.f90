@@ -64,7 +64,7 @@ program rigid_aircraft
   class(field)             , allocatable         :: instant, x, height, pitch, speed, pulse, density, trim_pitch, trim_elevator, trim_thrust
   class(field)             , allocatable         :: forward_load, upward_load, pitching_load, objective, solution, amount, multiplier, rest
   class(lagrangian)        , allocatable         :: laws, problem
-  real(dp)                                       :: leading(3, 5, 3), trailing(3, 5, 3), reference(2, 3), found(2)
+  real(dp)                                       :: leading(3, 5, 3), trailing(3, 5, 3), reference(2, 3), stationary_values(2)
   integer                                        :: num_stations(3)
   integer                                        :: item
 
@@ -155,15 +155,15 @@ program rigid_aircraft
      if (allocated(multiplier)) deallocate(multiplier)
 
      ! The second number is the derivative in the speed, or the speed
-     amount     = objective % value(solution)
-     found(1)   = sum(amount % values())
-     multiplier = design % unknown(merge('speed', 'kappa', item == 2))
-     amount     = multiplier % value(solution)
-     found(2)   = merge(1.0_dp, -1.0_dp, item == 2) * sum(amount % values())
+     amount               = objective % value(solution)
+     stationary_values(1) = sum(amount % values())
+     multiplier           = design % unknown(merge('speed', 'kappa', item == 2))
+     amount               = multiplier % value(solution)
+     stationary_values(2) = merge(1.0_dp, -1.0_dp, item == 2) * sum(amount % values())
 
-     print '(a, a, 2es20.11, a, 2es10.2)', ' rigid aircraft, ', case_name(item), found, '   errors', abs(found - reference(:, item))
+     print '(a, a, 2es20.11, a, 2es10.2)', ' rigid aircraft, ', case_name(item), stationary_values, '   errors', abs(stationary_values - reference(:, item))
 
-     if (any(abs(found - reference(:, item)) > tolerance * abs(reference(:, item)))) error stop ' FAIL : the flight of a rigid aircraft'
+     if (any(abs(stationary_values - reference(:, item)) > tolerance * abs(reference(:, item)))) error stop ' FAIL : the flight of a rigid aircraft'
 
   end do cases
 

@@ -81,7 +81,7 @@ contains
     integer                  , intent(in)          :: degree, num_cells
     type(continuous_manifold), target              :: space
     class(manifold)          , allocatable, target :: breadth, depth, square, edge
-    class(field)             , allocatable         :: x, y, height, reaction, load, solution, difference, found
+    class(field)             , allocatable         :: x, y, height, reaction, load, solution, difference, square_error
     class(lagrangian)        , allocatable         :: problem
 
     breadth = line(space, 'x', 1.0_dp, num_cells, degree)
@@ -100,9 +100,9 @@ contains
     solution = problem % unknowns()
     call problem % minimize(solution)
 
-    difference = integral((height - sine(pi / 2 * x) * cosine(pi * y)) ** 2, square)
-    found      = difference % value(solution)
-    error      = sqrt(sum(found % values()))
+    difference   = integral((height - sine(pi / 2 * x) * cosine(pi * y)) ** 2, square)
+    square_error = difference % value(solution)
+    error      = sqrt(sum(square_error % values()))
 
   end function membrane_error
 
@@ -115,7 +115,7 @@ contains
 
     type(continuous_manifold), target              :: time, design
     class(manifold)          , allocatable, target :: omega, first
-    class(field)             , allocatable         :: instant, state, rate, lambda, nu, solution, found
+    class(field)             , allocatable         :: instant, state, rate, lambda, nu, solution, rate_value
     class(residual)          , allocatable         :: guess
     class(lagrangian)        , allocatable         :: problem
 
@@ -132,8 +132,8 @@ contains
     solution = problem % unknowns()
     call problem % minimize(solution, guess = guess)
 
-    found = rate % value(solution)
-    error = maxval(abs(found % values() - 2))
+    rate_value = rate % value(solution)
+    error = maxval(abs(rate_value % values() - 2))
 
   end function design_error
 

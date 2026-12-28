@@ -72,7 +72,7 @@ program elastic_beams
   class(field)             , allocatable         :: objective, solution, amount, multiplier, rest
   class(lagrangian)        , allocatable         :: laws, problem
   integer                                        :: beam
-  real(dp)                                       :: reference(2, 3), found(2)
+  real(dp)                                       :: reference(2, 3), stationary_values(2)
 
   ! The objective of each beam, and its derivative in its design
   reference(:, 1) = [0.650209235397_dp, 0.0465708923245_dp]
@@ -182,15 +182,15 @@ program elastic_beams
      solution = problem % unknowns()
      call problem % minimize(solution, guess = rest)
 
-     amount     = objective % value(solution)
-     found(1)   = sum(amount % values())
-     multiplier = design % unknown('kappa')
-     amount     = multiplier % value(solution)
-     found(2)   = -sum(amount % values())
+     amount               = objective % value(solution)
+     stationary_values(1) = sum(amount % values())
+     multiplier           = design % unknown('kappa')
+     amount               = multiplier % value(solution)
+     stationary_values(2) = -sum(amount % values())
 
-     print '(a, a, 2es20.11, a, 2es10.2)', ' elastic beam, ', beam_name(beam), found, '   errors', abs(found - reference(:, beam))
+     print '(a, a, 2es20.11, a, 2es10.2)', ' elastic beam, ', beam_name(beam), stationary_values, '   errors', abs(stationary_values - reference(:, beam))
 
-     if (any(abs(found - reference(:, beam)) > 2.0e-4_dp * abs(reference(:, beam)))) error stop ' FAIL : the elastic beams'
+     if (any(abs(stationary_values - reference(:, beam)) > 2.0e-4_dp * abs(reference(:, beam)))) error stop ' FAIL : the elastic beams'
 
   end do beams
 

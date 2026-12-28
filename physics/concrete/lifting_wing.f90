@@ -111,7 +111,7 @@ program lifting_wing
   class(field)             , allocatable         :: shear, bending, weight, skin, skin_weight, area, longest_multiplier, chord_length
   class(lagrangian)        , allocatable         :: laws, problem
   integer                                        :: item
-  real(dp)                                       :: found(3), reference(3, 4), airplane_values(5), square, bending_ratio
+  real(dp)                                       :: stationary_values(3), reference(3, 4), airplane_values(5), square, bending_ratio
 
   ! The drag, the multiplier of the lift and that of the span. Those of
   ! the second and the third wing are the closed forms.
@@ -174,21 +174,21 @@ program lifting_wing
      solution = problem % unknowns()
      call problem % minimize(solution, guess = guess)
 
-     amount   = drag % value(solution)
-     found(1) = sum(amount % values())
-     amount   = lift_multiplier % value(solution)
-     found(2) = sum(amount % values())
-     amount   = span_multiplier % value(solution)
-     found(3) = sum(amount % values())
-     print '(a, i2, a, f12.9, a, 2f14.9)', ' wing', item, '   drag', found(1), '   multipliers of the lift and the span', found(2:)
+     amount               = drag % value(solution)
+     stationary_values(1) = sum(amount % values())
+     amount               = lift_multiplier % value(solution)
+     stationary_values(2) = sum(amount % values())
+     amount               = span_multiplier % value(solution)
+     stationary_values(3) = sum(amount % values())
+     print '(a, i2, a, f12.9, a, 2f14.9)', ' wing', item, '   drag', stationary_values(1), '   multipliers of the lift and the span', stationary_values(2:)
 
-     if (abs(found(1) - reference(1, item)) > 1.0e-5_dp) error stop ' FAIL : the drag of a wing'
-     if (item /= 2 .and. abs(found(2) - reference(2, item)) > 1.0e-4_dp) error stop ' FAIL : the multiplier of the lift'
-     if (item /= 4 .and. abs(found(3) - reference(3, item)) > 1.0e-4_dp) error stop ' FAIL : the multiplier of the span'
+     if (abs(stationary_values(1) - reference(1, item)) > 1.0e-5_dp) error stop ' FAIL : the drag of a wing'
+     if (item /= 2 .and. abs(stationary_values(2) - reference(2, item)) > 1.0e-4_dp) error stop ' FAIL : the multiplier of the lift'
+     if (item /= 4 .and. abs(stationary_values(3) - reference(3, item)) > 1.0e-4_dp) error stop ' FAIL : the multiplier of the span'
 
   end do wings
 
-  print '(a, f12.9)', ' the angle of the fourth wing', -found(2) / 4
+  print '(a, f12.9)', ' the angle of the fourth wing', -stationary_values(2) / 4
   ! The wing of the airplane: its chord, and what is summed from the tip
   deallocate(objective, laws, problem, solution, guess, chord)
 

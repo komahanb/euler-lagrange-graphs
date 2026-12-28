@@ -65,7 +65,7 @@ program airfoil_wake
   class(field)             , allocatable         :: objective, solution, amount, multiplier, rest
   class(lagrangian)        , allocatable         :: laws, problem
   integer                                        :: section
-  real(dp)                                       :: reference(2, 2), found(2)
+  real(dp)                                       :: reference(2, 2), stationary_values(2)
 
   ! The objective of each section, and its derivative in the speed
   reference(:, 1) = [0.0381552321340_dp, 0.0925778860035_dp]
@@ -120,15 +120,15 @@ program airfoil_wake
      solution = problem % unknowns()
      call problem % minimize(solution, guess = rest)
 
-     amount     = objective % value(solution)
-     found(1)   = sum(amount % values())
-     multiplier = design % unknown('kappa')
-     amount     = multiplier % value(solution)
-     found(2)   = -sum(amount % values())
+     amount               = objective % value(solution)
+     stationary_values(1) = sum(amount % values())
+     multiplier           = design % unknown('kappa')
+     amount               = multiplier % value(solution)
+     stationary_values(2) = -sum(amount % values())
 
-     print '(a, a, 2f16.11, a, 2es10.2)', ' airfoil and its wake, ', section_name(section), found, '   relative errors', abs(found / reference(:, section) - 1.0_dp)
+     print '(a, a, 2f16.11, a, 2es10.2)', ' airfoil and its wake, ', section_name(section), stationary_values, '   relative errors', abs(stationary_values / reference(:, section) - 1.0_dp)
 
-     if (any(abs(found / reference(:, section) - 1.0_dp) > 1.0e-3_dp)) error stop ' FAIL : the airfoil and its wake'
+     if (any(abs(stationary_values / reference(:, section) - 1.0_dp) > 1.0e-3_dp)) error stop ' FAIL : the airfoil and its wake'
 
   end do sections
 

@@ -68,7 +68,7 @@ program orbiting_satellite
   class(field)             , allocatable         :: objective, solution, amount, multiplier, rest
   class(lagrangian)        , allocatable         :: laws, problem
   integer                                        :: flight, item
-  real(dp)                                       :: design_value(3, 4), reference(2, 4), rate(3), found(2), error(2)
+  real(dp)                                       :: design_value(3, 4), reference(2, 4), rate(3), stationary_values(2), error(2)
 
   ! The designs of each flight, in the order of their names
   design_value(:, 1) = [0.0_dp, 0.0_dp, 2.0_dp]
@@ -179,14 +179,14 @@ program orbiting_satellite
 
      if (allocated(multiplier)) deallocate(multiplier)
 
-     amount     = objective % value(solution)
-     found(1)   = sum(amount % values())
-     multiplier = design % unknown('kappa_' // trim(differentiated(flight)))
-     amount     = multiplier % value(solution)
-     found(2)   = -sum(amount % values())
-     error      = abs(found - reference(:, flight))
+     amount               = objective % value(solution)
+     stationary_values(1) = sum(amount % values())
+     multiplier           = design % unknown('kappa_' // trim(differentiated(flight)))
+     amount               = multiplier % value(solution)
+     stationary_values(2) = -sum(amount % values())
+     error      = abs(stationary_values - reference(:, flight))
 
-     print '(a, a, 2es20.11, a, 2es10.2)', ' satellite, ', flight_name(flight), found, '   errors', error
+     print '(a, a, 2es20.11, a, 2es10.2)', ' satellite, ', flight_name(flight), stationary_values, '   errors', error
 
      if (any(error > [1.0e-9_dp, 1.0e-8_dp])) error stop ' FAIL : the satellite in the gravity of a planet'
 

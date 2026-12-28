@@ -61,7 +61,7 @@ program taylor_green_vortex
   class(field)             , allocatable         :: instant, x, y, stream, vorticity, viscosity, start, spin, objective, solution, amount, multiplier, rest
   class(lagrangian)        , allocatable         :: laws, problem
   integer                                        :: vortex
-  real(dp)                                       :: reference(2, 2), found(2)
+  real(dp)                                       :: reference(2, 2), stationary_values(2)
 
   ! The objective of each flow, and its derivative in the viscosity
   reference(1, 1) = side ** 2 / 2 * (1.0_dp - exp(-decay)) / decay
@@ -129,15 +129,15 @@ program taylor_green_vortex
      solution = problem % unknowns()
      call problem % minimize(solution, guess = rest)
 
-     amount     = objective % value(solution)
-     found(1)   = sum(amount % values())
-     multiplier = design % unknown('kappa')
-     amount     = multiplier % value(solution)
-     found(2)   = -sum(amount % values())
+     amount               = objective % value(solution)
+     stationary_values(1) = sum(amount % values())
+     multiplier           = design % unknown('kappa')
+     amount               = multiplier % value(solution)
+     stationary_values(2) = -sum(amount % values())
 
-     print '(a, i2, a, 2f14.8, a, 2es10.2)', ' vortices, start', vortex, '    ', found, '   relative errors', abs(found / reference(:, vortex) - 1.0_dp)
+     print '(a, i2, a, 2f14.8, a, 2es10.2)', ' vortices, start', vortex, '    ', stationary_values, '   relative errors', abs(stationary_values / reference(:, vortex) - 1.0_dp)
 
-     if (any(abs(found / reference(:, vortex) - 1.0_dp) > bound)) error stop ' FAIL : the vortices of Taylor and Green'
+     if (any(abs(stationary_values / reference(:, vortex) - 1.0_dp) > bound)) error stop ' FAIL : the vortices of Taylor and Green'
 
   end do vortices
 

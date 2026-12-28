@@ -62,7 +62,7 @@ program elastic_hypotheses
   class(field)             , allocatable         :: objective, solution, amount, multiplier, rest
   class(lagrangian)        , allocatable         :: laws, problem
   integer                                        :: body
-  real(dp)                                       :: reference(2, 3), dilatation_modulus(3), found(2)
+  real(dp)                                       :: reference(2, 3), dilatation_modulus(3), stationary_values(2)
 
   ! The least energy of each eighth, and its derivative in the thickness
   reference(:, 1) = [-5.473853819e-6_dp, 8.210778428e-5_dp]
@@ -164,15 +164,15 @@ program elastic_hypotheses
      solution = problem % unknowns()
      call problem % minimize(solution, guess = rest)
 
-     amount     = objective % value(solution)
-     found(1)   = sum(amount % values())
-     multiplier = design % unknown('kappa')
-     amount     = multiplier % value(solution)
-     found(2)   = -sum(amount % values())
+     amount               = objective % value(solution)
+     stationary_values(1) = sum(amount % values())
+     multiplier           = design % unknown('kappa')
+     amount               = multiplier % value(solution)
+     stationary_values(2) = -sum(amount % values())
 
-     print '(a, a, 2es17.8, a, 2es10.2)', ' elastic hypothesis, ', body_name(body), found, '   relative errors', abs(found / reference(:, body) - 1.0_dp)
+     print '(a, a, 2es17.8, a, 2es10.2)', ' elastic hypothesis, ', body_name(body), stationary_values, '   relative errors', abs(stationary_values / reference(:, body) - 1.0_dp)
 
-     if (any(abs(found / reference(:, body) - 1.0_dp) > 3.0e-3_dp)) error stop ' FAIL : the elastic hypotheses'
+     if (any(abs(stationary_values / reference(:, body) - 1.0_dp) > 3.0e-3_dp)) error stop ' FAIL : the elastic hypotheses'
 
   end do bodies
 

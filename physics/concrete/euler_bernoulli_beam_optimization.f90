@@ -87,7 +87,7 @@ program euler_bernoulli_beam_optimization
   class(lagrangian)        , allocatable         :: beam, second_beam, problem, beam_laws
   integer                                        :: level, harmonic
   character(len=1)                               :: number                                                                  ! the harmonic, in the names
-  real(dp)                                       :: found(2), error(2, 2, 2), multiplier(2), values(1)
+  real(dp)                                       :: stationary_values(2), error(2, 2, 2), multiplier(2), values(1)
 
   ! The time, the beam, and their product with its first instant and its
   ! two ends
@@ -176,12 +176,12 @@ program euler_bernoulli_beam_optimization
         solution = problem % unknowns()
         call problem % minimize(solution, guess = joined_guess)
 
-        amount   = slope % value(solution)
-        found(1) = sum(amount % values())
-        amount   = curvature % value(solution)
-        found(2) = sum(amount % values())
-        error(:, level, harmonic) = abs(found - given_design)
-        print '(a, i2, a, i2, a, 2f13.9, a, 2es10.2)', '  cells', level + 1, '  motions', harmonic, '    ', found, '  errors', error(:, level, harmonic)
+        amount               = slope % value(solution)
+        stationary_values(1) = sum(amount % values())
+        amount               = curvature % value(solution)
+        stationary_values(2) = sum(amount % values())
+        error(:, level, harmonic) = abs(stationary_values - given_design)
+        print '(a, i2, a, i2, a, 2f13.9, a, 2es10.2)', '  cells', level + 1, '  motions', harmonic, '    ', stationary_values, '  errors', error(:, level, harmonic)
 
      end do motion_sums
   end do levels
@@ -203,15 +203,15 @@ program euler_bernoulli_beam_optimization
      if (level == 1) amount = mu % value(solution)
      if (level == 2) amount = kappa % value(solution)
 
-     values            = amount % values()
-     multiplier(level) = values(1)
-     amount            = slope % value(solution)
-     found(1)          = sum(amount % values())
-     amount            = curvature % value(solution)
-     found(2)          = sum(amount % values())
-     print '(a, 2f13.9, a, es13.5)', merge('  with s1 at most 0.45        ', '  with s1 fixed at 0.45       ', level == 1), found, '  multiplier', multiplier(level)
+     values               = amount % values()
+     multiplier(level)    = values(1)
+     amount               = slope % value(solution)
+     stationary_values(1) = sum(amount % values())
+     amount               = curvature % value(solution)
+     stationary_values(2) = sum(amount % values())
+     print '(a, 2f13.9, a, es13.5)', merge('  with s1 at most 0.45        ', '  with s1 fixed at 0.45       ', level == 1), stationary_values, '  multiplier', multiplier(level)
 
-     if (abs(found(1) - largest_slope) > 1.0e-12_dp .or. abs(found(2) - bounded_curvature) > 2.0e-3_dp) error stop ' FAIL : the bounded stiffness'
+     if (abs(stationary_values(1) - largest_slope) > 1.0e-12_dp .or. abs(stationary_values(2) - bounded_curvature) > 2.0e-3_dp) error stop ' FAIL : the bounded stiffness'
 
   end do conditions
 
@@ -232,15 +232,15 @@ program euler_bernoulli_beam_optimization
   solution = problem % unknowns()
   call problem % minimize(solution, guess = former)
 
-  amount        = slope % value(solution)
-  found(1)      = sum(amount % values())
-  amount        = curvature % value(solution)
-  found(2)      = sum(amount % values())
-  amount        = rho % value(solution)
-  multiplier(1) = sum(amount % values())
-  print '(a, 2f13.9, a, f12.7, a, f12.6)', '  with the misfit at 1e-4     ', found, '  mean', 1 + found(1) / 2 + found(2) / 3, '  multiplier', multiplier(1)
+  amount               = slope % value(solution)
+  stationary_values(1) = sum(amount % values())
+  amount               = curvature % value(solution)
+  stationary_values(2) = sum(amount % values())
+  amount               = rho % value(solution)
+  multiplier(1)        = sum(amount % values())
+  print '(a, 2f13.9, a, f12.7, a, f12.6)', '  with the misfit at 1e-4     ', stationary_values, '  mean', 1 + stationary_values(1) / 2 + stationary_values(2) / 3, '  multiplier', multiplier(1)
 
-  if (abs(1 + found(1) / 2 + found(2) / 3 - mean_reference(1)) > 1.0e-3_dp) error stop ' FAIL : the least mean stiffness'
+  if (abs(1 + stationary_values(1) / 2 + stationary_values(2) / 3 - mean_reference(1)) > 1.0e-3_dp) error stop ' FAIL : the least mean stiffness'
   if (abs(multiplier(1) / mean_reference(2) - 1) > 2.0e-2_dp) error stop ' FAIL : the multiplier of the misfit'
 
   print '(a)', ' PASS : the stiffness of a beam by the contract'

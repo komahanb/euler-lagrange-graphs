@@ -71,7 +71,7 @@ program van_der_pol_learner
   class(lagrangian)        , allocatable         :: laws, problem
   integer                                        :: kind, num_weights, item
   character(len=1)                               :: number                                                                        ! of the weight, in its name
-  real(dp)                                       :: first_weight(3, 2), reference(4, 3), found(4)
+  real(dp)                                       :: first_weight(3, 2), reference(4, 3), stationary_values(4)
 
   ! The weights at which each learner is moved first
   first_weight(:, 1) = [0.5_dp, 0.5_dp, 0.0_dp]
@@ -148,25 +148,25 @@ program van_der_pol_learner
      solution = problem % unknowns()
      call problem % minimize(solution, guess = former)
 
-     found    = 0.0_dp
-     amount   = objective % value(solution)
-     found(1) = sum(amount % values())
+     stationary_values    = 0.0_dp
+     amount               = objective % value(solution)
+     stationary_values(1) = sum(amount % values())
 
      weights: do item = 1, num_weights
-        found(item + 1) = weight_value(item)
+        stationary_values(item + 1) = weight_value(item)
      end do weights
 
      bound: if (kind == 3) then
 
-        bound_multiplier = design % unknown('mu')
-        amount           = bound_multiplier % value(solution)
-        found(4)         = sum(amount % values())
+        bound_multiplier     = design % unknown('mu')
+        amount               = bound_multiplier % value(solution)
+        stationary_values(4) = sum(amount % values())
 
      end if bound
 
-     print '(a, a, 4f14.9, a, es10.2)', ' learner, ', learner_name(kind), found, '   largest error', maxval(abs(found - reference(:, kind)))
+     print '(a, a, 4f14.9, a, es10.2)', ' learner, ', learner_name(kind), stationary_values, '   largest error', maxval(abs(stationary_values - reference(:, kind)))
 
-     if (any(abs(found - reference(:, kind)) > 1.0e-5_dp)) error stop ' FAIL : the learner of the oscillator'
+     if (any(abs(stationary_values - reference(:, kind)) > 1.0e-5_dp)) error stop ' FAIL : the learner of the oscillator'
 
   end do learners
 
