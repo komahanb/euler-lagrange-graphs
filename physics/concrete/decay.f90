@@ -202,6 +202,29 @@ program decay
 
   if (maxval(abs(measure - [0.5_dp, 0.5_dp, 0.0_dp])) > 1.0e-14_dp) error stop ' FAIL : the sum and the negative of manifolds'
 
+  ! The boundary of omega is its last instant less its first one. A law
+  ! that ends nothing changes nothing, and a half line has one end
+  ends       = omega % boundary()
+  measure(1) = ends % inner_product(guess, one)
+  half       = omega % slice(omega % inequality(instant - 2.0_dp) + omega % inequality(instant - 1.0_dp))
+  ends       = half % boundary()
+  measure(2) = ends % inner_product(guess, one)
+  ends       = positive % boundary()
+  measure(3) = ends % inner_product(one, one)
+
+  if (maxval(abs(measure - [0.5_dp, 0.5_dp, -1.0_dp])) > 1.0e-14_dp) error stop ' FAIL : the boundary of a line'
+
+  ! The four sides of the plate: the derivative of t x ** 2 in t is
+  ! integrated on two of them, and the boundary has no boundary
+  guess      = instant * length ** 2
+  ends       = plate % boundary()
+  empty      = ends % boundary()
+  measure(1) = ends % inner_product(guess, one)
+  measure(2) = empty % inner_product(guess, one)
+  measure(3) = plate % inner_product(guess % derivative(instant) - guess % derivative(length), one)
+
+  if (maxval(abs(measure - [2.0_dp / 3, 0.0_dp, 2.0_dp / 3])) > 1.0e-14_dp) error stop ' FAIL : the boundary of a plate'
+
   ! The points of omega give its coordinate, and its first instant
   guess      = points % coordinate('t')
   start      = points % slice(guess)
@@ -210,6 +233,15 @@ program decay
   measure(2) = start % inner_product(action, action)
 
   if (maxval(abs(measure(:2) - [37.0_dp / 3, 9.0_dp])) > 1.0e-13_dp) error stop ' FAIL : the coordinate and the slice of the points'
+
+  ! The ends of the points, and the points of the opposite line
+  ends       = points % boundary()
+  empty      = -omega
+  start      = empty % basis % unisolvent_points(empty)
+  measure(1) = ends % inner_product(action, action)
+  measure(2) = start % inner_product(action, action)
+
+  if (maxval(abs(measure(:2) - [7.0_dp, -37.0_dp / 3])) > 1.0e-13_dp) error stop ' FAIL : the boundary and the opposite of the points'
 
   print '(a)', ' PASS : decay by the contract'
 

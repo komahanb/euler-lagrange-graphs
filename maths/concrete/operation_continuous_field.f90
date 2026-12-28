@@ -75,7 +75,6 @@ module operation_continuous_field
      procedure :: residual         => continuous_law
      procedure :: bound            => continuous_bound
      procedure :: parametrization  => continuous_parametrization
-     procedure :: boundary         => continuous_boundary
      procedure :: wireframe        => continuous_wireframe
      procedure :: structure        => continuous_structure
   end type continuous_manifold
@@ -424,7 +423,7 @@ contains
        if (allocated(objective % assembly % term)) deallocate(objective % assembly % term)
 
        laws: do item = 1, size(this % laws)
-          call objective % add(this % laws(item) % slice % integral(this % laws(item) % equation ** 2 / 2.0_dp))
+          call objective % add(this % laws(item) % slice % portion_integral(this % laws(item) % equation ** 2 / 2.0_dp))
        end do laws
 
        call solver % minimize(objective % assembly, solution % numbers)
@@ -673,23 +672,30 @@ contains
   ! one side.
   !=====================================================================!
 
-  impure subroutine continuous_bound(this, second_factor)
+  impure subroutine continuous_bound(this, second_factor, end_law)
 
     class(continuous_manifold), intent(inout)        :: this
-    integer                   , intent(in), optional :: second_factor
+    integer                   , intent(in), optional :: second_factor, end_law
     type(expression)                                 :: formula
     integer                   , allocatable          :: variable(:)
-    integer                                          :: item, direction, num_coordinates
+    integer                                          :: item, step, direction, num_coordinates, num_laws, end_item
     real(dp)                                         :: height(3), root
+    logical                                          :: upper
 
     this % assembly = lagrangian_assembly()
     num_coordinates = 0
+    end_item        = 0
 
+    if (present(end_law)) end_item = end_law
     if (.not. allocated(this % laws)) return
 
     allocate(this % assembly % coordinate(0))
+    num_laws = size(this % laws % laws)
 
-    laws: do item = 1, size(this % laws % laws)
+    ! Each law in order, and the one that gives an end after the others
+    laws: do step = 1, num_laws + merge(1, 0, end_item > 0)
+
+       item = merge(step, end_item, step <= num_laws)
 
        factors: if (present(second_factor)) then
           if (item == second_factor) num_coordinates = size(this % assembly % coordinate)
@@ -721,15 +727,32 @@ contains
        if (abs(height(3) - 2.0_dp * height(2) + height(1)) > 8.0_dp * epsilon(1.0_dp) * maxval(abs(height))) &
             & error stop 'continuous_bound: that by an equation that is not linear is not written yet'
 
-       root = height(1) / (height(1) - height(2))
+       root  = height(1) / (height(1) - height(2))
+       upper = height(2) > height(1)
 
        associate (line => this % assembly % line(direction), inequality => this % laws % laws(item) % inequality)
+
+         ends: if (item == end_item) then
+
+            ! The line ends here by an earlier law already, or by
+            ! another one before it is reached, or it is a point
+            if (step == end_item .and. root == merge(line % last, line % first, upper)) this % orientation = 0
+            if (root < line % first .or. root > line % last) this % orientation = 0
+            if (line % first == line % last) this % orientation = 0
+            if (this % orientation == 0) return
+            if (step == end_item) cycle laws
+
+            if (.not. upper) this % orientation = -this % orientation
+
+            this % orientation = this % orientation * (-1) ** count(this % assembly % line(:direction - 1) % first < this % assembly % line(:direction - 1) % last)
+
+         end if ends
 
          if (.not. inequality .and. (root < line % first .or. root > line % last)) &
               & error stop 'continuous_bound: the equation is zero nowhere on the manifold'
 
-         if (.not. inequality .or. height(2) < height(1)) line % first = max(line % first, root)
-         if (.not. inequality .or. height(2) > height(1)) line % last  = min(line % last, root)
+         if (.not. inequality .or. .not. upper) line % first = max(line % first, root)
+         if (.not. inequality .or. upper)       line % last  = min(line % last, root)
          if (line % first > line % last) error stop 'continuous_bound: no point satisfies the laws'
 
        end associate
@@ -752,20 +775,6 @@ contains
     error stop 'continuous_parametrization: its body is not written yet; the interface states only its contract'
 
   end function continuous_parametrization
-
-  !=====================================================================!
-  ! Where the continuous manifold ends: the sum, over its inequalities,
-  ! of the points where each is zero.
-  !=====================================================================!
-
-  impure function continuous_boundary(this) result(portion)
-
-    class(continuous_manifold), intent(in)  :: this
-    class(manifold)           , allocatable :: portion
-
-    error stop 'continuous_boundary: its body is not written yet; the interface states only its contract'
-
-  end function continuous_boundary
 
   !=====================================================================!
   ! Where the pieces of the continuous manifold end and meet. Its pieces

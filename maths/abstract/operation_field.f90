@@ -297,11 +297,11 @@ module operation_field
      procedure                                 :: inequality => manifold_inequality   ! the law that it is at most zero here
 
      ! The portions of the manifold
-     procedure                                      :: slice => manifold_slice   ! the points that satisfy an equation
-     procedure(parametrization_interface), deferred :: parametrization           ! the points at given coordinates
-     procedure(portion_interface)        , deferred :: boundary                  ! where the manifold ends
-     procedure(portion_interface)        , deferred :: wireframe                 ! where its pieces end and meet
-     procedure(structure_interface)      , deferred :: structure                 ! which pieces meet where
+     procedure                                      :: slice    => manifold_slice      ! the points that satisfy an equation
+     procedure(parametrization_interface), deferred :: parametrization                 ! the points at given coordinates
+     procedure                                      :: boundary => manifold_boundary   ! where the manifold ends
+     procedure(portion_interface)        , deferred :: wireframe                       ! where its pieces end and meet
+     procedure(structure_interface)      , deferred :: structure                       ! which pieces meet where
 
      ! The manifolds made of others
      procedure                  :: sum        => manifold_sum
@@ -570,14 +570,20 @@ module operation_field
      ! after another. When second_factor is given, the laws from that
      ! one on are those of the second factor of a product, whose
      ! coordinates are not those of the first.
+     !
+     ! When end_law is given, the region is the end that this law gives
+     ! to that of the others. The orientation is then that of the end:
+     ! an upper end keeps it, a lower one reverses it, and so does each
+     ! line before that of the law. It is 0 when the law gives no end:
+     ! another law ends the line before it, or the line is a point.
      !----------------------------------------------------------------!
 
-     impure subroutine bound_interface(this, second_factor)
+     impure subroutine bound_interface(this, second_factor, end_law)
 
        import :: manifold
 
        class(manifold), intent(inout)        :: this
-       integer        , intent(in), optional :: second_factor
+       integer        , intent(in), optional :: second_factor, end_law
 
      end subroutine bound_interface
 
@@ -1358,6 +1364,69 @@ contains
   end function manifold_sum
 
   !=====================================================================!
+  ! Where this manifold ends: the sum, over the inequalities of each
+  ! portion, of the points where each is zero, with the orientation that
+  ! bound gives it. An end that two portions share cancels, so the
+  ! boundary has no boundary: every portion of that has the orientation
+  ! 0. A manifold without an end gives itself, with the orientation 0.
+  !=====================================================================!
+
+  impure function manifold_boundary(this) result(boundary)
+
+    class(manifold), intent(in), target :: this
+    class(manifold), allocatable        :: boundary, end_portion, ends
+    class(manifold), pointer            :: portion
+    integer                             :: item
+
+    portion => this
+
+    portions: do
+
+       if (.not. allocated(portion % laws)) error stop 'manifold_boundary: a portion is known by its laws'
+
+       laws: do item = 1, size(portion % laws % laws)
+
+          if (.not. portion % laws % laws(item) % inequality) cycle laws
+
+          ! The points of the portion where the inequality is zero
+          allocate(end_portion, source = portion)
+
+          if (allocated(end_portion % joined)) deallocate(end_portion % joined)
+
+          end_portion % laws % laws(item) % inequality = .false.
+          call end_portion % bound(end_law = item)
+
+          joined_ends: if (end_portion % orientation /= 0 .and. allocated(boundary)) then
+
+             allocate(ends, source = boundary % sum(end_portion))
+             deallocate(boundary)
+             call move_alloc(ends, boundary)
+
+          else if (end_portion % orientation /= 0) then
+             allocate(boundary, source = end_portion)
+          end if joined_ends
+
+          deallocate(end_portion)
+
+       end do laws
+
+       if (.not. allocated(portion % joined)) exit portions
+
+       portion => portion % joined
+
+    end do portions
+
+    if (allocated(boundary)) return
+
+    allocate(boundary, source = this)
+
+    if (allocated(boundary % joined)) deallocate(boundary % joined)
+
+    boundary % orientation = 0
+
+  end function manifold_boundary
+
+  !=====================================================================!
   ! This manifold with the opposite orientation of every portion.
   !=====================================================================!
 
@@ -1707,7 +1776,8 @@ contains
     allocate(this % laws(1) % equation, source = equation)
 
     if (.not. present(slice)) return
-    if (allocated(slice % joined) .or. slice % orientation /= 1) error stop 'residual_construct: a law on a sum is not written yet'
+    if (allocated(slice % joined)) error stop 'residual_construct: a law on a sum is not written yet'
+    if (slice % orientation == 0)  error stop 'residual_construct: a cancelled manifold has no points for a law'
 
     allocate(this % laws(1) % slice, source = slice)
 

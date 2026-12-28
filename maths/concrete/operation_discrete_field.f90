@@ -64,7 +64,7 @@ module operation_discrete_field
 
   type, extends(manifold) :: discrete_manifold
 
-     class(manifold), allocatable :: origin   ! the manifold that its points are on
+     class(manifold), allocatable :: origin   ! the manifold that its points are on, in the positive orientation
 
    contains
      procedure :: inner_product    => discrete_inner_product
@@ -76,7 +76,6 @@ module operation_discrete_field
      procedure :: residual         => discrete_law
      procedure :: bound            => discrete_bound
      procedure :: parametrization  => discrete_parametrization
-     procedure :: boundary         => discrete_boundary
      procedure :: wireframe        => discrete_wireframe
      procedure :: structure        => discrete_structure
   end type discrete_manifold
@@ -370,15 +369,15 @@ contains
   ! prolonged. So R^T M_h = M P, and the points need no weights.
   !=====================================================================!
 
-  impure function discrete_inner_product(this, left, right) result(product)
+  recursive impure function discrete_inner_product(this, left, right) result(product)
 
     class(discrete_manifold), intent(in) :: this
     class(field)            , intent(in) :: left, right
     real(dp)                             :: product
 
-    if (allocated(this % joined)) error stop 'discrete_inner_product: that on a sum is not written yet'
-
     product = this % orientation * this % origin % inner_product(left % prolongation(this % origin), right % prolongation(this % origin))
+
+    if (allocated(this % joined)) product = product + this % joined % inner_product(left, right)
 
   end function discrete_inner_product
 
@@ -460,20 +459,6 @@ contains
   end function discrete_parametrization
 
   !=====================================================================!
-  ! Where the discrete manifold ends: the parts of its wireframe that
-  ! belong to one cell alone.
-  !=====================================================================!
-
-  impure function discrete_boundary(this) result(portion)
-
-    class(discrete_manifold), intent(in)  :: this
-    class(manifold)         , allocatable :: portion
-
-    error stop 'discrete_boundary: its body is not written yet; the interface states only its contract'
-
-  end function discrete_boundary
-
-  !=====================================================================!
   ! Where the cells of the discrete manifold end and meet: the faces of
   ! volumes, the edges of surfaces, or the points of lines.
   !=====================================================================!
@@ -536,14 +521,17 @@ contains
   ! points are on, by the same laws, prolonged.
   !=====================================================================!
 
-  impure subroutine discrete_bound(this, second_factor)
+  impure subroutine discrete_bound(this, second_factor, end_law)
 
     class(discrete_manifold), intent(inout)        :: this
-    integer                 , intent(in), optional :: second_factor
+    integer                 , intent(in), optional :: second_factor, end_law
 
     if (allocated(this % laws)) this % origin % laws = this % laws % prolongation(this % origin)
 
-    call this % origin % bound(second_factor)
+    this % origin % orientation = this % orientation
+    call this % origin % bound(second_factor, end_law)
+    this % orientation          = this % origin % orientation
+    this % origin % orientation = 1
 
   end subroutine discrete_bound
 

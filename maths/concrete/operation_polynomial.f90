@@ -352,7 +352,8 @@ contains
     allocate(points)
     allocate(nodal :: points % basis)
     allocate(points % origin, source = omega)
-    points % orientation = omega % orientation
+    points % origin % orientation = 1
+    points % orientation          = omega % orientation
 
     if (allocated(omega % joined)) error stop 'polynomial_unisolvent_points: those of a sum are not written yet'
     if (allocated(omega % laws))   points % laws = omega % laws % restriction(points)
