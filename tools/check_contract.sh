@@ -89,7 +89,7 @@ program physics/concrete front_end
 echo " PASS : the front end links"
 program physics/concrete decay
 "$build/programs/decay"
-for motion in forced_oscillator pais_uhlenbeck mass_on_circle van_der_pol; do
+for motion in forced_oscillator pais_uhlenbeck mass_on_circle van_der_pol van_der_pol_pendulum; do
     program physics/concrete $motion
     "$build/programs/$motion"
 done
