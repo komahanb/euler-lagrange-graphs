@@ -74,11 +74,12 @@ contains
 
     impure subroutine add_terms(problem)
 
-      class(lagrangian)     , intent(in)  :: problem
-      type(continuous_field)              :: term
-      type(expression)                    :: multiplier, squared
-      integer               , allocatable :: variable(:)
-      integer                             :: item
+      class(lagrangian)     , intent(in), target :: problem
+      class(residual)       , pointer            :: law
+      type(continuous_field)                     :: term
+      type(expression)                           :: multiplier, squared
+      integer               , allocatable        :: variable(:)
+      integer                                    :: item
 
       select type (lambda => problem % lambda)
       class is (continuous_field)
@@ -87,36 +88,34 @@ contains
 
       variable = multiplier % variables()
 
-      laws: do item = 1, size(problem % constraints % laws)
+      laws: do item = 1, problem % constraints % num_laws()
 
-         associate (law => problem % constraints % laws(item))
+         law => problem % constraints % law(item)
 
-           term % formula = expression()
-           call term % formula % append_leaf(UNKNOWN_NODE, multiplier % unknown_name(variable(item)))
-           squared = term % formula
+         term % formula = expression()
+         call term % formula % append_leaf(UNKNOWN_NODE, multiplier % unknown_name(variable(item)))
+         squared = term % formula
 
-           select type (equation => law % equation)
-           class is (continuous_field)
+         select type (equation => law % equation)
+         class is (continuous_field)
 
-              law_term: if (law % inequality) then
+            law_term: if (law % inequality) then
 
-                 call term % formula % combine(ADDITION, equation % formula)
-                 call term % formula % transform(GREATER, number = 0.0_dp)
-                 call term % formula % raise(2.0_dp)
-                 call squared % raise(2.0_dp)
-                 call squared % transform(MULTIPLICATION, number = -1.0_dp)
-                 call term % formula % combine(ADDITION, squared)
-                 call term % formula % transform(MULTIPLICATION, number = 0.5_dp)
+               call term % formula % combine(ADDITION, equation % formula)
+               call term % formula % transform(GREATER, number = 0.0_dp)
+               call term % formula % raise(2.0_dp)
+               call squared % raise(2.0_dp)
+               call squared % transform(MULTIPLICATION, number = -1.0_dp)
+               call term % formula % combine(ADDITION, squared)
+               call term % formula % transform(MULTIPLICATION, number = 0.5_dp)
 
-              else
-                 call term % formula % combine(MULTIPLICATION, equation % formula)
-              end if law_term
+            else
+               call term % formula % combine(MULTIPLICATION, equation % formula)
+            end if law_term
 
-           end select
+         end select
 
-           call functional % add(law % slice % portion_integral(term))
-
-         end associate
+         call functional % add(law % slice % portion_integral(term))
 
       end do laws
 

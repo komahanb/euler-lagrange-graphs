@@ -25,9 +25,6 @@ contains
     class(field)               , intent(inout) :: solution
     type(continuous_field)     , allocatable   :: objective
     type(continuous_lagrangian)                :: problem
-    integer                                    :: item
-
-    if (any(this % laws % inequality)) error stop 'continuous_law_values: an inequality gives no value'
 
     select type (solution)
     class is (continuous_field)
@@ -38,15 +35,12 @@ contains
        deallocate(objective % numbers)
        objective % portion % orientation = 0
 
-       laws: do item = 1, size(this % laws)
-          call objective % add(this % laws(item) % slice % portion_integral(this % laws(item) % equation ** 2 / 2.0_dp))
-       end do laws
+       call add_equations(this)
 
        ! The Lagrangian of this objective has no law
        problem % manifold => solution % manifold
        allocate(problem % objective, source = objective)
        allocate(continuous_residual :: problem % constraints)
-       allocate(problem % constraints % laws(0))
 
        call problem % minimize(solution)
 
@@ -55,6 +49,25 @@ contains
        error stop 'continuous_law_values: that on points is not written yet'
 
     end select
+
+  contains
+
+    !===================================================================!
+    ! Adds half the square of the equation of each law to the objective,
+    ! over the slice of the law.
+    !===================================================================!
+
+    recursive impure subroutine add_equations(law)
+
+      class(residual), intent(in) :: law
+
+      if (law % inequality) error stop 'continuous_law_values: an inequality gives no value'
+
+      call objective % add(law % slice % portion_integral(law % equation ** 2 / 2.0_dp))
+
+      if (allocated(law % joined)) call add_equations(law % joined)
+
+    end subroutine add_equations
 
   end subroutine continuous_law_values
 

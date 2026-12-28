@@ -64,9 +64,6 @@ contains
     class(field)   , intent(in)  :: left, right
     class(field)   , allocatable :: difference, negative
     class(residual), allocatable :: remaining
-    type(law)      , allocatable :: laws(:)
-    logical        , allocatable :: removed(:)
-    integer                      :: item, place
 
     if (is_law(left) .neqv. is_law(right)) error stop 'field_difference: only a law is taken from a law'
 
@@ -84,40 +81,61 @@ contains
     select type (right)
     class is (residual)
 
-       allocate(removed(size(remaining % laws)), source = .false.)
-
-       ! Each law of right is taken away once
-       removals: do item = 1, size(right % laws)
-          search: do place = 1, size(removed)
-
-             if (removed(place)) cycle search
-             if (remaining % laws(place) % inequality .neqv. right % laws(item) % inequality) cycle search
-             if (remaining % laws(place) % equation % equals(right % laws(item) % equation)) exit search
-
-          end do search
-
-          if (place > size(removed)) error stop 'field_difference: a law that is not there is not taken away'
-
-          removed(place) = .true.
-
-       end do removals
+       if (remaining % num_laws() < right % num_laws()) error stop 'field_difference: a law that is not there is not taken away'
+       if (right % num_laws() > 0) call remove_laws(right)
 
     end select
 
-    allocate(laws(count(.not. removed)))
-    place = 0
+    ! Without a law left, the difference is an empty residual
+    if (.not. allocated(remaining)) allocate(difference, mold = left)
+    if (allocated(remaining))       call move_alloc(remaining, difference)
 
-    laws_left: do item = 1, size(removed)
+    difference % manifold => left % manifold
 
-       if (removed(item)) cycle laws_left
+  contains
 
-       place       = place + 1
-       laws(place) = remaining % laws(item)
+    !===================================================================!
+    ! Takes each law of right away once.
+    !===================================================================!
 
-    end do laws_left
+    recursive impure subroutine remove_laws(removed)
 
-    call move_alloc(laws, remaining % laws)
-    call move_alloc(remaining, difference)
+      class(residual), intent(in) :: removed
+
+      call remove_law(remaining, removed)
+
+      if (allocated(removed % joined)) call remove_laws(removed % joined)
+
+    end subroutine remove_laws
+
+    !===================================================================!
+    ! Takes the first law that equals removed out of laws, and joins the
+    ! one before it to the one after it.
+    !===================================================================!
+
+    recursive impure subroutine remove_law(laws, removed)
+
+      class(residual), allocatable, intent(inout) :: laws
+      class(residual), intent(in)                 :: removed
+      class(residual), allocatable                :: next
+      logical                                     :: is_same
+
+      if (.not. allocated(laws)) error stop 'field_difference: a law that is not there is not taken away'
+
+      is_same = laws % inequality .eqv. removed % inequality
+
+      if (is_same) is_same = laws % equation % equals(removed % equation)
+
+      removal: if (is_same) then
+
+         call move_alloc(laws % joined, next)
+         call move_alloc(next, laws)
+
+      else
+         call remove_law(laws % joined, removed)
+      end if removal
+
+    end subroutine remove_law
 
   end function field_difference
 
@@ -132,19 +150,31 @@ contains
 
   module impure function field_manifold_product(left, right) result(product)
 
-    class(field)   , intent(in)  :: left
-    class(manifold), intent(in)  :: right
-    class(field)   , allocatable :: product
-    integer                      :: num_equations
+    class(field)   , intent(in)         :: left
+    class(manifold), intent(in), target :: right
+    class(field)   , allocatable        :: product
+    class(residual), pointer            :: law, equality
+    integer                             :: item, num_laws, num_equations
 
+    num_laws      = 0
     num_equations = 0
 
-    if (allocated(right % laws)) num_equations = count(.not. right % laws % laws % inequality)
+    if (allocated(right % laws)) num_laws = right % laws % num_laws()
+
+    equalities: do item = 1, num_laws
+
+       law => right % laws % law(item)
+
+       if (law % inequality) cycle equalities
+
+       equality => law
+       num_equations = num_equations + 1
+
+    end do equalities
+
     if (num_equations /= 1) error stop 'field_manifold_product: only a slice by one equation has a law, and its multiplier'
 
-    associate (equation => right % laws % laws(findloc(right % laws % laws % inequality, .false., dim = 1)) % equation)
-      allocate(product, source = left * right % residual(equation))
-    end associate
+    allocate(product, source = left * right % residual(equality % equation))
 
   end function field_manifold_product
 

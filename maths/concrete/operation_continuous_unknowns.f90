@@ -18,6 +18,7 @@
 
 submodule (operation_continuous_lagrangian) operation_continuous_unknowns
 
+  use operation_field           , only : residual
   use operation_continuous_field, only : continuous_manifold, NUM_AXES
   use operation_expression      , only : expression, NAME_LENGTH, UNKNOWN, COORDINATE
   use operation_lagrangian      , only : FIXED
@@ -40,25 +41,26 @@ contains
     class(continuous_lagrangian), intent(in)  :: this
     class(field)                , allocatable :: unknowns
     type(continuous_field)      , allocatable :: solution
-    type(continuous_manifold)                 :: box   ! every coordinate, with its cells
+    type(continuous_manifold)                 :: box                ! every coordinate, with its cells
     type(polynomial)                          :: family
     class(incidence_graph)      , allocatable :: graph
     type(expression)            , allocatable :: formula(:)
     character(len=NAME_LENGTH)  , allocatable :: names(:)
     integer                     , allocatable :: highest(:,:), law_order(:,:), degree(:,:), continuity(:,:), fixed_field(:)
+    logical                     , allocatable :: is_inequality(:)   ! of each law
     integer                                   :: num_laws, num_axes, range(2)
 
     if (.not. (allocated(this % objective) .and. allocated(this % constraints))) error stop 'unknowns: only an objective with laws is written yet'
 
     allocate(solution)
     solution % manifold => this % manifold
-    num_laws = size(this % constraints % laws)
+    num_laws = this % constraints % num_laws()
 
     statement: if (num_laws == 0) then
        call read_bases()
     else
 
-       call read_statement()
+       call read_statement(this % constraints)
        call read_names()
        call read_structure()
 
@@ -118,9 +120,11 @@ contains
     ! objective, and the coordinates of their portions.
     !===================================================================!
 
-    impure subroutine read_statement()
+    impure subroutine read_statement(constraints)
 
-      integer :: item
+      class(residual), intent(in), target :: constraints
+      class(residual), pointer            :: law
+      integer                             :: item
 
       allocate(box % axis(0))
 
@@ -139,16 +143,19 @@ contains
          if (objective % formula % root /= 0 .or. .not. allocated(objective % integrand)) &
               & error stop 'unknowns: an objective that is not an integral is not written yet'
 
-         allocate(formula(num_laws + size(objective % integrand)))
+         allocate(formula(num_laws + size(objective % integrand)), is_inequality(num_laws))
 
          laws: do item = 1, num_laws
 
-            select type (equation => this % constraints % laws(item) % equation)
+            law => constraints % law(item)
+            is_inequality(item) = law % inequality
+
+            select type (equation => law % equation)
             class is (continuous_field)
                formula(item) = equation % formula
             end select
 
-            select type (slice => this % constraints % laws(item) % slice)
+            select type (slice => law % slice)
             class is (continuous_manifold)
                if (allocated(slice % axis)) call add_axes(slice)
             end select
@@ -384,7 +391,7 @@ contains
       chains: do level = 1, num_laws
          laws: do item = 1, num_laws
 
-            if (this % constraints % laws(item) % inequality) cycle laws
+            if (is_inequality(item)) cycle laws
 
             variable = unknown_variables(item)
             serials  = [(name_index(item, variable(place)), place = 1, size(variable))]
@@ -419,8 +426,8 @@ contains
 
       laws: do item = 1, num_laws
 
-         if (this % constraints % laws(item) % inequality) call check_inequality(item)
-         if (this % constraints % laws(item) % inequality) cycle laws
+         if (is_inequality(item)) call check_inequality(item)
+         if (is_inequality(item)) cycle laws
 
          order    = law_order(:, item)
          source   = fixed_field(item)

@@ -175,7 +175,7 @@ module operation_field
   implicit none
 
   private
-  public :: outcome, manifold, basis, field, law, residual
+  public :: outcome, manifold, basis, field, residual
   public :: assignment(=)
 
   !=====================================================================!
@@ -433,27 +433,21 @@ module operation_field
   end type field
 
   !=====================================================================!
-  ! Type that models one law, the implicit definition: its equation is
-  ! zero on a slice of the manifold, or at most zero when the law is an
-  ! inequality. A residual is made of laws, which its fields satisfy. A
-  ! manifold satisfies its laws by its points, and it keeps them, each
-  ! without a slice, since they apply at its own points. In both, a
-  ! multiplier makes the law a term of a Lagrangian.
-  !=====================================================================!
-
-  type :: law
-
-     class(field)   , allocatable :: equation               ! zero where the law applies
-     class(manifold), allocatable :: slice                  ! where the law applies, a copy that the law keeps
-     logical                      :: inequality = .false.   ! at most zero, in place of zero
-
-  end type law
-
-  !=====================================================================!
-  ! Type that models a residual: the laws. A residual is a special
-  ! field: its values are those of the equations, and it states that
-  ! they vanish. So its operators are those of a field, with a law's
-  ! meaning:
+  ! Type that models a residual, the implicit definition: its equation
+  ! is zero on a slice of the manifold, or at most zero when it is an
+  ! inequality. This is a law. A residual joins the next one, as a
+  ! manifold joins its next portion, and all of them apply. A manifold
+  ! satisfies its laws by its points, and it keeps them, each without a
+  ! slice, since they apply at its own points. With a multiplier a law
+  ! is a term of a Lagrangian.
+  !
+  ! The slice is a copy and not the manifold that a field points to: it
+  ! is often what an operator made, as the slice at the first instant,
+  ! which is gone after the statement that made it.
+  !
+  ! A residual is a special field: its values are those of the
+  ! equations, and it states that they vanish. So its operators are
+  ! those of a field, with a law's meaning:
   !
   !      law + other     the laws of both, joined
   !      law - other     the laws of law without those of other
@@ -471,10 +465,15 @@ module operation_field
 
   type, abstract, extends(field) :: residual
 
-     type(law), allocatable :: laws(:)   ! in the order they are joined
+     class(field)   , allocatable :: equation               ! zero where the law applies
+     class(manifold), allocatable :: slice                  ! where the law applies, a copy that the residual keeps
+     logical                      :: inequality = .false.   ! at most zero, in place of zero
+     class(residual), allocatable :: joined                 ! the next law, with those after it
 
    contains
 
+     procedure, non_overridable :: num_laws     => residual_num_laws       ! of this one and those it joins
+     procedure, non_overridable :: law          => residual_law            ! one of them, with those after it
      procedure, non_overridable :: construct    => residual_construct      ! the law of an equation on a slice
      procedure, non_overridable :: add          => residual_add            ! the laws of other, joined
      procedure, non_overridable :: multiply     => residual_multiply       ! the equations, scaled
@@ -584,8 +583,8 @@ module operation_field
 
        import :: manifold
 
-       class(manifold), intent(inout)        :: this
-       integer        , intent(in), optional :: second_factor, end_law
+       class(manifold), intent(inout), target   :: this
+       integer        , intent(in)   , optional :: second_factor, end_law
 
      end subroutine bound_interface
 
@@ -969,9 +968,9 @@ module operation_field
      !----------------------------------------------------------------!
 
      module impure function field_manifold_product(left, right) result(product)
-       class(field)   , intent(in)  :: left
-       class(manifold), intent(in)  :: right
-       class(field)   , allocatable :: product
+       class(field)   , intent(in)         :: left
+       class(manifold), intent(in), target :: right
+       class(field)   , allocatable        :: product
      end function field_manifold_product
 
      !----------------------------------------------------------------!
@@ -1236,11 +1235,12 @@ contains
 
   impure function manifold_slice(this, equation) result(slice)
 
-    class(manifold), intent(in)  :: this
-    class(field)   , intent(in)  :: equation
-    class(manifold), allocatable :: slice
-    class(residual), allocatable :: laws
-    integer                      :: item
+    class(manifold), intent(in)          :: this
+    class(field)   , intent(in)          :: equation
+    class(manifold), allocatable         :: slice
+    class(residual), allocatable, target :: laws
+    class(residual), pointer             :: law
+    integer                              :: item
 
     if (allocated(this % joined)) error stop 'manifold_slice: that of a sum is not written yet'
 
@@ -1252,8 +1252,12 @@ contains
     end select
 
     ! The laws apply at the points of the slice itself
-    applications: do item = 1, size(laws % laws)
-       if (allocated(laws % laws(item) % slice)) deallocate(laws % laws(item) % slice)
+    applications: do item = 1, laws % num_laws()
+
+       law => laws % law(item)
+
+       if (allocated(law % slice)) deallocate(law % slice)
+
     end do applications
 
     allocate(slice, source = this)
@@ -1284,7 +1288,7 @@ contains
 
     num_laws = 0
 
-    if (allocated(this % laws)) num_laws = size(this % laws % laws)
+    if (allocated(this % laws)) num_laws = this % laws % num_laws()
 
     allocate(product, source = this)
     product % orientation = this % orientation * other % orientation
@@ -1383,10 +1387,12 @@ contains
 
   impure function manifold_boundary(this) result(boundary)
 
-    class(manifold), intent(in), target :: this
-    class(manifold), allocatable        :: boundary, end_portion, ends
-    class(manifold), pointer            :: portion
-    integer                             :: item
+    class(manifold), intent(in), target  :: this
+    class(manifold), allocatable         :: boundary, ends
+    class(manifold), allocatable, target :: end_portion
+    class(manifold), pointer             :: portion
+    class(residual), pointer             :: law
+    integer                              :: item
 
     portion => this
 
@@ -1394,16 +1400,19 @@ contains
 
        if (.not. allocated(portion % laws)) error stop 'manifold_boundary: a portion is known by its laws'
 
-       laws: do item = 1, size(portion % laws % laws)
+       laws: do item = 1, portion % laws % num_laws()
 
-          if (.not. portion % laws % laws(item) % inequality) cycle laws
+          law => portion % laws % law(item)
+
+          if (.not. law % inequality) cycle laws
 
           ! The points of the portion where the inequality is zero
           allocate(end_portion, source = portion)
 
           if (allocated(end_portion % joined)) deallocate(end_portion % joined)
 
-          end_portion % laws % laws(item) % inequality = .false.
+          law => end_portion % laws % law(item)
+          law % inequality = .false.
           call end_portion % bound(end_law = item)
 
           joined_ends: if (end_portion % orientation /= 0 .and. allocated(boundary)) then
@@ -1789,9 +1798,39 @@ contains
     class(residual), allocatable :: law
 
     allocate(law, source = this % residual(equation))
-    law % laws(1) % inequality = .true.
+    law % inequality = .true.
 
   end function manifold_inequality
+
+  !=====================================================================!
+  ! The number of the laws, zero for an empty residual.
+  !=====================================================================!
+
+  recursive pure function residual_num_laws(this) result(num_laws)
+
+    class(residual), intent(in) :: this
+    integer                     :: num_laws
+
+    num_laws = merge(1, 0, allocated(this % equation))
+
+    if (allocated(this % joined)) num_laws = num_laws + this % joined % num_laws()
+
+  end function residual_num_laws
+
+  !=====================================================================!
+  ! One of the laws, with those that it joins after it.
+  !=====================================================================!
+
+  recursive impure function residual_law(this, item) result(law)
+
+    class(residual), intent(in), target :: this
+    integer        , intent(in)         :: item
+    class(residual), pointer            :: law
+
+    if (item == 1) law => this
+    if (item > 1)  law => this % joined % law(item - 1)
+
+  end function residual_law
 
   !=====================================================================!
   ! Makes this residual the one law that equation is zero on slice, or
@@ -1804,16 +1843,18 @@ contains
     class(field)   , intent(in)           :: equation
     class(manifold), intent(in), optional :: slice
 
-    if (allocated(this % laws)) deallocate(this % laws)
+    if (allocated(this % equation)) deallocate(this % equation)
+    if (allocated(this % slice))    deallocate(this % slice)
+    if (allocated(this % joined))   deallocate(this % joined)
 
-    allocate(this % laws(1))
-    allocate(this % laws(1) % equation, source = equation)
+    this % inequality = .false.
+    allocate(this % equation, source = equation)
 
     if (.not. present(slice)) return
     if (allocated(slice % joined)) error stop 'residual_construct: a law on a sum is not written yet'
     if (slice % orientation == 0)  error stop 'residual_construct: a cancelled manifold has no points for a law'
 
-    allocate(this % laws(1) % slice, source = slice)
+    allocate(this % slice, source = slice)
 
   end subroutine residual_construct
 
@@ -1825,28 +1866,29 @@ contains
   ! misses its slice.
   !=====================================================================!
 
-  impure subroutine residual_add(this, other)
+  recursive impure subroutine residual_add(this, other)
 
     class(residual), intent(inout) :: this
     class(field)   , intent(in)    :: other
-    type(law)      , allocatable   :: laws(:)
-    integer                        :: number, num_present
 
     select type (other)
     class is (residual)
 
-       num_present = size(this % laws)
-       allocate(laws(num_present + size(other % laws)))
+       places: if (other % num_laws() == 0) then
+          return
+       else if (this % num_laws() == 0) then
 
-       own_laws: do number = 1, num_present
-          laws(number) = this % laws(number)
-       end do own_laws
+          allocate(this % equation, source = other % equation)
+          this % inequality = other % inequality
 
-       other_laws: do number = 1, size(other % laws)
-          laws(num_present + number) = other % laws(number)
-       end do other_laws
+          if (allocated(other % slice))  allocate(this % slice , source = other % slice)
+          if (allocated(other % joined)) allocate(this % joined, source = other % joined)
 
-       call move_alloc(laws, this % laws)
+       else if (allocated(this % joined)) then
+          call this % joined % add(other)
+       else
+          allocate(this % joined, source = other)
+       end if places
 
     class default
 
@@ -1861,20 +1903,15 @@ contains
   ! under a positive factor.
   !=====================================================================!
 
-  pure subroutine residual_multiply(this, factor)
+  recursive pure subroutine residual_multiply(this, factor)
 
     class(residual), intent(inout) :: this
     real(dp)       , intent(in)    :: factor
-    integer                        :: number
 
-    scale: do number = 1, size(this % laws)
+    if (this % inequality .and. factor <= 0.0_dp) error stop 'residual: an inequality is scaled by a positive factor'
 
-       if (this % laws(number) % inequality .and. factor <= 0.0_dp) &
-            & error stop 'residual: an inequality is scaled by a positive factor'
-
-       call this % laws(number) % equation % multiply(factor)
-
-    end do scale
+    if (allocated(this % equation)) call this % equation % multiply(factor)
+    if (allocated(this % joined))   call this % joined % multiply(factor)
 
   end subroutine residual_multiply
 
@@ -1897,15 +1934,14 @@ contains
   ! inequality is refused, since only a positive number keeps its sense.
   !=====================================================================!
 
-  pure subroutine residual_transform(this, operation, number, other)
+  recursive pure subroutine residual_transform(this, operation, number, other)
 
     class(residual), intent(inout)        :: this
     integer        , intent(in)           :: operation
     real(dp)       , intent(in), optional :: number
     class(field)   , intent(in), optional :: other
-    integer                               :: item
 
-    if (any(this % laws % inequality)) error stop 'residual: an inequality is scaled by a positive number alone'
+    if (this % inequality) error stop 'residual: an inequality is scaled by a positive number alone'
 
     operands: if (present(other)) then
 
@@ -1913,11 +1949,10 @@ contains
        select type (other)
        class is (residual)
 
-          if (size(this % laws) /= size(other % laws)) error stop 'residual: the laws are as many on both sides'
+          if (this % num_laws() /= other % num_laws()) error stop 'residual: the laws are as many on both sides'
 
-          equation_pairs: do item = 1, size(this % laws)
-             call this % laws(item) % equation % transform(operation, number, other % laws(item) % equation)
-          end do equation_pairs
+          if (allocated(this % equation)) call this % equation % transform(operation, number, other % equation)
+          if (allocated(this % joined))   call this % joined % transform(operation, number, other % joined)
 
           return
 
@@ -1925,9 +1960,8 @@ contains
 
     end if operands
 
-    equations: do item = 1, size(this % laws)
-       call this % laws(item) % equation % transform(operation, number, other)
-    end do equations
+    if (allocated(this % equation)) call this % equation % transform(operation, number, other)
+    if (allocated(this % joined))   call this % joined % transform(operation, number, other)
 
   end subroutine residual_transform
 
@@ -1940,17 +1974,16 @@ contains
     class(residual), intent(in) :: this
     class(field)   , intent(in) :: other
     logical                     :: equals
-    integer                     :: item
 
     equals = .false.
 
     select type (other)
     class is (residual)
 
-       if (size(this % laws) /= size(other % laws)) return
-       if (any(this % laws % inequality .neqv. other % laws % inequality)) return
+       equals = this % num_laws() == other % num_laws() .and. (this % inequality .eqv. other % inequality)
 
-       equals = all([(this % laws(item) % equation % equals(other % laws(item) % equation), item = 1, size(this % laws))])
+       if (equals .and. allocated(this % equation)) equals = this % equation % equals(other % equation)
+       if (equals .and. allocated(this % joined))   equals = this % joined % equals(other % joined)
 
     end select
 
@@ -1963,18 +1996,20 @@ contains
 
   impure function residual_slope(this, coordinate) result(slope)
 
-    class(residual), intent(in)  :: this
-    class(field)   , intent(in)  :: coordinate
-    class(field)   , allocatable :: slope
-    class(residual), allocatable :: slopes
-    integer                      :: item
+    class(residual), intent(in)          :: this
+    class(field)   , intent(in)          :: coordinate
+    class(field)   , allocatable         :: slope, equation
+    class(residual), allocatable, target :: slopes
+    class(residual), pointer             :: law
+    integer                              :: item
 
     allocate(slopes, source = this)
 
-    equations: do item = 1, size(this % laws)
+    equations: do item = 1, this % num_laws()
 
-       deallocate(slopes % laws(item) % equation)
-       allocate(slopes % laws(item) % equation, source = this % laws(item) % equation % slope(coordinate))
+       law => slopes % law(item)
+       allocate(equation, source = law % equation % slope(coordinate))
+       call move_alloc(equation, law % equation)
 
     end do equations
 
@@ -1989,18 +2024,20 @@ contains
 
   impure function residual_partial(this, solution) result(gradient)
 
-    class(residual), intent(in)  :: this
-    class(field)   , intent(in)  :: solution
-    class(field)   , allocatable :: gradient
-    class(residual), allocatable :: partials
-    integer                      :: number
+    class(residual), intent(in)          :: this
+    class(field)   , intent(in)          :: solution
+    class(field)   , allocatable         :: gradient, equation
+    class(residual), allocatable, target :: partials
+    class(residual), pointer             :: law
+    integer                              :: item
 
     allocate(partials, source = this)
 
-    equations: do number = 1, size(this % laws)
+    equations: do item = 1, this % num_laws()
 
-       deallocate(partials % laws(number) % equation)
-       allocate(partials % laws(number) % equation, source = this % laws(number) % equation % partial(solution))
+       law => partials % law(item)
+       allocate(equation, source = law % equation % partial(solution))
+       call move_alloc(equation, law % equation)
 
     end do equations
 
@@ -2015,18 +2052,20 @@ contains
 
   impure function residual_value(this, solution) result(value)
 
-    class(residual), intent(in)  :: this
-    class(field)   , intent(in)  :: solution
-    class(field)   , allocatable :: value
-    class(residual), allocatable :: evaluated
-    integer                      :: number
+    class(residual), intent(in)          :: this
+    class(field)   , intent(in)          :: solution
+    class(field)   , allocatable         :: value, equation
+    class(residual), allocatable, target :: evaluated
+    class(residual), pointer             :: law
+    integer                              :: item
 
     allocate(evaluated, source = this)
 
-    equations: do number = 1, size(this % laws)
+    equations: do item = 1, this % num_laws()
 
-       deallocate(evaluated % laws(number) % equation)
-       allocate(evaluated % laws(number) % equation, source = this % laws(number) % equation % value(solution))
+       law => evaluated % law(item)
+       allocate(equation, source = law % equation % value(solution))
+       call move_alloc(equation, law % equation)
 
     end do equations
 
@@ -2038,17 +2077,15 @@ contains
   ! The numbers of the equations, one law after another.
   !=====================================================================!
 
-  pure function residual_values(this) result(values)
+  recursive pure function residual_values(this) result(values)
 
     class(residual), intent(in)  :: this
     real(dp)       , allocatable :: values(:)
-    integer                      :: number
 
     allocate(values(0))
 
-    equations: do number = 1, size(this % laws)
-       values = [values, this % laws(number) % equation % values()]
-    end do equations
+    if (allocated(this % equation)) values = this % equation % values()
+    if (allocated(this % joined))   values = [values, this % joined % values()]
 
   end function residual_values
 
@@ -2058,33 +2095,27 @@ contains
   ! omega.
   !=====================================================================!
 
-  impure function residual_map(this, omega, is_restriction) result(mapped)
+  recursive impure function residual_map(this, omega, is_restriction) result(mapped)
 
     class(residual), intent(in)         :: this
     class(manifold), intent(in), target :: omega
     logical        , intent(in)         :: is_restriction
-    class(field)   , allocatable        :: mapped
-    class(field)   , allocatable        :: equation
+    class(field)   , allocatable        :: mapped, equation
     class(residual), allocatable        :: law
-    integer                             :: item
 
-    laws: do item = 1, size(this % laws)
+    if (.not. allocated(this % equation)) error stop 'residual: one without a law is not mapped'
 
-       if (allocated(equation)) deallocate(equation)
-       if (allocated(law))      deallocate(law)
+    if (is_restriction)       allocate(equation, source = this % equation % restriction(omega))
+    if (.not. is_restriction) allocate(equation, source = this % equation % prolongation(omega))
 
-       ! A law of the kind of omega, where this law applies
-       if (is_restriction)       allocate(equation, source = this % laws(item) % equation % restriction(omega))
-       if (.not. is_restriction) allocate(equation, source = this % laws(item) % equation % prolongation(omega))
+    ! A law of the kind of omega, where this law applies
+    allocate(law, source = omega % residual(equation))
+    call law % construct(equation, this % slice)
+    law % inequality = this % inequality
 
-       allocate(law, source = omega % residual(equation))
-       call law % construct(equation, this % laws(item) % slice)
-       law % laws(1) % inequality = this % laws(item) % inequality
+    if (allocated(this % joined)) call law % add(this % joined % map(omega, is_restriction))
 
-       if (item == 1) allocate(mapped, source = law)
-       if (item > 1)  call mapped % add(law)
-
-    end do laws
+    call move_alloc(law, mapped)
 
   end function residual_map
 

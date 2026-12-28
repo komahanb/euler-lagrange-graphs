@@ -32,20 +32,20 @@ contains
 
   module impure function continuous_law_structure(this, names) result(graph)
 
-    class(continuous_residual), intent(in)  :: this
-    character(len=*)          , intent(in)  :: names(:)
-    class(incidence_graph)    , allocatable :: graph
-    type(structure)           , allocatable :: incidences
-    logical                                 :: is_read(size(this % laws), size(names)), is_whole(size(this % laws))
-    integer                                 :: fixed_field(size(this % laws)), highest(size(this % laws))
-    integer                                 :: item, level, name, num_laws
-    integer(int64)            , allocatable :: part(:)
+    class(continuous_residual), intent(in), target :: this
+    character(len=*)          , intent(in)         :: names(:)
+    class(incidence_graph)    , allocatable        :: graph
+    type(structure)           , allocatable        :: incidences
+    logical                   , allocatable        :: is_read(:,:), is_whole(:), is_inequality(:)
+    integer                   , allocatable        :: fixed_field(:), highest(:)
+    integer                                        :: item, level, name, num_laws
+    integer(int64)            , allocatable        :: part(:)
 
-    num_laws    = size(this % laws)
-    is_read     = .false.
-    is_whole    = .false.
-    highest     = -1
-    fixed_field = 0
+    num_laws = this % num_laws()
+
+    allocate(is_read(num_laws, size(names)), is_whole(num_laws), is_inequality(num_laws), source = .false.)
+    allocate(highest(num_laws)    , source = -1)
+    allocate(fixed_field(num_laws), source = 0)
 
     laws: do item = 1, num_laws
        call read_law(item)
@@ -53,12 +53,12 @@ contains
 
     levels: do level = maxval([highest, 0]), 0, -1
        pairs: do item = 1, num_laws
-          if (highest(item) == level .and. .not. this % laws(item) % inequality) call pair_law(item)
+          if (highest(item) == level .and. .not. is_inequality(item)) call pair_law(item)
        end do pairs
     end do levels
 
     reactions: do item = 1, num_laws
-       if (fixed_field(item) == 0 .and. .not. this % laws(item) % inequality) fixed_field(item) = first_unfixed()
+       if (fixed_field(item) == 0 .and. .not. is_inequality(item)) fixed_field(item) = first_unfixed()
     end do reactions
 
     ! The incidences, and the block of each field
@@ -86,9 +86,12 @@ contains
     impure function law_formula(item) result(formula)
 
       integer         , intent(in) :: item
+      class(residual) , pointer    :: law
       type(expression)             :: formula
 
-      select type (equation => this % laws(item) % equation)
+      law => this % law(item)
+
+      select type (equation => law % equation)
       class is (continuous_field)
          formula = equation % formula
       end select
@@ -126,12 +129,15 @@ contains
     impure subroutine read_law(item)
 
       integer         , intent(in)  :: item
+      class(residual) , pointer     :: law
       integer         , allocatable :: variable(:)
       type(expression)              :: formula
       integer                       :: place, name
 
-      formula  = law_formula(item)
-      variable = formula % variables()
+      law => this % law(item)
+      is_inequality(item) = law % inequality
+      formula             = law_formula(item)
+      variable            = formula % variables()
 
       variables: do place = 1, size(variable)
 
@@ -146,7 +152,7 @@ contains
 
       end do variables
 
-      select type (slice => this % laws(item) % slice)
+      select type (slice => law % slice)
       class is (continuous_manifold)
 
          if (.not. allocated(slice % axis)) return

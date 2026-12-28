@@ -262,9 +262,9 @@ module operation_lagrangian
 
        import :: minimizer, lagrangian, field
 
-       class(minimizer) , intent(inout) :: this
-       class(lagrangian), intent(in)    :: problem
-       class(field)     , intent(inout) :: solution
+       class(minimizer) , intent(inout)      :: this
+       class(lagrangian), intent(in), target :: problem
+       class(field)     , intent(inout)      :: solution
 
      end subroutine minimize_interface
 
@@ -383,7 +383,7 @@ contains
     class(residual)  , intent(in)    :: law
     class(field)     , intent(in)    :: multiplier
 
-    if (size(law % laws) /= 1) error stop 'construct: each law has a multiplier of its own'
+    if (law % num_laws() /= 1) error stop 'construct: each law has a multiplier of its own'
 
     if (allocated(this % objective))      deallocate(this % objective)
     if (allocated(this % constraints))      deallocate(this % constraints)

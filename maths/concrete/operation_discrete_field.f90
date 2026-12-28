@@ -516,8 +516,8 @@ contains
 
   impure subroutine discrete_bound(this, second_factor, end_law)
 
-    class(discrete_manifold), intent(inout)        :: this
-    integer                 , intent(in), optional :: second_factor, end_law
+    class(discrete_manifold), intent(inout), target   :: this
+    integer                 , intent(in)   , optional :: second_factor, end_law
 
     if (allocated(this % laws)) this % origin % laws = this % laws % prolongation(this % origin)
 

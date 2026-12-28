@@ -26,7 +26,7 @@ module operation_newton
   use iso_fortran_env        , only : dp => real64
   use operation_cost         , only : cost
   use operation_memory       , only : memory
-  use operation_field        , only : field
+  use operation_field        , only : field, residual
   use operation_lagrangian   , only : lagrangian, minimizer
   use operation_linear_solver, only : linear_solver
 
@@ -52,17 +52,28 @@ contains
 
   impure subroutine newton_minimize(this, problem, solution)
 
-    class(newton)    , intent(inout) :: this
-    class(lagrangian), intent(in)    :: problem
-    class(field)     , intent(inout) :: solution
-    class(field)     , allocatable   :: gradient, increment, trial, objective
-    real(dp)                         :: change, length, step_size, solution_size, objective_size
-    integer                          :: num_steps
-    logical                          :: is_decisive                                        ! whether the step may be the last
-    character(len=14)                :: estimate_text
-    character(len=*) , parameter     :: step_form = '(a, i4, es14.5, a, es14.5, es15.3)'   ! of the line of a step
+    class(newton)    , intent(inout)      :: this
+    class(lagrangian), intent(in), target :: problem
+    class(field)     , intent(inout)      :: solution
+    class(residual)  , pointer            :: law
+    class(field)     , allocatable        :: gradient, increment, trial, objective
+    real(dp)                              :: change, length, step_size, solution_size, objective_size
+    integer                               :: num_steps, item
+    logical                               :: has_inequality                                     ! among the laws
+    logical                               :: is_decisive                                        ! whether the step may be the last
+    character(len=14)                     :: estimate_text
+    character(len=*) , parameter          :: step_form = '(a, i4, es14.5, a, es14.5, es15.3)'   ! of the line of a step
 
     allocate(gradient, source = problem % partial(solution))
+
+    has_inequality = .false.
+
+    laws: do item = 1, problem % constraints % num_laws()
+
+       law => problem % constraints % law(item)
+       has_inequality = has_inequality .or. law % inequality
+
+    end do laws
 
     num_steps = 0
     print '(a)', ' newton  step    size of dL    error of J   change of L length of step'
@@ -123,7 +134,7 @@ contains
        objective_size = maxval(abs(objective % values()))
        is_decisive    = length >= 1.0_dp   ! the whole step was taken
        is_decisive    = is_decisive .and. change <= objective_size   ! or no estimate is large enough
-       is_decisive    = is_decisive .and. .not. any(problem % constraints % laws % inequality)
+       is_decisive    = is_decisive .and. .not. has_inequality
        estimate_text  = '             -'
 
        ! The sign of the estimate is the direction of the error, not its

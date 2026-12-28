@@ -137,9 +137,9 @@ module operation_continuous_field
      !----------------------------------------------------------------!
 
      module impure function continuous_law_structure(this, names) result(graph)
-       class(continuous_residual), intent(in)  :: this
-       character(len=*)          , intent(in)  :: names(:)
-       class(incidence_graph)    , allocatable :: graph
+       class(continuous_residual), intent(in), target :: this
+       character(len=*)          , intent(in)         :: names(:)
+       class(incidence_graph)    , allocatable        :: graph
      end function continuous_law_structure
 
      !----------------------------------------------------------------!
@@ -832,13 +832,14 @@ contains
 
   impure subroutine continuous_bound(this, second_factor, end_law)
 
-    class(continuous_manifold), intent(inout)        :: this
-    integer                   , intent(in), optional :: second_factor, end_law
-    type(expression)                                 :: formula
-    integer                   , allocatable          :: variable(:)
-    integer                                          :: item, step, direction, num_coordinates, num_laws, end_item
-    real(dp)                                         :: height(3), root
-    logical                                          :: upper
+    class(continuous_manifold), intent(inout), target   :: this
+    integer                   , intent(in)   , optional :: second_factor, end_law
+    class(residual)           , pointer                 :: law
+    type(expression)                                    :: formula
+    integer                   , allocatable             :: variable(:)
+    integer                                             :: item, step, direction, num_coordinates, num_laws, end_item
+    real(dp)                                            :: height(3), root
+    logical                                             :: upper
 
     if (allocated(this % axis)) deallocate(this % axis)
 
@@ -849,18 +850,19 @@ contains
     if (.not. allocated(this % laws)) return
 
     allocate(this % axis(0))
-    num_laws = size(this % laws % laws)
+    num_laws = this % laws % num_laws()
 
     ! Each law in order, and the one that gives an end after the others
     laws: do step = 1, num_laws + merge(1, 0, end_item > 0)
 
        item = merge(step, end_item, step <= num_laws)
+       law => this % laws % law(item)
 
        factors: if (present(second_factor)) then
           if (item == second_factor) num_coordinates = size(this % axis)
        end if factors
 
-       select type (equation => this % laws % laws(item) % equation)
+       select type (equation => law % equation)
        class is (continuous_field)
           formula = equation % formula
        end select
@@ -889,7 +891,7 @@ contains
        root  = height(1) / (height(1) - height(2))
        upper = height(2) > height(1)
 
-       associate (line => this % line(direction), inequality => this % laws % laws(item) % inequality)
+       associate (line => this % line(direction), inequality => law % inequality)
 
          ends: if (item == end_item) then
 
