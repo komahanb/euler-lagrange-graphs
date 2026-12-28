@@ -32,7 +32,7 @@ program pais_uhlenbeck
   type(continuous_manifold)                      :: time, design
   class(manifold)          , allocatable, target :: positive, omega, first
   class(field)             , allocatable         :: instant, u, slow_frequency, fast_frequency, lambda, nu_value, nu_slope, nu_curvature, nu_third, kappa_slow, kappa_fast, objective, solution, amount
-  class(lagrangian)        , allocatable         :: L
+  class(lagrangian)        , allocatable         :: problem
   integer                                        :: degree, level, item
   real(dp)                                       :: error(3), slope_error(2, 3), slope(2), perturbation(2), values(1)
 
@@ -56,7 +56,7 @@ program pais_uhlenbeck
 
   objective = integral(u ** 2 / 2.0_dp, omega)
 
-  L = objective + lambda * omega % residual(u % derivative(instant, instant, instant, instant) &
+  problem = objective + lambda * omega % residual(u % derivative(instant, instant, instant, instant) &
        & + (slow_frequency ** 2 + fast_frequency ** 2) * u % derivative(instant, instant) + slow_frequency ** 2 * fast_frequency ** 2 * u) &
        & + nu_value * first % residual(u - 1.0_dp) + nu_slope * first % residual(u % derivative(instant)) &
        & + nu_curvature * first % residual(u % derivative(instant, instant)) + nu_third * first % residual(u % derivative(instant, instant, instant)) &
@@ -78,8 +78,8 @@ program pais_uhlenbeck
         if (allocated(omega % basis)) deallocate(omega % basis)
 
         allocate(omega % basis, source = polynomial(0.0_dp, final_time, 2 * 2 ** level, degree, 0))
-        solution = L % unknowns()
-        call L % minimize(solution)
+        solution = problem % unknowns()
+        call problem % minimize(solution)
 
         amount = objective % value(solution)
         values = amount % values()

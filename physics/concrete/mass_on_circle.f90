@@ -44,7 +44,7 @@ program mass_on_circle
   class(field)             , allocatable         :: instant, horizontal, height, reaction, gravity, radius, objective, solution, amount
   class(field)             , allocatable         :: lambda_horizontal, lambda_height, lambda_circle, nu_horizontal, nu_height, mu_horizontal, mu_height
   class(field)             , allocatable         :: kappa_gravity, kappa_radius, kinetic, tension, circle, rest
-  class(lagrangian)        , allocatable         :: body, closure, L
+  class(lagrangian)        , allocatable         :: body, closure, problem
   integer                                        :: level, item, degree
   real(dp)                                       :: error(3), slope_error(2, 3), slope(2), perturbation(2), values(1)
 
@@ -87,7 +87,7 @@ program mass_on_circle
        & + omega % residual(reaction - given_design(1) * cos(first_angle) / given_design(2))
 
   objective = kinetic + tension
-  L         = body + closure + kappa_gravity * design % residual(gravity - given_design(1)) + kappa_radius * design % residual(radius - given_design(2))
+  problem   = body + closure + kappa_gravity * design % residual(gravity - given_design(1)) + kappa_radius * design % residual(radius - given_design(2))
 
   slopes: do item = 1, 2
 
@@ -105,9 +105,9 @@ program mass_on_circle
         if (allocated(omega % basis)) deallocate(omega % basis)
 
         allocate(omega % basis, source = polynomial(0.0_dp, final_time, 4 * 2 ** level, degree, 0))
-        solution = L % unknowns()
+        solution = problem % unknowns()
 
-        call L % minimize(solution, guess = rest)
+        call problem % minimize(solution, guess = rest)
 
         amount = objective % value(solution)
         values = amount % values()
@@ -131,8 +131,8 @@ program mass_on_circle
   end do degrees
 
   ! From the solution itself the numbers stay as they are
-  amount = L % unknowns()
-  call L % minimize(amount, guess = solution)
+  amount = problem % unknowns()
+  call problem % minimize(amount, guess = solution)
   call amount % multiply(-1.0_dp)
   call amount % add(solution)
 

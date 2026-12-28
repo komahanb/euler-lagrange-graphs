@@ -31,7 +31,7 @@ program forced_oscillator
   type(continuous_manifold)                      :: time, design
   class(manifold)          , allocatable, target :: positive, omega, first
   class(field)             , allocatable         :: instant, u, frequency, lambda, nu, mu, kappa, objective, solution, amount
-  class(lagrangian)        , allocatable         :: L
+  class(lagrangian)        , allocatable         :: problem
   integer                                        :: choice, degree, level
   real(dp)                                       :: error(3), slope_error(3), slope, values(1)
 
@@ -56,7 +56,7 @@ program forced_oscillator
      if (choice == 1) objective = integral(u ** 2, omega)
      if (choice == 2) objective = integral(u * field_sine(frequency * instant), omega)
 
-     L = objective + lambda * omega % residual(u % derivative(instant, instant) + u - field_sine(frequency * instant)) &
+     problem = objective + lambda * omega % residual(u % derivative(instant, instant) + u - field_sine(frequency * instant)) &
           & + nu * first % residual(u) + mu * first % residual(u % derivative(instant)) + kappa * design % residual(frequency - forcing)
 
      slope = (8 * (exact(choice, forcing + increment) - exact(choice, forcing - increment)) - exact(choice, forcing + 2 * increment) + exact(choice, forcing - 2 * increment)) / (12 * increment)
@@ -67,8 +67,8 @@ program forced_oscillator
            if (allocated(omega % basis)) deallocate(omega % basis)
 
            allocate(omega % basis, source = polynomial(0.0_dp, final_time, 4 * 2 ** level, degree, 0))
-           solution = L % unknowns()
-           call L % minimize(solution)
+           solution = problem % unknowns()
+           call problem % minimize(solution)
 
            amount = objective % value(solution)
            values = amount % values()

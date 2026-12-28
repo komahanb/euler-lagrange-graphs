@@ -1,12 +1,13 @@
 !=====================================================================!
-! Module for the Lagrangian, L = J + <lambda, r>, and for the two
-! abstractions that act on it and that it names: the minimizer and the
-! partitioner. A Lagrangian is a scalar field. It is composed of terms:
-! construct makes the term of one law and its multiplier, a Lagrangian
-! by itself, and lambda * r is that term written by the operator. The
-! objective and the terms are added into one Lagrangian, L = J + lambda
-! * r. The sum of two Lagrangians is their assembly, with their shared
-! unknowns identified.
+! Module for the Lagrangian, problem = objective + <lambda,
+! constraints>, and for the two abstractions that act on it and that it
+! names: the minimizer and the partitioner. A Lagrangian is a scalar
+! field. It is composed of terms: construct makes the term of one law
+! and its multiplier, a Lagrangian by itself, and lambda * constraints
+! is that term written by the operator. The objective and the terms are
+! added into one Lagrangian, problem = objective + lambda *
+! constraints. The sum of two Lagrangians is their assembly, with their
+! shared unknowns identified.
 !
 ! The terms are the only statement; the blocks are deduced, and nothing
 ! is flagged. The law of a term fixes one field. The multiplier is
@@ -22,10 +23,10 @@
 ! error, and the structure of its second partials, which the
 ! partitioner and the cost model read. It names no hardware.
 !
-! The Lagrangian, the minimizer and the partitioner name each other (L
-! % minimize(solution, given_minimizer, given_partitioner, guess)), so
-! they share one module. The body of minimize names the solvers, which
-! name the Lagrangian, so it is in a submodule,
+! The Lagrangian, the minimizer and the partitioner name each other
+! (problem % minimize(solution, given_minimizer, given_partitioner,
+! guess)), so they share one module. The body of minimize names the
+! solvers, which name the Lagrangian, so it is in a submodule,
 ! operation_lagrangian_minimization.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
@@ -57,12 +58,12 @@ module operation_lagrangian
   ! Between two Lagrangians, the operator acts on the objectives and the
   ! laws of both apply:
   !
-  !      lambda * r        the term of a law and its multiplier
-  !      J + L, J - L      the objective of L, added or subtracted
-  !      K + L, K - L      the objectives added or subtracted
-  !      K * L, K / L      the objectives multiplied or divided
-  !      L ** n            the objective, raised
-  !      a * L, L / a      J and r, scaled by a number or a field a.
+  !      lambda * law        the term of a law and its multiplier
+  !      field + problem     the objective, a field added
+  !      left + right        the objectives, added or subtracted
+  !      left * right        the objectives, multiplied or divided
+  !      problem ** power    the objective, raised
+  !      factor * problem    both, scaled by a number or a field.
   !
   ! Where the laws hold, the value is the operator on the values. A
   ! multiplier is an unknown, so its scale and its sign are free, and
@@ -75,24 +76,24 @@ module operation_lagrangian
 
   type, abstract, extends(field) :: lagrangian
 
-     class(field)   , allocatable :: J        ! the objective
-     class(residual), allocatable :: r        ! the laws
-     class(field)   , allocatable :: lambda   ! their multipliers, one a law
+     class(field)   , allocatable :: objective     ! the objective
+     class(residual), allocatable :: constraints   ! the laws
+     class(field)   , allocatable :: lambda        ! their multipliers, one a law
 
    contains
 
      ! The statement of the Lagrangian
      procedure, non_overridable :: construct                                     ! the term of a law and its multiplier
      procedure, non_overridable :: add            => lagrangian_add              ! a Lagrangian assembled, or an objective added
-     procedure, non_overridable :: multiply       => lagrangian_multiply         ! J and r scaled, r by the magnitude
-     procedure, non_overridable :: add_constant   => lagrangian_add_constant     ! a constant added to J
-     procedure, non_overridable :: multiply_field => lagrangian_multiply_field   ! J multiplied, the laws of both
-     procedure, non_overridable :: divide_field   => lagrangian_divide_field     ! J divided, the laws of both
-     procedure, non_overridable :: raise          => lagrangian_raise            ! J raised, the laws as they are
-     procedure, non_overridable :: derivative     => lagrangian_derivative       ! the derivative of J and of each law
-     procedure, non_overridable :: dot            => lagrangian_dot              ! the product: L has one component
-     procedure, non_overridable :: value          => lagrangian_value            ! J and each term, at the values of the solution
-     procedure, non_overridable :: values         => lagrangian_values           ! the number of J
+     procedure, non_overridable :: multiply       => lagrangian_multiply         ! the objective scaled, the laws by the magnitude
+     procedure, non_overridable :: add_constant   => lagrangian_add_constant     ! a constant added to the objective
+     procedure, non_overridable :: multiply_field => lagrangian_multiply_field   ! the objective multiplied, the laws of both
+     procedure, non_overridable :: divide_field   => lagrangian_divide_field     ! the objective divided, the laws of both
+     procedure, non_overridable :: raise          => lagrangian_raise            ! the objective raised, the laws as they are
+     procedure, non_overridable :: derivative     => lagrangian_derivative       ! the derivative of the objective and of each law
+     procedure, non_overridable :: dot            => lagrangian_dot              ! the product: a Lagrangian has one component
+     procedure, non_overridable :: value          => lagrangian_value            ! the objective and each term, at the values of the solution
+     procedure, non_overridable :: values         => lagrangian_values           ! the number of the objective
      procedure, non_overridable :: provide_values => lagrangian_provide_values   ! those of its minimum
      procedure, private         :: add_objective
      procedure, private         :: join_laws
@@ -100,15 +101,15 @@ module operation_lagrangian
      ! The facts the Lagrangian states, beside the one of every field:
      ! its partial is dL/dz, over the three blocks alike
      procedure(unknowns_interface)      , deferred :: unknowns                 ! every unknown, one field
-     procedure(second_partial_interface), deferred :: second_partial           ! the action on v
-     procedure(entries_interface)       , deferred :: block_entries            ! block (a, b) of the second partials
+     procedure(second_partial_interface), deferred :: second_partial           ! the action on direction
+     procedure(entries_interface)       , deferred :: block_entries            ! block (row_block, column_block) of the second partials
      procedure(entries_interface)       , deferred :: preconditioner_entries   ! its leading part
      procedure(estimate_interface)      , deferred :: estimate                 ! the error of the discretization
      procedure(structure_interface)     , deferred :: structure                ! the entries' places, all blocks
 
      ! The minimization, by the minimizer and the partitioner given, or
-     ! by those of least cost; the basis is enriched by the
-     ! residual of L against the goal error. Written once for both
+     ! by those of least cost; the basis is enriched by the residual of
+     ! the Lagrangian against the goal error. Written once for both
      ! sides (operation_lagrangian_minimization).
      procedure, non_overridable :: minimize
 
@@ -147,11 +148,11 @@ module operation_lagrangian
 
      !----------------------------------------------------------------!
      ! Interface for the unknowns, deduced from the statement: the
-     ! multipliers lambda in MULTIPLIERS, the field that the law of each
-     ! term fixes in STATES, and every other field that J or r reads in
-     ! DESIGN. A field read twice is one unknown. An inequality that
-     ! reads a state is refused, since an inequality is a condition on
-     ! the design block alone.
+     ! multipliers lambda in MULTIPLIERS, the field that the law of
+     ! each term fixes in STATES, and every other field that the
+     ! objective or the constraints read in DESIGN. A field read twice
+     ! is one unknown. An inequality that reads a state is refused,
+     ! since an inequality is a condition on the design block alone.
      !----------------------------------------------------------------!
 
      impure function unknowns_interface(this) result(solution)
@@ -164,32 +165,33 @@ module operation_lagrangian
      end function unknowns_interface
 
      !----------------------------------------------------------------!
-     ! Interface for the action of the second partials of L on v.
+     ! Interface for the action of the second partials of the
+     ! Lagrangian on direction.
      !----------------------------------------------------------------!
 
-     impure function second_partial_interface(this, solution, v) result(Hv)
+     impure function second_partial_interface(this, solution, direction) result(action)
 
        import :: lagrangian, field
 
        class(lagrangian), intent(in)  :: this
-       class(field)     , intent(in)  :: solution, v
-       class(field)     , allocatable :: Hv
+       class(field)     , intent(in)  :: solution, direction
+       class(field)     , allocatable :: action
 
      end function second_partial_interface
 
      !----------------------------------------------------------------!
-     ! Interface for the entries of block (a, b) at the solution, added
-     ! into block, the block's matrix in its form, in the block's own
-     ! rows and columns.
+     ! Interface for the entries of block (row_block, column_block) at
+     ! the solution, added into block, the block's matrix in its form,
+     ! in the block's own rows and columns.
      !----------------------------------------------------------------!
 
-     pure subroutine entries_interface(this, solution, a, b, block)
+     pure subroutine entries_interface(this, solution, row_block, column_block, block)
 
        import :: lagrangian, field, matrix
 
        class(lagrangian), intent(in)    :: this
        class(field)     , intent(in)    :: solution
-       integer          , intent(in)    :: a, b
+       integer          , intent(in)    :: row_block, column_block
        class(matrix)    , intent(inout) :: block
 
      end subroutine entries_interface
@@ -231,10 +233,11 @@ module operation_lagrangian
      ! The structure marks the blocks itself. Its first level of parts
      ! is the three blocks, MULTIPLIERS, STATES and DESIGN: part a owns
      ! the unknowns of block a. The extent of block a is the number of
-     ! side-A members that part a owns. The nonzeros of block (a, b) are
-     ! the entries whose row part a owns and whose column part b owns.
-     ! The processor partition nests inside each block, through
-     ! inner(part). This is the coupling that a partitioner reads.
+     ! side-A members that part row_block owns. The nonzeros of block
+     ! (row_block, column_block) are the entries whose row part a owns
+     ! and whose column part b owns. The processor partition nests
+     ! inside each block, through inner(part). This is the coupling
+     ! that a partitioner reads.
      !----------------------------------------------------------------!
 
      impure function structure_interface(this) result(structure)
@@ -247,51 +250,52 @@ module operation_lagrangian
      end function structure_interface
 
      !----------------------------------------------------------------!
-     ! Interface for the stationary point of L, starting from the
-     ! solution. On return it has the values at that point, in STATES,
-     ! DESIGN and MULTIPLIERS, and its outcome is the stationarity, the
-     ! estimate and the adjoint error left; nothing else is returned.
+     ! Interface for the stationary point of the Lagrangian, starting
+     ! from the solution. On return it has the values at that point, in
+     ! STATES, DESIGN and MULTIPLIERS, and its outcome is the
+     ! stationarity, the estimate and the adjoint error left; nothing
+     ! else is returned.
      !----------------------------------------------------------------!
 
-     impure subroutine minimize_interface(this, L, solution)
+     impure subroutine minimize_interface(this, problem, solution)
 
        import :: minimizer, lagrangian, field
 
        class(minimizer) , intent(inout) :: this
-       class(lagrangian), intent(in)    :: L
+       class(lagrangian), intent(in)    :: problem
        class(field)     , intent(inout) :: solution
 
      end subroutine minimize_interface
 
      !----------------------------------------------------------------!
-     ! Interface for the cost of minimizing L from the solution, on the
-     ! solution's share. A minimizer may keep what its cost decides, as
-     ! Newton's solver does.
+     ! Interface for the cost of minimizing the Lagrangian from the
+     ! solution, on the solution's share. A minimizer may keep what its
+     ! cost decides, as Newton's solver does.
      !----------------------------------------------------------------!
 
-     impure function cost_interface(this, L, solution) result(expense)
+     impure function cost_interface(this, problem, solution) result(expense)
 
        import :: minimizer, lagrangian, field, cost
 
        class(minimizer) , intent(inout) :: this
-       class(lagrangian), intent(in)    :: L
+       class(lagrangian), intent(in)    :: problem
        class(field)     , intent(in)    :: solution
        type(cost)                       :: expense
 
      end function cost_interface
 
      !----------------------------------------------------------------!
-     ! Interface for the peak memory that a minimization of L from the
-     ! solution holds. A minimizer may keep what its demand decides, as
-     ! Newton's solver does.
+     ! Interface for the peak memory that a minimization of the
+     ! Lagrangian from the solution holds. A minimizer may keep what
+     ! its demand decides, as Newton's solver does.
      !----------------------------------------------------------------!
 
-     impure function demand_interface(this, L, solution) result(demand)
+     impure function demand_interface(this, problem, solution) result(demand)
 
        import :: minimizer, lagrangian, field, memory
 
        class(minimizer) , intent(inout) :: this
-       class(lagrangian), intent(in)    :: L
+       class(lagrangian), intent(in)    :: problem
        class(field)     , intent(in)    :: solution
        type(memory)                     :: demand
 
@@ -327,9 +331,9 @@ module operation_lagrangian
   interface
 
      !----------------------------------------------------------------!
-     ! Interface for the minimization of L from the solution, by the
-     ! minimizer and the partitioner given, if any; its body is in
-     ! operation_lagrangian_minimization.
+     ! Interface for the minimization of the Lagrangian from the
+     ! solution, by the minimizer and the partitioner given, if any;
+     ! its body is in operation_lagrangian_minimization.
      !
      ! guess gives the values that the minimization starts from. It is
      ! a field: the laws that the unknowns meet at the start, as omega
@@ -364,12 +368,13 @@ contains
 
   !=====================================================================!
   ! Constructs the term of one law and its multiplier, <multiplier,
-  ! law>, a Lagrangian by itself: the law is r, the multiplier is
-  ! lambda, and what this Lagrangian had before is gone. A residual of
-  ! several laws is refused, since each law has a multiplier of its own.
-  ! The multiplier is an unknown on the slice where the law applies. The
-  ! law fixes one field, a state, unless it is an inequality, which
-  ! fixes no field and reads only the design block.
+  ! law>, a Lagrangian by itself: the law is in constraints, the
+  ! multiplier is lambda, and what this Lagrangian had before is gone.
+  ! A residual of several laws is refused, since each law has a
+  ! multiplier of its own. The multiplier is an unknown on the slice
+  ! where the law applies. The law fixes one field, a state, unless it
+  ! is an inequality, which fixes no field and reads only the design
+  ! block.
   !=====================================================================!
 
   impure subroutine construct(this, law, multiplier)
@@ -380,21 +385,22 @@ contains
 
     if (size(law % laws) /= 1) error stop 'construct: each law has a multiplier of its own'
 
-    if (allocated(this % J))      deallocate(this % J)
-    if (allocated(this % r))      deallocate(this % r)
+    if (allocated(this % objective))      deallocate(this % objective)
+    if (allocated(this % constraints))      deallocate(this % constraints)
     if (allocated(this % lambda)) deallocate(this % lambda)
 
-    allocate(this % r, source = law)
+    allocate(this % constraints, source = law)
     allocate(this % lambda, source = multiplier)
     this % manifold => multiplier % manifold
 
   end subroutine construct
 
   !=====================================================================!
-  ! L = f, where f is what an operator made of Lagrangians: declared a
-  ! field, it is a Lagrangian. The copy is made before the left side is
-  ! released, so the right side may read it. A field without a law is an
-  ! objective, which is added to a Lagrangian, not assigned to one.
+  ! problem = result, where result is what an operator made of
+  ! Lagrangians: declared a field, it is a Lagrangian. The copy is made
+  ! before the left side is released, so the right side may read it. A
+  ! field without a law is an objective, which is added to a
+  ! Lagrangian, not assigned to one.
   !=====================================================================!
 
   impure subroutine assign_lagrangian(left, right)
@@ -433,7 +439,7 @@ contains
     select type (other)
     class is (lagrangian)
 
-       if (allocated(other % J)) call this % add_objective(other % J)
+       if (allocated(other % objective)) call this % add_objective(other % objective)
 
        call this % join_laws(other)
 
@@ -448,7 +454,7 @@ contains
   end subroutine lagrangian_add
 
   !=====================================================================!
-  ! Adds objective to J, which is zero until it has one.
+  ! Adds objective to the objective, which is zero until it has one.
   !=====================================================================!
 
   impure subroutine add_objective(this, objective)
@@ -456,10 +462,10 @@ contains
     class(lagrangian), intent(inout) :: this
     class(field)     , intent(in)    :: objective
 
-    objectives: if (allocated(this % J)) then
-       call this % J % add(objective)
+    objectives: if (allocated(this % objective)) then
+       call this % objective % add(objective)
     else
-       allocate(this % J, source = objective)
+       allocate(this % objective, source = objective)
     end if objectives
 
   end subroutine add_objective
@@ -477,16 +483,16 @@ contains
     class(lagrangian), intent(inout) :: this
     class(lagrangian), intent(in)    :: other
 
-    if (.not. allocated(other % r)) return
+    if (.not. allocated(other % constraints)) return
 
-    constraints: if (allocated(this % r)) then
+    constraints: if (allocated(this % constraints)) then
 
-       call this % r % add(other % r)
+       call this % constraints % add(other % constraints)
        call this % lambda % add(other % lambda)
 
     else
 
-       allocate(this % r, source = other % r)
+       allocate(this % constraints, source = other % constraints)
        allocate(this % lambda, source = other % lambda)
 
     end if constraints
@@ -494,10 +500,10 @@ contains
   end subroutine join_laws
 
   !=====================================================================!
-  ! Scales the Lagrangian by factor: J is multiplied by factor, and r by
-  ! its magnitude, so that an inequality keeps its sense and a
-  ! multiplier takes the sign. Every negative of a Lagrangian is made
-  ! here.
+  ! Scales the Lagrangian by factor: the objective is multiplied by
+  ! factor, and the constraints by its magnitude, so that an inequality
+  ! keeps its sense and a multiplier takes the sign. Every negative of
+  ! a Lagrangian is made here.
   !=====================================================================!
 
   pure subroutine lagrangian_multiply(this, factor)
@@ -505,8 +511,8 @@ contains
     class(lagrangian), intent(inout) :: this
     real(dp)         , intent(in)    :: factor
 
-    if (allocated(this % J)) call this % J % multiply(factor)
-    if (allocated(this % r)) call this % r % multiply(abs(factor))
+    if (allocated(this % objective)) call this % objective % multiply(factor)
+    if (allocated(this % constraints)) call this % constraints % multiply(abs(factor))
 
   end subroutine lagrangian_multiply
 
@@ -519,16 +525,16 @@ contains
     class(lagrangian), intent(inout) :: this
     real(dp)         , intent(in)    :: value
 
-    if (.not. allocated(this % J)) error stop 'lagrangian: a constant is added to an objective, and there is none'
+    if (.not. allocated(this % objective)) error stop 'lagrangian: a constant is added to an objective, and there is none'
 
-    call this % J % add_constant(value)
+    call this % objective % add_constant(value)
 
   end subroutine lagrangian_add_constant
 
   !=====================================================================!
   ! Multiplies the Lagrangian by other. The product of two Lagrangians
   ! is that of their objectives, and the laws of both apply. Any other
-  ! field multiplies J and each law at every point.
+  ! field multiplies the objective and each law at every point.
   !=====================================================================!
 
   impure subroutine lagrangian_multiply_field(this, other)
@@ -539,16 +545,16 @@ contains
     select type (other)
     class is (lagrangian)
 
-       if (.not. (allocated(this % J) .and. allocated(other % J))) &
+       if (.not. (allocated(this % objective) .and. allocated(other % objective))) &
             & error stop 'lagrangian: the product of two Lagrangians is that of their objectives, and one has none'
 
-       call this % J % multiply_field(other % J)
+       call this % objective % multiply_field(other % objective)
        call this % join_laws(other)
 
     class default
 
-       if (allocated(this % J)) call this % J % multiply_field(other)
-       if (allocated(this % r)) call this % r % multiply_field(other)
+       if (allocated(this % objective)) call this % objective % multiply_field(other)
+       if (allocated(this % constraints)) call this % constraints % multiply_field(other)
 
     end select
 
@@ -557,7 +563,7 @@ contains
   !=====================================================================!
   ! Divides the Lagrangian by other. The quotient of two Lagrangians is
   ! that of their objectives, and the laws of both apply. Any other
-  ! field divides J and each law at every point.
+  ! field divides the objective and each law at every point.
   !=====================================================================!
 
   impure subroutine lagrangian_divide_field(this, other)
@@ -568,16 +574,16 @@ contains
     select type (other)
     class is (lagrangian)
 
-       if (.not. (allocated(this % J) .and. allocated(other % J))) &
+       if (.not. (allocated(this % objective) .and. allocated(other % objective))) &
             & error stop 'lagrangian: the quotient of two Lagrangians is that of their objectives, and one has none'
 
-       call this % J % divide_field(other % J)
+       call this % objective % divide_field(other % objective)
        call this % join_laws(other)
 
     class default
 
-       if (allocated(this % J)) call this % J % divide_field(other)
-       if (allocated(this % r)) call this % r % divide_field(other)
+       if (allocated(this % objective)) call this % objective % divide_field(other)
+       if (allocated(this % constraints)) call this % constraints % divide_field(other)
 
     end select
 
@@ -592,10 +598,10 @@ contains
     class(lagrangian), intent(inout) :: this
     real(dp)         , intent(in)    :: exponent
 
-    if (.not. allocated(this % J)) &
+    if (.not. allocated(this % objective)) &
          & error stop 'lagrangian: the power of a Lagrangian is that of its objective, and there is none'
 
-    call this % J % raise(exponent)
+    call this % objective % raise(exponent)
 
   end subroutine lagrangian_raise
 
@@ -672,9 +678,9 @@ contains
     class(lagrangian), intent(in)  :: this
     real(dp)         , allocatable :: values(:)
 
-    if (.not. allocated(this % J)) error stop 'lagrangian: its number is that of an objective, and there is none'
+    if (.not. allocated(this % objective)) error stop 'lagrangian: its number is that of an objective, and there is none'
 
-    values = this % J % values()
+    values = this % objective % values()
 
   end function lagrangian_values
 

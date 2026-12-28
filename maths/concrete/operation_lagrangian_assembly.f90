@@ -7,13 +7,13 @@
 ! corner. The objective and the product of each law with its multiplier
 ! are terms alike, and nothing here knows which is which.
 !
-!      L = sum of the integrals of its terms
+!      problem = sum of the integrals of its terms
 !      solution = the numbers of all states, multipliers and design.
 !
 ! Each unknown has a basis along each of its arguments. At the points of
 ! a quadrature the functions T of the bases turn numbers into values,
 ! the expression gives its derivatives there, and the same functions
-! turn them back into the partials of L in the solution:
+! turn them back into the partials of the Lagrangian:
 !
 !      dL/dz    = sum of T' w (dl/dv)
 !      d2L/dz2  = sum of T' w (d2l/dv2) T.
@@ -89,7 +89,7 @@ module operation_lagrangian_assembly
      procedure :: add_unknown      ! its name, its degrees and its continuities
      procedure :: add_term         ! an expression, and where it applies
      procedure :: numbers          ! the first and the last number of an unknown
-     procedure :: evaluate         ! L, and its first and second partials in the solution
+     procedure :: evaluate         ! the Lagrangian, and its first and second partials in the solution
 
   end type lagrangian_assembly
 
@@ -242,8 +242,8 @@ contains
   end function numbers
 
   !=====================================================================!
-  ! Evaluates L at the solution, with its partial, and its second
-  ! partials as entries that are not summed yet.
+  ! Evaluates the Lagrangian at the solution, with its partial, and its
+  ! second partials as entries that are not summed yet.
   !=====================================================================!
 
   pure subroutine evaluate(this, solution, value, partial, second_partials)
@@ -345,14 +345,14 @@ contains
       real(dp)             , intent(inout)              :: value
       real(dp)             , intent(inout), optional    :: partial(:)
       type(sparse_matrix)  , intent(inout), optional    :: second_partials
-      real(dp)             , allocatable                :: points(:,:), weights(:), x(:,:), v(:), g(:,:), h(:,:,:)
+      real(dp)             , allocatable                :: points(:,:), weights(:), variable_values(:,:), integrand_values(:), gradient(:,:), hessian(:,:,:)
       real(dp)             , allocatable                :: derivative(:,:), weighted(:,:)
       integer              , allocatable                :: places(:,:), num_local(:)
       integer                                           :: row, column, point
       logical                                           :: first_cell
 
       call cell_points(term, cell, points, weights)
-      allocate(x(size(weights), size(reads)), v(size(weights)), g(size(weights), size(reads)))
+      allocate(variable_values(size(weights), size(reads)), integrand_values(size(weights)), gradient(size(weights), size(reads)))
       allocate(num_local(size(reads)), source = 0)
 
       widths: do row = 1, size(reads)
@@ -368,7 +368,7 @@ contains
       values: do row = 1, size(reads)
 
          source: if (reads(row) < 0) then
-            x(:, row) = points(:, -reads(row))
+            variable_values(:, row) = points(:, -reads(row))
          else
 
             functions: if (first_cell) then
@@ -378,7 +378,7 @@ contains
                call unknown_derivative(this % unknown(reads(row)), points, orders(:, row), places(1:num_local(row), row))
             end if functions
 
-            x(:, row) = matmul(derivatives(:, 1:num_local(row), row), solution(places(1:num_local(row), row)))
+            variable_values(:, row) = matmul(derivatives(:, 1:num_local(row), row), solution(places(1:num_local(row), row)))
 
          end if source
 
@@ -386,14 +386,14 @@ contains
 
       evaluation: if (present(second_partials)) then
 
-         allocate(h(size(weights), size(reads), size(reads)))
-         call term % integrand % evaluate(x, v, g, h)
+         allocate(hessian(size(weights), size(reads), size(reads)))
+         call term % integrand % evaluate(variable_values, integrand_values, gradient, hessian)
 
       else
-         call term % integrand % evaluate(x, v, g)
+         call term % integrand % evaluate(variable_values, integrand_values, gradient)
       end if evaluation
 
-      value = value + sum(weights * v)
+      value = value + sum(weights * integrand_values)
 
       if (.not. present(partial)) return
 
@@ -402,7 +402,7 @@ contains
          if (reads(row) < 0) cycle rows
 
          associate (to => places(1:num_local(row), row))
-           partial(to) = partial(to) + matmul(weights * g(:, row), derivatives(:, 1:num_local(row), row))
+           partial(to) = partial(to) + matmul(weights * gradient(:, row), derivatives(:, 1:num_local(row), row))
          end associate
 
          if (.not. present(second_partials)) cycle rows
@@ -410,13 +410,13 @@ contains
          columns: do column = 1, size(reads)
 
             if (reads(column) < 0) cycle columns
-            if (all(h(:, row, column) == 0.0_dp) .and. all(h(:, column, row) == 0.0_dp)) cycle columns
+            if (all(hessian(:, row, column) == 0.0_dp) .and. all(hessian(:, column, row) == 0.0_dp)) cycle columns
 
             derivative = derivatives(:, 1:num_local(column), column)
             weighted   = derivatives(:, 1:num_local(row), row)
 
             scaling: do point = 1, size(weights)
-               weighted(point, :) = weighted(point, :) * weights(point) * h(point, row, column)
+               weighted(point, :) = weighted(point, :) * weights(point) * hessian(point, row, column)
             end do scaling
 
             call second_partials % add(places(1:num_local(row), row), places(1:num_local(column), column), &

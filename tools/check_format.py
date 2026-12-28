@@ -25,10 +25,10 @@
 #      the => or =, and the trailing comments stand in one column; in
 #      every run of use statements, the commas after the module names;
 #      in every run of assignments, the = (or the => of pointers);
-#   8. no declared name of one letter, except the symbols of the
-#      formulas, each of its own type: g, r, u, v and J a field, L a
-#      Lagrangian, a and b the integer indices of the blocks; the
-#      solution, the method and the partitioning are named in full;
+#   8. no declared name of one letter: a name is a meaningful noun or
+#      adjective, as solution, gradient and problem; only the physical
+#      fields of a program, as the angle u and the speed v, keep the
+#      symbols of their formulas;
 #   9. every named constant and every component of a type says what it
 #      is, in a trailing comment or a comment on the line before it;
 #  10. in a do loop, an if block or a select, a blank line follows the
@@ -75,12 +75,7 @@ import re
 import sys
 
 FIELD = r'(type|class)\((field|continuous_field|discrete_field)\)'
-SYMBOLS = {
-    'g': FIELD, 'u': FIELD, 'v': FIELD, 'J': FIELD,
-    'r': r'(type|class)\((residual|continuous_residual|discrete_residual)\)',
-    'L': r'(type|class)\((lagrangian|continuous_lagrangian|discrete_lagrangian)\)',
-    'a': r'integer\b', 'b': r'integer\b',
-}
+SYMBOLS = {'u': FIELD, 'v': FIELD, 'x': FIELD, 'y': FIELD}
 
 BANNER = re.compile(r'^\s*!(=+|-+)!\s*$')
 PROCEDURE = re.compile(

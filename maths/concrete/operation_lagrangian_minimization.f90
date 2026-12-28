@@ -4,9 +4,9 @@
 ! The partitioner is the minimum cut unless one is given. The minimizer
 ! is Newton with least_time unless one is given; least_time chooses the
 ! solver of least time on the share. On each basis, the structure of
-! the second partials of L, without values, is partitioned onto the
-! machine, the solution is split by the share, and the minimizer is
-! used if the memory model admits its demand.
+! the second partials of the Lagrangian, without values, is partitioned
+! onto the machine, the solution is split by the share, and the
+! minimizer is used if the memory model admits its demand.
 !
 ! The minimizer follows the structure as a field follows its manifold:
 ! it is made again on every basis and lives for that basis alone, so
@@ -15,12 +15,12 @@
 ! outlives the basis it was made on. There is no reset and no flag.
 !
 ! The manifold then does one enrichment of its basis by the residual of
-! L against the estimate as the goal error: the solution is restricted
-! onto the new unisolvent points and prolonged onto the enriched basis,
-! so the next minimization starts from it. This is the only loop over
-! enrichments, and its only stopping test is the estimate: it stops
-! when the estimate no longer falls, or when the basis enriches
-! nothing.
+! the Lagrangian against the estimate as the goal error: the solution
+! is restricted onto the new unisolvent points and prolonged onto the
+! enriched basis, so the next minimization starts from it. This is the
+! only loop over enrichments, and its only stopping test is the
+! estimate: it stops when the estimate no longer falls, or when the
+! basis enriches nothing.
 !
 ! Nothing here fills the second partials: a solver fills the blocks it
 ! holds, each in its form.
@@ -40,9 +40,9 @@ submodule (operation_lagrangian) operation_lagrangian_minimization
 contains
 
   !=====================================================================!
-  ! Minimizes L from the solution, or from the values that guess gives
-  ! to the solution: one minimization on each basis, for as long as the
-  ! estimate falls.
+  ! Minimizes the Lagrangian from the solution, or from the values that
+  ! guess gives to the solution: one minimization on each basis, for as
+  ! long as the estimate falls.
   !=====================================================================!
 
   recursive module impure subroutine minimize(this, solution, given_minimizer, given_partitioner, guess)

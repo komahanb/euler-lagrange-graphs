@@ -3,11 +3,12 @@
 ! written once for every kind of field.
 !
 ! Each operator is a binding on a copy of an operand: + is add, * is
-! multiply_field, / is divide_field, and - is add of the negative. So an
-! operator means what its binding means for the kind: values are added,
-! laws are joined, and Lagrangians are assembled. A field times a law is
-! the term <field, law>, the Lagrangian that construct makes, so L = J +
-! lambda * r is written as it is read.
+! multiply_field, / is divide_field, and - is add of the negative. So
+! an operator means what its binding means for the kind: values are
+! added, laws are joined, and Lagrangians are assembled. A field times
+! a law is the term <field, law>, the Lagrangian that construct makes,
+! so problem = objective + lambda * constraints is written as it is
+! read.
 !
 ! The Lagrangian extends field and is declared after it, so the bodies
 ! that name it are in this submodule. That of the product makes a
@@ -26,8 +27,9 @@ submodule (operation_field) operation_field_arithmetic
 contains
 
   !=====================================================================!
-  ! f + g: g is added to a copy of f. When g is a Lagrangian, both are
-  ! added to an empty Lagrangian, in the order they are written.
+  ! left + right: right is added to a copy of left. When right is a
+  ! Lagrangian, both are added to an empty Lagrangian, in the order
+  ! they are written.
   !=====================================================================!
 
   module impure function field_sum(left, right) result(sum)
@@ -36,7 +38,7 @@ contains
     class(field), allocatable :: sum
 
     if (is_law(left) .neqv. is_law(right)) &
-         & error stop 'field_sum: a law joins a law, or a Lagrangian with its multiplier, as lambda * r'
+         & error stop 'field_sum: a law joins a law, or a Lagrangian with its multiplier, as lambda * law'
 
     assembly: if (is_lagrangian(right)) then
 
@@ -52,8 +54,9 @@ contains
   end function field_sum
 
   !=====================================================================!
-  ! f - g: the negative of g is added to f. The difference of two
-  ! residuals is the laws of the first without those of the second.
+  ! left - right: the negative of right is added to left. The
+  ! difference of two residuals is the laws of the first without those
+  ! of the second.
   !=====================================================================!
 
   module impure function field_difference(left, right) result(difference)
@@ -79,7 +82,7 @@ contains
   ! is zero, so its multiplier is what a functional gains when they
   ! move. A manifold that no equation defines has no law, and a region
   ! ends at a slice, whose law it is. A slice by two equations has two
-  ! laws, and each is stated by itself: f * A % residual(g).
+  ! laws, and each is stated by itself: left * A % residual(right).
   !=====================================================================!
 
   module impure function field_manifold_product(left, right) result(product)
@@ -96,8 +99,9 @@ contains
   end function field_manifold_product
 
   !=====================================================================!
-  ! f / g: a copy of f, divided by g. A field divided by a Lagrangian is
-  ! an objective divided by an objective, under the laws of g.
+  ! left / right: a copy of left, divided by right. A field divided by
+  ! a Lagrangian is an objective divided by an objective, under the
+  ! laws of right.
   !=====================================================================!
 
   module impure function field_quotient(left, right) result(quotient)
@@ -163,7 +167,7 @@ contains
 
        allocate(quotient, mold = right)
 
-       if (allocated(right % J)) call quotient % add(constant_field(right % J, left))
+       if (allocated(right % objective)) call quotient % add(constant_field(right % objective, left))
 
     class default
        allocate(quotient, source = constant_field(right, left))

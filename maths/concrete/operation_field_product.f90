@@ -15,10 +15,10 @@ submodule (operation_field:operation_field_arithmetic) operation_field_product
 contains
 
   !=====================================================================!
-  ! f * g: a field times a law, in either order, is the term of the law
-  ! with the field as its multiplier, a Lagrangian of the kind of the
-  ! law. Any other product is a copy of f, multiplied by g; a Lagrangian
-  ! is the one that is copied.
+  ! left * right: a field times a law, in either order, is the term of
+  ! the law with the field as its multiplier, a Lagrangian of the kind
+  ! of the law. Any other product is a copy of left, multiplied by
+  ! right; a Lagrangian is the one that is copied.
   !=====================================================================!
 
   module impure function field_product(left, right) result(product)
@@ -29,7 +29,7 @@ contains
     kinds: if (is_law(left) .neqv. is_law(right)) then
 
        if (is_lagrangian(left) .or. is_lagrangian(right)) &
-            & error stop 'field_product: a law joins a Lagrangian with its multiplier, as L + lambda * r'
+            & error stop 'field_product: a law joins a Lagrangian with its multiplier, as problem + lambda * law'
 
        order: if (is_law(right)) then
 

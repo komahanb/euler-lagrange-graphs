@@ -3,7 +3,7 @@
 ! multipliers and the design are one list of numbers, the solution, and
 ! each step solves the second partials against the partial:
 !
-!      (d2L/dz2) dz = - dL/dz.
+!      (d2L/dz2) increment = - dL/dz.
 !
 ! There is no tolerance. The partial is a sum of terms that cancel, so
 ! it cannot fall below their rounding, epsilon |d2L/dz2| |solution|.
@@ -45,7 +45,7 @@ module operation_assembly_newton
 contains
 
   !=====================================================================!
-  ! Finds the stationary point of L from the solution.
+  ! Finds the stationary point of the Lagrangian from the solution.
   !=====================================================================!
 
   impure subroutine minimize(this, lagrangian, solution)

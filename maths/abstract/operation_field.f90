@@ -18,12 +18,12 @@
 ! the laws, each zero on a slice of the manifold, and the Lagrangian
 ! extends field (operation_lagrangian).
 !
-! One type, the law, serves them all. A law is an equation that is zero,
-! or at most zero, on a manifold. The manifold satisfies it by its
-! points: omega % slice(t - 2) is where the equation is zero. A field
-! satisfies it by its values: omega % residual(u - 1) states it. The
-! Lagrangian gives it a multiplier: lambda * r for a residual, kappa *
-! face for a slice.
+! One type, the law, serves them all. A law is an equation that is
+! zero, or at most zero, on a manifold. The manifold satisfies it by
+! its points: omega % slice(t - 2) is where the equation is zero. A
+! field satisfies it by its values: omega % residual(u - 1) states it.
+! The Lagrangian gives it a multiplier: lambda * constraints for a
+! residual, kappa * face for a slice.
 !
 ! The operators + - * / ** and the assignment = state a problem as
 ! mathematics writes it, and they are the only generics of the contract.
@@ -36,16 +36,16 @@
 ! What an operator makes is assigned by =. A manifold and a field take
 ! the assignment of Fortran. What an operator makes of residuals or of
 ! Lagrangians is declared a field, which Fortran does not assign to
-! either of them, so = is defined for the two: L = J + lambda * r. It is
-! not defined for the others, since gfortran 15 and 16 release what an
-! operator made after the assignment of Fortran, and not after a defined
-! one.
+! either of them, so = is defined for the two: problem = objective +
+! lambda * constraints. It is not defined for the others, since
+! gfortran 15 and 16 release what an operator made after the assignment
+! of Fortran, and not after a defined one.
 !
-! No name stands on both sides of an assignment: h = f + g makes a new
-! field, and f % add(g) adds in place. f = f + g is Fortran too, but
-! gfortran 13 to 16 release a polymorphic f before they read the right
-! side, so the result is wrong. omega = omega * line is the same case.
-! tools/check_format.py refuses both.
+! No name stands on both sides of an assignment: sum = left + right
+! makes a new field, and left % add(right) adds in place. left = left +
+! right is Fortran too, but gfortran 13 to 16 release a polymorphic f
+! before they read the right side, so the result is wrong. omega =
+! omega * line is the same case. tools/check_format.py refuses both.
 !
 ! Four errors tell whether a manifold and its basis can be trusted. Each
 ! is one call on any kind of manifold, written once, and zero to
@@ -54,8 +54,8 @@
 ! changed. The tables state what each one checks on the manifolds of an
 ! application.
 !
-! inverse_error(uh): restriction undoes prolongation, R P = I. A field
-! given by its values gives the same values back.
+! inverse_error(nodal_field): restriction undoes prolongation, R P = I.
+! A field given by its values gives the same values back.
 !
 !  manifold      zero when                  a larger value shows
 !  ------------- -------------------------- --------------------------
@@ -79,9 +79,9 @@
 !  design        the shape gives back the   two sets of numbers that
 !                numbers it was made from   make one shape.
 !
-! adjoint_error(u, vh): restriction and prolongation are adjoint,
-! R^T M_h = M P. The two inner products of a field and a discrete field
-! are the same number.
+! adjoint_error(whole_field, other_nodal_field): restriction and
+! prolongation are adjoint, R^T M_h = M P. The two inner products of a
+! field and a discrete field are the same number.
 !
 !  manifold      zero when                  a larger value shows
 !  ------------- -------------------------- --------------------------
@@ -107,9 +107,9 @@
 !                numbers by the adjoint of  state
 !                the shape.
 !
-! projection_error(u): what the basis loses of a field, the norm of
-! (I - P R) u. It is the discretization error, so it need not be zero:
-! it must fall when the basis is enriched.
+! projection_error(whole_field): what the basis loses of a field, the
+! norm of (I - P R) whole_field. It is the discretization error, so it
+! need not be zero: it must fall when the basis is enriched.
 !
 !  manifold      small when                 a large value shows
 !  ------------- -------------------------- --------------------------
@@ -127,9 +127,9 @@
 !  design        the numbers can make the   an optimum that the
 !                shape                      numbers cannot reach.
 !
-! closure_error(u, x): the manifold is closed by its boundary. The
-! integral of a derivative is that of the values on the boundary,
-! < du/dx, 1 > = < u, n_x >, which is Gauss's theorem.
+! closure_error(whole_field, x): the manifold is closed by its
+! boundary. The integral of a derivative is that of the values on the
+! boundary, < du/dx, 1 > = < u, n_x >, which is Gauss's theorem.
 !
 !  manifold      zero when                  a larger value shows
 !  ------------- -------------------------- --------------------------
@@ -145,7 +145,7 @@
 !  processors    the faces that two parts   a face that is missing, or
 !                share cancel               counted twice
 !  design        the integral of dJ/ds is   a wrong derivative of the
-!                the difference of J at     objective
+!                the difference of objective at the two designs
 !                the two ends.
 !
 ! On a nodal basis restriction and prolongation change nothing, so the
@@ -219,8 +219,8 @@ module operation_field
   ! A - B is A + (-B), so it takes B out of A only when B is a part of
   ! A. When the two overlap in part, the rest of B stays, reversed, and
   ! is measured with A: wing - fuselage is not the wing without the
-  ! fuselage. A - A % slice(r) is A without its points that satisfy the
-  ! law r, whether or not other points satisfy it too. The boundaries
+  ! fuselage. A - A % slice(law) is A without its points that satisfy
+  ! the law, whether or not other points satisfy it too. The boundaries
   ! need the rule as it is: for a part C of A, boundary(A - C) is
   ! boundary(A) - boundary(C), where the faces that both have cancel.
   !
@@ -343,8 +343,9 @@ module operation_field
   ! Type that models a field on a manifold. When a share of the problem
   ! is set, the field is split by it: each part owns the values of the
   ! members of side A that it owns, and reads the values of its halo,
-  ! through owned and halo of the share. The share is the partition of L
-  ! % structure(), the same for every field of one minimization.
+  ! through owned and halo of the share. The share is the partition of
+  ! the Lagrangian % structure(), the same for every field of one
+  ! minimization.
   !
   ! A field lives on its manifold, and the number of its values is the
   ! number of basis functions of the basis of its own manifold, through
@@ -357,10 +358,10 @@ module operation_field
   ! The operators make a new field, whose value at a point is the
   ! operator on the values of the operands there; a real is a constant
   ! field. Both operands are on one manifold. Restriction keeps the
-  ! operators: the restriction of f + g is the sum of the restrictions
-  ! of f and g, and so for the other four. The operators copy their
-  ! operands, and a copy of an unknown is the same unknown. A solver
-  ! updates its fields in place, by add and multiply.
+  ! operators: the restriction of left + right is the sum of the
+  ! restrictions of left and right, and so for the other four. The
+  ! operators copy their operands, and a copy of an unknown is the same
+  ! unknown. A solver updates its fields in place, by add and multiply.
   !
   ! The specific procedures of the operators are private and not
   ! non_overridable: gfortran calls a non_overridable one through an
@@ -441,16 +442,18 @@ module operation_field
   ! they vanish. So its operators are those of a field, with a law's
   ! meaning:
   !
-  !      r + s           the laws of both, joined
-  !      r - s           the laws of r without those of s
-  !      r * s, r / s    the equations, multiplied or divided one by one
-  !      r ** n          the equations, raised, as in least squares
-  !      a * r, r / a    the equations, scaled by a number
-  !      lambda * r      the term of a law and its multiplier.
+  !      law + other     the laws of both, joined
+  !      law - other     the laws of law without those of other
+  !      law * other     the equations, multiplied one by one
+  !      law / other     the equations, divided one by one
+  !      law ** power    the equations, raised, as in least squares
+  !      number * law    the equations, scaled
+  !      lambda * law    the term of a law and its multiplier.
   !
-  ! An inequality is scaled by a positive number alone. Only a law joins
-  ! a law, so neither a field nor a number is added to one. Joined laws
-  ! apply together, so omega % slice(r + s) is where both are satisfied.
+  ! An inequality is scaled by a positive number alone. Only a law
+  ! joins a law, so neither a field nor a number is added to one.
+  ! Joined laws apply together, so omega % slice(law + other) is where
+  ! both are satisfied.
   !=====================================================================!
 
   type, abstract, extends(field) :: residual
@@ -499,20 +502,20 @@ module operation_field
 
      !----------------------------------------------------------------!
      ! Interface for the enrichment of the basis, as its family allows:
-     ! in order, by knot insertion, or in modes. The residual of L, g,
-     ! drives it against the goal error: the basis enriches each member
-     ! (an element, a knot span, a mode) whose share of <solution, g>
-     ! exceeds an equal share of the goal error. There is no knob. True
-     ! when the basis enriched anywhere; a nodal basis enriches
-     ! nothing.
+     ! in order, by knot insertion, or in modes. The residual of the
+     ! Lagrangian, the gradient, drives it against the goal error: the
+     ! basis enriches each member (an element, a knot span, a mode)
+     ! whose share of <solution, gradient> exceeds an equal share of
+     ! the goal error. There is no knob. True when the basis enriched
+     ! anywhere; a nodal basis enriches nothing.
      !----------------------------------------------------------------!
 
-     impure function enrich_interface(this, solution, g, goal_error) result(enriched)
+     impure function enrich_interface(this, solution, gradient, goal_error) result(enriched)
 
        import :: basis, field, dp
 
        class(basis), intent(inout) :: this
-       class(field), intent(in)    :: solution, g
+       class(field), intent(in)    :: solution, gradient
        real(dp)    , intent(in)    :: goal_error
        logical                     :: enriched
 
@@ -607,19 +610,20 @@ module operation_field
      ! two laws keep the points that satisfy both.
      !
      ! A slice belongs to its points, not to the way its equation is
-     ! written: 2 g gives the slice of g, and -g the same points with
-     ! the opposite normal and orientation. An equation that is zero
-     ! nowhere, or whose gradient is zero where it is, as g ** 2,
-     ! defines no slice and stops the program; an inequality that is
-     ! satisfied nowhere has no point. The gradient is along the
-     ! coordinates of space, or of time when the equation reads time
-     ! alone, never along the design.
+     ! written: 2 * equation gives the slice of equation, and -equation
+     ! the same points with the opposite normal and orientation. An
+     ! equation that is zero nowhere, or whose gradient is zero where
+     ! it is, as equation ** 2, defines no slice and stops the program;
+     ! an inequality that is satisfied nowhere has no point. The
+     ! gradient is along the coordinates of space, or of time when the
+     ! equation reads time alone, never along the design.
      !
      ! A slice A keeps the equation that is zero at its points, so it
      ! has a multiplier: kappa * A. Points that satisfy two equations
      ! have two multipliers, so A keeps neither, and each law is stated
-     ! by itself: kappa * A % residual(g). The order of the laws changes
-     ! nothing, nor does slicing a slice in place of both at once.
+     ! by itself: kappa * A % residual(equation). The order of the laws
+     ! changes nothing, nor does slicing a slice in place of both at
+     ! once.
      !----------------------------------------------------------------!
 
      impure function slice_interface(this, equation) result(slice)
@@ -766,7 +770,8 @@ module operation_field
 
      !----------------------------------------------------------------!
      ! Interface for the points of this manifold with the opposite
-     ! orientation. The slice by g becomes the slice by -g.
+     ! orientation. The slice by equation becomes the slice by
+     ! -equation.
      !----------------------------------------------------------------!
 
      impure function negative_interface(this) result(negative)
@@ -879,12 +884,12 @@ module operation_field
      ! condition that it vanishes, which Newton drives to the estimate.
      !----------------------------------------------------------------!
 
-     impure function partial_interface(this, solution) result(g)
+     impure function partial_interface(this, solution) result(gradient)
 
        import :: field
 
        class(field), intent(in)  :: this, solution
-       class(field), allocatable :: g
+       class(field), allocatable :: gradient
 
      end function partial_interface
 
@@ -980,8 +985,9 @@ module operation_field
   interface
 
      !----------------------------------------------------------------!
-     ! Interface for f + g; its body is in operation_field_arithmetic,
-     ! since the sum of a field and a Lagrangian is a Lagrangian.
+     ! Interface for left + right; its body is in
+     ! operation_field_arithmetic, since the sum of a field and a
+     ! Lagrangian is a Lagrangian.
      !----------------------------------------------------------------!
 
      module impure function field_sum(left, right) result(sum)
@@ -990,8 +996,9 @@ module operation_field
      end function field_sum
 
      !----------------------------------------------------------------!
-     ! Interface for f - g; its body is in operation_field_arithmetic,
-     ! since the difference of two residuals removes laws.
+     ! Interface for left - right; its body is in
+     ! operation_field_arithmetic, since the difference of two
+     ! residuals removes laws.
      !----------------------------------------------------------------!
 
      module impure function field_difference(left, right) result(difference)
@@ -1000,8 +1007,9 @@ module operation_field
      end function field_difference
 
      !----------------------------------------------------------------!
-     ! Interface for f * g; its body is in operation_field_arithmetic,
-     ! since the product of a field and a law is a Lagrangian.
+     ! Interface for left * right; its body is in
+     ! operation_field_arithmetic, since the product of a field and a
+     ! law is a Lagrangian.
      !----------------------------------------------------------------!
 
      module impure function field_product(left, right) result(product)
@@ -1022,8 +1030,9 @@ module operation_field
      end function field_manifold_product
 
      !----------------------------------------------------------------!
-     ! Interface for f / g; its body is in operation_field_arithmetic,
-     ! since a field divided by a Lagrangian is a Lagrangian.
+     ! Interface for left / right; its body is in
+     ! operation_field_arithmetic, since a field divided by a
+     ! Lagrangian is a Lagrangian.
      !----------------------------------------------------------------!
 
      module impure function field_quotient(left, right) result(quotient)
@@ -1058,117 +1067,118 @@ module operation_field
 contains
 
   !=====================================================================!
-  ! inverse_error: the left inverse, R P = I.
-  ! Start discrete. Prolong, then restrict. You get the same discrete
-  ! field.
-  ! The error is the distance from the start in M_h, || R P uh - uh
-  ! ||_{M_h}, on the unisolvent points that uh is defined on. It checks
-  ! a pick of unisolvent points: after every enrichment, enrich picks
-  ! the points again, and inverse_error on the new pick must be at
-  ! round-off. It is zero on a nodal basis.
+  ! inverse_error: the left inverse, R P = I. Start discrete. Prolong,
+  ! then restrict. You get the same discrete field. The error is the
+  ! distance from the start in M_h, || R P nodal_field - nodal_field
+  ! ||_{M_h}, on the unisolvent points that nodal_field is defined on.
+  ! It checks a pick of unisolvent points: after every enrichment,
+  ! enrich picks the points again, and inverse_error on the new pick
+  ! must be at round-off. It is zero on a nodal basis.
   !=====================================================================!
 
-  impure function inverse_error(this, uh) result(distance)
+  impure function inverse_error(this, nodal_field) result(distance)
 
     class(manifold), intent(in), target :: this
-    class(field)   , intent(in)         :: uh
+    class(field)   , intent(in)         :: nodal_field
     real(dp)                            :: distance
-    class(field)   , allocatable        :: u, vh
+    class(field)   , allocatable        :: whole_field, other_nodal_field
 
-    u  = uh % prolongation(this)
-    vh = u % restriction(uh % manifold)
-    call vh % multiply(-1.0_dp)
-    call vh % add(uh)
-    distance = sqrt(uh % manifold % inner_product(vh, vh))
+    whole_field       = nodal_field % prolongation(this)
+    other_nodal_field = whole_field % restriction(nodal_field % manifold)
+    call other_nodal_field % multiply(-1.0_dp)
+    call other_nodal_field % add(nodal_field)
+    distance = sqrt(nodal_field % manifold % inner_product(other_nodal_field, other_nodal_field))
 
   end function inverse_error
 
   !=====================================================================!
-  ! adjoint_error: adjointness, R^T M_h = M P.
-  ! Start with one field on each side. Restrict the continuous one and
-  ! take the discrete inner product. Prolong the discrete one and take
-  ! the continuous inner product. You get the same number.
-  ! The error is the gap between the two numbers, | <R u, vh>_{M_h} -
-  ! <u, P vh>_M |, on the unisolvent points that vh is defined on. It
-  ! drives the quadrature points: while it is above round-off and falls,
-  ! enrich calls add_quadrature_points. It is zero on a nodal basis.
+  ! adjoint_error: adjointness, R^T M_h = M P. Start with one field on
+  ! each side. Restrict the continuous one and take the discrete inner
+  ! product. Prolong the discrete one and take the continuous inner
+  ! product. You get the same number. The error is the gap between the
+  ! two numbers, | <R whole_field, other_nodal_field>_{M_h} -
+  ! <whole_field, P other_nodal_field>_M |, on the unisolvent points
+  ! that other_nodal_field is defined on. It drives the quadrature
+  ! points: while it is above round-off and falls, enrich calls
+  ! add_quadrature_points. It is zero on a nodal basis.
   !=====================================================================!
 
-  impure function adjoint_error(this, u, vh) result(gap)
+  impure function adjoint_error(this, whole_field, other_nodal_field) result(gap)
 
     class(manifold), intent(in), target :: this
-    class(field)   , intent(in)         :: u, vh
+    class(field)   , intent(in)         :: whole_field, other_nodal_field
     real(dp)                            :: gap
-    class(field)   , allocatable        :: uh, v
+    class(field)   , allocatable        :: nodal_field, other_field
 
-    uh  = u % restriction(vh % manifold)
-    v   = vh % prolongation(this)
-    gap = abs(vh % manifold % inner_product(uh, vh) - this % inner_product(u, v))
+    nodal_field = whole_field % restriction(other_nodal_field % manifold)
+    other_field = other_nodal_field % prolongation(this)
+    gap         = abs(other_nodal_field % manifold % inner_product(nodal_field, other_nodal_field) - this % inner_product(whole_field, other_field))
 
   end function adjoint_error
 
   !=====================================================================!
-  ! projection_error: the projection, P R.
-  ! Start continuous. Restrict, then prolong. You get the projection of
-  ! the field onto the basis.
-  ! The error is the distance from the start in M, || (I - P R) u ||_M:
-  ! the discretization error. It drives enrichment: enrich returns
-  ! without enriching when it is at round-off, the same test as
-  ! inverse_error and adjoint_error. It is zero on a nodal basis.
+  ! projection_error: the projection, P R. Start continuous. Restrict,
+  ! then prolong. You get the projection of the field onto the basis.
+  ! The error is the distance from the start in M, || (I - P R)
+  ! whole_field ||_M: the discretization error. It drives enrichment:
+  ! enrich returns without enriching when it is at round-off, the same
+  ! test as inverse_error and adjoint_error. It is zero on a nodal
+  ! basis.
   !=====================================================================!
 
-  impure function projection_error(this, u) result(distance)
+  impure function projection_error(this, whole_field) result(distance)
 
     class(manifold), intent(in), target  :: this
-    class(field)   , intent(in)          :: u
+    class(field)   , intent(in)          :: whole_field
     real(dp)                             :: distance
     class(manifold), allocatable, target :: unisolvent_points
-    class(field)   , allocatable         :: uh, v
+    class(field)   , allocatable         :: nodal_field, other_field
 
     distance          = 0.0_dp
     unisolvent_points = this % basis % unisolvent_points()
 
     if (.not. allocated(unisolvent_points)) return
 
-    uh = u % restriction(unisolvent_points)
-    v  = uh % prolongation(this)
-    call v % multiply(-1.0_dp)
-    call v % add(u)
-    distance = sqrt(this % inner_product(v, v))
+    nodal_field = whole_field % restriction(unisolvent_points)
+    other_field = nodal_field % prolongation(this)
+    call other_field % multiply(-1.0_dp)
+    call other_field % add(whole_field)
+    distance = sqrt(this % inner_product(other_field, other_field))
 
   end function projection_error
 
   !=====================================================================!
-  ! closure_error: Gauss's theorem, < du/dx, 1 > = < u, n_x >.
-  ! Differentiate u along a coordinate and integrate over the manifold.
-  ! Take u on the boundary and integrate it times the component of the
-  ! outward normal along that coordinate. You get the same number.
-  ! The error is the gap between the two numbers. It is above round-off
-  ! when the derivative, the quadrature, the normal and the boundary do
-  ! not belong together.
+  ! closure_error: Gauss's theorem, < du/dx, 1 > = < whole_field, n_x
+  ! >. Differentiate whole_field along a coordinate and integrate over
+  ! the manifold. Take whole_field on the boundary and integrate it
+  ! times the component of the outward normal along that coordinate.
+  ! You get the same number. The error is the gap between the two
+  ! numbers. It is above round-off when the derivative, the quadrature,
+  ! the normal and the boundary do not belong together.
   !
-  ! For u = 1 the derivative is zero, so the normals of the boundary add
-  ! up to zero. A skin that has no volume behind it is checked by that
-  ! sum alone, skin % inner_product(skin % normal(x), one): for any
-  ! other u on a curved skin the theorem has a term in the curvature.
+  ! For whole_field = 1 the derivative is zero, so the normals of the
+  ! boundary add up to zero. A skin that has no volume behind it is
+  ! checked by that sum alone, skin % inner_product(skin % normal(x),
+  ! one): for any other whole_field on a curved skin the theorem has a
+  ! term in the curvature.
   !
   ! The sum must be zero for every design, so its derivative by a design
   ! variable must be zero too. Check both where components are joined: a
   ! gap that falls with the mesh can still move with the design.
   !=====================================================================!
 
-  impure function closure_error(this, u, coordinate) result(gap)
+  impure function closure_error(this, whole_field, coordinate) result(gap)
 
     class(manifold), intent(in), target  :: this
-    class(field)   , intent(in)          :: u, coordinate
+    class(field)   , intent(in)          :: whole_field, coordinate
     real(dp)                             :: gap
     class(manifold), allocatable, target :: ends
     class(field)   , allocatable         :: slope, one, edge, component
 
-    slope     = u % derivative(coordinate)
-    one       = u ** 0
+    slope     = whole_field % derivative(coordinate)
+    one       = whole_field ** 0
     ends      = this % boundary()
-    edge      = u % restriction(ends)
+    edge      = whole_field % restriction(ends)
     component = ends % normal(coordinate)
     gap       = abs(this % inner_product(slope, one) - ends % inner_product(edge, component))
 
@@ -1178,8 +1188,9 @@ contains
   ! One enrichment of the basis, written once, for the solution on this
   ! manifold against the goal error. When the projection error of the
   ! solution is at round-off, there is nothing to enrich and enrich
-  ! returns false. Otherwise the basis enriches by the residual g, and
-  ! enrich returns whether it did; a nodal basis enriches nothing.
+  ! returns false. Otherwise the basis enriches by the residual, the
+  ! gradient, and enrich returns whether it did; a nodal basis enriches
+  ! nothing.
   !
   ! The basis enriches in place, so enrich is the only place that holds
   ! both bases: while the basis enriches, the solution keeps the basis
@@ -1207,15 +1218,15 @@ contains
   ! loop over enrichments, and it stops on the estimate.
   !=====================================================================!
 
-  impure function enrich(this, solution, g, goal_error) result(enriched)
+  impure function enrich(this, solution, gradient, goal_error) result(enriched)
 
     class(manifold), intent(inout), target :: this
     class(field)   , intent(inout)         :: solution
-    class(field)   , intent(in)            :: g
+    class(field)   , intent(in)            :: gradient
     real(dp)       , intent(in)            :: goal_error
     logical                                :: enriched
     class(manifold), allocatable, target   :: unisolvent_points
-    class(field)   , allocatable           :: zh
+    class(field)   , allocatable           :: nodal_solution
     real(dp)                               :: gap, previous
 
     ! Nothing to enrich when the projection error of the solution is at
@@ -1225,15 +1236,15 @@ contains
     if (this % projection_error(solution) <= epsilon(1.0_dp) * sqrt(this % inner_product(solution, solution))) return
 
     ! the solution keeps the basis it is on, in a copy of the manifold,
-    ! while the basis enriches where a member's share of <solution, g>
-    ! exceeds an equal share of the goal error
+    ! while the basis enriches where a member's share of <solution,
+    ! gradient> exceeds an equal share of the goal error
     allocate(solution % manifold, source = this)
-    enriched = this % basis % enrich(solution, g, goal_error)
+    enriched = this % basis % enrich(solution, gradient, goal_error)
 
     ! The unisolvent points of the enriched basis, picked again, and
     ! the solution on them, from the basis it is on
     if (enriched) unisolvent_points = this % basis % unisolvent_points()
-    if (enriched) zh                = solution % restriction(unisolvent_points)
+    if (enriched) nodal_solution                = solution % restriction(unisolvent_points)
 
     ! The copy goes, and the solution is on the manifold again: its
     ! values are as many as the enriched basis has, read through that
@@ -1244,7 +1255,7 @@ contains
     if (.not. enriched) return
 
     ! The new pick holds the left inverse, R P = I, to round-off
-    if (this % inverse_error(zh) > epsilon(1.0_dp) * sqrt(unisolvent_points % inner_product(zh, zh))) &
+    if (this % inverse_error(nodal_solution) > epsilon(1.0_dp) * sqrt(unisolvent_points % inner_product(nodal_solution, nodal_solution))) &
          & error stop 'enrich: the unisolvent points do not hold R P = I'
 
     ! the solution, restricted onto the new unisolvent points,
@@ -1252,7 +1263,7 @@ contains
     ! its manifold, is on the enriched basis, and the prolonged field
     ! is on it too, so both are on one basis when it is added
     call solution % multiply(0.0_dp)
-    call solution % add(zh % prolongation(this))
+    call solution % add(nodal_solution % prolongation(this))
 
     ! Adjointness, R^T M_h = M P: quadrature points are added until the
     ! adjoint error is at round-off or no longer falls, the same exit
@@ -1263,7 +1274,7 @@ contains
 
     adjointness: do
 
-       gap = this % adjoint_error(solution, zh)
+       gap = this % adjoint_error(solution, nodal_solution)
 
        if (gap <= epsilon(1.0_dp) * sqrt(this % inner_product(solution, solution))) exit
        if (gap >= previous) exit
@@ -1476,9 +1487,9 @@ contains
   end function field_real_power
 
   !=====================================================================!
-  ! r = f, where f is what an operator made of residuals: declared a
-  ! field, it is a residual. The copy is made before the left side is
-  ! released, so the right side may read it.
+  ! law = result, where result is what an operator made of residuals:
+  ! declared a field, it is a residual. The copy is made before the
+  ! left side is released, so the right side may read it.
   !=====================================================================!
 
   impure subroutine assign_residual(left, right)
@@ -1705,22 +1716,22 @@ contains
   ! slice.
   !=====================================================================!
 
-  impure function residual_partial(this, solution) result(g)
+  impure function residual_partial(this, solution) result(gradient)
 
     class(residual), intent(in)  :: this
     class(field)   , intent(in)  :: solution
-    class(field)   , allocatable :: g
+    class(field)   , allocatable :: gradient
     integer                      :: number
 
-    allocate(g, source = this)
+    allocate(gradient, source = this)
 
-    select type (g)
+    select type (gradient)
     class is (residual)
 
        equations: do number = 1, size(this % laws)
 
-          deallocate(g % laws(number) % equation)
-          allocate(g % laws(number) % equation, source = this % laws(number) % equation % partial(solution))
+          deallocate(gradient % laws(number) % equation)
+          allocate(gradient % laws(number) % equation, source = this % laws(number) % equation % partial(solution))
 
        end do equations
 

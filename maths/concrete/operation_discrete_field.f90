@@ -225,11 +225,11 @@ contains
   ! The partial derivative of this discrete field in an unknown.
   !=====================================================================!
 
-  impure function discrete_partial(this, solution) result(g)
+  impure function discrete_partial(this, solution) result(gradient)
 
     class(discrete_field), intent(in)  :: this
     class(field)         , intent(in)  :: solution
-    class(field)         , allocatable :: g
+    class(field)         , allocatable :: gradient
 
     error stop 'discrete_partial: its body is not written yet; the interface states only its contract'
 
@@ -595,10 +595,10 @@ contains
   ! A nodal basis enriches nothing.
   !=====================================================================!
 
-  impure function nodal_enrich(this, solution, g, goal_error) result(enriched)
+  impure function nodal_enrich(this, solution, gradient, goal_error) result(enriched)
 
     class(nodal), intent(inout) :: this
-    class(field), intent(in)    :: solution, g
+    class(field), intent(in)    :: solution, gradient
     real(dp)    , intent(in)    :: goal_error
     logical                     :: enriched
 

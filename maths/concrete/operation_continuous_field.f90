@@ -31,7 +31,7 @@ module operation_continuous_field
   type, extends(field) :: continuous_field
 
      type(expression)                       :: formula                ! of the coordinates and the unknowns
-     type(lagrangian_assembly)              :: assembly               ! its integrals; of the solution, the bases and the terms of L
+     type(lagrangian_assembly)              :: assembly               ! its integrals; of the solution, the bases and the terms of the Lagrangian
      integer                  , allocatable :: block(:)               ! of each unknown of the solution: multipliers, states or design
      real(dp)                 , allocatable :: numbers(:)             ! of the unknowns, one unknown after another
      logical                                :: integrated = .false.   ! the numbers are those of a partial, dL/dz
@@ -334,11 +334,11 @@ contains
   ! The partial derivative of this continuous field in an unknown.
   !=====================================================================!
 
-  impure function continuous_partial(this, solution) result(g)
+  impure function continuous_partial(this, solution) result(gradient)
 
     class(continuous_field), intent(in)  :: this
     class(field)           , intent(in)  :: solution
-    class(field)           , allocatable :: g
+    class(field)           , allocatable :: gradient
 
     error stop 'continuous_partial: its body is not written yet; the interface states only its contract'
 

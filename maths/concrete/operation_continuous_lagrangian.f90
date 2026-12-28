@@ -71,8 +71,8 @@ contains
   ! The unknowns of the continuous Lagrangian, deduced from its
   ! statement: the multipliers, one a law in the order of the laws,
   ! then every other unknown in the order it is read. The solution has
-  ! the bases of its unknowns and the terms of L, and every number is
-  ! zero.
+  ! the bases of its unknowns and the terms of the Lagrangian, and
+  ! every number is zero.
   !
   ! An unknown that is differentiated k times along a coordinate joins
   ! k - 1 derivatives from cell to cell, since the k-th would otherwise
@@ -101,7 +101,7 @@ contains
     logical                     , allocatable :: point(:), whole(:)
     integer                                   :: item, place, direction, part, serial, level, extent, widest, num_laws, num_terms, num_axes
 
-    if (.not. (allocated(this % J) .and. allocated(this % r))) error stop 'unknowns: only an objective with laws is written yet'
+    if (.not. (allocated(this % objective) .and. allocated(this % constraints))) error stop 'unknowns: only an objective with laws is written yet'
 
     allocate(continuous_field :: solution)
     solution % manifold => this % manifold
@@ -109,17 +109,17 @@ contains
     select type (solution)
     class is (continuous_field)
 
-       select type (J => this % J)
+       select type (objective => this % objective)
        class is (continuous_field)
 
-          if (J % formula % root /= 0 .or. .not. allocated(J % assembly % term)) &
+          if (objective % formula % root /= 0 .or. .not. allocated(objective % assembly % term)) &
                & error stop 'unknowns: an objective that is not an integral is not written yet'
 
           select type (family => this % manifold % basis)
           class is (polynomial)
 
-             num_laws  = size(this % r % laws)
-             num_terms = size(J % assembly % term)
+             num_laws  = size(this % constraints % laws)
+             num_terms = size(objective % assembly % term)
              allocate(formula(num_laws + num_terms), fixed(num_laws), whole(num_laws))
              whole = .false.
 
@@ -127,18 +127,18 @@ contains
              ! what each term reads: the laws, then the integrands
              regions: do item = 1, num_laws + 1
 
-                region = J % assembly
+                region = objective % assembly
 
                 law_region: if (item <= num_laws) then
 
-                   if (this % r % laws(item) % inequality) error stop 'unknowns: an inequality is not written yet'
+                   if (this % constraints % laws(item) % inequality) error stop 'unknowns: an inequality is not written yet'
 
-                   select type (slice => this % r % laws(item) % slice)
+                   select type (slice => this % constraints % laws(item) % slice)
                    class is (continuous_manifold)
                       region = slice % assembly
                    end select
 
-                   select type (equation => this % r % laws(item) % equation)
+                   select type (equation => this % constraints % laws(item) % equation)
                    class is (continuous_field)
                       formula(item) = equation % formula
                    end select
@@ -166,7 +166,7 @@ contains
              end do regions
 
              integrands: do item = 1, num_terms
-                formula(num_laws + item) = J % assembly % term(item) % integrand
+                formula(num_laws + item) = objective % assembly % term(item) % integrand
              end do integrands
 
              ! The multipliers
@@ -304,8 +304,8 @@ contains
              ! multiplier on its slice, a coordinate at a point fixed
              integrals: do item = 1, num_terms
 
-                associate (term => J % assembly % term(item), axes_of_term => size(J % assembly % coordinate))
-                  call solution % assembly % add_term(term % integrand, pack(J % assembly % coordinate, term % fixed(:axes_of_term)), &
+                associate (term => objective % assembly % term(item), axes_of_term => size(objective % assembly % coordinate))
+                  call solution % assembly % add_term(term % integrand, pack(objective % assembly % coordinate, term % fixed(:axes_of_term)), &
                        & pack(term % at(:axes_of_term), term % fixed(:axes_of_term)))
                 end associate
 
@@ -320,7 +320,7 @@ contains
                 call multiplied % combine(PRODUCT, formula(item))
                 region = lagrangian_assembly()
 
-                select type (slice => this % r % laws(item) % slice)
+                select type (slice => this % constraints % laws(item) % slice)
                 class is (continuous_manifold)
                    region = slice % assembly
                 end select
@@ -357,24 +357,24 @@ contains
   ! The partial of the continuous Lagrangian at the solution, dL/dz.
   !=====================================================================!
 
-  impure function continuous_partial(this, solution) result(g)
+  impure function continuous_partial(this, solution) result(gradient)
 
     class(continuous_lagrangian), intent(in)  :: this
     class(field)                , intent(in)  :: solution
-    class(field)                , allocatable :: g
+    class(field)                , allocatable :: gradient
     real(dp)                                  :: value
 
-    allocate(g, source = solution)
+    allocate(gradient, source = solution)
 
-    select type (g)
+    select type (gradient)
     class is (continuous_field)
 
        select type (solution)
        class is (continuous_field)
-          call solution % assembly % evaluate(solution % numbers, value, g % numbers)
+          call solution % assembly % evaluate(solution % numbers, value, gradient % numbers)
        end select
 
-       g % integrated = .true.
+       gradient % integrated = .true.
 
     end select
 
@@ -384,18 +384,18 @@ contains
   ! The action of the second partials of the continuous Lagrangian on v.
   !=====================================================================!
 
-  impure function continuous_second_partial(this, solution, v) result(Hv)
+  impure function continuous_second_partial(this, solution, direction) result(action)
 
     class(continuous_lagrangian), intent(in)  :: this
-    class(field)                , intent(in)  :: solution, v
-    class(field)                , allocatable :: Hv
+    class(field)                , intent(in)  :: solution, direction
+    class(field)                , allocatable :: action
     type(sparse_matrix)                       :: matrix
     real(dp)                    , allocatable :: partial(:)
     real(dp)                                  :: value
 
-    allocate(Hv, source = v)
+    allocate(action, source = direction)
 
-    select type (Hv)
+    select type (action)
     class is (continuous_field)
 
        select type (solution)
@@ -407,23 +407,23 @@ contains
 
        end select
 
-       Hv % numbers    = matrix % product(v % values())
-       Hv % integrated = .true.
+       action % numbers    = matrix % product(direction % values())
+       action % integrated = .true.
 
     end select
 
   end function continuous_second_partial
 
   !=====================================================================!
-  ! The entries of block (a, b) at the solution, added into block, each
-  ! at its row and its column within the block.
+  ! The entries of block (row_block, column_block) at the solution,
+  ! added into block, each at its row and its column within the block.
   !=====================================================================!
 
-  pure subroutine continuous_block_entries(this, solution, a, b, block)
+  pure subroutine continuous_block_entries(this, solution, row_block, column_block, block)
 
     class(continuous_lagrangian), intent(in)    :: this
     class(field)                , intent(in)    :: solution
-    integer                     , intent(in)    :: a, b
+    integer                     , intent(in)    :: row_block, column_block
     class(matrix)               , intent(inout) :: block
     type(sparse_matrix)                         :: whole
     real(dp)                    , allocatable   :: partial(:)
@@ -448,10 +448,10 @@ contains
 
     entries: do item = 1, whole % num_entries
 
-       associate (row => whole % row(item) - first(a), column => whole % column(item) - first(b))
+       associate (row => whole % row(item) - first(row_block), column => whole % column(item) - first(column_block))
 
-         if (row    < 1 .or. row    > first(a + 1) - first(a)) cycle entries
-         if (column < 1 .or. column > first(b + 1) - first(b)) cycle entries
+         if (row    < 1 .or. row    > first(row_block + 1) - first(row_block)) cycle entries
+         if (column < 1 .or. column > first(column_block + 1) - first(column_block)) cycle entries
 
          call block % add(int(row, int64), int(column, int64), whole % weight(item))
 
@@ -462,15 +462,15 @@ contains
   end subroutine continuous_block_entries
 
   !=====================================================================!
-  ! The entries of the leading part of block (a, b) at the solution,
-  ! added into matrix.
+  ! The entries of the leading part of block (row_block, column_block)
+  ! at the solution, added into matrix.
   !=====================================================================!
 
-  pure subroutine continuous_preconditioner_entries(this, solution, a, b, block)
+  pure subroutine continuous_preconditioner_entries(this, solution, row_block, column_block, block)
 
     class(continuous_lagrangian), intent(in)    :: this
     class(field)                , intent(in)    :: solution
-    integer                     , intent(in)    :: a, b
+    integer                     , intent(in)    :: row_block, column_block
     class(matrix)               , intent(inout) :: block
 
     error stop 'continuous_preconditioner_entries: its body is not written yet; the interface states only its contract'
@@ -484,13 +484,13 @@ contains
   ! On its own basis, the residual weighted by the multipliers is zero
   ! once the laws hold there, so it tells nothing. Here the solution is
   ! taken onto the basis of one degree more. One step of Newton there
-  ! changes L by -<g, H g>/2, with H the inverse of the second
-  ! partials; the same step on the basis of the solution changes it by
-  ! what the iteration has still left. The difference of the two is
-  ! what the basis leaves out.
+  ! changes the Lagrangian by -<gradient, H gradient>/2, with H the
+  ! inverse of the second partials; the same step on the basis of the
+  ! solution changes it by what the iteration has still left. The
+  ! difference of the two is what the basis leaves out.
   !
-  ! It is never below the rounding of the terms that L adds, since no
-  ! objective is known better than that.
+  ! It is never below the rounding of the terms that the Lagrangian
+  ! adds, since the objective is known no better than that.
   !=====================================================================!
 
   pure function continuous_estimate(this, solution) result(estimate)

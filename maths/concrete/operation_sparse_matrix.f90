@@ -202,17 +202,17 @@ contains
   ! The product of the matrix with x.
   !=====================================================================!
 
-  pure function product(this, x) result(y)
+  pure function product(this, vector) result(image)
 
     class(sparse_matrix), intent(in) :: this
-    real(dp)            , intent(in) :: x(:)
-    real(dp)                         :: y(size(x))
+    real(dp)            , intent(in) :: vector(:)
+    real(dp)                         :: image(size(vector))
     integer                          :: item
 
-    y = 0.0_dp
+    image = 0.0_dp
 
     entries: do item = 1, this % num_entries
-       y(this % row(item)) = y(this % row(item)) + this % weight(item) * x(this % column(item))
+       image(this % row(item)) = image(this % row(item)) + this % weight(item) * vector(this % column(item))
     end do entries
 
   end function product
@@ -222,17 +222,17 @@ contains
   ! cancel: the rounding of the product is that of these terms.
   !=====================================================================!
 
-  pure function magnitude(this, x) result(y)
+  pure function magnitude(this, vector) result(image)
 
     class(sparse_matrix), intent(in) :: this
-    real(dp)            , intent(in) :: x(:)
-    real(dp)                         :: y(size(x))
+    real(dp)            , intent(in) :: vector(:)
+    real(dp)                         :: image(size(vector))
     integer                          :: item
 
-    y = 0.0_dp
+    image = 0.0_dp
 
     entries: do item = 1, this % num_entries
-       y(this % row(item)) = y(this % row(item)) + abs(this % weight(item) * x(this % column(item)))
+       image(this % row(item)) = image(this % row(item)) + abs(this % weight(item) * vector(this % column(item)))
     end do entries
 
   end function magnitude
@@ -340,7 +340,7 @@ contains
     integer             , allocatable   :: place(:)   ! the pivot of each row, zero before it has one
     integer                             :: stack(this % num_rows), next(this % num_rows), reached(this % num_rows)
     integer                             :: mark(this % num_rows)
-    real(dp)                            :: x(this % num_rows), largest, size_of_column
+    real(dp)                            :: column_values(this % num_rows), largest, size_of_column
     integer                             :: item, entry, row, column, top, depth, num_lower, num_upper, pivot_row
 
     call this % order_columns()
@@ -371,11 +371,11 @@ contains
     call grow(this % lower_row, this % lower, 4 * this % num_entries + this % num_rows)
     call grow(this % upper_row, this % upper, 4 * this % num_entries + this % num_rows)
 
-    num_lower = 0
-    num_upper = 0
-    mark      = 0
-    x         = 0.0_dp
-    singular  = .false.
+    num_lower     = 0
+    num_upper     = 0
+    mark          = 0
+    column_values = 0.0_dp
+    singular      = .false.
 
     columns: do item = 1, this % num_rows
 
@@ -431,8 +431,8 @@ contains
 
        scatter: do entry = this % first(column), this % first(column + 1) - 1
 
-          x(this % row(entry)) = this % weight(entry) * this % scale(this % row(entry))
-          size_of_column       = max(size_of_column, abs(x(this % row(entry))))
+          column_values(this % row(entry)) = this % weight(entry) * this % scale(this % row(entry))
+          size_of_column                   = max(size_of_column, abs(column_values(this % row(entry))))
 
        end do scatter
 
@@ -441,12 +441,12 @@ contains
 
           row = reached(entry)
 
-          if (place(row) == 0 .or. x(row) == 0.0_dp) cycle eliminations
+          if (place(row) == 0 .or. column_values(row) == 0.0_dp) cycle eliminations
 
           associate (from => this % lower_first(place(row)), till => this % lower_first(place(row) + 1) - 1)
 
             updates: do depth = from, till
-               x(this % lower_row(depth)) = x(this % lower_row(depth)) - this % lower(depth) * x(row)
+               column_values(this % lower_row(depth)) = column_values(this % lower_row(depth)) - this % lower(depth) * column_values(row)
             end do updates
           end associate
 
@@ -461,9 +461,9 @@ contains
 
           row = reached(entry)
 
-          candidate: if (place(row) == 0 .and. abs(x(row)) > largest) then
+          candidate: if (place(row) == 0 .and. abs(column_values(row)) > largest) then
 
-             largest   = abs(x(row))
+             largest   = abs(column_values(row))
              pivot_row = row
 
           end if candidate
@@ -477,7 +477,7 @@ contains
 
        end if singularity
 
-       if (mark(column) == item .and. place(column) == 0 .and. abs(x(column)) >= 0.1_dp * largest) pivot_row = column
+       if (mark(column) == item .and. place(column) == 0 .and. abs(column_values(column)) >= 0.1_dp * largest) pivot_row = column
 
        if (num_lower + this % num_rows > size(this % lower)) call grow(this % lower_row, this % lower, 2 * num_lower + this % num_rows)
        if (num_upper + this % num_rows > size(this % upper)) call grow(this % upper_row, this % upper, 2 * num_upper + this % num_rows)
@@ -490,13 +490,13 @@ contains
 
              num_upper                   = num_upper + 1
              this % upper_row(num_upper) = place(row)
-             this % upper(num_upper)     = x(row)
+             this % upper(num_upper)     = column_values(row)
 
-          else if (row /= pivot_row .and. x(row) /= 0.0_dp) then
+          else if (row /= pivot_row .and. column_values(row) /= 0.0_dp) then
 
              num_lower                   = num_lower + 1
              this % lower_row(num_lower) = row
-             this % lower(num_lower)     = x(row) / x(pivot_row)
+             this % lower(num_lower)     = column_values(row) / column_values(pivot_row)
 
           end if side
 
@@ -505,12 +505,12 @@ contains
        ! The pivot is the last entry of its column of the upper factor
        num_upper                   = num_upper + 1
        this % upper_row(num_upper) = item
-       this % upper(num_upper)     = x(pivot_row)
+       this % upper(num_upper)     = column_values(pivot_row)
        this % pivot(item)          = pivot_row
        place(pivot_row)            = item
        this % lower_first(item + 1) = num_lower + 1
        this % upper_first(item + 1) = num_upper + 1
-       x(reached(top:)) = 0.0_dp
+       column_values(reached(top:)) = 0.0_dp
 
     end do columns
 
@@ -570,21 +570,21 @@ contains
   ! One solve with the factors.
   !=====================================================================!
 
-  pure function substitute(this, b) result(x)
+  pure function substitute(this, right_side) result(solution)
 
     class(sparse_matrix), intent(in) :: this
-    real(dp)            , intent(in) :: b(:)
-    real(dp)                         :: x(size(b)), y(size(b)), ordered_solution(size(b))
+    real(dp)            , intent(in) :: right_side(:)
+    real(dp)                         :: solution(size(right_side)), scaled_right_side(size(right_side)), ordered_solution(size(right_side))
     integer                          :: item, entry
 
-    y = b * this % scale
+    scaled_right_side = right_side * this % scale
 
     forward: do item = 1, this % num_rows
 
-       ordered_solution(item) = y(this % pivot(item))
+       ordered_solution(item) = scaled_right_side(this % pivot(item))
 
        lower_entries: do entry = this % lower_first(item), this % lower_first(item + 1) - 1
-          y(this % lower_row(entry)) = y(this % lower_row(entry)) - this % lower(entry) * ordered_solution(item)
+          scaled_right_side(this % lower_row(entry)) = scaled_right_side(this % lower_row(entry)) - this % lower(entry) * ordered_solution(item)
        end do lower_entries
     end do forward
 
@@ -598,7 +598,7 @@ contains
        end do upper_entries
     end do backward
 
-    x(this % order) = ordered_solution
+    solution(this % order) = ordered_solution
 
   end function substitute
 
@@ -607,26 +607,26 @@ contains
   ! b until that no longer falls.
   !=====================================================================!
 
-  pure function solve(this, b) result(x)
+  pure function solve(this, right_side) result(solution)
 
     class(sparse_matrix), intent(in) :: this
-    real(dp)            , intent(in) :: b(:)
-    real(dp)                         :: x(size(b)), better(size(b)), left(size(b))
+    real(dp)            , intent(in) :: right_side(:)
+    real(dp)                         :: solution(size(right_side)), better(size(right_side)), left(size(right_side))
     real(dp)                         :: before, now
 
-    x      = this % substitute(b)
-    left   = b - this % product(x)
-    before = norm2(left)
+    solution = this % substitute(right_side)
+    left     = right_side - this % product(solution)
+    before   = norm2(left)
 
     corrections: do
 
-       better = x + this % substitute(left)
-       left   = b - this % product(better)
+       better = solution + this % substitute(left)
+       left   = right_side - this % product(better)
        now    = norm2(left)
 
        if (.not. now < before) exit corrections
 
-       x = better
+       solution = better
 
        if (now > 0.5_dp * before) exit corrections
 

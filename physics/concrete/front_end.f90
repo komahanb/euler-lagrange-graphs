@@ -25,10 +25,10 @@ program front_end
   type(continuous_manifold)                        :: time, design
   type(continuous_lagrangian)                      :: physics
   class(manifold)            , allocatable, target :: whole, omega, omega_h, first, last, weights
-  class(lagrangian)          , allocatable         :: L
+  class(lagrangian)          , allocatable         :: problem
   class(residual)            , allocatable         :: motion, start, activation
   class(field)               , allocatable         :: instant, final, u, act, weight, lambda, nu, mu, kappa, misfit
-  class(field)               , allocatable         :: network, ending, solution, g, v, Hv, uh, zh, dz, Lh
+  class(field)               , allocatable         :: network, ending, solution, gradient, direction, action, nodal_field, nodal_solution, increment, nodal_problem
   real(dp)                                         :: amount
 
   ! The product of time and design, whose last instant tf is a design
@@ -75,28 +75,28 @@ program front_end
   amount = last % inner_product(misfit, misfit)
 
   ! One Lagrangian, the sum of its parts
-  L = physics + nu * start + network + ending
+  problem = physics + nu * start + network + ending
 
   ! The default minimization, one with a partitioner given, and a study
-  solution = L % unknowns()
-  call L % minimize(solution)
-  call L % minimize(solution, given_partitioner = minimum_cut())
-  call L % minimize(solution, newton(solver = gmres(inner = inner_solve(inner = gmres(inner = leading_part())))))
+  solution = problem % unknowns()
+  call problem % minimize(solution)
+  call problem % minimize(solution, given_partitioner = minimum_cut())
+  call problem % minimize(solution, newton(solver = gmres(inner = inner_solve(inner = gmres(inner = leading_part())))))
 
   ! A field restricted onto the unisolvent points, and prolonged back
-  uh = u % restriction(omega_h)
-  zh = solution % restriction(omega_h)
-  dz = zh % prolongation(omega)
+  nodal_field    = u % restriction(omega_h)
+  nodal_solution = solution % restriction(omega_h)
+  increment      = nodal_solution % prolongation(omega)
 
   ! The Lagrangian restricted, and its facts on the unisolvent points
-  Lh = L % restriction(omega_h)
+  nodal_problem = problem % restriction(omega_h)
 
-  select type (Lh)
+  select type (nodal_problem)
   class is (lagrangian)
 
-     g  = Lh % partial(zh)
-     v  = g
-     Hv = Lh % second_partial(zh, v)
+     gradient  = nodal_problem % partial(nodal_solution)
+     direction = gradient
+     action    = nodal_problem % second_partial(nodal_solution, direction)
 
   end select
 

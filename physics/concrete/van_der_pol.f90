@@ -42,7 +42,7 @@ program van_der_pol
   class(manifold)          , allocatable, target :: positive, omega, first
   class(field)             , allocatable         :: instant, u, damping, lambda, nu, mu, kappa, objective, solution, amount, rest, given_motion
   class(field)             , allocatable         :: second, force, stiffness, lambda_second, lambda_force, nu_second, mu_second, kappa_stiffness, energy_sum
-  class(lagrangian)        , allocatable         :: motion, L
+  class(lagrangian)        , allocatable         :: motion, problem
   integer                                        :: degree, level
   real(dp)                                       :: error(3), slope_error(3), exact, slope, values(1)
 
@@ -76,7 +76,7 @@ program van_der_pol
 
   print '(a, 2es22.14)', ' the oscillator of Van der Pol, the reference of J and of dJ/de', exact, slope
 
-  L = motion + kappa * design % residual(damping - given_damping)
+  problem = motion + kappa * design % residual(damping - given_damping)
 
   degrees: do degree = 3, 5
      levels: do level = 1, 3
@@ -84,8 +84,8 @@ program van_der_pol
         if (allocated(omega % basis)) deallocate(omega % basis)
 
         allocate(omega % basis, source = polynomial(0.0_dp, final_time, 4 * 2 ** level, degree, 0))
-        solution = L % unknowns()
-        call L % minimize(solution, guess = rest)
+        solution = problem % unknowns()
+        call problem % minimize(solution, guess = rest)
 
         amount = objective % value(solution)
         values = amount % values()
@@ -108,10 +108,10 @@ program van_der_pol
   ! The damping of least J: the law that fixed the damping is removed.
   ! The first guess is the motion at the damping it fixed, since at rest
   ! the law does not read the damping
-  L            = motion
+  problem      = motion
   given_motion = solution
-  solution     = L % unknowns()
-  call L % minimize(solution, guess = given_motion)
+  solution     = problem % unknowns()
+  call problem % minimize(solution, guess = given_motion)
   amount = damping % value(solution)
   values = amount % values()
 
@@ -130,7 +130,7 @@ program van_der_pol
   kappa_stiffness = design % unknown('kappa_k')
 
   energy_sum = objective + integral((second ** 2 + second % derivative(instant) ** 2) / 2.0_dp, omega)
-  L         = energy_sum + lambda * omega % residual(u % derivative(instant, instant) - given_damping * (1.0_dp - u ** 2) * u % derivative(instant) + u + force) &
+  problem         = energy_sum + lambda * omega % residual(u % derivative(instant, instant) - given_damping * (1.0_dp - u ** 2) * u % derivative(instant) + u + force) &
        & + nu * first % residual(u - start(1)) + mu * first % residual(u % derivative(instant)) &
        & + lambda_second * omega % residual(second % derivative(instant, instant) - given_damping * (1.0_dp - second ** 2) * second % derivative(instant) + second - force) &
        & + nu_second * first % residual(second - start(2)) + mu_second * first % residual(second % derivative(instant)) &
@@ -139,8 +139,8 @@ program van_der_pol
   rest = omega % residual(u - start(1)) + omega % residual(second - start(2)) + omega % residual(force - given_stiffness * (start(1) - start(2))) &
        & + design % residual(stiffness - given_stiffness)
 
-  solution = L % unknowns()
-  call L % minimize(solution, guess = rest)
+  solution = problem % unknowns()
+  call problem % minimize(solution, guess = rest)
 
   exact = energy(given_damping, given_stiffness, start)
   slope = (8 * (energy(given_damping, given_stiffness + increment, start) - energy(given_damping, given_stiffness - increment, start)) &
@@ -182,10 +182,10 @@ contains
     intervals: do item = 1, num_intervals
        stages: do stage = 1, 4
 
-          associate (y => state + merge(0.0_dp, merge(1.0_dp, 0.5_dp, stage == 4), stage == 1) * interval * rate(:, max(stage - 1, 1)))
-            rate(:, stage) = [y(2), damping_value * (1.0_dp - y(1) ** 2) * y(2) - y(1) - stiffness_value * (y(1) - y(3)), &
-                 &            y(4), damping_value * (1.0_dp - y(3) ** 2) * y(4) - y(3) + stiffness_value * (y(1) - y(3)), &
-                 &            sum(y(:4) ** 2) / 2]
+          associate (stage_state => state + merge(0.0_dp, merge(1.0_dp, 0.5_dp, stage == 4), stage == 1) * interval * rate(:, max(stage - 1, 1)))
+            rate(:, stage) = [stage_state(2), damping_value * (1.0_dp - stage_state(1) ** 2) * stage_state(2) - stage_state(1) - stiffness_value * (stage_state(1) - stage_state(3)), &
+                 &            stage_state(4), damping_value * (1.0_dp - stage_state(3) ** 2) * stage_state(4) - stage_state(3) + stiffness_value * (stage_state(1) - stage_state(3)), &
+                 &            sum(stage_state(:4) ** 2) / 2]
           end associate
 
        end do stages

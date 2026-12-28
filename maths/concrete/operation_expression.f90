@@ -615,23 +615,23 @@ contains
   ! backward for each variable.
   !=====================================================================!
 
-  pure subroutine evaluate(this, x, value, gradient, hessian)
+  pure subroutine evaluate(this, variable_values, value, gradient, hessian)
 
-    class(expression), intent(in)                              :: this
-    real(dp)         , intent(in)                              :: x(:,:)
-    real(dp)         , intent(out)                             :: value(:)
-    real(dp)         , intent(out), optional                   :: gradient(:,:), hessian(:,:,:)
-    integer                                                    :: place(size(x, 2))
-    real(dp)         , dimension(size(x, 1), this % num_nodes) :: forward, adjoint, increment, curvature
-    real(dp)         , dimension(size(x, 1))                   :: slope, bend
-    logical                                                    :: read(this % num_nodes)
-    integer                                                    :: column, item, left, right
+    class(expression), intent(in)                                            :: this
+    real(dp)         , intent(in)                                            :: variable_values(:,:)
+    real(dp)         , intent(out)                                           :: value(:)
+    real(dp)         , intent(out), optional                                 :: gradient(:,:), hessian(:,:,:)
+    integer                                                                  :: place(size(variable_values, 2))
+    real(dp)         , dimension(size(variable_values, 1), this % num_nodes) :: forward, adjoint, increment, curvature
+    real(dp)         , dimension(size(variable_values, 1))                   :: slope, bend
+    logical                                                                  :: read(this % num_nodes)
+    integer                                                                  :: column, item, left, right
 
     place = this % variables()
     read  = this % reads()
 
     seeds: do column = 1, size(place)
-       forward(:, place(column)) = x(:, column)
+       forward(:, place(column)) = variable_values(:, column)
     end do seeds
 
     values: do item = 1, this % root
@@ -793,14 +793,14 @@ contains
     ! A function of one operand, its slope and its curvature.
     !===================================================================!
 
-    pure subroutine unary(item, u, f, first, second)
+    pure subroutine unary(item, operand, image, first, second)
 
       integer , intent(in)            :: item
-      real(dp), intent(in)            :: u(:)
-      real(dp), intent(out)           :: f(:)
+      real(dp), intent(in)            :: operand(:)
+      real(dp), intent(out)           :: image(:)
       real(dp), intent(out), optional :: first(:), second(:)
       real(dp)                        :: exponent, factor, change, series(0:2)
-      real(dp)                        :: slope(size(u)), bend(size(u))
+      real(dp)                        :: slope(size(operand)), bend(size(operand))
       integer                         :: point, order, term
 
       select case (this % node(1, item))
@@ -810,59 +810,59 @@ contains
 
          integer_exponent: if (exponent == anint(exponent) .and. abs(exponent) < 100.0_dp) then
 
-            f     = u ** nint(exponent)
-            slope = exponent * u ** (nint(exponent) - 1)
+            image = operand ** nint(exponent)
+            slope = exponent * operand ** (nint(exponent) - 1)
             bend  = 0.0_dp
 
-            if (exponent /= 1.0_dp) bend = exponent * (exponent - 1.0_dp) * u ** (nint(exponent) - 2)
+            if (exponent /= 1.0_dp) bend = exponent * (exponent - 1.0_dp) * operand ** (nint(exponent) - 2)
 
          else
 
-            f     = u ** exponent
-            slope = exponent * u ** (exponent - 1.0_dp)
-            bend  = exponent * (exponent - 1.0_dp) * u ** (exponent - 2.0_dp)
+            image = operand ** exponent
+            slope = exponent * operand ** (exponent - 1.0_dp)
+            bend  = exponent * (exponent - 1.0_dp) * operand ** (exponent - 2.0_dp)
 
          end if integer_exponent
 
       case (SINE)
 
-         f     = sin(u)
-         slope = cos(u)
-         bend  = -f
+         image = sin(operand)
+         slope = cos(operand)
+         bend  = -image
 
       case (COSINE)
 
-         f     = cos(u)
-         slope = -sin(u)
-         bend  = -f
+         image = cos(operand)
+         slope = -sin(operand)
+         bend  = -image
 
       case (EXPONENTIAL)
 
-         f     = exp(u)
-         slope = f
-         bend  = f
+         image = exp(operand)
+         slope = image
+         bend  = image
 
       case (LOGARITHM)
 
-         f     = log(u)
-         slope = 1.0_dp / u
+         image = log(operand)
+         slope = 1.0_dp / operand
          bend  = -slope ** 2
 
       case (TANGENT)
 
-         f     = tanh(u)
-         slope = 1.0_dp - f ** 2
-         bend  = -2.0_dp * f * slope
+         image = tanh(operand)
+         slope = 1.0_dp - image ** 2
+         bend  = -2.0_dp * image * slope
 
       case (ROOT)
 
-         f     = sqrt(u)
-         slope = 0.5_dp / f
-         bend  = -0.5_dp * slope / u
+         image = sqrt(operand)
+         slope = 0.5_dp / image
+         bend  = -0.5_dp * slope / operand
 
       case (HEAVISIDE)
 
-         f     = merge(1.0_dp, 0.0_dp, u > 0.0_dp)
+         image = merge(1.0_dp, 0.0_dp, operand > 0.0_dp)
          slope = 0.0_dp
          bend  = 0.0_dp
 
@@ -871,13 +871,13 @@ contains
          ! The derivative of order m is the sum over i, of the parity of
          ! m, of 2 x ** i / (i! (m + i + 1) (m + i + 2)). All terms have
          ! one sign, so nothing cancels, near zero or away from it
-         each_point: do point = 1, size(u)
+         each_point: do point = 1, size(operand)
 
             series = 0.0_dp
 
             derivatives: do order = 0, 2
 
-               associate (level => nint(this % number(item)) + order, argument => u(point))
+               associate (level => nint(this % number(item)) + order, argument => operand(point))
 
                  term   = mod(level, 2)
                  factor = merge(argument, 1.0_dp, term == 1)
@@ -898,7 +898,7 @@ contains
 
             end do derivatives
 
-            f(point)     = series(0)
+            image(point) = series(0)
             slope(point) = series(1)
             bend(point)  = series(2)
 

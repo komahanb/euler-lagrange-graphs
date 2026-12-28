@@ -2,14 +2,15 @@
 ! Module for the kinds of linear solver (operation_linear_solver), and
 ! for least_time, the default, which chooses among them.
 !
-! A solver owns its matrix, one block in its form for each block,
-! which its cost and demand read. forms chooses the forms of all blocks
+! A solver owns its matrix, one block in its form for each block, which
+! its cost and demand read. forms chooses the forms of all blocks
 ! together, with nothing set by hand and no block favoured by its
 ! position. A block with no entries is zero. Every other block is
 ! either filled, dense when its entries fill it and sparse otherwise,
 ! or matrix-free, applied through the action of the second partials. Of
 ! all such sets, forms takes the one of least time among those the
-! memory model admits. L fills only the blocks that are not matrix-free.
+! memory model admits. The Lagrangian fills only the blocks that are
+! not matrix-free.
 !
 ! All kinds are here, and least_time chooses among them, each in its
 ! forms: a new kind is added in this module alone.
@@ -51,12 +52,12 @@ module operation_least_time
   end type gmres
 
   ! Type that models a solve on the unisolvent points: the step is
-  ! restricted onto the unisolvent points of the basis of L's manifold,
-  ! solved there by inner, and prolonged back. Its cost is its inner's
-  ! on the unisolvent points plus the two maps. Its demand is its
-  ! inner's there, plus the restricted solution and g. Without an
-  ! inner, or on a nodal basis, which is its own unisolvent points, its
-  ! demand is huge.
+  ! restricted onto the unisolvent points of the basis of the
+  ! Lagrangian's manifold, solved there by inner, and prolonged back.
+  ! Its cost is its inner's on the unisolvent points plus the two maps.
+  ! Its demand is its inner's there, plus the restricted solution and
+  ! the gradient. Without an inner, or on a nodal basis, which is its
+  ! own unisolvent points, its demand is huge.
   type, extends(linear_solver) :: inner_solve
    contains
      procedure :: solve  => inner_solve_solve
@@ -75,7 +76,7 @@ module operation_least_time
      procedure :: demand => leading_part_demand
   end type leading_part
 
-  ! Type that models block elimination: the block where cost(L,
+  ! Type that models block elimination: the block where cost(problem,
   ! solution) is least is eliminated, and the rest is solved by inner.
   ! Its cost is the factorization of that block plus its inner's. Its
   ! demand is the demand of the block plus its inner's; without an
@@ -154,10 +155,10 @@ contains
   ! sparse and matrix-free kinds in operation_newton.
   !=====================================================================!
 
-  impure subroutine forms(solver, L, solution, seconds)
+  impure subroutine forms(solver, problem, solution, seconds)
 
     class(linear_solver)  , intent(inout) :: solver
-    class(lagrangian)     , intent(in)    :: L
+    class(lagrangian)     , intent(in)    :: problem
     class(field)          , intent(in)    :: solution
     real(dp)              , intent(out)   :: seconds
     type(machine)                         :: hardware
@@ -169,7 +170,7 @@ contains
 
     ! The blocks with entries, read from the structure; a block with
     ! none is zero in every set
-    structure = L % structure()
+    structure = problem % structure()
     allocate(rows(0), columns(0))
 
     scan_columns: do column = MULTIPLIERS, DESIGN
@@ -207,9 +208,9 @@ contains
        end do blocks
 
        ! Take the set when the memory model admits it and it is faster
-       if (.not. hardware % admits(solver % demand(L, solution), solution)) cycle
+       if (.not. hardware % admits(solver % demand(problem, solution), solution)) cycle
 
-       time = hardware % elapsed(solver % cost(L, solution), solution)
+       time = hardware % elapsed(solver % cost(problem, solution), solution)
 
        if (time >= seconds) cycle
 
@@ -224,31 +225,31 @@ contains
   end subroutine forms
 
   !=====================================================================!
-  ! The filled blocks of L at the solution, each reserved from the
-  ! structure, filled by L with entries, and completed: the one loop
-  ! over the filled blocks, for block_entries and
-  ! preconditioner_entries alike.
+  ! The filled blocks of the Lagrangian at the solution, each reserved
+  ! from the structure, filled by the Lagrangian with entries, and
+  ! completed: the one loop over the filled blocks, for block_entries
+  ! and preconditioner_entries alike.
   !=====================================================================!
 
-  impure subroutine fill(L, solution, matrix, entries)
+  impure subroutine fill(problem, solution, matrix, entries)
 
-    class(lagrangian)           , intent(in)    :: L
+    class(lagrangian)           , intent(in)    :: problem
     class(field)                , intent(in)    :: solution
     type(matrix_block)          , intent(inout) :: matrix(MULTIPLIERS:, MULTIPLIERS:)
     procedure(entries_interface)                :: entries
     class(incidence_graph)      , allocatable   :: structure
-    integer                                     :: a, b
+    integer                                     :: row_block, column_block
 
-    structure = L % structure()
+    structure = problem % structure()
 
-    fill_columns: do b = MULTIPLIERS, DESIGN
-       fill_rows: do a = MULTIPLIERS, DESIGN
+    fill_columns: do column_block = MULTIPLIERS, DESIGN
+       fill_rows: do row_block = MULTIPLIERS, DESIGN
 
-          if (.not. allocated(matrix(a, b) % matrix)) cycle
+          if (.not. allocated(matrix(row_block, column_block) % matrix)) cycle
 
-          call matrix(a, b) % matrix % reserve(extent(structure, a), extent(structure, b), nonzeros(structure, a, b))
-          call entries(L, solution, a, b, matrix(a, b) % matrix)
-          call matrix(a, b) % matrix % complete()
+          call matrix(row_block, column_block) % matrix % reserve(extent(structure, row_block), extent(structure, column_block), nonzeros(structure, row_block, column_block))
+          call entries(problem, solution, row_block, column_block, matrix(row_block, column_block) % matrix)
+          call matrix(row_block, column_block) % matrix % complete()
 
        end do fill_rows
     end do fill_columns
@@ -256,36 +257,36 @@ contains
   end subroutine fill
 
   !=====================================================================!
-  ! The entries of block (a, b) of the second partials of L at the
-  ! solution, added into matrix: L % block_entries, as a procedure that
-  ! fill takes.
+  ! The entries of block (row_block, column_block) of the second
+  ! partials of the Lagrangian at the solution, added into matrix:
+  ! problem % block_entries, as a procedure that fill takes.
   !=====================================================================!
 
-  pure subroutine block_entries(L, solution, a, b, block)
+  pure subroutine block_entries(problem, solution, row_block, column_block, block)
 
-    class(lagrangian), intent(in)    :: L
+    class(lagrangian), intent(in)    :: problem
     class(field)     , intent(in)    :: solution
-    integer          , intent(in)    :: a, b
+    integer          , intent(in)    :: row_block, column_block
     class(matrix)    , intent(inout) :: block
 
-    call L % block_entries(solution, a, b, block)
+    call problem % block_entries(solution, row_block, column_block, block)
 
   end subroutine block_entries
 
   !=====================================================================!
-  ! The entries of the leading part of block (a, b) of L at the
-  ! solution, added into matrix: L % preconditioner_entries, as a
-  ! procedure that fill takes.
+  ! The entries of the leading part of block (row_block, column_block)
+  ! of the Lagrangian at the solution, added into matrix: problem %
+  ! preconditioner_entries, as a procedure that fill takes.
   !=====================================================================!
 
-  pure subroutine preconditioner_entries(L, solution, a, b, block)
+  pure subroutine preconditioner_entries(problem, solution, row_block, column_block, block)
 
-    class(lagrangian), intent(in)    :: L
+    class(lagrangian), intent(in)    :: problem
     class(field)     , intent(in)    :: solution
-    integer          , intent(in)    :: a, b
+    integer          , intent(in)    :: row_block, column_block
     class(matrix)    , intent(inout) :: block
 
-    call L % preconditioner_entries(solution, a, b, block)
+    call problem % preconditioner_entries(solution, row_block, column_block, block)
 
   end subroutine preconditioner_entries
 
@@ -295,36 +296,37 @@ contains
   ! of parts of the structure.
   !=====================================================================!
 
-  pure function extent(structure, a) result(num_unknowns)
+  pure function extent(structure, row_block) result(num_unknowns)
 
     class(incidence_graph), intent(in) :: structure
-    integer               , intent(in) :: a
+    integer               , intent(in) :: row_block
     integer(int64)                     :: num_unknowns
 
-    num_unknowns = size(structure % owned(GRAPH_SIDE_A, int(a, int64)), kind = int64)
+    num_unknowns = size(structure % owned(GRAPH_SIDE_A, int(row_block, int64)), kind = int64)
 
   end function extent
 
   !=====================================================================!
-  ! The nonzeros of block (a, b): the side-B entries whose row part a of
-  ! the structure owns and whose column part b owns, the row and the
-  ! column read from the roles of the incidences of each entry, +1 on
-  ! its row and -1 on its column. An entry on the diagonal has one
-  ! incidence, +1, so its row is its column. Blocks (a, b) and (b, a)
-  ! are told apart by the roles.
+  ! The nonzeros of block (row_block, column_block): the side-B entries
+  ! whose row part a of the structure owns and whose column part b
+  ! owns, the row and the column read from the roles of the incidences
+  ! of each entry, +1 on its row and -1 on its column. An entry on the
+  ! diagonal has one incidence, +1, so its row is its column. Blocks
+  ! (row_block, column_block) and (column_block, row_block) are told
+  ! apart by the roles.
   !=====================================================================!
 
-  pure function nonzeros(structure, a, b) result(num_entries)
+  pure function nonzeros(structure, row_block, column_block) result(num_entries)
 
     class(incidence_graph), intent(in)  :: structure
-    integer               , intent(in)  :: a, b
+    integer               , intent(in)  :: row_block, column_block
     integer(int64)                      :: num_entries
     integer(int64)        , allocatable :: rows(:), entries(:), members(:)
     integer               , allocatable :: roles(:)
     integer(int64)                      :: row, entry, member, column
 
     num_entries = 0
-    rows        = structure % owned(GRAPH_SIDE_A, int(a, int64))
+    rows        = structure % owned(GRAPH_SIDE_A, int(row_block, int64))
 
     count_rows: do row = 1, size(rows, kind = int64)
 
@@ -343,7 +345,7 @@ contains
 
           if (any(roles == -1)) column = members(findloc(roles, -1, dim = 1))
 
-          if (structure % owner_part(GRAPH_SIDE_A, column) == b) num_entries = num_entries + 1
+          if (structure % owner_part(GRAPH_SIDE_A, column) == column_block) num_entries = num_entries + 1
 
        end do count_entries
     end do count_rows
@@ -351,61 +353,62 @@ contains
   end function nonzeros
 
   !=====================================================================!
-  ! The step dz of GMRES: H dz = -g at the solution. Each vector of its
-  ! basis is the action of the second partials on the one before, made
-  ! orthogonal to all of them, twice, so that rounding leaves no part
-  ! along them. It ends when the residual is at the rounding of g, or
-  ! when the basis has as many vectors as g has numbers.
+  ! The increment of GMRES: H increment = -gradient at the
+  ! solution. Each vector of its basis is the action of the second
+  ! partials on the one before, made orthogonal to all of them, twice,
+  ! so that rounding leaves no part along them. It ends when the
+  ! residual is at the rounding of the gradient, or when the basis has
+  ! as many vectors as the gradient has numbers.
   !=====================================================================!
 
-  impure function gmres_solve(this, L, solution, g) result(dz)
+  impure function gmres_solve(this, problem, solution, gradient) result(increment)
 
     class(gmres)     , intent(inout) :: this
-    class(lagrangian), intent(in)    :: L
-    class(field)     , intent(in)    :: solution, g
-    class(field)     , allocatable   :: dz, basis(:), Hv
+    class(lagrangian), intent(in)    :: problem
+    class(field)     , intent(in)    :: solution, gradient
+    class(field)     , allocatable   :: increment, basis(:), action
     real(dp)         , allocatable   :: triangle(:,:), left(:), cosine(:), sine(:)
-    real(dp)                         :: size_of_g, overlap, length
+    real(dp)                         :: gradient_size, overlap, length
     integer                          :: num_numbers, num_vectors, vector, row, repeat
 
     if (allocated(this % inner)) error stop 'gmres: a preconditioner is not written yet'
 
-    num_numbers = size(g % values())
-    size_of_g   = sqrt(g % manifold % inner_product(g, g))
-    allocate(dz, source = solution)
-    call dz % multiply(0.0_dp)
+    num_numbers   = size(gradient % values())
+    gradient_size = sqrt(gradient % manifold % inner_product(gradient, gradient))
+    allocate(increment, source = solution)
+    call increment % multiply(0.0_dp)
 
-    if (size_of_g == 0.0_dp) return
+    if (gradient_size == 0.0_dp) return
 
-    allocate(basis(num_numbers + 1), source = g)
+    allocate(basis(num_numbers + 1), source = gradient)
     allocate(triangle(num_numbers + 1, num_numbers), left(num_numbers + 1), cosine(num_numbers), sine(num_numbers), source = 0.0_dp)
-    call basis(1) % multiply(-1.0_dp / size_of_g)
-    left(1) = size_of_g
+    call basis(1) % multiply(-1.0_dp / gradient_size)
+    left(1) = gradient_size
 
     vectors: do vector = 1, num_numbers
 
        num_vectors = vector
 
-       if (allocated(Hv)) deallocate(Hv)
+       if (allocated(action)) deallocate(action)
 
-       allocate(Hv, source = L % second_partial(solution, basis(vector)))
+       allocate(action, source = problem % second_partial(solution, basis(vector)))
 
        ! Orthogonal to the vectors before it; the next place in
        ! the basis has the part along each of them
        repeats: do repeat = 1, 2
           parts: do row = 1, vector
 
-             overlap               = g % manifold % inner_product(Hv, basis(row))
+             overlap               = gradient % manifold % inner_product(action, basis(row))
              triangle(row, vector) = triangle(row, vector) + overlap
              call basis(vector + 1) % multiply(0.0_dp)
              call basis(vector + 1) % add(basis(row))
              call basis(vector + 1) % multiply(-overlap)
-             call Hv % add(basis(vector + 1))
+             call action % add(basis(vector + 1))
 
           end do parts
        end do repeats
 
-       length = sqrt(g % manifold % inner_product(Hv, Hv))
+       length = sqrt(gradient % manifold % inner_product(action, action))
 
        ! The rotations make the matrix of the parts triangular
        rotations: do row = 1, vector - 1
@@ -420,10 +423,10 @@ contains
        left(vector + 1)         = -sine(vector) * left(vector)
        left(vector) = cosine(vector) * left(vector)
 
-       if (abs(left(vector + 1)) <= epsilon(1.0_dp) * size_of_g) exit vectors
+       if (abs(left(vector + 1)) <= epsilon(1.0_dp) * gradient_size) exit vectors
 
        call basis(vector + 1) % multiply(0.0_dp)
-       call basis(vector + 1) % add(Hv)
+       call basis(vector + 1) % add(action)
        call basis(vector + 1) % multiply(1.0_dp / length)
 
     end do vectors
@@ -433,7 +436,7 @@ contains
 
        left(vector) = (left(vector) - dot_product(triangle(vector, vector + 1:num_vectors), left(vector + 1:num_vectors))) / triangle(vector, vector)
        call basis(vector) % multiply(left(vector))
-       call dz % add(basis(vector))
+       call increment % add(basis(vector))
 
     end do back_substitution
 
@@ -444,15 +447,15 @@ contains
   ! of the second partials on each, and two passes over those before it.
   !=====================================================================!
 
-  impure function gmres_cost(this, L, solution) result(expense)
+  impure function gmres_cost(this, problem, solution) result(expense)
 
     class(gmres)          , intent(inout) :: this
-    class(lagrangian)     , intent(in)    :: L
+    class(lagrangian)     , intent(in)    :: problem
     class(field)          , intent(in)    :: solution
     type(cost)                            :: expense
     class(incidence_graph), allocatable   :: structure
 
-    allocate(structure, source = L % structure())
+    allocate(structure, source = problem % structure())
 
     associate (num_numbers => real(structure % count(GRAPH_SIDE_A), dp), num_entries => real(structure % count(GRAPH_SIDE_B), dp))
       expense % num_operations = num_numbers * 2.0_dp * num_entries + 4.0_dp * num_numbers ** 3
@@ -465,15 +468,15 @@ contains
   ! vectors, one more, the action on one, and the triangle.
   !=====================================================================!
 
-  impure function gmres_demand(this, L, solution) result(demand)
+  impure function gmres_demand(this, problem, solution) result(demand)
 
     class(gmres)          , intent(inout) :: this
-    class(lagrangian)     , intent(in)    :: L
+    class(lagrangian)     , intent(in)    :: problem
     class(field)          , intent(in)    :: solution
     type(memory)                          :: demand
     class(incidence_graph), allocatable   :: structure
 
-    allocate(structure, source = L % structure())
+    allocate(structure, source = problem % structure())
     demand % num_fields = structure % count(GRAPH_SIDE_A) + 2
     demand % bytes      = real(structure % count(GRAPH_SIDE_A), dp) ** 2 * storage_size(1.0_dp) / 8
 
@@ -483,36 +486,36 @@ contains
   end function gmres_demand
 
   !=====================================================================!
-  ! The step dz of the solve on the unisolvent points.
+  ! The increment of the solve on the unisolvent points.
   !=====================================================================!
 
-  impure function inner_solve_solve(this, L, solution, g) result(dz)
+  impure function inner_solve_solve(this, problem, solution, gradient) result(increment)
 
     class(inner_solve), intent(inout)       :: this
-    class(lagrangian) , intent(in)          :: L
-    class(field)      , intent(in)          :: solution, g
-    class(field)      , allocatable         :: dz
+    class(lagrangian) , intent(in)          :: problem
+    class(field)      , intent(in)          :: solution, gradient
+    class(field)      , allocatable         :: increment
     class(manifold)   , allocatable, target :: unisolvent_points
-    class(field)      , allocatable         :: zh, gh, dzh, Lh
+    class(field)      , allocatable         :: nodal_solution, nodal_gradient, nodal_increment, nodal_problem
 
-    unisolvent_points = L % manifold % basis % unisolvent_points()
+    unisolvent_points = problem % manifold % basis % unisolvent_points()
 
     if (.not. allocated(unisolvent_points)) &
          & error stop 'inner_solve: a nodal basis is its own unisolvent points'
 
-    ! the solution, g and L restricted onto the unisolvent points of
-    ! the basis
-    zh = solution % restriction(unisolvent_points)
-    gh = g % restriction(unisolvent_points)
-    Lh = L % restriction(unisolvent_points)
+    ! the solution, the gradient and the Lagrangian restricted onto the
+    ! unisolvent points of the basis
+    nodal_solution = solution % restriction(unisolvent_points)
+    nodal_gradient = gradient % restriction(unisolvent_points)
+    nodal_problem  = problem % restriction(unisolvent_points)
 
     ! Solved there by inner, and prolonged back
-    select type (Lh)
+    select type (nodal_problem)
     class is (lagrangian)
-       dzh = this % inner % solve(Lh, zh, gh)
+       nodal_increment = this % inner % solve(nodal_problem, nodal_solution, nodal_gradient)
     end select
 
-    dz = dzh % prolongation(L % manifold)
+    increment = nodal_increment % prolongation(problem % manifold)
 
   end function inner_solve_solve
 
@@ -520,10 +523,10 @@ contains
   ! The cost of the solve on the unisolvent points.
   !=====================================================================!
 
-  impure function inner_solve_cost(this, L, solution) result(expense)
+  impure function inner_solve_cost(this, problem, solution) result(expense)
 
     class(inner_solve), intent(inout) :: this
-    class(lagrangian) , intent(in)    :: L
+    class(lagrangian) , intent(in)    :: problem
     class(field)      , intent(in)    :: solution
     type(cost)                        :: expense
 
@@ -535,10 +538,10 @@ contains
   ! The peak memory of the solve on the unisolvent points.
   !=====================================================================!
 
-  impure function inner_solve_demand(this, L, solution) result(demand)
+  impure function inner_solve_demand(this, problem, solution) result(demand)
 
     class(inner_solve), intent(inout) :: this
-    class(lagrangian) , intent(in)    :: L
+    class(lagrangian) , intent(in)    :: problem
     class(field)      , intent(in)    :: solution
     type(memory)                      :: demand
 
@@ -548,28 +551,28 @@ contains
   end function inner_solve_demand
 
   !=====================================================================!
-  ! The step dz of the solve of the leading part.
+  ! The increment of the solve of the leading part.
   !=====================================================================!
 
-  impure function leading_part_solve(this, L, solution, g) result(dz)
+  impure function leading_part_solve(this, problem, solution, gradient) result(increment)
 
     class(leading_part), intent(inout) :: this
-    class(lagrangian)  , intent(in)    :: L
-    class(field)       , intent(in)    :: solution, g
-    class(field)       , allocatable   :: dz
+    class(lagrangian)  , intent(in)    :: problem
+    class(field)       , intent(in)    :: solution, gradient
+    class(field)       , allocatable   :: increment
     real(dp)                           :: seconds
 
     ! Its forms, when not yet chosen
     form_blocks: if (.not. allocated(this % matrix)) then
 
-       call forms(this, L, solution, seconds)
+       call forms(this, problem, solution, seconds)
 
        if (.not. allocated(this % matrix)) error stop 'leading_part: no forms the memory model admits'
 
     end if form_blocks
 
     ! The leading part, each block in its form
-    call fill(L, solution, this % matrix, preconditioner_entries)
+    call fill(problem, solution, this % matrix, preconditioner_entries)
 
     error stop 'leading_part_solve: its body is not written yet; the interface states only its contract'
 
@@ -579,10 +582,10 @@ contains
   ! The cost of the solve of the leading part.
   !=====================================================================!
 
-  impure function leading_part_cost(this, L, solution) result(expense)
+  impure function leading_part_cost(this, problem, solution) result(expense)
 
     class(leading_part), intent(inout) :: this
-    class(lagrangian)  , intent(in)    :: L
+    class(lagrangian)  , intent(in)    :: problem
     class(field)       , intent(in)    :: solution
     type(cost)                         :: expense
 
@@ -594,10 +597,10 @@ contains
   ! The peak memory of the solve of the leading part.
   !=====================================================================!
 
-  impure function leading_part_demand(this, L, solution) result(demand)
+  impure function leading_part_demand(this, problem, solution) result(demand)
 
     class(leading_part), intent(inout) :: this
-    class(lagrangian)  , intent(in)    :: L
+    class(lagrangian)  , intent(in)    :: problem
     class(field)       , intent(in)    :: solution
     type(memory)                       :: demand
 
@@ -607,15 +610,15 @@ contains
   end function leading_part_demand
 
   !=====================================================================!
-  ! The step dz of block elimination.
+  ! The increment of block elimination.
   !=====================================================================!
 
-  impure function elimination_solve(this, L, solution, g) result(dz)
+  impure function elimination_solve(this, problem, solution, gradient) result(increment)
 
     class(elimination), intent(inout) :: this
-    class(lagrangian) , intent(in)    :: L
-    class(field)      , intent(in)    :: solution, g
-    class(field)      , allocatable   :: dz
+    class(lagrangian) , intent(in)    :: problem
+    class(field)      , intent(in)    :: solution, gradient
+    class(field)      , allocatable   :: increment
 
     error stop 'elimination_solve: its body is not written yet; the interface states only its contract'
 
@@ -625,10 +628,10 @@ contains
   ! The cost of block elimination.
   !=====================================================================!
 
-  impure function elimination_cost(this, L, solution) result(expense)
+  impure function elimination_cost(this, problem, solution) result(expense)
 
     class(elimination), intent(inout) :: this
-    class(lagrangian) , intent(in)    :: L
+    class(lagrangian) , intent(in)    :: problem
     class(field)      , intent(in)    :: solution
     type(cost)                        :: expense
 
@@ -640,10 +643,10 @@ contains
   ! The peak memory of block elimination.
   !=====================================================================!
 
-  impure function elimination_demand(this, L, solution) result(demand)
+  impure function elimination_demand(this, problem, solution) result(demand)
 
     class(elimination), intent(inout) :: this
-    class(lagrangian) , intent(in)    :: L
+    class(lagrangian) , intent(in)    :: problem
     class(field)      , intent(in)    :: solution
     type(memory)                      :: demand
 
@@ -653,60 +656,60 @@ contains
   end function elimination_demand
 
   !=====================================================================!
-  ! The step dz of the direct solve, H dz = -g: the blocks joined in one
-  ! matrix, factored, and solved.
+  ! The increment of the direct solve, H increment = -gradient:
+  ! the blocks joined in one matrix, factored, and solved.
   !=====================================================================!
 
-  impure function direct_solve(this, L, solution, g) result(dz)
+  impure function direct_solve(this, problem, solution, gradient) result(increment)
 
     class(direct)         , intent(inout) :: this
-    class(lagrangian)     , intent(in)    :: L
-    class(field)          , intent(in)    :: solution, g
-    class(field)          , allocatable   :: dz
+    class(lagrangian)     , intent(in)    :: problem
+    class(field)          , intent(in)    :: solution, gradient
+    class(field)          , allocatable   :: increment
     class(incidence_graph), allocatable   :: structure
     type(sparse_matrix)                   :: whole
     real(dp)                              :: seconds
-    integer                               :: a, b, item, first(MULTIPLIERS:DESIGN + 1)
+    integer                               :: row_block, column_block, item, first(MULTIPLIERS:DESIGN + 1)
     logical                               :: singular
 
     ! Its forms, when not yet chosen
     form_blocks: if (.not. allocated(this % matrix)) then
 
-       call forms(this, L, solution, seconds)
+       call forms(this, problem, solution, seconds)
 
        if (.not. allocated(this % matrix)) error stop 'direct: no forms the memory model admits'
 
     end if form_blocks
 
     ! Every block in its form
-    call fill(L, solution, this % matrix, block_entries)
+    call fill(problem, solution, this % matrix, block_entries)
 
     ! The numbers before each block
-    allocate(structure, source = L % structure())
+    allocate(structure, source = problem % structure())
     first = 0
 
-    extents: do a = MULTIPLIERS, DESIGN
-       first(a + 1) = first(a) + int(extent(structure, a))
+    extents: do row_block = MULTIPLIERS, DESIGN
+       first(row_block + 1) = first(row_block) + int(extent(structure, row_block))
     end do extents
 
     whole % num_rows = first(DESIGN + 1)
 
-    join_columns: do b = MULTIPLIERS, DESIGN
-       join_rows: do a = MULTIPLIERS, DESIGN
+    join_columns: do column_block = MULTIPLIERS, DESIGN
+       join_rows: do row_block = MULTIPLIERS, DESIGN
 
-          if (.not. allocated(this % matrix(a, b) % matrix)) cycle join_rows
+          if (.not. allocated(this % matrix(row_block, column_block) % matrix)) cycle join_rows
 
-          select type (block => this % matrix(a, b) % matrix)
+          select type (block => this % matrix(row_block, column_block) % matrix)
           type is (sparse)
 
              entries: do item = 1, size(block % values)
-                call whole % add([first(a) + int(block % rows(item))], [first(b) + int(block % columns(item))], &
+                call whole % add([first(row_block) + int(block % rows(item))], [first(column_block) + int(block % columns(item))], &
                      &           reshape(block % values(item:item), [1, 1]))
              end do entries
 
           type is (dense)
-             call whole % add([(first(a) + item, item = 1, size(block % values, 1))], &
-                  &           [(first(b) + item, item = 1, size(block % values, 2))], block % values)
+             call whole % add([(first(row_block) + item, item = 1, size(block % values, 1))], &
+                  &           [(first(column_block) + item, item = 1, size(block % values, 2))], block % values)
           end select
 
        end do join_rows
@@ -717,11 +720,11 @@ contains
 
     if (singular) error stop 'direct: the second partials of L are singular'
 
-    allocate(dz, source = solution)
+    allocate(increment, source = solution)
 
-    select type (dz)
+    select type (increment)
     class is (continuous_field)
-       dz % numbers = whole % solve(-g % values())
+       increment % numbers = whole % solve(-gradient % values())
     class default
 
        error stop 'direct: the step of a discrete field is not written yet'
@@ -735,15 +738,15 @@ contains
   ! a zero, the most that it can take.
   !=====================================================================!
 
-  impure function direct_cost(this, L, solution) result(expense)
+  impure function direct_cost(this, problem, solution) result(expense)
 
     class(direct)         , intent(inout) :: this
-    class(lagrangian)     , intent(in)    :: L
+    class(lagrangian)     , intent(in)    :: problem
     class(field)          , intent(in)    :: solution
     type(cost)                            :: expense
     class(incidence_graph), allocatable   :: structure
 
-    allocate(structure, source = L % structure())
+    allocate(structure, source = problem % structure())
     expense % num_operations = 2.0_dp * real(structure % count(GRAPH_SIDE_A), dp) ** 3 / 3.0_dp
 
   end function direct_cost
@@ -754,33 +757,33 @@ contains
   ! hold.
   !=====================================================================!
 
-  impure function direct_demand(this, L, solution) result(demand)
+  impure function direct_demand(this, problem, solution) result(demand)
 
     class(direct)         , intent(inout) :: this
-    class(lagrangian)     , intent(in)    :: L
+    class(lagrangian)     , intent(in)    :: problem
     class(field)          , intent(in)    :: solution
     type(memory)                          :: demand, block
     class(incidence_graph), allocatable   :: structure
     integer(int64)                        :: num_entries
-    integer                               :: a, b
+    integer                               :: row_block, column_block
 
-    allocate(structure, source = L % structure())
+    allocate(structure, source = problem % structure())
     demand % bytes = real(structure % count(GRAPH_SIDE_A), dp) ** 2 * (storage_size(1.0_dp) + storage_size(1)) / 8
 
     ! It takes no inner
     if (allocated(this % inner) .or. .not. allocated(this % matrix)) demand % bytes = huge(1.0_dp)
     if (allocated(this % inner) .or. .not. allocated(this % matrix)) return
 
-    block_columns: do b = MULTIPLIERS, DESIGN
-       block_rows: do a = MULTIPLIERS, DESIGN
+    block_columns: do column_block = MULTIPLIERS, DESIGN
+       block_rows: do row_block = MULTIPLIERS, DESIGN
 
-          num_entries = nonzeros(structure, a, b)
+          num_entries = nonzeros(structure, row_block, column_block)
 
           if (num_entries == 0) cycle block_rows
 
-          matrix_demand: if (allocated(this % matrix(a, b) % matrix)) then
+          matrix_demand: if (allocated(this % matrix(row_block, column_block) % matrix)) then
 
-             block          = this % matrix(a, b) % matrix % demand(extent(structure, a), extent(structure, b), num_entries)
+             block          = this % matrix(row_block, column_block) % matrix % demand(extent(structure, row_block), extent(structure, column_block), num_entries)
              demand % bytes = demand % bytes + block % bytes
 
           else
@@ -796,15 +799,15 @@ contains
   end function direct_demand
 
   !=====================================================================!
-  ! The step dz of Gauss-Seidel.
+  ! The increment of Gauss-Seidel.
   !=====================================================================!
 
-  impure function gauss_seidel_solve(this, L, solution, g) result(dz)
+  impure function gauss_seidel_solve(this, problem, solution, gradient) result(increment)
 
     class(gauss_seidel), intent(inout) :: this
-    class(lagrangian)  , intent(in)    :: L
-    class(field)       , intent(in)    :: solution, g
-    class(field)       , allocatable   :: dz
+    class(lagrangian)  , intent(in)    :: problem
+    class(field)       , intent(in)    :: solution, gradient
+    class(field)       , allocatable   :: increment
 
     error stop 'gauss_seidel_solve: its body is not written yet; the interface states only its contract'
 
@@ -814,10 +817,10 @@ contains
   ! The cost of Gauss-Seidel.
   !=====================================================================!
 
-  impure function gauss_seidel_cost(this, L, solution) result(expense)
+  impure function gauss_seidel_cost(this, problem, solution) result(expense)
 
     class(gauss_seidel), intent(inout) :: this
-    class(lagrangian)  , intent(in)    :: L
+    class(lagrangian)  , intent(in)    :: problem
     class(field)       , intent(in)    :: solution
     type(cost)                         :: expense
 
@@ -829,10 +832,10 @@ contains
   ! The peak memory of Gauss-Seidel.
   !=====================================================================!
 
-  impure function gauss_seidel_demand(this, L, solution) result(demand)
+  impure function gauss_seidel_demand(this, problem, solution) result(demand)
 
     class(gauss_seidel), intent(inout) :: this
-    class(lagrangian)  , intent(in)    :: L
+    class(lagrangian)  , intent(in)    :: problem
     class(field)       , intent(in)    :: solution
     type(memory)                       :: demand
 
@@ -842,15 +845,15 @@ contains
   end function gauss_seidel_demand
 
   !=====================================================================!
-  ! The step dz of multigrid.
+  ! The increment of multigrid.
   !=====================================================================!
 
-  impure function multigrid_solve(this, L, solution, g) result(dz)
+  impure function multigrid_solve(this, problem, solution, gradient) result(increment)
 
     class(multigrid) , intent(inout) :: this
-    class(lagrangian), intent(in)    :: L
-    class(field)     , intent(in)    :: solution, g
-    class(field)     , allocatable   :: dz
+    class(lagrangian), intent(in)    :: problem
+    class(field)     , intent(in)    :: solution, gradient
+    class(field)     , allocatable   :: increment
 
     error stop 'multigrid_solve: its body is not written yet; the interface states only its contract'
 
@@ -860,10 +863,10 @@ contains
   ! The cost of multigrid.
   !=====================================================================!
 
-  impure function multigrid_cost(this, L, solution) result(expense)
+  impure function multigrid_cost(this, problem, solution) result(expense)
 
     class(multigrid) , intent(inout) :: this
-    class(lagrangian), intent(in)    :: L
+    class(lagrangian), intent(in)    :: problem
     class(field)     , intent(in)    :: solution
     type(cost)                       :: expense
 
@@ -875,10 +878,10 @@ contains
   ! The peak memory of multigrid.
   !=====================================================================!
 
-  impure function multigrid_demand(this, L, solution) result(demand)
+  impure function multigrid_demand(this, problem, solution) result(demand)
 
     class(multigrid) , intent(inout) :: this
-    class(lagrangian), intent(in)    :: L
+    class(lagrangian), intent(in)    :: problem
     class(field)     , intent(in)    :: solution
     type(memory)                     :: demand
 
@@ -888,19 +891,19 @@ contains
   end function multigrid_demand
 
   !=====================================================================!
-  ! The step dz of the default solver, by its chosen kind.
+  ! The increment of the default solver, by its chosen kind.
   !=====================================================================!
 
-  impure function least_time_solve(this, L, solution, g) result(dz)
+  impure function least_time_solve(this, problem, solution, gradient) result(increment)
 
     class(least_time), intent(inout) :: this
-    class(lagrangian), intent(in)    :: L
-    class(field)     , intent(in)    :: solution, g
-    class(field)     , allocatable   :: dz
+    class(lagrangian), intent(in)    :: problem
+    class(field)     , intent(in)    :: solution, gradient
+    class(field)     , allocatable   :: increment
 
-    if (.not. allocated(this % inner)) this % inner = choice(this, L, solution)
+    if (.not. allocated(this % inner)) this % inner = choice(this, problem, solution)
 
-    dz = this % inner % solve(L, solution, g)
+    increment = this % inner % solve(problem, solution, gradient)
 
   end function least_time_solve
 
@@ -908,16 +911,16 @@ contains
   ! The cost of the default solver, by its chosen kind, its inner.
   !=====================================================================!
 
-  impure function least_time_cost(this, L, solution) result(expense)
+  impure function least_time_cost(this, problem, solution) result(expense)
 
     class(least_time), intent(inout) :: this
-    class(lagrangian), intent(in)    :: L
+    class(lagrangian), intent(in)    :: problem
     class(field)     , intent(in)    :: solution
     type(cost)                       :: expense
 
-    if (.not. allocated(this % inner)) this % inner = choice(this, L, solution)
+    if (.not. allocated(this % inner)) this % inner = choice(this, problem, solution)
 
-    expense = this % inner % cost(L, solution)
+    expense = this % inner % cost(problem, solution)
 
   end function least_time_cost
 
@@ -926,16 +929,16 @@ contains
   ! inner.
   !=====================================================================!
 
-  impure function least_time_demand(this, L, solution) result(demand)
+  impure function least_time_demand(this, problem, solution) result(demand)
 
     class(least_time), intent(inout) :: this
-    class(lagrangian), intent(in)    :: L
+    class(lagrangian), intent(in)    :: problem
     class(field)     , intent(in)    :: solution
     type(memory)                     :: demand
 
-    if (.not. allocated(this % inner)) this % inner = choice(this, L, solution)
+    if (.not. allocated(this % inner)) this % inner = choice(this, problem, solution)
 
-    demand = this % inner % demand(L, solution)
+    demand = this % inner % demand(problem, solution)
 
   end function least_time_demand
 
@@ -945,10 +948,10 @@ contains
   ! first, then nested while a round lowers the least time.
   !=====================================================================!
 
-  recursive impure function choice(this, L, solution) result(fastest_solver)
+  recursive impure function choice(this, problem, solution) result(fastest_solver)
 
     class(least_time)   , intent(in)  :: this
-    class(lagrangian)   , intent(in)  :: L
+    class(lagrangian)   , intent(in)  :: problem
     class(field)        , intent(in)  :: solution
     class(linear_solver), allocatable :: fastest_solver
     type(direct)                      :: factored
@@ -1024,7 +1027,7 @@ contains
       real(dp)                          :: seconds
 
       allocate(trial, source = candidate)
-      call forms(trial, L, solution, seconds)
+      call forms(trial, problem, solution, seconds)
 
       if (seconds >= least) return
 

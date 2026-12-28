@@ -27,7 +27,7 @@ program decay
   type(continuous_manifold)                      :: time, design
   class(manifold)          , allocatable, target :: positive, omega, first, points
   class(field)             , allocatable         :: instant, u, decay_rate, lambda, nu, kappa, objective, solution, amount, guess
-  class(lagrangian)        , allocatable         :: L
+  class(lagrangian)        , allocatable         :: problem
   type(newton)                                   :: solver
   integer                                        :: degree, level
   real(dp)                                       :: error(3), slope_error(3), estimate(3), exact, slope, order(2), values(1)
@@ -51,7 +51,7 @@ program decay
 
   ! The Lagrangian: the objective, and each law with its multiplier
   objective = integral(u ** 2, omega)
-  L = objective + lambda * omega % residual(u % derivative(instant) + decay_rate * u) &
+  problem = objective + lambda * omega % residual(u % derivative(instant) + decay_rate * u) &
        & + nu * first % residual(u - 1.0_dp) + kappa * design % residual(decay_rate - 2.0_dp)
 
   print '(a)', ' decay by the contract, the errors of J and of dJ/ds, and the estimate of the error of J'
@@ -63,8 +63,8 @@ program decay
 
         allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 2 ** (level + 1), degree, 0))
 
-        solution = L % unknowns()
-        call solver % minimize(L, solution)
+        solution = problem % unknowns()
+        call solver % minimize(problem, solution)
 
         amount = objective % value(solution)
         values = amount % values()
@@ -89,11 +89,11 @@ program decay
   deallocate(omega % basis)
   allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 16, 3, 0))
   points   = omega % basis % unisolvent_points()
-  solution = L % unknowns()
-  call L % minimize(solution)
+  solution = problem % unknowns()
+  call problem % minimize(solution)
   amount = objective % value(solution)
   values = amount % values()
-  print '(a, 2es10.2)', ' by L % minimize(solution), the error of J and its estimate', abs(values(1) - exact), solution % outcome % estimate
+  print '(a, 2es10.2)', ' by problem % minimize(solution), the error of J and its estimate', abs(values(1) - exact), solution % outcome % estimate
 
   if (abs(values(1) - exact) > 1.1_dp * error(3)) error stop ' FAIL : the default minimization of decay'
 
@@ -104,8 +104,8 @@ program decay
 
      if (level == 2) guess = solution % restriction(points)
 
-     amount = L % unknowns()
-     call L % minimize(amount, guess = guess)
+     amount = problem % unknowns()
+     call problem % minimize(amount, guess = guess)
      call amount % multiply(-1.0_dp)
      call amount % add(guess)
 
@@ -115,8 +115,8 @@ program decay
 
   ! The guess from a Lagrangian: that of the same laws has the same
   ! minimum
-  amount = L % unknowns()
-  call L % minimize(amount, guess = L)
+  amount = problem % unknowns()
+  call problem % minimize(amount, guess = problem)
   call amount % multiply(-1.0_dp)
   call amount % add(solution)
 

@@ -79,11 +79,11 @@ contains
   ! The partial of the discrete Lagrangian at the solution, dL/dz.
   !=====================================================================!
 
-  impure function discrete_partial(this, solution) result(g)
+  impure function discrete_partial(this, solution) result(gradient)
 
     class(discrete_lagrangian), intent(in)  :: this
     class(field)              , intent(in)  :: solution
-    class(field)              , allocatable :: g
+    class(field)              , allocatable :: gradient
 
     error stop 'discrete_partial: its body is not written yet; the interface states only its contract'
 
@@ -93,25 +93,26 @@ contains
   ! The action of the second partials of the discrete Lagrangian on v.
   !=====================================================================!
 
-  impure function discrete_second_partial(this, solution, v) result(Hv)
+  impure function discrete_second_partial(this, solution, direction) result(action)
 
     class(discrete_lagrangian), intent(in)  :: this
-    class(field)              , intent(in)  :: solution, v
-    class(field)              , allocatable :: Hv
+    class(field)              , intent(in)  :: solution, direction
+    class(field)              , allocatable :: action
 
     error stop 'discrete_second_partial: its body is not written yet; the interface states only its contract'
 
   end function discrete_second_partial
 
   !=====================================================================!
-  ! The entries of block (a, b) at the solution, added into block.
+  ! The entries of block (row_block, column_block) at the solution,
+  ! added into block.
   !=====================================================================!
 
-  pure subroutine discrete_block_entries(this, solution, a, b, block)
+  pure subroutine discrete_block_entries(this, solution, row_block, column_block, block)
 
     class(discrete_lagrangian), intent(in)    :: this
     class(field)              , intent(in)    :: solution
-    integer                   , intent(in)    :: a, b
+    integer                   , intent(in)    :: row_block, column_block
     class(matrix)             , intent(inout) :: block
 
     error stop 'discrete_block_entries: its body is not written yet; the interface states only its contract'
@@ -119,15 +120,15 @@ contains
   end subroutine discrete_block_entries
 
   !=====================================================================!
-  ! The entries of the leading part of block (a, b) at the solution,
-  ! added into matrix.
+  ! The entries of the leading part of block (row_block, column_block)
+  ! at the solution, added into matrix.
   !=====================================================================!
 
-  pure subroutine discrete_preconditioner_entries(this, solution, a, b, block)
+  pure subroutine discrete_preconditioner_entries(this, solution, row_block, column_block, block)
 
     class(discrete_lagrangian), intent(in)    :: this
     class(field)              , intent(in)    :: solution
-    integer                   , intent(in)    :: a, b
+    integer                   , intent(in)    :: row_block, column_block
     class(matrix)             , intent(inout) :: block
 
     error stop 'discrete_preconditioner_entries: its body is not written yet; the interface states only its contract'
