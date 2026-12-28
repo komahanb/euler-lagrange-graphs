@@ -108,7 +108,7 @@ contains
     num_functions = 1
 
     axes: do direction = 1, NUM_AXES
-       if (this % argument(direction)) num_functions = num_functions * this % basis(direction) % number_of_basis_functions()
+       if (this % argument(direction)) num_functions = num_functions * int(this % basis(direction) % number_of_basis_functions())
     end do axes
 
   end function num_functions
@@ -495,7 +495,7 @@ contains
            end do functions
 
            repeat = repeat * (basis % degree + 1)
-           stride = stride * basis % number_of_basis_functions()
+           stride = stride * int(basis % number_of_basis_functions())
 
          end associate
 

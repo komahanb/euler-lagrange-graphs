@@ -30,10 +30,10 @@
 
 submodule (operation_lagrangian) operation_lagrangian_minimization
 
-  use operation_hardware     , only : machine
-  use operation_linear_solver, only : least_time
-  use operation_newton       , only : newton
-  use operation_partitioner  , only : minimum_cut
+  use operation_machine    , only : machine
+  use operation_least_time , only : least_time
+  use operation_newton     , only : newton
+  use operation_minimum_cut, only : minimum_cut
 
   implicit none
 

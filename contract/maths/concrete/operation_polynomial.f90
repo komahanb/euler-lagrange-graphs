@@ -22,7 +22,8 @@
 
 module operation_polynomial
 
-  use iso_fortran_env, only : dp => real64
+  use iso_fortran_env, only : dp => real64, int64
+  use operation_field, only : basis, manifold, field
 
   implicit none
 
@@ -33,7 +34,7 @@ module operation_polynomial
   ! Type that models the piecewise polynomials on a line.
   !=====================================================================!
 
-  type :: polynomial
+  type, extends(basis) :: polynomial
 
      real(dp) :: first      = 0.0_dp   ! where the line starts
      real(dp) :: last       = 1.0_dp   ! where the line ends
@@ -43,6 +44,8 @@ module operation_polynomial
 
    contains
 
+     procedure          :: enrich            => polynomial_enrich
+     procedure          :: unisolvent_points => polynomial_unisolvent_points
      procedure          :: number_of_basis_functions
      procedure          :: first_function   ! the first function of a cell
      procedure          :: cell             ! the cell that contains a point
@@ -58,9 +61,10 @@ contains
   ! The number of basis functions on the line.
   !=====================================================================!
 
-  pure integer function number_of_basis_functions(this)
+  pure function number_of_basis_functions(this)
 
     class(polynomial), intent(in) :: this
+    integer(int64)                :: number_of_basis_functions
 
     shared: if (this % continuous) then
        number_of_basis_functions = this % num_cells * this % degree + 1
@@ -268,5 +272,35 @@ contains
     if (abs(place) < 1.0_dp) curvature = (2.0_dp * place * slope - degree * (degree + 1) * height) / (1.0_dp - place ** 2)
 
   end subroutine legendre
+
+  !=====================================================================!
+  ! Enriches the polynomial family in order, element by element.
+  !=====================================================================!
+
+  impure function polynomial_enrich(this, z, g, goal_error) result(enriched)
+
+    class(polynomial), intent(inout) :: this
+    class(field)     , intent(in)    :: z, g
+    real(dp)         , intent(in)    :: goal_error
+    logical                          :: enriched
+
+    enriched = .false.
+
+    error stop 'polynomial_enrich: its body is not written yet; the interface states only its contract'
+
+  end function polynomial_enrich
+
+  !=====================================================================!
+  ! The unisolvent points of the polynomial family at its current order.
+  !=====================================================================!
+
+  impure function polynomial_unisolvent_points(this) result(unisolvent_points)
+
+    class(polynomial), intent(in)  :: this
+    class(manifold)  , allocatable :: unisolvent_points
+
+    error stop 'polynomial_unisolvent_points: its body is not written yet; the interface states only its contract'
+
+  end function polynomial_unisolvent_points
 
 end module operation_polynomial

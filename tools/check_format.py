@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-# The formatting rules of the contract interface, statically enforced.
+# The formatting rules of the contract, statically enforced.
 #
 #   usage: check_format.py check <directory>
 #          check_format.py align <file>...
 #
 # check reports every line of every .f90 file under the directory that
 # breaks a rule, and fails if there is one; githooks/pre-commit runs it
-# on the staged contract/interface. align rewrites the files given with
+# on the staged contract. align rewrites the files given with
 # their declarations and use statements aligned, by the same rules that
 # check reads, so the two never disagree. align fixes what a rule fixes
 # mechanically: tabs, trailing spaces, blank lines and alignment.

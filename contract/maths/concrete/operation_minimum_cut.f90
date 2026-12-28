@@ -7,7 +7,7 @@
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
 
-module operation_partitioner
+module operation_minimum_cut
 
   use iso_fortran_env     , only : int64
   use graph_incidence     , only : incidence_graph
@@ -42,4 +42,4 @@ contains
 
   end subroutine minimum_cut_owners
 
-end module operation_partitioner
+end module operation_minimum_cut

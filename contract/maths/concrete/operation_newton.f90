@@ -1,109 +1,109 @@
 !=====================================================================!
-! Module for Newton's method on a Lagrangian. The states, the
-! multipliers and the design are one list of numbers z, and each step
-! solves the second partials against the partial:
-!
-!      (d2L/dz2) dz = - dL/dz.
-!
-! There is no tolerance. The partial is a sum of terms that cancel, so
-! it cannot fall below their rounding, epsilon |d2L/dz2| |z|. The method
-! goes on while the partial falls, and it has converged when the partial
-! is at that rounding. A step that does not make the partial fall is
-! halved.
+! Module for Newton's method. Each step solves the second partials
+! against the partial with the linear solver, driving stationarity,
+! the condition that the partial vanishes, until the change
+! that a step makes in the Lagrangian, which is the error of the
+! iteration in the objective, is below the Lagrangian's estimate of its
+! discretization error in the objective. Both are errors in the
+! objective, so they compare directly; there is no tolerance.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
 
 module operation_newton
 
-  use iso_fortran_env              , only : dp => real64
-  use operation_lagrangian_assembly, only : lagrangian_assembly
-  use operation_sparse_matrix      , only : sparse_matrix
+  use iso_fortran_env        , only : dp => real64
+  use operation_cost         , only : cost
+  use operation_memory       , only : memory
+  use operation_field        , only : field
+  use operation_lagrangian   , only : lagrangian, minimizer
+  use operation_linear_solver, only : linear_solver
 
   implicit none
 
   private
   public :: newton
 
-  !=====================================================================!
-  ! Type that models Newton's method, and what it reports.
-  !=====================================================================!
-
-  type :: newton
-
-     logical  :: converged    = .false.        ! the partial is at its rounding
-     integer  :: num_steps    = 0              ! the steps taken
-     real(dp) :: stationarity = huge(1.0_dp)   ! the norm of the partial
-     real(dp) :: rounding     = 0.0_dp         ! of the terms that the partial adds
-
+  type, extends(minimizer) :: newton
+     class(linear_solver), allocatable :: solver   ! the linear solver of each step
    contains
-
-     procedure :: minimize
-
+     procedure :: minimize => newton_minimize
+     procedure :: cost     => newton_cost
+     procedure :: demand   => newton_demand
   end type newton
 
 contains
 
   !=====================================================================!
-  ! Finds the stationary point of L from z.
+  ! Minimizes L from z by Newton's method.
   !=====================================================================!
 
-  impure subroutine minimize(this, lagrangian, z)
+  impure subroutine newton_minimize(this, L, z)
 
-    class(newton)            , intent(inout)      :: this
-    type(lagrangian_assembly), intent(in)         :: lagrangian
-    real(dp)                 , intent(inout)      :: z(:)
-    type(sparse_matrix)                           :: matrix
-    real(dp)                 , dimension(size(z)) :: partial, trial, step
-    real(dp)                                      :: value, length, before
-    logical                                       :: singular
-
-    this % converged = .false.
-    this % num_steps = 0
+    class(newton)    , intent(inout) :: this
+    class(lagrangian), intent(in)    :: L
+    class(field)     , intent(inout) :: z
+    class(field)     , allocatable   :: g, dz
+    real(dp)                         :: change
 
     steps: do
 
-       call lagrangian % evaluate(z, value, partial, matrix)
-       call matrix % complete()
-       this % stationarity = norm2(partial)
-       this % rounding     = epsilon(1.0_dp) * norm2(matrix % magnitude(z))
-       this % converged    = this % stationarity <= this % rounding
+       ! The partial at z, whose norm is the stationarity, and the size
+       ! of the estimate of the discretization error in the objective;
+       ! the sign of the estimate is the direction of the error, not its
+       ! size
+       g                          = L % partial(z)
+       z % outcome % stationarity = sqrt(g % manifold % inner_product(g, g))
+       z % outcome % estimate     = abs(L % estimate(z))
 
-       if (this % converged) exit steps
+       ! The step, and the change it makes in the Lagrangian,
+       ! -<g, dz>/2: the error of the iteration in the objective
+       call g % multiply(-1.0_dp)
+       dz     = this % solver % solve(L, z, g)
+       change = 0.5_dp * abs(g % manifold % inner_product(g, dz))
+       call z % add(dz)
 
-       call matrix % factor(singular)
-
-       if (singular) exit steps
-
-       step   = matrix % solve(-partial)
-       before = this % stationarity
-       length = 1.0_dp
-
-       halvings: do
-
-          trial = z + length * step
-          call lagrangian % evaluate(trial, value, partial)
-
-          if (norm2(partial) < before) exit halvings
-
-          length = 0.5_dp * length
-
-          ! No step along this direction makes the partial fall: it is
-          ! at the rounding, or the method fails
-          floor: if (length < sqrt(epsilon(1.0_dp))) then
-
-             this % converged = before <= sqrt(real(size(z), dp)) * this % rounding
-             return
-
-          end if floor
-
-       end do halvings
-
-       z                = trial
-       this % num_steps = this % num_steps + 1
+       ! Stop when the error of the iteration is below the error of the
+       ! discretization
+       if (change <= z % outcome % estimate) exit
 
     end do steps
 
-  end subroutine minimize
+  end subroutine newton_minimize
+
+  !=====================================================================!
+  ! The cost of Newton: the cost of its solver for each step.
+  !=====================================================================!
+
+  impure function newton_cost(this, L, z) result(expense)
+
+    class(newton)    , intent(inout) :: this
+    class(lagrangian), intent(in)    :: L
+    class(field)     , intent(in)    :: z
+    type(cost)                       :: expense
+
+    expense = this % solver % cost(L, z)
+
+    error stop 'newton_cost: its body is not written yet; the interface states only its contract'
+
+  end function newton_cost
+
+  !=====================================================================!
+  ! The peak memory of Newton: the peak of its solver, plus three
+  ! fields, z, the partial g and the step dz, which Newton holds
+  ! while its solver solves.
+  !=====================================================================!
+
+  impure function newton_demand(this, L, z) result(demand)
+
+    class(newton)    , intent(inout) :: this
+    class(lagrangian), intent(in)    :: L
+    class(field)     , intent(in)    :: z
+    type(memory)                     :: demand
+
+    demand              = this % solver % demand(L, z)
+    demand % num_fields = demand % num_fields + 3
+
+  end function newton_demand
 
 end module operation_newton

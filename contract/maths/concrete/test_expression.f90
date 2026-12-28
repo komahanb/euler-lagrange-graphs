@@ -1,6 +1,6 @@
 !=====================================================================!
-! Tests of the expression: its derivatives against differences, and the
-! symbolic derivative along a coordinate against the numeric one.
+! Tests of the expression: its gradient and its hessian against
+! differences, after two derivatives along coordinates.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -8,58 +8,61 @@
 program test_expression
 
   use iso_fortran_env     , only : dp => real64
-  use operation_expression
+  use operation_expression, only : expression, UNKNOWN, COORDINATE, PRODUCT, SUM, QUOTIENT, SINE, ROOT, EXPONENTIAL
 
   implicit none
 
-  type(expression)              :: u, w, x, f
-  real(dp)        , allocatable :: at(:,:), g(:,:), h(:,:,:), gp(:,:), gm(:,:)
-  real(dp)                      :: v(2), vp(2), vm(2), step, error(3)
-  integer         , allocatable :: place(:)
-  integer                       :: i
+  type(expression)              :: state, width, place, formula
+  real(dp)        , allocatable :: points(:,:), gradient(:,:), hessian(:,:,:), upper(:,:), lower(:,:)
+  real(dp)                      :: value(2), above(2), below(2), step, error(3)
+  integer         , allocatable :: variables(:)
+  integer                       :: item
 
-  call u % append_leaf(UNKNOWN, 'u(t,x)')
-  call w % append_leaf(UNKNOWN, 'w(t)')
-  call x % append_leaf(COORDINATE, 'x')
+  ! (sin(u w) + sqrt(u) / w) exp(-x), along x and then t
+  call state % append_leaf(UNKNOWN, 'u(t,x)')
+  call width % append_leaf(UNKNOWN, 'w(t)')
+  call place % append_leaf(COORDINATE, 'x')
+  formula = state
+  call formula % combine(PRODUCT, width)
+  call formula % transform(SINE)
+  call state % transform(ROOT)
+  call state % combine(QUOTIENT, width)
+  call formula % combine(SUM, state)
+  call width % append_number(-1.0_dp)
+  call place % combine(PRODUCT, width)
+  call place % transform(EXPONENTIAL)
+  call formula % combine(PRODUCT, place)
+  call formula % differentiate('x')
+  call formula % differentiate('t')
 
-  ! f = (sin(u w) + sqrt(u) / w) exp(-x) + tanh(u)**3, along x and then t
-  f = u
-  call f % combine(PRODUCT, w)
-  call f % transform(SINE)
-  call u % transform(ROOT)
-  call u % combine(QUOTIENT, w)
-  call f % combine(SUM, u)
-  call w % append_number(-1.0_dp)
-  call x % combine(PRODUCT, w)
-  call x % transform(EXPONENTIAL)
-  call f % combine(PRODUCT, x)
-  call f % differentiate('x')
-  call f % differentiate('t')
+  variables = formula % variables()
+  allocate(points(2, size(variables)), gradient(2, size(variables)), upper(2, size(variables)), lower(2, size(variables)))
+  allocate(hessian(2, size(variables), size(variables)))
+  call random_number(points)
+  points = points + 0.5_dp
+  call formula % evaluate(points, value, gradient, hessian)
 
-  place = f % variables()
-  allocate(at(2, size(place)), g(2, size(place)), gp(2, size(place)), gm(2, size(place)))
-  allocate(h(2, size(place), size(place)))
-  call random_number(at)
-  at = at + 0.5_dp
-  call f % evaluate(at, v, g, h)
-
-  step  = 1.0e-5_dp
+  step = 1.0e-5_dp
   error = 0.0_dp
 
-  each: do i = 1, size(place)
-     at(:, i) = at(:, i) + step
-     call f % evaluate(at, vp, gp)
-     at(:, i) = at(:, i) - 2 * step
-     call f % evaluate(at, vm, gm)
-     at(:, i) = at(:, i) + step
-     error(1) = max(error(1), maxval(abs((vp - vm) / (2 * step) - g(:, i))))
-     error(2) = max(error(2), maxval(abs((gp - gm) / (2 * step) - h(:, :, i))))
-     error(3) = max(error(3), maxval(abs(h(:, :, i) - h(:, i, :))))
+  each: do item = 1, size(variables)
+
+     points(:, item) = points(:, item) + step
+     call formula % evaluate(points, above, upper)
+     points(:, item) = points(:, item) - 2 * step
+     call formula % evaluate(points, below, lower)
+     points(:, item) = points(:, item) + step
+     error(1)        = max(error(1), maxval(abs((above - below) / (2 * step) - gradient(:, item))))
+     error(2)        = max(error(2), maxval(abs((upper - lower) / (2 * step) - hessian(:, :, item))))
+     error(3)        = max(error(3), maxval(abs(hessian(:, :, item) - hessian(:, item, :))))
+
   end do each
 
-  print '(a, i0, a, i0)', ' nodes ', f % num_nodes, ', variables ', size(place)
+  print '(a, i0, a, i0)', ' nodes ', formula % num_nodes, ', variables ', size(variables)
   print '(a, 3es10.2)'  , ' gradient, hessian, symmetry: ', error
+
   if (error(1) > 1.0e-7_dp .or. error(2) > 1.0e-7_dp .or. error(3) > 1.0e-12_dp) error stop ' FAIL : the expression'
+
   print '(a)', ' PASS : the derivatives of an expression'
 
 end program test_expression

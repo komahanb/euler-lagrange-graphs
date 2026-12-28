@@ -1,0 +1,76 @@
+#!/bin/bash
+# Compiles the contract, folder by folder, and runs its tests. The
+# folders are enforced by what each file is given to read:
+#
+#   maths/abstract     reads maths/abstract alone
+#   maths/concrete     reads maths/abstract, and the concretions that
+#                      the table below names for that file
+#   physics/abstract   reads maths/abstract alone
+#   physics/concrete   its modules read the abstractions alone; a main
+#                      program reads everything, since it chooses.
+#
+#   usage: contract/check.sh
+set -e
+
+here="$(cd "$(dirname "$0")" && pwd)"
+build="$(mktemp -d)"
+trap 'rm -rf "$build"' EXIT
+
+# The functions of a field have the names of the intrinsic ones, by intent
+compiler="${FC:-gfortran-15} -std=f2023 -Wall -Wno-unused-dummy-argument -Wno-intrinsic-shadow"
+
+# compile <folder> <file> [<concretion>...]: the file sees the
+# abstractions of mathematics, and the concretions named after it
+compile() {
+    local folder="$1" file="$2" given="-I$build/maths/abstract"
+    shift 2
+    for concretion in "$@"; do given="$given -I$build/$concretion"; done
+    mkdir -p "$build/$file"
+    $compiler $given -J "$build/$file" -c "$here/$folder/$file.f90" -o "$build/$file.o"
+}
+
+# The abstractions of mathematics, in dependency order
+mkdir -p "$build/maths/abstract"
+for file in graph_incidence operation_cost operation_memory operation_field \
+            operation_storage operation_hardware operation_lagrangian \
+            operation_field_arithmetic operation_field_functions operation_linear_solver; do
+    $compiler -J "$build/maths/abstract" -c "$here/maths/abstract/$file.f90" -o "$build/$file.o"
+done
+echo " PASS : maths/abstract compiles alone"
+
+# The abstractions of physics
+compile physics/abstract material_body
+echo " PASS : physics/abstract reads the abstractions of mathematics alone"
+
+# The concretions of mathematics that name no other
+for file in operation_continuous_field operation_discrete_field operation_continuous_lagrangian \
+            operation_discrete_lagrangian operation_dense operation_sparse operation_machine \
+            operation_newton operation_minimum_cut operation_polynomial operation_expression \
+            operation_sparse_matrix; do
+    compile maths/concrete $file
+done
+
+# The default choices, the one place that names what it chooses among
+compile maths/concrete operation_least_time operation_dense operation_sparse operation_machine
+compile maths/concrete operation_lagrangian_minimization operation_machine operation_least_time \
+        operation_newton operation_minimum_cut
+
+# The kernels, until they are bound to the types of the contract
+compile maths/concrete operation_lagrangian_assembly operation_expression operation_polynomial operation_sparse_matrix
+compile maths/concrete operation_assembly_newton operation_lagrangian_assembly operation_sparse_matrix
+echo " PASS : a concretion names no other, except those listed here"
+
+# The main programs and the tests read everything
+everything="$(find "$build" -mindepth 1 -maxdepth 1 -type d ! -name maths -printf '-I%p ')-I$build/maths/abstract"
+objects="$(find "$build" -maxdepth 1 -name '*.o')"
+program() {
+    mkdir -p "$build/programs"
+    $compiler $everything -J "$build/programs" "$here/$1/$2.f90" $objects -o "$build/programs/$2"
+}
+program physics/concrete front_end
+echo " PASS : the front end links"
+
+for test in test_expression test_kernels test_lagrangian; do
+    program maths/concrete $test
+    "$build/programs/$test"
+done
