@@ -340,11 +340,11 @@ contains
   end function discrete_restriction
 
   !=====================================================================!
-  ! The discrete inner product M_h: a sum over the points of the
-  ! discrete manifold.
+  ! The discrete inner product M_h: the integral of left * right over
+  ! the discrete manifold, a sum over its points.
   !=====================================================================!
 
-  pure function discrete_inner_product(this, left, right) result(product)
+  impure function discrete_inner_product(this, left, right) result(product)
 
     class(discrete_manifold), intent(in) :: this
     class(field)            , intent(in) :: left, right

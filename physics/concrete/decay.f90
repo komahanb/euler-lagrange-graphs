@@ -30,7 +30,7 @@ program decay
   class(lagrangian)        , allocatable         :: problem
   type(newton)                                   :: solver
   integer                                        :: degree, level
-  real(dp)                                       :: error(3), slope_error(3), estimate(3), exact, slope, order(2), values(1)
+  real(dp)                                       :: error(3), slope_error(3), estimate(3), exact, slope, order(2), values(1), total
 
   exact = (1 - exp(-4.0_dp)) / 4
   slope = exp(-4.0_dp) / 2 - (1 - exp(-4.0_dp)) / 8
@@ -128,6 +128,26 @@ program decay
   call guess % add(solution)
 
   if (maxval(abs(guess % values() - 2 * solution % values())) > 0.0_dp) error stop ' FAIL : the sum on the points'
+
+  ! The inner product is the integral of the product: that of a formula,
+  ! 1 / (1 + t), and that of the solution, unknown after unknown
+  guess = 1.0_dp / (1.0_dp + instant)
+
+  if (abs(omega % inner_product(guess, guess) - 0.5_dp) > 1.0e-14_dp) error stop ' FAIL : the inner product of two formulas'
+
+  amount = objective % value(solution)
+  total  = sum(amount % values())
+  guess  = integral(lambda ** 2, omega)
+  amount = guess % value(solution)
+  total  = total + sum(amount % values())
+  amount = nu % value(solution)
+  total  = total + sum(amount % values() ** 2)
+  amount = kappa % value(solution)
+  total  = total + sum(amount % values() ** 2)
+  amount = decay_rate % value(solution)
+  total  = total + sum(amount % values() ** 2)
+
+  if (abs(omega % inner_product(solution, solution) - total) > 1.0e-13_dp * total) error stop ' FAIL : the inner product of two solutions'
 
   print '(a)', ' PASS : decay by the contract'
 

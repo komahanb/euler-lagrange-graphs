@@ -486,14 +486,14 @@ module operation_field
 
      !----------------------------------------------------------------!
      ! Interface for the inner product of left and right over the
-     ! manifold: the exact integral where the expression has a closed
-     ! form, and otherwise a quadrature at points the inner product
-     ! owns, enough to integrate exactly. These quadrature points may
+     ! manifold: the integral of left * right, by the integral of the
+     ! manifold. It is a quadrature at points the inner product owns,
+     ! enough to integrate exactly. These quadrature points may
      ! coincide with the unisolvent points of the basis, but nothing
      ! requires it.
      !----------------------------------------------------------------!
 
-     pure function inner_product_interface(this, left, right) result(product)
+     impure function inner_product_interface(this, left, right) result(product)
 
        import :: manifold, field, dp
 

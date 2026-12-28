@@ -66,9 +66,8 @@ module operation_continuous_field
 
   !=====================================================================!
   ! Type that models the continuous manifold, Omega. Its basis is a
-  ! family. Its inner product M is the exact integral where the
-  ! expression has a closed form, and a quadrature at its own quadrature
-  ! points otherwise.
+  ! family. Its inner product M is the integral of the product of two
+  ! fields.
   !=====================================================================!
 
   type, extends(manifold) :: continuous_manifold
@@ -612,25 +611,29 @@ contains
   end function continuous_prolongation
 
   !=====================================================================!
-  ! The inner product of the continuous manifold. That of two fields of
-  ! unknowns is the integral of their product, each unknown over its own
-  ! coordinates, summed. A partial dL/dz is integrated already, number
-  ! by number, so its product with a field is the sum of the products of
-  ! their numbers.
+  ! The inner product of the continuous manifold: the integral of the
+  ! product of the two fields. That of two fields of unknowns is taken
+  ! unknown after unknown, each over its own coordinates, and summed. A
+  ! partial, dL/dz, is integrated already, number by number, so its
+  ! product with a field is the sum of the products of their numbers.
+  !
+  ! The points of the quadrature are doubled until the integral of two
+  ! formulas does not change.
   !=====================================================================!
 
-  pure function continuous_inner_product(this, left, right) result(product)
+  impure function continuous_inner_product(this, left, right) result(product)
 
     class(continuous_manifold), intent(in)  :: this
     class(field)              , intent(in)  :: left, right
     real(dp)                                :: product
-    type(lagrangian_assembly)               :: assembly
-    type(expression)                        :: square, half
+    type(continuous_manifold) , target      :: portion
+    type(continuous_field)                  :: total, square
+    type(expression)                        :: half
     real(dp)                  , allocatable :: partial(:)
+    real(dp)                                :: before
     integer                                 :: item, num_axes
 
     product = 0.0_dp
-    call half % append_number(0.5_dp)
 
     select type (left)
     class is (continuous_field)
@@ -638,38 +641,66 @@ contains
        select type (right)
        class is (continuous_field)
 
-          number_product: if (left % integrated .or. right % integrated) then
-
+          kinds: if (left % integrated .or. right % integrated) then
              product = dot_product(left % numbers, right % numbers)
-             return
+          else if (left % formula % root /= 0 .and. right % formula % root /= 0) then
 
-          end if number_product
+             call total % add(this % integral(left * right))
+             allocate(total % numbers(0))
+             call total % assembly % evaluate(total % numbers, product)
 
-          ! The integral of u v is the partial, along v, of the integral
-          ! of u ** 2 / 2
-          assembly = left % assembly
-          num_axes = size(assembly % coordinate)
+             refinements: do
 
-          if (allocated(assembly % term)) deallocate(assembly % term)
+                before                        = product
+                total % assembly % num_points = 2 * total % assembly % num_points
+                call total % assembly % evaluate(total % numbers, product)
 
-          unknowns: do item = 1, size(assembly % unknown)
+                if (abs(product - before) <= 16.0_dp * epsilon(1.0_dp) * abs(product)) exit refinements
+                if (total % assembly % num_points > 64) error stop 'continuous_inner_product: the quadrature does not settle'
 
-             associate (unknown => assembly % unknown(item))
+             end do refinements
 
-               square = expression()
-               call square % append_leaf(UNKNOWN_NODE, unknown % name)
-               call square % raise(2.0_dp)
-               call square % combine(MULTIPLICATION, half)
-               call assembly % add_term(square, pack(assembly % coordinate, .not. unknown % argument(:num_axes)), &
-                    & pack(assembly % line(:num_axes) % first, .not. unknown % argument(:num_axes)))
+          else if (allocated(left % numbers) .and. allocated(right % numbers)) then
 
-             end associate
+             ! The integral of left * right is the partial, along right,
+             ! of the integral of left ** 2 / 2
+             total % assembly = left % assembly
 
-          end do unknowns
+             if (allocated(total % assembly % term)) deallocate(total % assembly % term)
 
-          allocate(partial(assembly % num_numbers))
-          call assembly % evaluate(left % numbers, product, partial)
-          product = dot_product(partial, right % numbers)
+             portion % assembly = total % assembly
+             num_axes           = size(total % assembly % coordinate)
+             call half % append_number(0.5_dp)
+
+             unknowns: do item = 1, size(total % assembly % unknown)
+
+                associate (unknown => left % assembly % unknown(item))
+
+                  ! The portion where the coordinates that are not
+                  ! arguments of the unknown are at their first points
+                  portion % assembly % line = left % assembly % line
+
+                  where (.not. unknown % argument(:num_axes)) portion % assembly % line(:num_axes) % last = portion % assembly % line(:num_axes) % first
+
+                  square % formula = expression()
+                  call square % formula % append_leaf(UNKNOWN_NODE, unknown % name)
+                  call square % formula % raise(2.0_dp)
+                  call square % formula % combine(MULTIPLICATION, half)
+                  call total % add(portion % integral(square))
+
+                end associate
+
+             end do unknowns
+
+             allocate(partial(total % assembly % num_numbers))
+             call total % assembly % evaluate(left % numbers, product, partial)
+             product = dot_product(partial, right % numbers)
+
+          else
+
+             error stop 'continuous_inner_product: that of a formula and the numbers of unknowns is not written yet'
+
+          end if kinds
 
        end select
 
