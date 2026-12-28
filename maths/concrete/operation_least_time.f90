@@ -146,7 +146,8 @@ contains
 
   !=====================================================================!
   ! The forms of all blocks of solver, chosen together. Every set, each
-  ! block with entries either filled or matrix-free, is timed in solver,
+  ! block with entries either filled or matrix-free, and its transpose
+  ! alike, is timed in solver,
   ! and the set of least time, seconds, among those the memory model
   ! admits is taken. No block is favoured by its position. If the memory
   ! model admits no set, solver % matrix is unallocated and seconds is
@@ -164,26 +165,28 @@ contains
     type(matrix_block)  , allocatable   :: fastest(:,:)
     integer             , allocatable   :: rows(:), columns(:)
     logical             , allocatable   :: full(:)   ! whether the entries fill the block
-    integer(int64)                      :: num_entries
+    integer(int64)                      :: num_entries(MULTIPLIERS:DESIGN, MULTIPLIERS:DESIGN)
     real(dp)                            :: time
     integer                             :: set, block, row, column
 
     ! The blocks with entries, read from the structure; a block with
-    ! none is zero in every set
+    ! none is zero in every set. The second partials are symmetric, so
+    ! a block and its transpose have the same entries and take the same
+    ! form, and one of the two is listed
     if (.not. allocated(solver % structure)) allocate(solver % structure, source = problem % structure())
+
+    num_entries = nonzeros(solver % structure)
 
     allocate(rows(0), columns(0), full(0))
 
     scan_columns: do column = MULTIPLIERS, DESIGN
-       scan_rows: do row = MULTIPLIERS, DESIGN
+       scan_rows: do row = MULTIPLIERS, column
 
-          num_entries = nonzeros(solver % structure, row, column)
-
-          if (num_entries == 0) cycle scan_rows
+          if (num_entries(row, column) == 0) cycle scan_rows
 
           rows    = [rows, row]
           columns = [columns, column]
-          full    = [full, num_entries == extent(solver % structure, row) * extent(solver % structure, column)]
+          full    = [full, num_entries(row, column) == extent(solver % structure, row) * extent(solver % structure, column)]
 
        end do scan_rows
     end do scan_columns
@@ -208,6 +211,10 @@ contains
           else
              allocate(sparse :: solver % matrix(rows(block), columns(block)) % matrix)
           end if choose_form
+
+          if (rows(block) == columns(block)) cycle
+
+          allocate(solver % matrix(columns(block), rows(block)) % matrix, source = solver % matrix(rows(block), columns(block)) % matrix)
 
        end do blocks
 
@@ -242,16 +249,18 @@ contains
     type(matrix_block)          , intent(inout) :: matrix(MULTIPLIERS:, MULTIPLIERS:)
     procedure(entries_interface)                :: entries
     class(incidence_graph)      , allocatable   :: structure
+    integer(int64)                              :: num_entries(MULTIPLIERS:DESIGN, MULTIPLIERS:DESIGN)
     integer                                     :: row_block, column_block
 
-    structure = problem % structure()
+    structure   = problem % structure()
+    num_entries = nonzeros(structure)
 
     fill_columns: do column_block = MULTIPLIERS, DESIGN
        fill_rows: do row_block = MULTIPLIERS, DESIGN
 
           if (.not. allocated(matrix(row_block, column_block) % matrix)) cycle
 
-          call matrix(row_block, column_block) % matrix % reserve(extent(structure, row_block), extent(structure, column_block), nonzeros(structure, row_block, column_block))
+          call matrix(row_block, column_block) % matrix % reserve(extent(structure, row_block), extent(structure, column_block), num_entries(row_block, column_block))
           call entries(problem, solution, row_block, column_block, matrix(row_block, column_block) % matrix)
           call matrix(row_block, column_block) % matrix % complete()
 
@@ -311,48 +320,41 @@ contains
   end function extent
 
   !=====================================================================!
-  ! The nonzeros of block (row_block, column_block): the side-B entries
-  ! whose row part a of the structure owns and whose column part b
-  ! owns, the row and the column read from the roles of the incidences
-  ! of each entry, +1 on its row and -1 on its column. An entry on the
-  ! diagonal has one incidence, +1, so its row is its column. Blocks
-  ! (row_block, column_block) and (column_block, row_block) are told
-  ! apart by the roles.
+  ! The nonzeros of every block, counted in one pass over the entries,
+  ! the side-B members. The row and the column of an entry are read from
+  ! the roles of its incidences, +1 on its row and -1 on its column, and
+  ! its block from the parts that own them. An entry on the diagonal has
+  ! one incidence, +1, so its row is its column.
   !=====================================================================!
 
-  pure function nonzeros(structure, row_block, column_block) result(num_entries)
+  pure function nonzeros(structure) result(num_entries)
 
     class(incidence_graph), intent(in)  :: structure
-    integer               , intent(in)  :: row_block, column_block
-    integer(int64)                      :: num_entries
-    integer(int64)        , allocatable :: rows(:), entries(:), members(:)
-    integer               , allocatable :: roles(:)
-    integer(int64)                      :: row, entry, member, column
+    integer(int64)                      :: num_entries(MULTIPLIERS:DESIGN, MULTIPLIERS:DESIGN)
+    integer(int64)        , allocatable :: members(:)
+    integer(int64)                      :: entry, member, row, column, row_block, column_block
 
     num_entries = 0
-    rows        = structure % owned(GRAPH_SIDE_A, int(row_block, int64))
 
-    count_rows: do row = 1, size(rows, kind = int64)
+    count_entries: do entry = 1, structure % count(GRAPH_SIDE_B)
 
-       entries = structure % incident(GRAPH_SIDE_A, rows(row))
+       members = structure % incident(GRAPH_SIDE_B, entry)
+       row     = members(1)
+       column  = members(1)
 
-       count_entries: do entry = 1, size(entries, kind = int64)
+       roles: do member = 1, size(members, kind = int64)
 
-          ! An entry whose column is this row is counted from its row
-          if (structure % incidence_role(GRAPH_SIDE_A, rows(row), entries(entry)) == -1) cycle
+          if (structure % incidence_role(GRAPH_SIDE_B, entry, members(member)) == 1) row = members(member)
+          if (structure % incidence_role(GRAPH_SIDE_B, entry, members(member)) == -1) column = members(member)
 
-          ! Its column: the member of role -1, or on the diagonal the
-          ! row itself
-          members = structure % incident(GRAPH_SIDE_B, entries(entry))
-          roles   = [(structure % incidence_role(GRAPH_SIDE_B, entries(entry), members(member)), member = 1, size(members, kind = int64))]
-          column  = rows(row)
+       end do roles
 
-          if (any(roles == -1)) column = members(findloc(roles, -1, dim = 1))
+       row_block    = structure % owner_part(GRAPH_SIDE_A, row)
+       column_block = structure % owner_part(GRAPH_SIDE_A, column)
 
-          if (structure % owner_part(GRAPH_SIDE_A, column) == column_block) num_entries = num_entries + 1
+       num_entries(row_block, column_block) = num_entries(row_block, column_block) + 1
 
-       end do count_entries
-    end do count_rows
+    end do count_entries
 
   end function nonzeros
 
@@ -759,7 +761,7 @@ contains
     class(lagrangian), intent(in)    :: problem
     class(field)     , intent(in)    :: solution
     type(memory)                     :: demand, block
-    integer(int64)                   :: num_entries
+    integer(int64)                   :: num_entries(MULTIPLIERS:DESIGN, MULTIPLIERS:DESIGN)
     integer                          :: row_block, column_block
 
     if (.not. allocated(this % structure)) allocate(this % structure, source = problem % structure())
@@ -770,16 +772,16 @@ contains
     if (allocated(this % inner) .or. .not. allocated(this % matrix)) demand % bytes = huge(1.0_dp)
     if (allocated(this % inner) .or. .not. allocated(this % matrix)) return
 
+    num_entries = nonzeros(this % structure)
+
     block_columns: do column_block = MULTIPLIERS, DESIGN
        block_rows: do row_block = MULTIPLIERS, DESIGN
 
-          num_entries = nonzeros(this % structure, row_block, column_block)
-
-          if (num_entries == 0) cycle block_rows
+          if (num_entries(row_block, column_block) == 0) cycle block_rows
 
           matrix_demand: if (allocated(this % matrix(row_block, column_block) % matrix)) then
 
-             block          = this % matrix(row_block, column_block) % matrix % demand(extent(this % structure, row_block), extent(this % structure, column_block), num_entries)
+             block          = this % matrix(row_block, column_block) % matrix % demand(extent(this % structure, row_block), extent(this % structure, column_block), num_entries(row_block, column_block))
              demand % bytes = demand % bytes + block % bytes
 
           else
