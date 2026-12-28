@@ -19,7 +19,7 @@
 !
 ! The air needs no law, since it is stationary in the potential. The
 ! lift is a law on the edge. All numbers are shares of those of the
-! wing of half span 1 with the least drag for its lift. Four wings are
+! wing of half span 1 with the least drag for its lift. Five wings are
 ! asked of the one statement:
 !
 !      1  half span 1;
@@ -28,7 +28,8 @@
 !      3  half span at most 1.15, where the wing carries its own weight
 !         too, which is 0.2 times that sum of the moments;
 !      4  half span 1, with a given chord, which falls to 0.4 of its
-!         root at the tip, and no twist.
+!         root at the tip, and no twist;
+!      5  the wing of an airplane, with its span and its chord unknown.
 !
 ! In the fourth the lift of each section is that of its angle to the
 ! air that the wake turns down. This law is the stationarity of the
@@ -45,6 +46,28 @@
 ! and its multiplier is the rate at which the drag falls with the span.
 ! The reference of the fourth is the series of Glauert, computed apart.
 !
+! The fifth has the numbers of the plain airplane of the first library:
+! 50 t to be carried at 150 m/s, a half span of 17 m, which is the 1 of
+! this statement, and may grow by 6 per cent, a lift coefficient of at
+! most 0.6, and a chord that falls to 0.24 at the tip. The drag has the
+! friction of the skin added. The skin bears the bending, and its
+! thickness at each place is 2 mm and what the largest stress allowed
+! asks for there, so that no place exceeds this stress:
+!
+!      skin = 2 + stress_factor moment / chord ** 2.
+!
+! The shear, the moment and the weight are summed from the tip, and the
+! weight of the skin pulls the wing down where it is. The twist is free,
+! so the lift at each place is free. The whole weight of the skin is a
+! number, fixed by a law at the root, since an inequality may read a
+! number and not a state.
+!
+! Its reference is a separate computation, by an adaptive method along
+! the wing and a sequence of quadratic problems. The span and the lift
+! coefficient end at their bounds. Newton takes 9 steps from the chord
+! 0.35 and the half span 1. From 0.25 and 1.05, and from 0.42 and 1, it
+! found no solution.
+!
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
 
@@ -59,18 +82,36 @@ program lifting_wing
 
   implicit none
 
-  real(dp)                 , parameter           :: quarter_turn      = acos(-1.0_dp) / 2                  ! the angle of the quarter of the disk
-  real(dp)                 , parameter           :: largest_half_span = 1.15_dp                            ! of the second and the third wing
-  real(dp)                 , parameter           :: weight_share(4)   = [0.0_dp, 0.0_dp, 0.2_dp, 0.0_dp]   ! of the sum of the moments, for each wing
-  real(dp)                 , parameter           :: root_chord        = 0.35_dp                            ! of the fourth wing
-  real(dp)                 , parameter           :: tip_share         = 0.4_dp                             ! of the chord of the root
+  real(dp)                 , parameter           :: quarter_turn      = acos(-1.0_dp) / 2                                                               ! the angle of the quarter of the disk
+  real(dp)                 , parameter           :: largest_half_span = 1.15_dp                                                                         ! of the second and the third wing
+  real(dp)                 , parameter           :: weight_share(4)   = [0.0_dp, 0.0_dp, 0.2_dp, 0.0_dp]                                                ! of the sum of the moments, for each wing
+  real(dp)                 , parameter           :: root_chord        = 0.35_dp                                                                         ! of the fourth wing
+  real(dp)                 , parameter           :: tip_share         = 0.4_dp                                                                          ! of the chord of the root
+  real(dp)                 , parameter           :: speed             = 150.0_dp                                                                        ! of the airplane, in m/s
+  real(dp)                 , parameter           :: air_density       = 0.9_dp                                                                          ! in kg/m**3
+  real(dp)                 , parameter           :: gravity           = 9.81_dp                                                                         ! in m/s**2
+  real(dp)                 , parameter           :: payload           = 50000.0_dp * gravity                                                            ! with the engines, in N
+  real(dp)                 , parameter           :: unit_span         = 17.0_dp                                                                         ! the half span 1, in m
+  real(dp)                 , parameter           :: thickness         = 0.2_dp                                                                          ! of a section, over its chord
+  real(dp)                 , parameter           :: largest_stress    = 350.0e6_dp / 3.75_dp                                                            ! allowed, in Pa
+  real(dp)                 , parameter           :: friction          = 0.003_dp                                                                        ! the coefficient of the skin
+  real(dp)                 , parameter           :: skin_density      = 2700.0_dp                                                                       ! in kg/m**3
+  real(dp)                 , parameter           :: largest_lift      = 0.6_dp                                                                          ! the lift coefficient
+  real(dp)                 , parameter           :: longest           = 1.06_dp                                                                         ! the half span of the airplane
+  real(dp)                 , parameter           :: taper             = 0.24_dp                                                                         ! its chord at the tip, over that of the root
+  real(dp)                 , parameter           :: unit_force        = air_density * (speed * unit_span) ** 2                                          ! in N
+  real(dp)                 , parameter           :: unit_potential    = payload / (2 * quarter_turn * unit_force)                                       ! of the stream 1
+  real(dp)                 , parameter           :: friction_factor   = 2 * friction / (quarter_turn * unit_potential ** 2)                             ! of the drag of an area
+  real(dp)                 , parameter           :: weight_factor     = 4 * skin_density * gravity * unit_span ** 2 * 1.0e-3_dp / payload               ! of an area, for 1 mm
+  real(dp)                 , parameter           :: stress_factor     = 3.248_dp * payload / 2 / (1.0e-3_dp * unit_span * thickness * largest_stress)   ! of the skin, in mm
   type(continuous_manifold)                      :: outwards, around, design
-  class(manifold)          , allocatable, target :: beyond, reach, above, turn, disk, wing, mirror
+  class(manifold)          , allocatable, target :: beyond, reach, above, turn, disk, wing, mirror, tip, root
   class(field)             , allocatable         :: radius, angle, stream, half_span, lift_multiplier, span_multiplier
   class(field)             , allocatable         :: drag, lift, moment, chord, objective, solution, amount, guess
+  class(field)             , allocatable         :: shear, bending, weight, skin, skin_weight, area, longest_multiplier, chord_length
   class(lagrangian)        , allocatable         :: laws, problem
   integer                                        :: item
-  real(dp)                                       :: found(3), reference(3, 4), square, share
+  real(dp)                                       :: found(3), reference(3, 4), airplane_values(5), square, share
 
   ! The drag, the multiplier of the lift and that of the span. Those of
   ! the second and the third wing are the closed forms.
@@ -148,6 +189,62 @@ program lifting_wing
   end do wings
 
   print '(a, f12.9)', ' the angle of the fourth wing', -found(2) / 4
+  ! The wing of the airplane: its chord, and what is summed from the tip
+  deallocate(objective, laws, problem, solution, guess, chord)
+
+  tip          = wing % slice(angle)
+  root         = wing % slice(angle - quarter_turn)
+  shear        = wing % unknown('shear')
+  bending      = wing % unknown('bending')
+  weight       = wing % unknown('weight')
+  skin_weight  = design % unknown('skin_weight')
+  chord_length = design % unknown('chord_length')
+  chord        = chord_length * (1.0_dp - (1.0_dp - taper) * cosine(angle))
+  area         = (1 + taper) / 2 * chord_length * half_span
+  skin         = 2.0_dp + stress_factor * bending / chord ** 2
+
+  objective = drag
+  call objective % add(integral(friction_factor * chord * half_span * sine(angle), wing))
+
+  ! The air, and the sums from the tip, each zero there
+  laws = mirror % unknown('mirror_multiplier') * mirror % residual(stream)
+  call laws % add(wing % unknown('lambda_shear') * wing % residual(shear % derivative(angle) - lift + weight_factor * skin * chord * half_span * sine(angle)))
+  call laws % add(wing % unknown('lambda_bending') * wing % residual(bending % derivative(angle) - shear * half_span * sine(angle)))
+  call laws % add(wing % unknown('lambda_weight') * wing % residual(weight % derivative(angle) - weight_factor * skin * chord * half_span * sine(angle)))
+  call laws % add(tip % unknown('tip_shear') * tip % residual(shear))
+  call laws % add(tip % unknown('tip_bending') * tip % residual(bending))
+  call laws % add(tip % unknown('tip_weight') * tip % residual(weight))
+
+  ! The airplane carried, the weight of the skin, and the two bounds
+  call laws % add(root % unknown('root_shear') * root % residual(shear - 1.0_dp))
+  call laws % add(root % unknown('root_weight') * root % residual(weight - skin_weight))
+  call laws % add(design % unknown('longest_multiplier') * design % inequality(half_span - longest))
+  call laws % add(design % unknown('lift_bound') * design % inequality(2 * quarter_turn * unit_potential * (1.0_dp + skin_weight) - largest_lift * area))
+
+  problem = objective + laws
+  guess    = disk % residual(stream - 1.1_dp * sine(angle)) + design % residual(half_span - 1.0_dp) + design % residual(chord_length - 0.35_dp) &
+       & + wing % residual(bending - 0.42_dp * (1.0_dp - cosine(angle)) ** 2) + wing % residual(shear - angle / quarter_turn)
+  solution = problem % unknowns()
+  call problem % minimize(solution, guess = guess)
+
+  ! The drag, the half span, the chord, the weight of the skin, and the
+  ! rate of the drag with the bound of the span
+  longest_multiplier = design % unknown('longest_multiplier')
+  amount             = objective % value(solution)
+  airplane_values(1) = sum(amount % values())
+  amount             = half_span % value(solution)
+  airplane_values(2) = sum(amount % values())
+  amount             = chord_length % value(solution)
+  airplane_values(3) = sum(amount % values())
+  amount             = skin_weight % value(solution)
+  airplane_values(4) = sum(amount % values())
+  amount             = longest_multiplier % value(solution)
+  airplane_values(5) = sum(amount % values())
+  print '(a, 5f13.9)', ' wing 5   drag, half span, chord, weight of the skin, rate', airplane_values
+  print '(a, f9.1, a)', ' its drag', airplane_values(1) * quarter_turn * unit_potential ** 2 * unit_force, ' N'
+
+  if (any(abs(airplane_values - [2.005692554_dp, 1.06_dp, 0.241119566_dp, 0.134397124_dp, 1.29686_dp]) > 1.0e-5_dp)) error stop ' FAIL : the wing of the airplane'
+
   print '(a)', ' PASS : the lift along a wing by the contract'
 
 end program lifting_wing
