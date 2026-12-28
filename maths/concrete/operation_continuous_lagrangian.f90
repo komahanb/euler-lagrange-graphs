@@ -7,17 +7,16 @@
 
 module operation_continuous_lagrangian
 
-  use iso_fortran_env              , only : dp => real64, int64
-  use operation_field              , only : manifold, field
-  use operation_matrix             , only : matrix
-  use operation_lagrangian         , only : lagrangian, MULTIPLIERS, STATES, DESIGN
-  use graph_incidence              , only : incidence_graph
-  use graph_structure              , only : structure
-  use operation_expression         , only : expression, NAME_LENGTH, UNKNOWN, COORDINATE, PRODUCT, CONSTANT, GREATER, ROOT, LOGARITHM, SINE, ADDITION => SUM
-  use operation_polynomial         , only : polynomial, quadrature
-  use operation_sparse             , only : sparse
-  use operation_lagrangian_assembly, only : lagrangian_assembly, NUM_AXES
-  use operation_continuous_field   , only : continuous_manifold, continuous_field
+  use iso_fortran_env           , only : dp => real64, int64
+  use operation_field           , only : manifold, field
+  use operation_matrix          , only : matrix
+  use operation_lagrangian      , only : lagrangian, MULTIPLIERS, STATES, DESIGN
+  use graph_incidence           , only : incidence_graph
+  use graph_structure           , only : structure
+  use operation_expression      , only : expression, NAME_LENGTH, UNKNOWN, COORDINATE, PRODUCT, CONSTANT, GREATER, ROOT, LOGARITHM, SINE, ADDITION => SUM
+  use operation_polynomial      , only : polynomial, quadrature
+  use operation_sparse          , only : sparse
+  use operation_continuous_field, only : continuous_manifold, continuous_field, NUM_AXES
 
   implicit none
 
@@ -26,13 +25,14 @@ module operation_continuous_lagrangian
 
   type, extends(lagrangian) :: continuous_lagrangian
    contains
-     procedure :: unknowns               => continuous_unknowns
-     procedure :: partial                => continuous_partial
-     procedure :: second_partial         => continuous_second_partial
-     procedure :: block_entries          => continuous_block_entries
-     procedure :: preconditioner_entries => continuous_preconditioner_entries
-     procedure :: estimate               => continuous_estimate
-     procedure :: structure              => continuous_structure
+     procedure          :: unknowns               => continuous_unknowns
+     procedure          :: partial                => continuous_partial
+     procedure          :: second_partial         => continuous_second_partial
+     procedure          :: block_entries          => continuous_block_entries
+     procedure          :: preconditioner_entries => continuous_preconditioner_entries
+     procedure          :: estimate               => continuous_estimate
+     procedure          :: structure              => continuous_structure
+     procedure, private :: integral               => continuous_integral   ! the objective, and each law with its multiplier
   end type continuous_lagrangian
 
 contains
@@ -41,8 +41,7 @@ contains
   ! The unknowns of the continuous Lagrangian, deduced from its
   ! statement: the multipliers, one a law in the order of the laws,
   ! then every other unknown in the order it is read. The solution has
-  ! the bases of its unknowns and the terms of the Lagrangian, and
-  ! every number is zero.
+  ! the bases of its unknowns, and every number is zero.
   !
   ! An unknown that is differentiated k times along a coordinate joins
   ! k - 1 derivatives from cell to cell, since the k-th would otherwise
@@ -61,8 +60,8 @@ contains
     class(field)                , allocatable :: unknowns
     type(continuous_field)      , allocatable :: solution
     type(expression)            , allocatable :: formula(:)
-    type(expression)                          :: multiplier, multiplied, squared
-    type(lagrangian_assembly)                 :: region
+    type(expression)                          :: multiplier
+    type(continuous_manifold)                 :: region
     character(len=NAME_LENGTH)                :: name
     character(len=NAME_LENGTH)  , allocatable :: fixed(:)
     integer                     , allocatable :: variable(:)
@@ -70,7 +69,7 @@ contains
     integer                     , allocatable :: highest(:,:), order(:), law_order(:,:)
     integer                     , allocatable :: unknown_degree(:,:), unknown_continuity(:,:)
     integer                     , allocatable :: degree(:), continuity(:), serials(:), read_orders(:,:)
-    logical                     , allocatable :: point(:), whole(:)
+    logical                     , allocatable :: whole(:)
     integer                                   :: item, place, direction, part, serial, level, extent, widest, num_laws, num_terms, num_axes
 
     if (.not. (allocated(this % objective) .and. allocated(this % constraints))) error stop 'unknowns: only an objective with laws is written yet'
@@ -79,9 +78,12 @@ contains
     select type (objective => this % objective)
     class is (continuous_field)
 
-       given_bases: if (allocated(objective % assembly % unknown)) then
+       given_bases: if (allocated(objective % unknown_name)) then
 
-          allocate(unknowns, source = objective)
+          allocate(solution, source = objective)
+          deallocate(solution % integrand, solution % portion)
+          allocate(solution % numbers(solution % last_number(size(solution % last_number))), source = 0.0_dp)
+          call move_alloc(solution, unknowns)
           return
 
        end if given_bases
@@ -94,60 +96,64 @@ contains
     select type (objective => this % objective)
     class is (continuous_field)
 
-       if (objective % formula % root /= 0 .or. .not. allocated(objective % assembly % term)) &
+       if (objective % formula % root /= 0 .or. .not. allocated(objective % integrand)) &
             & error stop 'unknowns: an objective that is not an integral is not written yet'
 
        select type (family => this % manifold % basis)
        class is (polynomial)
 
           num_laws  = size(this % constraints % laws)
-          num_terms = size(objective % assembly % term)
+          num_terms = size(objective % integrand)
           allocate(formula(num_laws + num_terms), fixed(num_laws), whole(num_laws))
           whole = .false.
+          allocate(solution % box % axis(0))
 
           ! The coordinates of the integrals and of the slices, and
           ! what each term reads: the laws, then the integrands
-          regions: do item = 1, num_laws + 1
+          regions: do item = 1, num_laws + num_terms
 
-             region = objective % assembly
+             if (allocated(region % axis)) deallocate(region % axis)
 
-             law_region: if (item <= num_laws) then
+             formula_source: if (item > num_laws) then
 
-                select type (slice => this % constraints % laws(item) % slice)
-                class is (continuous_manifold)
-                   region = slice % assembly
-                end select
+                formula(item) = objective % integrand(item - num_laws)
+                region % axis = objective % portion(item - num_laws) % axis
+                region % line = objective % portion(item - num_laws) % line
+
+             else
 
                 select type (equation => this % constraints % laws(item) % equation)
                 class is (continuous_field)
                    formula(item) = equation % formula
                 end select
 
-             end if law_region
+                select type (slice => this % constraints % laws(item) % slice)
+                class is (continuous_manifold)
 
-             if (.not. allocated(region % coordinate)) cycle regions
-             if (item <= num_laws)                    whole(item) = all(region % line(:size(region % coordinate)) % first < region % line(:size(region % coordinate)) % last)
+                   ! A slice without a coordinate is one point
+                   if (.not. allocated(slice % axis)) cycle regions
 
-             axes: do direction = 1, size(region % coordinate)
+                   region % axis = slice % axis
+                   region % line = slice % line
+                   whole(item)   = all(slice % line(:size(slice % axis)) % first < slice % line(:size(slice % axis)) % last)
+
+                end select
+
+             end if formula_source
+
+             axes: do direction = 1, size(region % axis)
 
                 associate (line => region % line(direction))
 
                   if (line % first == line % last) cycle axes
+                  if (any(solution % box % axis == region % axis(direction))) cycle axes
 
-                  coordinates: if (allocated(solution % assembly % coordinate)) then
-                     if (any(solution % assembly % coordinate == region % coordinate(direction))) cycle axes
-                  end if coordinates
-
-                  call solution % assembly % add_coordinate(region % coordinate(direction), line % first, line % last, family % num_cells)
+                  call solution % box % add_coordinate(region % axis(direction), line % first, line % last, family % num_cells)
 
                 end associate
 
              end do axes
           end do regions
-
-          integrands: do item = 1, num_terms
-             formula(num_laws + item) = objective % assembly % term(item) % integrand
-          end do integrands
 
           ! The multipliers
           select type (lambda => this % lambda)
@@ -157,9 +163,7 @@ contains
 
           if (size(multiplier % variables()) /= num_laws) error stop 'unknowns: each law has a multiplier of its own'
 
-          if (.not. allocated(solution % assembly % coordinate)) allocate(solution % assembly % coordinate(0))
-
-          num_axes = size(solution % assembly % coordinate)
+          num_axes = size(solution % box % axis)
           allocate(reads(0), highest(num_axes, 0), order(num_axes), law_order(num_axes, num_laws))
 
           ! Every unknown but the multipliers, and the highest
@@ -173,7 +177,7 @@ contains
                 if (formula(item) % node(1, variable(place)) == COORDINATE) cycle variables
 
                 name   = formula(item) % unknown_name(variable(place))
-                order  = formula(item) % orders(variable(place), solution % assembly % coordinate)
+                order  = formula(item) % orders(variable(place), solution % box % axis)
                 serial = findloc(reads == name, .true., dim = 1)
 
                 unknown_entry: if (serial == 0) then
@@ -205,15 +209,15 @@ contains
                 variable = formula(item) % variables()
                 variable = pack(variable, formula(item) % node(1, variable) /= COORDINATE)
 
-                if (maxval([(sum(formula(item) % orders(variable(place), solution % assembly % coordinate)), place = 1, size(variable))]) /= level) cycle pairs
+                if (maxval([(sum(formula(item) % orders(variable(place), solution % box % axis)), place = 1, size(variable))]) /= level) cycle pairs
 
                 extent = -1
 
                 derivatives: do place = 1, size(variable)
 
                    name   = formula(item) % unknown_name(variable(place))
-                   order  = formula(item) % orders(variable(place), solution % assembly % coordinate)
-                   widest = count([(index(name(index(name, '('):), trim(solution % assembly % coordinate(direction))) > 0, direction = 1, num_axes)])
+                   order  = formula(item) % orders(variable(place), solution % box % axis)
+                   widest = count([(index(name(index(name, '('):), trim(solution % box % axis(direction))) > 0, direction = 1, num_axes)])
 
                    ! A law over the whole manifold fixes no number, and
                    ! no unknown that another such law has
@@ -277,7 +281,7 @@ contains
                 variable    = formula(item) % variables()
                 variable    = pack(variable, formula(item) % node(1, variable) /= COORDINATE)
                 serials     = [(findloc(reads == formula(item) % unknown_name(variable(place)), .true., dim = 1), place = 1, size(variable))]
-                read_orders = reshape([(formula(item) % orders(variable(place), solution % assembly % coordinate), place = 1, size(variable))], [num_axes, size(variable)])
+                read_orders = reshape([(formula(item) % orders(variable(place), solution % box % axis), place = 1, size(variable))], [num_axes, size(variable)])
 
                 if (all(read_orders == 0)) cycle joined_bases
 
@@ -306,7 +310,7 @@ contains
                      & error stop 'unknowns: an inequality that reads a state or a coordinate is not written yet'
                 if (index(multiplier % unknown_name(variable(item)), '()') == 0) error stop 'unknowns: the multiplier of an inequality is a number'
 
-                call solution % assembly % add_unknown(multiplier % unknown_name(variable(item)), spread(0, 1, num_axes), spread(0, 1, num_axes))
+                call solution % add_unknown(multiplier % unknown_name(variable(item)), spread(0, 1, num_axes), spread(0, 1, num_axes))
                 cycle multiplier_bases
 
              end if design_condition
@@ -325,7 +329,7 @@ contains
                 if (formula(item) % node(1, serials(place)) == COORDINATE) cycle law_variables
 
                 serial      = findloc(reads == formula(item) % unknown_name(serials(place)), .true., dim = 1)
-                read_orders = reshape(formula(item) % orders(serials(place), solution % assembly % coordinate), [num_axes, 1])
+                read_orders = reshape(formula(item) % orders(serials(place), solution % box % axis), [num_axes, 1])
 
                 law_axes: do direction = 1, num_axes
 
@@ -338,7 +342,7 @@ contains
                 end do law_axes
              end do law_variables
 
-             call solution % assembly % add_unknown(multiplier % unknown_name(variable(item)), degree, continuity)
+             call solution % add_unknown(multiplier % unknown_name(variable(item)), degree, continuity)
 
           end do multiplier_bases
 
@@ -350,65 +354,14 @@ contains
 
                 if (any(fixed == reads(item)) .neqv. part == STATES) cycle block_unknowns
 
-                call solution % assembly % add_unknown(reads(item), unknown_degree(:, item), unknown_continuity(:, item))
+                call solution % add_unknown(reads(item), unknown_degree(:, item), unknown_continuity(:, item))
                 solution % block = [solution % block, part]
 
              end do block_unknowns
           end do blocks
 
-          ! The terms: the integrals, and each law with its
-          ! multiplier on its slice, a coordinate at a point fixed
-          call solution % assembly % add(objective % assembly)
-
-          variable = multiplier % variables()
-
-          laws: do item = 1, num_laws
-
-             multiplied = expression()
-             call multiplied % append_leaf(UNKNOWN, multiplier % unknown_name(variable(item)))
-
-             ! The term of an inequality g <= 0 is half of
-             ! max(0, mu + g) ** 2 - mu ** 2. It is stationary in mu
-             ! where the larger of 0 and mu + g is mu: mu is at least
-             ! zero, g at most zero, and one of the two is zero. In the
-             ! design its partial is that of mu g
-             law_term: if (this % constraints % laws(item) % inequality) then
-
-                squared = multiplied
-                call multiplied % transform(ADDITION, other = formula(item))
-                call multiplied % transform(GREATER, number = 0.0_dp)
-                call multiplied % raise(2.0_dp)
-                call squared % raise(2.0_dp)
-                call squared % transform(PRODUCT, number = -1.0_dp)
-                call multiplied % combine(ADDITION, squared)
-                call multiplied % transform(PRODUCT, number = 0.5_dp)
-
-             else
-                call multiplied % combine(PRODUCT, formula(item))
-             end if law_term
-
-             region = lagrangian_assembly()
-
-             select type (slice => this % constraints % laws(item) % slice)
-             class is (continuous_manifold)
-                region = slice % assembly
-             end select
-
-             ! A coordinate that the slice does not have is fixed at
-             ! its first point, since nothing in the term reads it
-             if (.not. allocated(region % coordinate)) allocate(region % coordinate(0))
-
-             point = [(all(region % coordinate /= solution % assembly % coordinate(direction)), direction = 1, size(solution % assembly % coordinate))]
-             call solution % assembly % add_term(multiplied, &
-                  & [character(len=NAME_LENGTH) :: pack(solution % assembly % coordinate, point), &
-                  &  pack(region % coordinate, region % line(:size(region % coordinate)) % first == region % line(:size(region % coordinate)) % last)], &
-                  & [pack(solution % assembly % line(:size(point)) % first, point), &
-                  &  pack(region % line(:size(region % coordinate)) % first, region % line(:size(region % coordinate)) % first == region % line(:size(region % coordinate)) % last)])
-
-          end do laws
-
-          solution % assembly % num_points = max(family % degree, 2 * maxval([highest, 0]) - 1) + 1
-          allocate(solution % numbers(solution % assembly % num_numbers), source = 0.0_dp)
+          solution % num_points = max(family % degree, 2 * maxval([highest, 0]) - 1) + 1
+          allocate(solution % numbers(solution % last_number(size(reads) + num_laws + 1)), source = 0.0_dp)
 
        class default
 
@@ -423,6 +376,70 @@ contains
   end function continuous_unknowns
 
   !=====================================================================!
+  ! The Lagrangian as one integral: that of the objective, and those of
+  ! each law times its multiplier, over the slice of the law.
+  !
+  ! The term of an inequality g <= 0 is half of max(0, mu + g) ** 2 -
+  ! mu ** 2. It is stationary in mu where the larger of 0 and mu + g is
+  ! mu: mu is at least zero, g at most zero, and one of the two is zero.
+  ! In the design its partial is that of mu g.
+  !=====================================================================!
+
+  impure function continuous_integral(this) result(total)
+
+    class(continuous_lagrangian), intent(in)  :: this
+    type(continuous_field)                    :: total, term
+    type(expression)                          :: multiplier, squared
+    integer                     , allocatable :: variable(:)
+    integer                                   :: item
+
+    call total % add(this % objective)
+
+    if (.not. allocated(this % lambda)) return
+
+    select type (lambda => this % lambda)
+    class is (continuous_field)
+       multiplier = lambda % formula
+    end select
+
+    variable = multiplier % variables()
+
+    laws: do item = 1, size(this % constraints % laws)
+
+       associate (law => this % constraints % laws(item))
+
+         term % formula = expression()
+         call term % formula % append_leaf(UNKNOWN, multiplier % unknown_name(variable(item)))
+         squared = term % formula
+
+         select type (equation => law % equation)
+         class is (continuous_field)
+
+            law_term: if (law % inequality) then
+
+               call term % formula % combine(ADDITION, equation % formula)
+               call term % formula % transform(GREATER, number = 0.0_dp)
+               call term % formula % raise(2.0_dp)
+               call squared % raise(2.0_dp)
+               call squared % transform(PRODUCT, number = -1.0_dp)
+               call term % formula % combine(ADDITION, squared)
+               call term % formula % transform(PRODUCT, number = 0.5_dp)
+
+            else
+               call term % formula % combine(PRODUCT, equation % formula)
+            end if law_term
+
+         end select
+
+         call total % add(law % slice % portion_integral(term))
+
+       end associate
+
+    end do laws
+
+  end function continuous_integral
+
+  !=====================================================================!
   ! The partial of the continuous Lagrangian at the solution, dL/dz.
   !=====================================================================!
 
@@ -432,13 +449,15 @@ contains
     class(field)                , intent(in)  :: solution
     class(field)                , allocatable :: gradient
     type(continuous_field)      , allocatable :: slope
+    type(continuous_field)                    :: whole
     real(dp)                                  :: value
 
     select type (solution)
     class is (continuous_field)
 
        allocate(slope, source = solution)
-       call solution % assembly % evaluate(solution % numbers, value, slope % numbers)
+       whole = this % integral()
+       call whole % evaluate(solution, value, slope % numbers)
        slope % integrated = .true.
 
     end select
@@ -457,6 +476,7 @@ contains
     class(field)                , intent(in)  :: solution, direction
     class(field)                , allocatable :: action
     type(continuous_field)      , allocatable :: product
+    type(continuous_field)                    :: whole
     type(sparse)                              :: matrix
     real(dp)                    , allocatable :: partial(:)
     real(dp)                                  :: value
@@ -464,10 +484,11 @@ contains
     select type (solution)
     class is (continuous_field)
 
-       ! The kernel makes the second partials with the first
+       ! The second partials are made with the first
+       whole = this % integral()
        allocate(product, source = solution)
        allocate(partial(size(solution % numbers)))
-       call solution % assembly % evaluate(solution % numbers, value, partial, matrix)
+       call whole % evaluate(solution, value, partial, matrix)
        product % numbers    = matrix % product(direction % values())
        product % integrated = .true.
 
@@ -488,7 +509,8 @@ contains
     class(field)                , intent(in)    :: solution
     integer                     , intent(in)    :: row_block, column_block
     class(matrix)               , intent(inout) :: block
-    type(sparse)                                :: whole
+    type(continuous_field)                      :: whole
+    type(sparse)                                :: second_partials
     real(dp)                    , allocatable   :: partial(:)
     real(dp)                                    :: value
     integer                                     :: item, first(MULTIPLIERS:DESIGN + 1)
@@ -496,27 +518,28 @@ contains
     select type (solution)
     class is (continuous_field)
 
-       allocate(partial(solution % assembly % num_numbers))
-       call solution % assembly % evaluate(solution % numbers, value, partial, whole)
-       call whole % complete()
+       whole = this % integral()
+       allocate(partial(size(solution % numbers)))
+       call whole % evaluate(solution, value, partial, second_partials)
+       call second_partials % complete()
 
        ! The numbers before each block, and before the end
-       first = solution % assembly % num_numbers
+       first = size(solution % numbers)
 
        unknowns: do item = size(solution % block), 1, -1
-          first(:solution % block(item)) = solution % assembly % unknown(item) % first
+          first(:solution % block(item)) = solution % last_number(item)
        end do unknowns
 
     end select
 
-    entries: do item = 1, int(whole % num_entries)
+    entries: do item = 1, int(second_partials % num_entries)
 
-       associate (row => whole % rows(item) - first(row_block), column => whole % columns(item) - first(column_block))
+       associate (row => second_partials % rows(item) - first(row_block), column => second_partials % columns(item) - first(column_block))
 
          if (row    < 1 .or. row    > first(row_block + 1) - first(row_block)) cycle entries
          if (column < 1 .or. column > first(column_block + 1) - first(column_block)) cycle entries
 
-         call block % add(row, column, whole % values(item))
+         call block % add(row, column, second_partials % values(item))
 
        end associate
 
@@ -561,12 +584,13 @@ contains
     class(continuous_lagrangian), intent(in)  :: this
     class(field)                , intent(in)  :: solution
     real(dp)                                  :: estimate
-    type(lagrangian_assembly)                 :: assembly
+    type(continuous_field)                    :: whole, finer
+    type(polynomial)                          :: coarse, fine
     type(sparse)                              :: matrix, values
-    real(dp)                    , allocatable :: numbers(:), partial(:), place(:), weight(:), transfer(:,:)
+    real(dp)                    , allocatable :: partial(:), place(:), weight(:), transfer(:,:)
     real(dp)                    , allocatable :: unknown_numbers(:), given_numbers(:,:,:), finer_numbers(:,:,:)
     real(dp)                                  :: value, change(0:1), rounding(0:1)
-    integer                                   :: raised, item, direction, point, cell, stride
+    integer                                   :: raised, item, direction, point, cell, stride, range(2)
     logical                                   :: singular
 
     change   = 0.0_dp
@@ -575,88 +599,85 @@ contains
     select type (solution)
     class is (continuous_field)
 
+       whole              = this % integral()
+       finer % box % axis = solution % box % axis
+       finer % box % line = solution % box % line
+
        bases: do raised = 0, 1
 
-          assembly               = solution % assembly
-          assembly % num_points  = assembly % num_points + raised
-          assembly % num_numbers = 0
-          numbers                = [real(dp) ::]
+          if (allocated(finer % unknown_name)) deallocate(finer % unknown_name, finer % degree, finer % continuity, finer % last_number)
 
-          unknowns: do item = 1, size(assembly % unknown)
+          finer % num_points = solution % num_points + raised
+          finer % numbers    = [real(dp) ::]
 
-             associate (finer => assembly % unknown(item), given => solution % assembly % unknown(item))
+          unknowns: do item = 1, size(solution % unknown_name)
 
-               finer % first          = assembly % num_numbers
-               finer % basis % degree = given % basis % degree + raised
-               assembly % num_numbers = assembly % num_numbers + finer % num_functions()
+             call finer % add_unknown(solution % unknown_name(item), solution % degree(:, item) + raised, solution % continuity(:, item))
 
-               ! Along each coordinate in turn, the numbers of the
-               ! finer basis that have the same values. All cells are
-               ! equal, so those of the first cell tell the others
-               unknown_numbers = solution % numbers(given % first + 1:given % first + given % num_functions())
-               stride          = 1
+             ! Along each coordinate in turn, the numbers of the
+             ! finer basis that have the same values. All cells are
+             ! equal, so those of the first cell tell the others
+             range           = solution % number_range(solution % unknown_name(item))
+             unknown_numbers = solution % numbers(range(1):range(2))
+             stride          = 1
 
-               axes: do direction = 1, NUM_AXES
+             axes: do direction = 1, NUM_AXES
 
-                  if (.not. given % argument(direction)) cycle axes
+                if (solution % degree(direction, item) < 0) cycle axes
 
-                  associate (coarse => given % basis(direction), fine => finer % basis(direction))
+                coarse = solution % unknown_line(item, direction)
+                fine   = finer % unknown_line(item, direction)
+                place  = [(0.0_dp, point = 0, fine % degree)]
+                weight = place
+                call quadrature(place, weight)
+                place    = fine % first + 0.5_dp * (place + 1.0_dp) * (fine % last - fine % first) / fine % num_cells
+                transfer = fine % derivative(1, place, 0)
+                call values % reserve(size(place, kind = int64), size(place, kind = int64), size(transfer, kind = int64))
 
-                    place  = [(0.0_dp, point = 0, fine % degree)]
-                    weight = place
-                    call quadrature(place, weight)
-                    place    = fine % first + 0.5_dp * (place + 1.0_dp) * (fine % last - fine % first) / fine % num_cells
-                    transfer = fine % derivative(1, place, 0)
-                    call values % reserve(size(place, kind = int64), size(place, kind = int64), size(transfer, kind = int64))
+                value_columns: do cell = 1, size(transfer, 2)
+                   value_rows: do point = 1, size(transfer, 1)
+                      call values % add(int(point, int64), int(cell, int64), transfer(point, cell))
+                   end do value_rows
+                end do value_columns
 
-                    value_columns: do cell = 1, size(transfer, 2)
-                       value_rows: do point = 1, size(transfer, 1)
-                          call values % add(int(point, int64), int(cell, int64), transfer(point, cell))
-                       end do value_rows
-                    end do value_columns
+                call values % complete()
+                call values % factor(singular)
+                transfer = coarse % derivative(1, place, 0)
 
-                    call values % complete()
-                    call values % factor(singular)
-                    transfer = coarse % derivative(1, place, 0)
+                functions: do point = 1, size(transfer, 2)
+                   transfer(:, point) = values % solve(transfer(:, point))
+                end do functions
 
-                    functions: do point = 1, size(transfer, 2)
-                       transfer(:, point) = values % solve(transfer(:, point))
-                    end do functions
+                given_numbers = reshape(unknown_numbers, [stride, int(coarse % number_of_basis_functions()), &
+                     &                                 size(unknown_numbers) / stride / int(coarse % number_of_basis_functions())])
 
-                    given_numbers = reshape(unknown_numbers, [stride, int(coarse % number_of_basis_functions()), &
-                         &                                 size(unknown_numbers) / stride / int(coarse % number_of_basis_functions())])
+                if (allocated(finer_numbers)) deallocate(finer_numbers)
 
-                    if (allocated(finer_numbers)) deallocate(finer_numbers)
+                allocate(finer_numbers(stride, fine % number_of_basis_functions(), size(given_numbers, 3)))
 
-                    allocate(finer_numbers(stride, fine % number_of_basis_functions(), size(given_numbers, 3)))
+                cells: do cell = 1, fine % num_cells
+                   other_axes: do point = 1, size(given_numbers, 3)
+                      finer_numbers(:, fine % first_function(cell):fine % first_function(cell) + fine % degree, point) = &
+                           & matmul(given_numbers(:, coarse % first_function(cell):coarse % first_function(cell) + coarse % degree, point), &
+                           &        transpose(transfer))
+                   end do other_axes
+                end do cells
 
-                    cells: do cell = 1, fine % num_cells
-                       other_axes: do point = 1, size(given_numbers, 3)
-                          finer_numbers(:, fine % first_function(cell):fine % first_function(cell) + fine % degree, point) = &
-                               & matmul(given_numbers(:, coarse % first_function(cell):coarse % first_function(cell) + coarse % degree, point), &
-                               &        transpose(transfer))
-                       end do other_axes
-                    end do cells
+                unknown_numbers = reshape(finer_numbers, [size(finer_numbers)])
+                stride          = stride * int(fine % number_of_basis_functions())
 
-                    unknown_numbers = reshape(finer_numbers, [size(finer_numbers)])
-                    stride          = stride * int(fine % number_of_basis_functions())
+             end do axes
 
-                  end associate
-
-               end do axes
-
-               numbers = [numbers, unknown_numbers]
-
-             end associate
+             finer % numbers = [finer % numbers, unknown_numbers]
 
           end do unknowns
 
           if (allocated(partial)) deallocate(partial)
 
-          allocate(partial(assembly % num_numbers))
-          call assembly % evaluate(numbers, value, partial, matrix)
+          allocate(partial(size(finer % numbers)))
+          call whole % evaluate(finer, value, partial, matrix)
           call matrix % complete()
-          rounding(raised) = 0.5_dp * epsilon(1.0_dp) * dot_product(abs(numbers), matrix % magnitude(numbers))
+          rounding(raised) = 0.5_dp * epsilon(1.0_dp) * dot_product(abs(finer % numbers), matrix % magnitude(finer % numbers))
           call matrix % factor(singular)
 
           if (singular) error stop 'estimate: the second partials of L are singular'
@@ -688,7 +709,8 @@ contains
     class(incidence_graph)      , allocatable :: graph
     type(structure)             , allocatable :: places
     class(field)                , allocatable :: solution
-    type(sparse)                              :: whole
+    type(continuous_field)                    :: whole
+    type(sparse)                              :: second_partials
     real(dp)                    , allocatable :: partial(:)
     integer(int64)              , allocatable :: part(:), row(:), column(:), entry(:)
     logical                     , allocatable :: coupling(:)
@@ -703,9 +725,11 @@ contains
        ! The larger of two operands reads one of them at a number, and
        ! their sum has the places of both. The constants too are without
        ! a relation, so that no two parts of a term cancel
-       terms: do item = 1, size(solution % assembly % term)
+       whole = this % integral()
 
-          associate (integrand => solution % assembly % term(item) % integrand)
+       portions: do item = 1, size(whole % integrand)
+
+          associate (integrand => whole % integrand(item))
 
             where (integrand % node(1, :integrand % num_nodes) == GREATER) integrand % node(1, :integrand % num_nodes) = ADDITION
 
@@ -720,21 +744,21 @@ contains
 
           end associate
 
-       end do terms
+       end do portions
 
        solution % numbers = [(2.0_dp + sin(real(item, dp)), item = 1, size(solution % numbers))]
        allocate(partial(size(solution % numbers)))
-       call solution % assembly % evaluate(solution % numbers, value, partial, whole)
-       call whole % complete()
+       call whole % evaluate(solution, value, partial, second_partials)
+       call second_partials % complete()
 
-       part = [(spread(int(solution % block(item), int64), 1, solution % assembly % unknown(item) % num_functions()), item = 1, size(solution % block))]
+       part = [(spread(int(solution % block(item), int64), 1, solution % last_number(item + 1) - solution % last_number(item)), item = 1, size(solution % block))]
 
     end select
 
     ! complete puts the entries column after column. The matrix is
     ! symmetric, so its columns are read as its rows
-    row      = whole % columns
-    column   = whole % rows
+    row      = second_partials % columns
+    column   = second_partials % rows
     entry    = [(int(item, int64), item = 1, size(row))]
     coupling = row /= column
     allocate(places)

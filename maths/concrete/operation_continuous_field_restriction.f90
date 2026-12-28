@@ -27,7 +27,6 @@ contains
     class(manifold)        , intent(in), target :: omega
     class(field)           , allocatable        :: mapped
     type(discrete_field)   , allocatable        :: nodal_field
-    integer                                     :: item
 
     select type (omega)
     class is (discrete_manifold)
@@ -43,10 +42,7 @@ contains
 
           nodal_field % numbers = this % numbers
 
-          if (allocated(this % assembly % unknown)) &
-               & nodal_field % differentiated = any([(any(this % assembly % unknown(item) % argument .and. &
-               &                                         this % assembly % unknown(item) % basis % continuity > 0), &
-               &                                     item = 1, size(this % assembly % unknown))])
+          if (allocated(this % unknown_name)) nodal_field % differentiated = any(this % degree >= 0 .and. this % continuity > 0)
 
        end if numbers
 

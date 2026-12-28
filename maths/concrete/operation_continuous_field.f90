@@ -1,36 +1,73 @@
 !=====================================================================!
 ! Module for the continuous manifold, its fields and its laws. They
 ! share one module since the manifold makes its own fields and its own
-! laws. Nothing here names a discrete kind, or a family of the basis.
+! laws. Nothing here names a discrete kind.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
 
 module operation_continuous_field
 
-  use iso_fortran_env              , only : dp => real64
-  use graph_incidence              , only : incidence_graph
-  use operation_field              , only : manifold, field, residual
-  use operation_lagrangian_assembly, only : lagrangian_assembly, NUM_AXES
-  use operation_expression         , only : expression, NAME_LENGTH, ADDITION => SUM, MULTIPLICATION => PRODUCT, &
+  use iso_fortran_env     , only : dp => real64, int64
+  use graph_incidence     , only : incidence_graph
+  use operation_field     , only : manifold, field, residual
+  use operation_polynomial, only : polynomial
+  use operation_sparse    , only : sparse
+  use operation_expression, only : expression, NAME_LENGTH, ADDITION => SUM, MULTIPLICATION => PRODUCT, &
        & UNKNOWN_NODE => UNKNOWN, COORDINATE_NODE => COORDINATE, STEP => HEAVISIDE
 
   implicit none
 
   private
-  public :: continuous_manifold, continuous_field, continuous_residual
+  public :: continuous_manifold, continuous_field, continuous_residual, NUM_AXES
+
+  integer, parameter :: NUM_AXES = 4   ! the most coordinates of a manifold
 
   !=====================================================================!
-  ! Type that models a continuous field: its coefficients in a family,
-  ! or the expression that the operators make of other fields.
+  ! Type that models the continuous manifold, Omega. Its basis is a
+  ! family. Its inner product M is the integral of the product of two
+  ! fields.
+  !=====================================================================!
+
+  type, extends(manifold) :: continuous_manifold
+
+     character(len=NAME_LENGTH), allocatable :: axis(:)          ! the names of its coordinates
+     type(polynomial)                        :: line(NUM_AXES)   ! its cells along each coordinate, or one point
+
+   contains
+     procedure :: add_coordinate   => continuous_add_coordinate   ! its name, its line, and the cells on it
+     procedure :: inner_product    => continuous_inner_product
+     procedure :: portion_integral => continuous_integral
+     procedure :: coordinate       => continuous_coordinate
+     procedure :: unknown          => continuous_unknown
+     procedure :: normal           => continuous_normal
+     procedure :: residual         => continuous_law
+     procedure :: bound            => continuous_bound
+     procedure :: parametrization  => continuous_parametrization
+     procedure :: wireframe        => continuous_wireframe
+     procedure :: structure        => continuous_structure
+  end type continuous_manifold
+
+  !=====================================================================!
+  ! Type that models a continuous field: the formula that the operators
+  ! make of coordinates and unknowns; or an integral, which has a
+  ! formula on each of its portions; or a solution, which has the names
+  ! of its unknowns, their bases and their numbers.
   !=====================================================================!
 
   type, extends(field) :: continuous_field
 
-     type(expression)                       :: formula                ! of the coordinates and the unknowns
-     type(lagrangian_assembly)              :: assembly               ! its integrals; of the solution, the bases and the terms of the Lagrangian
-     integer                  , allocatable :: block(:)               ! of each unknown of the solution: multipliers, states or design
-     logical                                :: integrated = .false.   ! the numbers are those of a partial, dL/dz
+     type(expression)                        :: formula                ! of the coordinates and the unknowns
+     type(expression)          , allocatable :: integrand(:)           ! of an integral: its formula on each portion
+     type(continuous_manifold) , allocatable :: portion(:)             ! of an integral: the coordinates and the line of each
+     type(continuous_manifold)               :: box                    ! of a solution: the coordinates, and the cells on them
+     character(len=NAME_LENGTH), allocatable :: unknown_name(:)        ! of a solution: each unknown with its arguments, 'u(t,x)'
+     integer                   , allocatable :: degree(:,:)            ! of each unknown along each coordinate, -1 where that is no argument
+     integer                   , allocatable :: continuity(:,:)        ! of each unknown along each coordinate, -1 where that is no argument
+     integer                   , allocatable :: last_number(:)         ! a zero, and then the last number of each unknown
+     integer                   , allocatable :: block(:)               ! of each unknown of the solution: multipliers, states or design
+     integer                                 :: num_points = 2         ! of the quadrature, along a cell
+     logical                                 :: integrated = .false.   ! the numbers are those of a partial, dL/dz
 
    contains
      procedure :: add            => continuous_add
@@ -43,6 +80,10 @@ module operation_continuous_field
      procedure :: provide_values => continuous_provide_values
      procedure :: restriction    => continuous_restriction
      procedure :: prolongation   => continuous_prolongation
+     procedure :: evaluate       => continuous_evaluate       ! an integral at a solution, with its partials
+     procedure :: add_unknown    => continuous_add_unknown    ! its name, its degrees and its continuities
+     procedure :: unknown_line   => continuous_unknown_line   ! the basis of an unknown along a coordinate
+     procedure :: number_range   => continuous_number_range   ! the first and the last number of an unknown
   end type continuous_field
 
   !=====================================================================!
@@ -54,29 +95,6 @@ module operation_continuous_field
    contains
      procedure :: provide_values => continuous_law_values
   end type continuous_residual
-
-  !=====================================================================!
-  ! Type that models the continuous manifold, Omega. Its basis is a
-  ! family. Its inner product M is the integral of the product of two
-  ! fields.
-  !=====================================================================!
-
-  type, extends(manifold) :: continuous_manifold
-
-     type(lagrangian_assembly) :: assembly   ! its coordinates, each with its line
-
-   contains
-     procedure :: inner_product    => continuous_inner_product
-     procedure :: portion_integral => continuous_integral
-     procedure :: coordinate       => continuous_coordinate
-     procedure :: unknown          => continuous_unknown
-     procedure :: normal           => continuous_normal
-     procedure :: residual         => continuous_law
-     procedure :: bound            => continuous_bound
-     procedure :: parametrization  => continuous_parametrization
-     procedure :: wireframe        => continuous_wireframe
-     procedure :: structure        => continuous_structure
-  end type continuous_manifold
 
   interface
 
@@ -93,6 +111,19 @@ module operation_continuous_field
      end function continuous_restriction
 
      !----------------------------------------------------------------!
+     ! Interface for the number of an integral at a solution, with its
+     ! partial and its second partials when asked; its body is in
+     ! operation_continuous_evaluation.
+     !----------------------------------------------------------------!
+
+     module pure subroutine continuous_evaluate(this, solution, value, partial, second_partials)
+       class(continuous_field), intent(in)              :: this, solution
+       real(dp)               , intent(out)             :: value
+       real(dp)               , intent(out)  , optional :: partial(:)
+       type(sparse)           , intent(inout), optional :: second_partials
+     end subroutine continuous_evaluate
+
+     !----------------------------------------------------------------!
      ! Interface for the values of the unknowns where these laws hold;
      ! its body is in operation_law_values, since it
      ! minimizes a Lagrangian.
@@ -106,6 +137,115 @@ module operation_continuous_field
   end interface
 
 contains
+
+  !=====================================================================!
+  ! Adds an unknown to a solution, with its degree and its continuity
+  ! along each coordinate of the box. Those along a coordinate that is
+  ! no argument of it are not read.
+  !=====================================================================!
+
+  pure subroutine continuous_add_unknown(this, name, degree, continuity)
+
+    class(continuous_field)   , intent(inout) :: this
+    character(len=*)          , intent(in)    :: name
+    integer                   , intent(in)    :: degree(:), continuity(:)
+    character(len=NAME_LENGTH)                :: added
+    character(len=:)          , allocatable   :: arguments
+    type(polynomial)                          :: basis
+    integer                                   :: added_degree(NUM_AXES), added_continuity(NUM_AXES)
+    integer                                   :: direction, num_unknowns, num_functions
+
+    first_unknown: if (.not. allocated(this % unknown_name)) then
+
+       allocate(this % unknown_name(0), this % degree(NUM_AXES, 0), this % continuity(NUM_AXES, 0))
+       this % last_number = [0]
+
+    end if first_unknown
+
+    added            = name
+    arguments        = ',' // name(index(name, '(') + 1:index(name, ')') - 1) // ','
+    added_degree     = -1
+    added_continuity = -1
+    num_functions    = 1
+
+    axes: do direction = 1, size(this % box % axis)
+
+       if (index(arguments, ',' // trim(this % box % axis(direction)) // ',') == 0) cycle axes
+
+       added_degree(direction)     = degree(direction)
+       added_continuity(direction) = continuity(direction)
+       basis                       = this % box % line(direction)
+       basis % degree              = degree(direction)
+       basis % continuity          = continuity(direction)
+       num_functions               = num_functions * int(basis % number_of_basis_functions())
+
+    end do axes
+
+    num_unknowns        = size(this % unknown_name) + 1
+    this % unknown_name = [this % unknown_name, added]
+    this % degree       = reshape([this % degree, added_degree], [NUM_AXES, num_unknowns])
+    this % continuity   = reshape([this % continuity, added_continuity], [NUM_AXES, num_unknowns])
+    this % last_number  = [this % last_number, this % last_number(num_unknowns) + num_functions]
+
+  end subroutine continuous_add_unknown
+
+  !=====================================================================!
+  ! The basis of an unknown of the solution along a coordinate.
+  !=====================================================================!
+
+  pure function continuous_unknown_line(this, item, direction) result(basis)
+
+    class(continuous_field), intent(in) :: this
+    integer                , intent(in) :: item, direction
+    type(polynomial)                    :: basis
+
+    basis              = this % box % line(direction)
+    basis % degree     = this % degree(direction, item)
+    basis % continuity = this % continuity(direction, item)
+
+  end function continuous_unknown_line
+
+  !=====================================================================!
+  ! The first and the last number of an unknown in the solution.
+  !=====================================================================!
+
+  pure function continuous_number_range(this, name) result(range)
+
+    class(continuous_field), intent(in) :: this
+    character(len=*)       , intent(in) :: name
+    integer                             :: range(2)
+    integer                             :: item
+
+    item = findloc(this % unknown_name == name, .true., dim = 1)
+
+    if (item == 0) error stop 'continuous_number_range: the solution does not have this unknown'
+
+    range = [this % last_number(item) + 1, this % last_number(item + 1)]
+
+  end function continuous_number_range
+
+  !=====================================================================!
+  ! Adds a coordinate: the line from first to last, in equal cells.
+  !=====================================================================!
+
+  pure subroutine continuous_add_coordinate(this, name, first, last, num_cells)
+
+    class(continuous_manifold), intent(inout) :: this
+    character(len=*)          , intent(in)    :: name
+    real(dp)                  , intent(in)    :: first, last
+    integer                   , intent(in)    :: num_cells
+    character(len=NAME_LENGTH)                :: added
+
+    added = name
+
+    if (.not. allocated(this % axis)) allocate(this % axis(0))
+
+    if (size(this % axis) == NUM_AXES) error stop 'continuous_add_coordinate: a manifold has too many coordinates'
+
+    this % axis                    = [this % axis, added]
+    this % line(size(this % axis)) = polynomial(first, last, num_cells, 1, 0)
+
+  end subroutine continuous_add_coordinate
 
   !=====================================================================!
   ! Adds another field to this continuous field: the numbers of two
@@ -135,13 +275,55 @@ contains
        else
 
           call this % formula % combine(ADDITION, other % formula)
-          call this % assembly % add(other % assembly)
+
+          if (allocated(other % integrand)) call add_portions(this, other)
 
        end if numbers
 
     class default
        call this % add(other % prolongation(this % manifold))
     end select
+
+  contains
+
+    !===================================================================!
+    ! Appends the formulas of an integral, each with its portion.
+    !===================================================================!
+
+    pure subroutine add_portions(total, added)
+
+      class(continuous_field)  , intent(inout) :: total
+      class(continuous_field)  , intent(in)    :: added
+      type(expression)         , allocatable   :: integrands(:)
+      type(continuous_manifold), allocatable   :: portions(:)
+      integer                                  :: item, num_present
+
+      num_present = 0
+
+      if (allocated(total % integrand)) num_present = size(total % integrand)
+
+      allocate(integrands(num_present + size(added % integrand)), portions(num_present + size(added % integrand)))
+
+      present_portions: do item = 1, num_present
+
+         integrands(item)      = total % integrand(item)
+         portions(item) % axis = total % portion(item) % axis
+         portions(item) % line = total % portion(item) % line
+
+      end do present_portions
+
+      added_portions: do item = 1, size(added % integrand)
+
+         integrands(num_present + item)      = added % integrand(item)
+         portions(num_present + item) % axis = added % portion(item) % axis
+         portions(num_present + item) % line = added % portion(item) % line
+
+      end do added_portions
+
+      call move_alloc(integrands, total % integrand)
+      call move_alloc(portions, total % portion)
+
+    end subroutine add_portions
 
   end subroutine continuous_add
 
@@ -158,8 +340,6 @@ contains
 
     call constant % append_number(factor)
 
-    ! A field of numbers has the terms of its Lagrangian besides, which
-    ! are not its own
     numbers: if (allocated(this % numbers)) then
 
        this % numbers = factor * this % numbers
@@ -168,11 +348,11 @@ contains
     end if numbers
 
     if (this % formula % root /= 0) call this % formula % combine(MULTIPLICATION, constant)
-    if (.not. allocated(this % assembly % term)) return
+    if (.not. allocated(this % integrand)) return
 
-    terms: do item = 1, size(this % assembly % term)
-       call this % assembly % term(item) % integrand % combine(MULTIPLICATION, constant)
-    end do terms
+    portions: do item = 1, size(this % integrand)
+       call this % integrand(item) % combine(MULTIPLICATION, constant)
+    end do portions
 
   end subroutine continuous_multiply
 
@@ -312,8 +492,8 @@ contains
     integer                   , allocatable :: variable(:), order(:)
     integer                                 :: place, direction, repeat
 
-    if (this % formula % root == 0)        error stop 'continuous_partial: only that of a formula is written yet'
-    if (allocated(this % assembly % term)) error stop 'continuous_partial: that of an integral is not written yet'
+    if (this % formula % root == 0)   error stop 'continuous_partial: only that of a formula is written yet'
+    if (allocated(this % integrand)) error stop 'continuous_partial: that of an integral is not written yet'
 
     allocate(partial, source = this)
     call partial % formula % transform(MULTIPLICATION, number = 0.0_dp)
@@ -385,17 +565,11 @@ contains
     select type (solution)
     class is (continuous_field)
 
-       field_kind: if (allocated(this % assembly % term)) then
+       field_kind: if (allocated(this % integrand)) then
 
           if (this % formula % root /= 0) error stop 'continuous_value: that of an integral and a formula together is not written yet'
 
-          ! The terms of this field, on the bases of the solution
-          evaluated % assembly = solution % assembly
-
-          if (allocated(evaluated % assembly % term)) deallocate(evaluated % assembly % term)
-
-          call evaluated % assembly % add(this % assembly)
-          call evaluated % assembly % evaluate(solution % numbers, number)
+          call this % evaluate(solution, number)
           evaluated % numbers = [number]
 
        else
@@ -403,7 +577,7 @@ contains
           if (this % formula % node(1, this % formula % root) /= UNKNOWN_NODE) &
                & error stop 'continuous_value: that of a formula is not written yet; an unknown and an integral have one'
 
-          range               = solution % assembly % numbers(this % formula % unknown_name(this % formula % root))
+          range               = solution % number_range(this % formula % unknown_name(this % formula % root))
           evaluated % numbers = solution % numbers(range(1):range(2))
 
        end if field_kind
@@ -434,27 +608,22 @@ contains
     select type (solution)
     class is (continuous_field)
 
-       unknowns: do item = 1, size(this % assembly % unknown)
+       unknowns: do item = 1, size(this % unknown_name)
 
-          place = findloc(solution % assembly % unknown % name == this % assembly % unknown(item) % name, .true., dim = 1)
+          place = findloc(solution % unknown_name == this % unknown_name(item), .true., dim = 1)
 
           if (place == 0) cycle unknowns
 
-          associate (own => this % assembly % unknown(item), other => solution % assembly % unknown(place))
+          ! The two bases are compared along each coordinate
+          same_basis = this % box % line % num_cells == solution % box % line % num_cells   ! as many cells
+          same_basis = same_basis .and. this % degree(:, item) == solution % degree(:, place)   ! the same degree
+          same_basis = same_basis .and. this % continuity(:, item) == solution % continuity(:, place)   ! as many derivatives joined
+          same_basis = same_basis .or. (this % degree(:, item) < 0 .and. solution % degree(:, place) < 0)   ! no argument of either
 
-            ! The two bases are compared along each coordinate
-            same_basis = own % basis % num_cells == other % basis % num_cells   ! as many cells
-            same_basis = same_basis .and. own % basis % degree == other % basis % degree   ! the same degree
-            same_basis = same_basis .and. own % basis % continuity == other % basis % continuity   ! as many derivatives joined
-            same_basis = same_basis .or. .not. own % argument   ! a coordinate that is no argument has no basis
-            same_basis = same_basis .and. (own % argument .eqv. other % argument)   ! the same arguments
+          if (.not. all(same_basis)) error stop 'continuous_provide_values: a solution on another basis is not written yet'
 
-            if (.not. all(same_basis)) error stop 'continuous_provide_values: a solution on another basis is not written yet'
-
-            range          = this % assembly % numbers(own % name)
-            solution_range = solution % assembly % numbers(other % name)
-
-          end associate
+          range          = this % number_range(this % unknown_name(item))
+          solution_range = solution % number_range(this % unknown_name(item))
 
           solution % numbers(solution_range(1):solution_range(2)) = this % numbers(range(1):range(2))
 
@@ -505,11 +674,11 @@ contains
     class(field)              , intent(in)  :: left, right
     real(dp)                                :: product
     type(continuous_manifold) , target      :: portion
-    type(continuous_field)                  :: total, integrand
+    type(continuous_field)                  :: total, integrand, solution
     type(expression)                        :: half
     real(dp)                  , allocatable :: partial(:)
     real(dp)                                :: before
-    integer                                 :: item, num_axes
+    integer                                 :: item
 
     product = 0.0_dp
 
@@ -523,18 +692,20 @@ contains
              product = dot_product(left % numbers, right % numbers)
           else if (left % formula % root /= 0 .and. right % formula % root /= 0) then
 
+             ! A formula of coordinates alone, read at a solution that
+             ! has no unknown
              call total % add(this % integral(left * right))
-             allocate(total % numbers(0))
-             call total % assembly % evaluate(total % numbers, product)
+             allocate(solution % box % axis(0), solution % unknown_name(0), solution % degree(NUM_AXES, 0), solution % numbers(0))
+             call total % evaluate(solution, product)
 
              refinements: do
 
-                before                        = product
-                total % assembly % num_points = 2 * total % assembly % num_points
-                call total % assembly % evaluate(total % numbers, product)
+                before                = product
+                solution % num_points = 2 * solution % num_points
+                call total % evaluate(solution, product)
 
                 if (abs(product - before) <= 16.0_dp * epsilon(1.0_dp) * abs(product)) exit refinements
-                if (total % assembly % num_points > 64) error stop 'continuous_inner_product: the quadrature does not settle'
+                if (solution % num_points > 64) error stop 'continuous_inner_product: the quadrature does not settle'
 
              end do refinements
 
@@ -544,36 +715,27 @@ contains
 
              ! The integral of left * right is the partial, along right,
              ! of the integral of left ** 2 / 2
-             total % assembly = left % assembly
+             portion % axis = left % box % axis
+                   call half % append_number(0.5_dp)
 
-             if (allocated(total % assembly % term)) deallocate(total % assembly % term)
+             unknowns: do item = 1, size(left % unknown_name)
 
-             portion % assembly = total % assembly
-             num_axes           = size(total % assembly % coordinate)
-             call half % append_number(0.5_dp)
+                ! The portion where the coordinates that are not
+                ! arguments of the unknown are at their first points
+                portion % line = left % box % line
 
-             unknowns: do item = 1, size(total % assembly % unknown)
+                where (left % degree(:, item) < 0) portion % line % last = portion % line % first
 
-                associate (unknown => left % assembly % unknown(item))
-
-                  ! The portion where the coordinates that are not
-                  ! arguments of the unknown are at their first points
-                  portion % assembly % line = left % assembly % line
-
-                  where (.not. unknown % argument(:num_axes)) portion % assembly % line(:num_axes) % last = portion % assembly % line(:num_axes) % first
-
-                  integrand % formula = expression()
-                  call integrand % formula % append_leaf(UNKNOWN_NODE, unknown % name)
-                  call integrand % formula % raise(2.0_dp)
-                  call integrand % formula % combine(MULTIPLICATION, half)
-                  call total % add(portion % integral(integrand))
-
-                end associate
+                integrand % formula = expression()
+                call integrand % formula % append_leaf(UNKNOWN_NODE, left % unknown_name(item))
+                call integrand % formula % raise(2.0_dp)
+                call integrand % formula % combine(MULTIPLICATION, half)
+                call total % add(portion % integral(integrand))
 
              end do unknowns
 
-             allocate(partial(total % assembly % num_numbers))
-             call total % assembly % evaluate(left % numbers, product, partial)
+             allocate(partial(size(left % numbers)))
+             call total % evaluate(left, product, partial)
              product = dot_product(partial, right % numbers)
 
           else
@@ -603,19 +765,20 @@ contains
 
     allocate(functional)
     functional % manifold => this
-    functional % assembly = this % assembly
+    allocate(functional % integrand(1), functional % portion(1))
 
-    if (.not. allocated(functional % assembly % coordinate)) allocate(functional % assembly % coordinate(0))
+    ! A manifold without a coordinate is one point
+    if (allocated(this % axis))       functional % portion(1) % axis = this % axis
+    if (.not. allocated(this % axis)) allocate(functional % portion(1) % axis(0))
+
+    functional % portion(1) % line = this % line
 
     select type (integrand)
     class is (continuous_field)
 
        if (integrand % formula % root == 0) error stop 'integral: only that of a formula is written yet'
 
-       associate (first => this % assembly % line(:size(functional % assembly % coordinate)) % first, &
-            &     last  => this % assembly % line(:size(functional % assembly % coordinate)) % last)
-         call functional % assembly % add_term(integrand % formula, pack(functional % assembly % coordinate, first == last), pack(first, first == last))
-       end associate
+       functional % integrand(1) = integrand % formula
 
     class default
 
@@ -669,11 +832,11 @@ contains
 
     arguments = ''
 
-    coordinates: if (allocated(this % assembly % coordinate)) then
+    coordinates: if (allocated(this % axis)) then
 
-       axes: do direction = 1, size(this % assembly % coordinate)
+       axes: do direction = 1, size(this % axis)
 
-          associate (line => this % assembly % line(direction))
+          associate (line => this % line(direction))
 
             if (line % first == line % last) cycle axes
 
@@ -682,7 +845,7 @@ contains
 
           end associate
 
-          arguments = trim(arguments) // ',' // trim(this % assembly % coordinate(direction))
+          arguments = trim(arguments) // ',' // trim(this % axis(direction))
 
        end do axes
 
@@ -713,14 +876,15 @@ contains
     real(dp)                                         :: height(3), root
     logical                                          :: upper
 
-    this % assembly = lagrangian_assembly()
+    if (allocated(this % axis)) deallocate(this % axis)
+
     num_coordinates = 0
     end_item        = 0
 
     if (present(end_law)) end_item = end_law
     if (.not. allocated(this % laws)) return
 
-    allocate(this % assembly % coordinate(0))
+    allocate(this % axis(0))
     num_laws = size(this % laws % laws)
 
     ! Each law in order, and the one that gives an end after the others
@@ -729,7 +893,7 @@ contains
        item = merge(step, end_item, step <= num_laws)
 
        factors: if (present(second_factor)) then
-          if (item == second_factor) num_coordinates = size(this % assembly % coordinate)
+          if (item == second_factor) num_coordinates = size(this % axis)
        end if factors
 
        select type (equation => this % laws % laws(item) % equation)
@@ -743,11 +907,11 @@ contains
        if (formula % node(1, variable(1)) /= COORDINATE_NODE) error stop 'continuous_bound: that by an unknown is not written yet'
 
        ! The line of the coordinate that the law reads
-       direction = findloc(this % assembly % coordinate == formula % unknown_name(variable(1)), .true., dim = 1)
+       direction = findloc(this % axis == formula % unknown_name(variable(1)), .true., dim = 1)
 
        if (direction > 0 .and. direction <= num_coordinates) error stop 'continuous_bound: two factors have no coordinate in common'
-       if (direction == 0) call this % assembly % add_coordinate(formula % unknown_name(variable(1)), -huge(1.0_dp), huge(1.0_dp), 1)
-       if (direction == 0) direction = size(this % assembly % coordinate)
+       if (direction == 0) call this % add_coordinate(formula % unknown_name(variable(1)), -huge(1.0_dp), huge(1.0_dp), 1)
+       if (direction == 0) direction = size(this % axis)
 
        ! The equation at three points of the line, which tell where it
        ! is zero and whether it is linear
@@ -761,7 +925,7 @@ contains
        root  = height(1) / (height(1) - height(2))
        upper = height(2) > height(1)
 
-       associate (line => this % assembly % line(direction), inequality => this % laws % laws(item) % inequality)
+       associate (line => this % line(direction), inequality => this % laws % laws(item) % inequality)
 
          ends: if (item == end_item) then
 
@@ -775,7 +939,7 @@ contains
 
             if (.not. upper) this % orientation = -this % orientation
 
-            this % orientation = this % orientation * (-1) ** count(this % assembly % line(:direction - 1) % first < this % assembly % line(:direction - 1) % last)
+            this % orientation = this % orientation * (-1) ** count(this % line(:direction - 1) % first < this % line(:direction - 1) % last)
 
          end if ends
 

@@ -32,18 +32,20 @@ contains
     select type (solution)
     class is (continuous_field)
 
-       ! The objective, on the bases of the solution and from its values
+       ! The objective, on the bases of the solution
        objective % manifold => solution % manifold
-       objective % assembly = solution % assembly
-
-       if (allocated(objective % assembly % term)) deallocate(objective % assembly % term)
+       objective % box % axis   = solution % box % axis
+       objective % box % line   = solution % box % line
+       objective % unknown_name = solution % unknown_name
+       objective % degree       = solution % degree
+       objective % continuity   = solution % continuity
+       objective % last_number  = solution % last_number
+       objective % num_points   = solution % num_points
+       objective % block        = solution % block
 
        laws: do item = 1, size(this % laws)
           call objective % add(this % laws(item) % slice % portion_integral(this % laws(item) % equation ** 2 / 2.0_dp))
        end do laws
-
-       objective % numbers = solution % numbers
-       objective % block   = solution % block
 
        ! The Lagrangian of this objective has no law
        problem % manifold => solution % manifold
@@ -51,7 +53,7 @@ contains
        allocate(continuous_residual :: problem % constraints)
        allocate(problem % constraints % laws(0))
 
-       call problem % provide_values(solution)
+       call problem % minimize(solution)
 
     class default
 

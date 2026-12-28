@@ -1,0 +1,352 @@
+!=====================================================================!
+! The number of an integral where its unknowns are those of a solution,
+! and its partials in the numbers of the solution.
+!
+! An integral is a sum of formulas, each over its own portion: a box of
+! coordinates, where one that has a single point is fixed there, as at
+! the first instant, at a wall or at a corner.
+!
+! Each unknown has a basis along each of its arguments. At the points of
+! a quadrature the functions T of the bases turn numbers into values,
+! the formula gives its derivatives there, and the same functions turn
+! them back into the partials of the integral:
+!
+!      dL/dz    = sum of T' w (dl/dv)
+!      d2L/dz2  = sum of T' w (d2l/dv2) T.
+!
+! So a time scheme, a finite element and a design variable differ in
+! their functions, and share this one loop.
+!
+! Author: Komahan Boopathy (komahan@gatech.edu)
+!=====================================================================!
+
+submodule (operation_continuous_field) operation_continuous_evaluation
+
+  use operation_polynomial, only : quadrature
+
+  implicit none
+
+contains
+
+  !=====================================================================!
+  ! Evaluates the integral at the solution, with its partial, and its
+  ! second partials as entries that are not summed yet. A number that
+  ! no formula reads keeps its value: its row has a one on the diagonal.
+  !=====================================================================!
+
+  module pure subroutine continuous_evaluate(this, solution, value, partial, second_partials)
+
+    class(continuous_field), intent(in)              :: this, solution
+    real(dp)               , intent(out)             :: value
+    real(dp)               , intent(out)  , optional :: partial(:)
+    type(sparse)           , intent(inout), optional :: second_partials
+    logical                                          :: is_read(size(solution % numbers))
+    integer                                          :: item
+
+    value   = 0.0_dp
+    is_read = .false.
+
+    if (present(partial)) partial = 0.0_dp
+
+    if (present(second_partials)) call second_partials % reserve(size(is_read, kind = int64), size(is_read, kind = int64), size(is_read, kind = int64))
+
+    portions: do item = 1, size(this % integrand)
+       call add(this % integrand(item), this % portion(item), is_read, value, partial, second_partials)
+    end do portions
+
+    if (.not. present(second_partials)) return
+
+    unread_numbers: do item = 1, size(is_read)
+       if (.not. is_read(item)) call second_partials % add(int(item, int64), int(item, int64), 1.0_dp)
+    end do unread_numbers
+
+  contains
+
+    !===================================================================!
+    ! Adds the integral of one formula over its portion, cell after
+    ! cell. The cells along a coordinate are those of the solution.
+    !===================================================================!
+
+    pure subroutine add(integrand, portion, is_read, value, partial, second_partials)
+
+      type(expression)         , intent(in)              :: integrand
+      type(continuous_manifold), intent(in)              :: portion
+      logical                  , intent(inout)           :: is_read(:)
+      real(dp)                 , intent(inout)           :: value
+      real(dp)                 , intent(inout), optional :: partial(:)
+      type(sparse)             , intent(inout), optional :: second_partials
+      type(polynomial)                                   :: line(size(portion % axis))
+      integer                  , allocatable             :: variable(:), orders(:,:), reads(:)
+      real(dp)                 , allocatable             :: derivatives(:,:,:)
+      integer                                            :: cell(size(portion % axis)), count(size(portion % axis)), place(NUM_AXES)
+      integer                                            :: direction, row, serial
+
+      line  = portion % line(:size(line))
+      place = 0
+
+      axes: do direction = 1, size(solution % box % axis)
+
+         place(direction) = findloc(portion % axis == solution % box % axis(direction), .true., dim = 1)
+
+         if (place(direction) == 0) cycle axes
+
+         associate (own => line(place(direction)), whole => solution % box % line(direction))
+
+           if (own % first == own % last) cycle axes
+
+           if (own % first /= whole % first .or. own % last /= whole % last) &
+                & error stop 'continuous_evaluate: two integrals over one coordinate with different ends are not written yet'
+
+           own = whole
+
+         end associate
+
+      end do axes
+
+      variable = integrand % variables()
+      allocate(orders(size(line), size(variable)), reads(size(variable)))
+
+      variables: do row = 1, size(variable)
+
+         associate (name => integrand % unknown_name(variable(row)))
+
+           variable_kind: if (integrand % node(1, variable(row)) == COORDINATE_NODE) then
+
+              reads(row) = -findloc(portion % axis == name, .true., dim = 1)
+
+              if (reads(row) == 0) error stop 'continuous_evaluate: a formula reads a coordinate that its portion does not have'
+
+           else
+
+              reads(row) = findloc(solution % unknown_name == name, .true., dim = 1)
+
+              if (reads(row) == 0) error stop 'continuous_evaluate: a formula reads an unknown that the solution does not have'
+
+              if (any(solution % degree(:, reads(row)) >= 0 .and. place == 0)) &
+                   & error stop 'continuous_evaluate: a formula reads an unknown where one of its arguments has no value'
+
+           end if variable_kind
+
+         end associate
+
+         orders(:, row) = integrand % orders(variable(row), portion % axis)
+
+      end do variables
+
+      count = merge(1, line % num_cells, line % first == line % last)
+
+      cells: do serial = 0, product(count) - 1
+
+         row = serial
+
+         places: do direction = 1, size(count)
+
+            cell(direction) = mod(row, count(direction)) + 1
+            row             = row / count(direction)
+
+         end do places
+
+         call add_cell(integrand, line, place, reads, orders, cell, derivatives, is_read, value, partial, second_partials)
+
+      end do cells
+
+    end subroutine add
+
+    !===================================================================!
+    ! Adds the integral of a formula over one cell. All cells are equal,
+    ! so the derivatives of the functions at the points of the first
+    ! cell are those of every other.
+    !===================================================================!
+
+    pure subroutine add_cell(integrand, line, place, reads, orders, cell, derivatives, is_read, value, partial, second_partials)
+
+      type(expression), intent(in)                 :: integrand
+      type(polynomial), intent(in)                 :: line(:)
+      integer         , intent(in)                 :: place(:), reads(:), orders(:,:), cell(:)
+      real(dp)        , intent(inout), allocatable :: derivatives(:,:,:)
+      logical         , intent(inout)              :: is_read(:)
+      real(dp)        , intent(inout)              :: value
+      real(dp)        , intent(inout), optional    :: partial(:)
+      type(sparse)    , intent(inout), optional    :: second_partials
+      real(dp)        , allocatable                :: points(:,:), weights(:), variable_values(:,:), integrand_values(:), gradient(:,:), hessian(:,:,:)
+      real(dp)        , allocatable                :: derivative(:,:), weighted(:,:), products(:,:)
+      integer         , allocatable                :: places(:,:), num_local(:)
+      integer                                      :: row, column, point, first, second
+      logical                                      :: first_cell
+
+      call cell_points(line, cell, points, weights)
+      allocate(variable_values(size(weights), size(reads)), integrand_values(size(weights)), gradient(size(weights), size(reads)))
+      allocate(num_local(size(reads)), source = 0)
+
+      widths: do row = 1, size(reads)
+         if (reads(row) > 0) num_local(row) = product(max(solution % degree(:, reads(row)) + 1, 1))
+      end do widths
+
+      allocate(places(maxval([num_local, 1]), size(reads)))
+      first_cell = .not. allocated(derivatives)
+
+      if (first_cell) allocate(derivatives(size(weights), maxval([num_local, 1]), size(reads)))
+
+      values: do row = 1, size(reads)
+
+         source: if (reads(row) < 0) then
+            variable_values(:, row) = points(:, -reads(row))
+         else
+
+            functions: if (first_cell) then
+               call unknown_derivative(reads(row), place, points, orders(:, row), places(1:num_local(row), row), derivatives(:, 1:num_local(row), row))
+            else
+               call unknown_derivative(reads(row), place, points, orders(:, row), places(1:num_local(row), row))
+            end if functions
+
+            variable_values(:, row)                = matmul(derivatives(:, 1:num_local(row), row), solution % numbers(places(1:num_local(row), row)))
+            is_read(places(1:num_local(row), row)) = .true.
+
+         end if source
+
+      end do values
+
+      evaluation: if (present(second_partials)) then
+
+         allocate(hessian(size(weights), size(reads), size(reads)))
+         call integrand % evaluate(variable_values, integrand_values, gradient, hessian)
+
+      else
+         call integrand % evaluate(variable_values, integrand_values, gradient)
+      end if evaluation
+
+      value = value + sum(weights * integrand_values)
+
+      if (.not. present(partial)) return
+
+      rows: do row = 1, size(reads)
+
+         if (reads(row) < 0) cycle rows
+
+         associate (to => places(1:num_local(row), row))
+           partial(to) = partial(to) + matmul(weights * gradient(:, row), derivatives(:, 1:num_local(row), row))
+         end associate
+
+         if (.not. present(second_partials)) cycle rows
+
+         columns: do column = 1, size(reads)
+
+            if (reads(column) < 0) cycle columns
+            if (all(hessian(:, row, column) == 0.0_dp) .and. all(hessian(:, column, row) == 0.0_dp)) cycle columns
+
+            derivative = derivatives(:, 1:num_local(column), column)
+            weighted   = derivatives(:, 1:num_local(row), row)
+
+            scaling: do point = 1, size(weights)
+               weighted(point, :) = weighted(point, :) * weights(point) * hessian(point, row, column)
+            end do scaling
+
+            products = matmul(transpose(weighted), derivative)
+
+            local_columns: do second = 1, num_local(column)
+               local_rows: do first = 1, num_local(row)
+                  call second_partials % add(int(places(first, row), int64), int(places(second, column), int64), products(first, second))
+               end do local_rows
+            end do local_columns
+         end do columns
+      end do rows
+
+    end subroutine add_cell
+
+    !===================================================================!
+    ! The points of a cell and their weights: the products of those
+    ! along each coordinate that is not fixed.
+    !===================================================================!
+
+    pure subroutine cell_points(line, cell, points, weights)
+
+      type(polynomial), intent(in)               :: line(:)
+      integer         , intent(in)               :: cell(:)
+      real(dp)        , intent(out), allocatable :: points(:,:), weights(:)
+      real(dp)                                   :: station_place(solution % num_points), station_weight(solution % num_points), length
+      integer                                    :: direction, num_all, point, repeat, station
+
+      num_all = solution % num_points ** count(line % first < line % last)
+      allocate(points(num_all, size(line)), weights(num_all))
+      call quadrature(station_place, station_weight)
+      weights = 1.0_dp
+      repeat  = 1
+
+      axes: do direction = 1, size(line)
+
+         fixed_axis: if (line(direction) % first == line(direction) % last) then
+
+            points(:, direction) = line(direction) % first
+            cycle axes
+
+         end if fixed_axis
+
+         length = (line(direction) % last - line(direction) % first) / line(direction) % num_cells
+
+         stations: do point = 1, num_all
+
+            station                  = mod((point - 1) / repeat, solution % num_points) + 1
+            points(point, direction) = line(direction) % first + length * (cell(direction) - 1 + 0.5_dp * (station_place(station) + 1.0_dp))
+            weights(point)           = weights(point) * 0.5_dp * length * station_weight(station)
+
+         end do stations
+
+         repeat = repeat * solution % num_points
+
+      end do axes
+
+    end subroutine cell_points
+
+    !===================================================================!
+    ! The places in the solution of the numbers of an unknown in a
+    ! cell, and, when asked, its functions, or a derivative of them, at
+    ! the points of the cell. place has the axis of the portion for each
+    ! one of the solution.
+    !===================================================================!
+
+    pure subroutine unknown_derivative(item, place, points, orders, places, derivative)
+
+      integer         , intent(in)            :: item
+      integer         , intent(in)            :: place(:)
+      real(dp)        , intent(in)            :: points(:,:)
+      integer         , intent(in)            :: orders(:)
+      integer         , intent(out)           :: places(:)
+      real(dp)        , intent(out), optional :: derivative(:,:)
+      real(dp)        , allocatable           :: along(:,:)
+      type(polynomial)                        :: basis
+      integer                                 :: direction, cell, column, local, repeat, stride
+
+      if (present(derivative)) derivative = 1.0_dp
+
+      places = solution % last_number(item) + 1
+      repeat = 1
+      stride = 1
+
+      axes: do direction = 1, NUM_AXES
+
+         if (solution % degree(direction, item) < 0) cycle axes
+
+         basis = solution % unknown_line(item, direction)
+         cell  = basis % cell(points(1, place(direction)))
+
+         if (present(derivative)) along = basis % derivative(cell, points(:, place(direction)), orders(place(direction)))
+
+         functions: do column = 1, size(places)
+
+            local          = mod((column - 1) / repeat, basis % degree + 1) + 1
+            places(column) = places(column) + stride * (basis % first_function(cell) + local - 2)
+
+            if (present(derivative)) derivative(:, column) = derivative(:, column) * along(:, local)
+
+         end do functions
+
+         repeat = repeat * (basis % degree + 1)
+         stride = stride * int(basis % number_of_basis_functions())
+
+      end do axes
+
+    end subroutine unknown_derivative
+
+  end subroutine continuous_evaluate
+
+end submodule operation_continuous_evaluation
