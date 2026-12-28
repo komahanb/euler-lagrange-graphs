@@ -636,7 +636,7 @@ contains
 
     integer         , intent(in)  :: part
     character(len=:), allocatable :: label, surface
-    class(field)    , allocatable :: angle, relative, sine_square, joint, law, chord, narrowing, thickness
+    class(field)    , allocatable :: angle, relative, sine_square, joint, law, chord, narrowing, thickness, axial, height, slope_aft, slope_sideways, slope_up
 
     label       = trim(surfaces(joint_surface(part))) // '_' // trim(joint_host(part))
     joint       = square % unknown(label)
@@ -644,7 +644,7 @@ contains
     sine_square = sine(angle) ** 2
     relative    = (2.0_dp * y - 1.0_dp) * sine(angle) * cosine(angle) ** 3
 
-    call state_law(part, joint, sine_square, relative, law)
+    call state_law(part, joint, sine_square, relative, axial, height, law, slope_aft, slope_sideways, slope_up)
 
     ! A sum of laws starts from its first
     sums: if (part == 1) then
@@ -695,39 +695,40 @@ contains
     integer         , intent(in)  :: part
     real(dp)        , intent(in)  :: angle
     character(len=*), intent(in)  :: name
-    class(field)    , allocatable :: span, distance, sine_square, relative, law
+    class(field)    , allocatable :: span, distance, sine_square, relative, law, axial, height, slope_aft, slope_sideways, slope_up
 
     span        = shape_number(trim(surfaces(joint_surface(part))) // '_span')
     distance    = merge(0.999_dp, 0.0_dp, is_end(part)) * span
     sine_square = sin(angle) ** 2 * span ** 0
     relative    = sin(angle) * cos(angle) ** 3 * span ** 0
 
-    call state_law(part, distance, sine_square, relative, law)
+    call state_law(part, distance, sine_square, relative, axial, height, law, slope_aft, slope_sideways, slope_up)
     call laws % add(design % unknown('nu_' // name) * design % residual(design % unknown(name) + law))
     call guess % add(design % residual(design % unknown(name) - 1.0_dp))
 
   end subroutine add_depth
 
   !=====================================================================!
-  ! The law of the host at a point of the surface: at a distance along
-  ! its span, at the square of the sine of the angle around the section,
-  ! and at a height relative to its thickness.
+  ! The law of the host at a point of the surface, and its gradient. The
+  ! point is at a distance along the span, at the square of the sine of
+  ! the angle around the section, and at a height relative to its
+  ! thickness.
   !=====================================================================!
 
-  impure subroutine state_law(part, distance, sine_square, relative, law)
+  impure subroutine state_law(part, distance, sine_square, relative, axial, height, law, slope_aft, slope_sideways, slope_up)
 
     integer     , intent(in)               :: part
     class(field), intent(in)               :: distance, sine_square, relative
-    class(field), allocatable, intent(out) :: law
-    class(field), allocatable              :: axial, sideways, height
+    class(field), allocatable, intent(out) :: axial, height, law, slope_aft, slope_sideways, slope_up
+    class(field), allocatable              :: sideways
     integer                                :: body
 
     call state_point(part, distance, sine_square, relative, axial, sideways, height)
 
     body = findloc(bodies, joint_host(part), 1)
 
-    if (body > 0) call state_body_law(body, axial, sideways, height, law)
-    if (body == 0) call state_wing_law(axial, sideways, height, law)
+    if (body > 0) call state_body_law(body, axial, sideways, height, law, slope_aft, slope_sideways, slope_up)
+    if (body == 0) call state_wing_law(axial, sideways, height, law, slope_aft, slope_sideways, slope_up)
 
   end subroutine state_law
 
@@ -764,45 +765,64 @@ contains
   end subroutine state_point
 
   !=====================================================================!
-  ! The law of the skin of a round body at a point.
+  ! The law of the skin of a round body at a point, and its gradient.
   !=====================================================================!
 
-  impure subroutine state_body_law(body, axial, sideways, height, law)
+  impure subroutine state_body_law(body, axial, sideways, height, law, slope_aft, slope_sideways, slope_up)
 
     integer         , intent(in)               :: body
     class(field)    , intent(in)               :: axial, sideways, height
-    class(field)    , allocatable, intent(out) :: law
+    class(field)    , allocatable, intent(out) :: law, slope_aft, slope_sideways, slope_up
     character(len=:), allocatable              :: name
-    class(field)    , allocatable              :: base, radius, rise, station
+    class(field)    , allocatable              :: length, radius, rise, station, opening, closing, profile_slope, lateral, upright
 
     name    = trim(bodies(body))
-    base    = shape_number(name // '_height')
+    length  = shape_number(name // '_length')
     radius  = shape_number(name // '_radius')
     rise    = shape_number(name // '_rise')
-    station = (axial - shape_number(name // '_front')) / shape_number(name // '_length')
+    station = (axial - shape_number(name // '_front')) / length
+    lateral = sideways - shape_number(name // '_side')
+    upright = height - shape_number(name // '_height') - rise * station ** 6
+    opening = 1.0_dp - (1.0_dp - station) ** nose_power(body)
+    closing = 1.0_dp - station ** end_power(body)
 
-    law = (sideways - shape_number(name // '_side')) ** 2 + (height - base - rise * station ** 6) ** 2 &
-         & - radius ** 2 * (1.0_dp - (1.0_dp - station) ** nose_power(body)) * (1.0_dp - station ** end_power(body)) ** 3
+    law = lateral ** 2 + upright ** 2 - radius ** 2 * opening * closing ** 3
+
+    profile_slope = real(nose_power(body), dp) * (1.0_dp - station) ** (nose_power(body) - 1) * closing ** 3 - 3.0_dp * end_power(body) * opening * closing ** 2 * station ** (end_power(body) - 1)
+
+    slope_sideways = 2.0_dp * lateral
+    slope_up       = 2.0_dp * upright
+    slope_aft      = -1.0_dp * (6.0_dp * rise * station ** 5 * slope_up + radius ** 2 * profile_slope) / length
 
   end subroutine state_body_law
 
   !=====================================================================!
-  ! The law of the skin of the wing at a point.
+  ! The law of the skin of the wing at a point, and its gradient.
   !=====================================================================!
 
-  impure subroutine state_wing_law(axial, sideways, height, law)
+  impure subroutine state_wing_law(axial, sideways, height, law, slope_aft, slope_sideways, slope_up)
 
     class(field), intent(in)               :: axial, sideways, height
-    class(field), allocatable, intent(out) :: law
-    class(field), allocatable              :: distance, chord_fraction, front, level, chord, thickness, front_slope, level_slope, chord_slope, thickness_slope
+    class(field), allocatable, intent(out) :: law, slope_aft, slope_sideways, slope_up
+    class(field), allocatable              :: span, distance, chord_fraction, closing, section_square, section_slope
+    class(field), allocatable              :: front, level, chord, thickness, front_slope, level_slope, chord_slope, thickness_slope
 
+    span     = shape_number('wing_span')
     distance = sideways - shape_number('wing_root')
 
     call state_section(1, distance, front, level, chord, thickness, front_slope, level_slope, chord_slope, thickness_slope)
 
     chord_fraction = (axial - front) / chord
+    closing        = 1.0_dp - (distance / span) ** 8
+    section_square = chord_fraction * (1.0_dp - chord_fraction) ** 3
+    section_slope  = (1.0_dp - chord_fraction) ** 2 * (1.0_dp - 4.0_dp * chord_fraction)
 
-    law = (height - level) ** 2 - (chord * thickness) ** 2 * (1.0_dp - (distance / shape_number('wing_span')) ** 8) * chord_fraction * (1.0_dp - chord_fraction) ** 3
+    law = (height - level) ** 2 - (chord * thickness) ** 2 * closing * section_square
+
+    slope_up  = 2.0_dp * (height - level)
+    slope_aft = -1.0_dp * chord * thickness ** 2 * closing * section_slope
+    slope_sideways = -1.0_dp * level_slope * slope_up - slope_aft * (front_slope + chord_slope * chord_fraction) &
+         & - chord * thickness * section_square * (2.0_dp * (chord_slope * thickness + chord * thickness_slope) * closing - 8.0_dp * chord * thickness / span * (distance / span) ** 7)
 
   end subroutine state_wing_law
 
@@ -889,13 +909,15 @@ contains
 
     integer         , intent(in)  :: part
     character(len=:), allocatable :: label
-    class(field)    , allocatable :: angle, edge, law
+    class(field)    , allocatable :: angle, edge, sine_square, relative, axial, height, law, slope_aft, slope_sideways, slope_up
 
-    label = trim(surfaces(joint_surface(part))) // '_' // trim(joint_host(part)) // '_edge'
-    angle = half_turn * (x - 0.5_dp)
-    edge  = reach % unknown(label)
+    label       = trim(surfaces(joint_surface(part))) // '_' // trim(joint_host(part)) // '_edge'
+    angle       = half_turn * (x - 0.5_dp)
+    edge        = reach % unknown(label)
+    sine_square = sine(angle) ** 2
+    relative    = sine(angle) * cosine(angle) ** 3
 
-    call state_law(part, edge, sine(angle) ** 2, sine(angle) * cosine(angle) ** 3, law)
+    call state_law(part, edge, sine_square, relative, axial, height, law, slope_aft, slope_sideways, slope_up)
     call laws % add(reach % unknown('lambda_' // label) * reach % residual(law))
     call guess % add(reach % residual(edge - near_distance(part, given_airplane)))
 
@@ -971,9 +993,8 @@ contains
   impure subroutine add_covered_skin(part)
 
     integer         , intent(in)  :: part
-    integer                       :: body
     character(len=:), allocatable :: name
-    class(field)    , allocatable :: angle, sine_square, relative, joint, axial, sideways, height, front, level, chord, thickness, front_slope, level_slope, chord_slope, thickness_slope
+    class(field)    , allocatable :: angle, sine_square, relative, joint, axial, height, law, front, level, chord, thickness, front_slope, level_slope, chord_slope, thickness_slope
     class(field)    , allocatable :: slope_aft, slope_sideways, slope_up, lateral_slope, crossing
 
     name        = trim(surfaces(joint_surface(part)))
@@ -983,12 +1004,7 @@ contains
     relative    = (2.0_dp * y - 1.0_dp) * sine(angle) * cosine(angle) ** 3
 
     call state_section(joint_surface(part), joint, front, level, chord, thickness, front_slope, level_slope, chord_slope, thickness_slope)
-    call state_point(part, joint, sine_square, relative, axial, sideways, height)
-
-    body = findloc(bodies, joint_host(part), 1)
-
-    if (body > 0) call state_body_slopes(body, axial, sideways, height, slope_aft, slope_sideways, slope_up)
-    if (body == 0) call state_wing_slopes(axial, sideways, height, slope_aft, slope_sideways, slope_up)
+    call state_law(part, joint, sine_square, relative, axial, height, law, slope_aft, slope_sideways, slope_up)
 
     ! The slope of the law along the span, positive on the way out
     lateral_slope = level_slope + (chord_slope * thickness + chord * thickness_slope) * relative
@@ -1004,61 +1020,6 @@ contains
          & * root(slope_aft ** 2 + slope_sideways ** 2 + slope_up ** 2) / crossing, axial, height)
 
   end subroutine add_covered_skin
-
-  !=====================================================================!
-  ! The gradient of the law of a round body at a point.
-  !=====================================================================!
-
-  impure subroutine state_body_slopes(body, axial, sideways, height, slope_aft, slope_sideways, slope_up)
-
-    integer         , intent(in)               :: body
-    class(field)    , intent(in)               :: axial, sideways, height
-    class(field)    , allocatable, intent(out) :: slope_aft, slope_sideways, slope_up
-    character(len=:), allocatable              :: name
-    class(field)    , allocatable              :: length, rise, station, opening, closing, profile_slope
-
-    name    = trim(bodies(body))
-    length  = shape_number(name // '_length')
-    rise    = shape_number(name // '_rise')
-    station = (axial - shape_number(name // '_front')) / length
-    opening = 1.0_dp - (1.0_dp - station) ** nose_power(body)
-    closing = 1.0_dp - station ** end_power(body)
-
-    profile_slope = real(nose_power(body), dp) * (1.0_dp - station) ** (nose_power(body) - 1) * closing ** 3 - 3.0_dp * end_power(body) * opening * closing ** 2 * station ** (end_power(body) - 1)
-
-    slope_sideways = 2.0_dp * (sideways - shape_number(name // '_side'))
-    slope_up       = 2.0_dp * (height - shape_number(name // '_height') - rise * station ** 6)
-    slope_aft      = -1.0_dp * (6.0_dp * rise * station ** 5 * slope_up + shape_number(name // '_radius') ** 2 * profile_slope) / length
-
-  end subroutine state_body_slopes
-
-  !=====================================================================!
-  ! The gradient of the law of the wing at a point.
-  !=====================================================================!
-
-  impure subroutine state_wing_slopes(axial, sideways, height, slope_aft, slope_sideways, slope_up)
-
-    class(field), intent(in)               :: axial, sideways, height
-    class(field), allocatable, intent(out) :: slope_aft, slope_sideways, slope_up
-    class(field), allocatable              :: span, distance, chord_fraction, closing, section_square, section_slope
-    class(field), allocatable              :: front, level, chord, thickness, front_slope, level_slope, chord_slope, thickness_slope
-
-    span     = shape_number('wing_span')
-    distance = sideways - shape_number('wing_root')
-
-    call state_section(1, distance, front, level, chord, thickness, front_slope, level_slope, chord_slope, thickness_slope)
-
-    chord_fraction = (axial - front) / chord
-    closing        = 1.0_dp - (distance / span) ** 8
-    section_square = chord_fraction * (1.0_dp - chord_fraction) ** 3
-    section_slope  = (1.0_dp - chord_fraction) ** 2 * (1.0_dp - 4.0_dp * chord_fraction)
-
-    slope_up  = 2.0_dp * (height - level)
-    slope_aft = -1.0_dp * chord * thickness ** 2 * closing * section_slope
-    slope_sideways = -1.0_dp * level_slope * slope_up - slope_aft * (front_slope + chord_slope * chord_fraction) &
-         & - chord * thickness * section_square * (2.0_dp * (chord_slope * thickness + chord * thickness_slope) * closing - 8.0_dp * chord * thickness / span * (distance / span) ** 7)
-
-  end subroutine state_wing_slopes
 
   !=====================================================================!
   ! Fixes the numbers of the airplane at the given ones, by a law each.
@@ -1709,25 +1670,25 @@ contains
     ! The fin runs up, and its lift is to the side
     directions: if (is_upright(item)) then
 
-       line_aft    = -1.0_dp * slope
-       line_side   = -side * level_slope
-       line_up     = -1.0_dp * place ** 0
-       normal_side = 1.0_dp / incline
-       normal_up   = -side * level_slope / incline
-       lateral     = side * level
-       up          = shape_number(name // '_root') + distance
+       line_aft  = -1.0_dp * slope
+       line_side = -side * level_slope
+       line_up   = -1.0_dp * place ** 0
+       lateral   = side * level
+       up        = shape_number(name // '_root') + distance
 
     else
 
-       line_aft    = side * slope
-       line_side   = place ** 0
-       line_up     = side * level_slope
-       normal_side = -side * level_slope / incline
-       normal_up   = 1.0_dp / incline
-       lateral     = side * (shape_number(name // '_root') + distance)
-       up          = 1.0_dp * level
+       line_aft  = side * slope
+       line_side = place ** 0
+       line_up   = side * level_slope
+       lateral   = side * (shape_number(name // '_root') + distance)
+       up        = 1.0_dp * level
 
     end if directions
+
+    ! The lift is across the line, in the plane across the flight
+    normal_side = -1.0_dp * line_up / incline
+    normal_up   = line_side / incline
 
     ! The circulation, its downwash, and the angle to the air
     lift     = sine_place * series(name // '_lift_', 0, side * place, largest, step)

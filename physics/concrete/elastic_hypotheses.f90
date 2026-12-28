@@ -110,8 +110,6 @@ program elastic_hypotheses
         edge_x     = plane % slice(x - middle)
         edge_y     = plane % slice(y - middle)
 
-        call laws % add(edge_x % unknown('deflection_edge_x') * edge_x % residual(deflection))
-        call laws % add(edge_y % unknown('deflection_edge_y') * edge_y % residual(deflection % derivative(x)))
         call laws % add(middle_x % unknown('deflection_middle_x') * middle_x % residual(deflection % derivative(x, y)))
         call laws % add(middle_y % unknown('deflection_middle_y') * middle_y % residual(deflection % derivative(x, x, y)))
 
@@ -127,8 +125,6 @@ program elastic_hypotheses
         edge_x     = volume % slice(x - middle)
         edge_y     = volume % slice(y - middle)
 
-        call laws % add(edge_x % unknown('deflection_edge_x') * edge_x % residual(deflection))
-        call laws % add(edge_y % unknown('deflection_edge_y') * edge_y % residual(deflection % derivative(x)))
         call laws % add(middle_x % unknown('u_middle_x') * middle_x % residual(u))
         call laws % add(edge_y % unknown('u_edge_y') * edge_y % residual(u % derivative(x)))
         call laws % add(middle_z % unknown('u_middle_z') * middle_z % residual(u % derivative(x, y)))
@@ -149,6 +145,14 @@ program elastic_hypotheses
         call laws % add(middle_z % unknown('u_middle_z') * middle_z % residual(u % derivative(y)))
 
      end select hypothesis
+
+     ! The plate and the solid rest on their edges alike
+     supports: if (body < 3) then
+
+        call laws % add(edge_x % unknown('deflection_edge_x') * edge_x % residual(deflection))
+        call laws % add(edge_y % unknown('deflection_edge_y') * edge_y % residual(deflection % derivative(x)))
+
+     end if supports
 
      ! The energy of the strain, one for the three
      dilatation = u % derivative(x) + v % derivative(y) + deflection % derivative(level) / thickness

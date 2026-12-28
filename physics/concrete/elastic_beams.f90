@@ -123,10 +123,8 @@ program elastic_beams
 
         call add_state('deflection', material, density % partial(velocity), shape)
         call add_state('velocity', material, density % partial(deflection) + work % partial(deflection), 0.0_dp * shape)
-        call add_end('left_deflection', left, deflection)
         call add_end('left_moment', left, deflection % derivative(x, x))
         call add_end('left_velocity', left, velocity)
-        call add_end('right_deflection', right, deflection)
         call add_end('right_moment', right, deflection % derivative(x, x))
         call add_end('right_velocity', right, velocity)
 
@@ -140,9 +138,7 @@ program elastic_beams
         call add_state('velocity', material, density % partial(deflection), 0.0_dp * shape)
         call add_state('turn', material, density % partial(spin), shape % derivative(x))
         call add_state('spin', material, density % partial(turn), 0.0_dp * shape)
-        call add_end('left_deflection', left, deflection)
         call add_end('left_moment', left, turn % derivative(x))
-        call add_end('right_deflection', right, deflection)
         call add_end('right_moment', right, turn % derivative(x))
 
      case (3)
@@ -158,16 +154,20 @@ program elastic_beams
         call add_state('velocity', plane, density % partial(deflection), 0.0_dp * shape)
         call add_hub_state('angle', density % partial(rate))
         call add_hub_state('rate', density % partial(angle))
-        call add_end('left_deflection', left, deflection)
         call add_end('left_slope', left, deflection % derivative(x))
         call add_end('right_moment', right, deflection % derivative(x, x))
         call add_end('right_shear', right, deflection % derivative(x, x, x))
 
      end select statement
 
-     ! The guess of a beam on its supports, and the objective
+     ! The left end of every beam does not move
+     call add_end('left_deflection', left, deflection)
+
+     ! The other end of a beam on its supports, its guess and the
+     ! objective
      supports: if (beam < 3) then
 
+        call add_end('right_deflection', right, deflection)
         call rest % add(plane % residual(deflection - shape * cosine(instant)))
         objective = integral(deflection ** 2 / (2 * depth), material)
 
