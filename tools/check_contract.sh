@@ -74,15 +74,17 @@ echo " PASS : a concretion names no other, except those listed here"
 # The main programs and the tests read everything
 everything="$(find "$build" -mindepth 1 -maxdepth 1 -type d ! -name maths -printf '-I%p ')-I$build/maths/abstract"
 objects="$(find "$build" -maxdepth 1 -name '*.o')"
+# A comparison with a number that is not one is never true, so that a
+# test would pass on it: the program stops where it arises
 program() {
     mkdir -p "$build/programs"
-    $compiler $everything -J "$build/programs" "$here/$1/$2.f90" $objects -o "$build/programs/$2"
+    $compiler -ffpe-trap=invalid $everything -J "$build/programs" "$here/$1/$2.f90" $objects -o "$build/programs/$2"
 }
 program physics/concrete front_end
 echo " PASS : the front end links"
 program physics/concrete decay
 "$build/programs/decay"
-for motion in forced_oscillator pais_uhlenbeck mass_on_circle; do
+for motion in forced_oscillator pais_uhlenbeck mass_on_circle van_der_pol; do
     program physics/concrete $motion
     "$build/programs/$motion"
 done

@@ -59,11 +59,11 @@ contains
     class(field)       , intent(in), optional  :: guess
     type(machine)                              :: hardware
     class(partitioner) , allocatable           :: partitioning
-    class(field)       , allocatable           :: distance, start
+    class(field)       , allocatable           :: distance, start, solution
     type(sparse_matrix)                        :: matrix
     real(dp)           , allocatable           :: partial(:)
     real(dp)                                   :: previous, value
-    integer                                    :: item
+    integer                                    :: item, place, own_range(2), guess_range(2)
     logical                                    :: singular
 
     ! The partitioner: P, or the minimum cut
@@ -79,21 +79,19 @@ contains
     ! least. That is quadratic in z, so one step of Newton gives them
     first_values: if (present(guess)) then
 
-       allocate(start, source = guess)
+       ! A field of numbers on the manifold of z, which add takes to z
+       allocate(start, source = z)
+
+       select type (z)
+       class is (discrete_field)
+
+          deallocate(start)
+          allocate(start, source = z % prolongation(z % origin % manifold))
+
+       end select
 
        select type (guess)
        class is (residual)
-
-          deallocate(start)
-          allocate(start, source = z)
-
-          select type (z)
-          class is (discrete_field)
-
-             deallocate(start)
-             allocate(start, source = z % prolongation(z % origin % manifold))
-
-          end select
 
           select type (start)
           class is (continuous_field)
@@ -128,6 +126,51 @@ contains
              if (singular) error stop 'minimize: the guess does not determine every unknown that it reads'
 
              start % numbers = start % numbers - matrix % solve(partial)
+
+          end select
+
+       class default
+
+          allocate(solution, source = guess)
+
+          select type (guess)
+          class is (discrete_field)
+
+             deallocate(solution)
+             allocate(solution, source = guess % prolongation(guess % origin % manifold))
+
+          end select
+
+          select type (solution)
+          class is (continuous_field)
+
+             select type (start)
+             class is (continuous_field)
+
+                ! Each unknown of z that the solution has takes its
+                ! numbers, on the same basis
+                unknowns: do item = 1, size(start % assembly % unknown)
+
+                   place = findloc(solution % assembly % unknown % name == start % assembly % unknown(item) % name, .true., dim = 1)
+
+                   if (place == 0) cycle unknowns
+
+                   associate (own => start % assembly % unknown(item), reference => solution % assembly % unknown(place))
+
+                     if (any(own % argument .neqv. reference % argument) .or. any(own % argument .and. (own % basis % num_cells /= reference % basis % num_cells &
+                          & .or. own % basis % degree /= reference % basis % degree .or. own % basis % continuity /= reference % basis % continuity))) &
+                          & error stop 'minimize: a guess on another basis is not written yet'
+
+                     own_range   = start % assembly % numbers(own % name)
+                     guess_range = solution % assembly % numbers(reference % name)
+
+                   end associate
+
+                   start % numbers(own_range(1):own_range(2)) = solution % numbers(guess_range(1):guess_range(2))
+
+                end do unknowns
+
+             end select
 
           end select
 
