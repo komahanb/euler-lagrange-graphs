@@ -23,7 +23,7 @@ contains
 
     class(continuous_residual) , intent(in)    :: this
     class(field)               , intent(inout) :: solution
-    type(continuous_field)                     :: objective
+    type(continuous_field)     , allocatable   :: objective
     type(continuous_lagrangian)                :: problem
     integer                                    :: item
 
@@ -33,15 +33,8 @@ contains
     class is (continuous_field)
 
        ! The objective, on the bases of the solution
-       objective % manifold => solution % manifold
-       objective % box % axis   = solution % box % axis
-       objective % box % line   = solution % box % line
-       objective % unknown_name = solution % unknown_name
-       objective % degree       = solution % degree
-       objective % continuity   = solution % continuity
-       objective % last_number  = solution % last_number
-       objective % num_points   = solution % num_points
-       objective % block        = solution % block
+       allocate(objective, source = solution)
+       deallocate(objective % numbers)
 
        laws: do item = 1, size(this % laws)
           call objective % add(this % laws(item) % slice % portion_integral(this % laws(item) % equation ** 2 / 2.0_dp))

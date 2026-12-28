@@ -82,6 +82,7 @@ module operation_continuous_field
      procedure :: prolongation   => continuous_prolongation
      procedure :: evaluate       => continuous_evaluate       ! an integral at a solution, with its partials
      procedure :: add_unknown    => continuous_add_unknown    ! its name, its degrees and its continuities
+     procedure :: add_unknowns   => continuous_add_unknowns   ! those that a statement reads, with their bases
      procedure :: unknown_line   => continuous_unknown_line   ! the basis of an unknown along a coordinate
      procedure :: number_range   => continuous_number_range   ! the first and the last number of an unknown
   end type continuous_field
@@ -122,6 +123,18 @@ module operation_continuous_field
        real(dp)               , intent(out)  , optional :: partial(:)
        type(sparse)           , intent(inout), optional :: second_partials
      end subroutine continuous_evaluate
+
+     !----------------------------------------------------------------!
+     ! Interface for the unknowns of a solution, deduced from an
+     ! objective, its laws and the sum of their multipliers; its body
+     ! is in operation_continuous_unknowns.
+     !----------------------------------------------------------------!
+
+     module impure subroutine continuous_add_unknowns(this, objective, constraints, lambda)
+       class(continuous_field), intent(inout) :: this
+       class(field)           , intent(in)    :: objective, lambda
+       class(residual)        , intent(in)    :: constraints
+     end subroutine continuous_add_unknowns
 
      !----------------------------------------------------------------!
      ! Interface for the values of the unknowns where these laws hold;

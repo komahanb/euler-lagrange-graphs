@@ -10,13 +10,13 @@ module operation_continuous_lagrangian
   use iso_fortran_env           , only : dp => real64, int64
   use operation_field           , only : manifold, field
   use operation_matrix          , only : matrix
-  use operation_lagrangian      , only : lagrangian, MULTIPLIERS, STATES, DESIGN
+  use operation_lagrangian      , only : lagrangian, MULTIPLIERS, DESIGN
   use graph_incidence           , only : incidence_graph
   use graph_structure           , only : structure
-  use operation_expression      , only : expression, NAME_LENGTH, UNKNOWN, COORDINATE, PRODUCT, CONSTANT, GREATER, ROOT, LOGARITHM, SINE, ADDITION => SUM
+  use operation_expression      , only : expression, UNKNOWN, PRODUCT, CONSTANT, GREATER, ROOT, LOGARITHM, SINE, ADDITION => SUM
   use operation_polynomial      , only : polynomial, quadrature
   use operation_sparse          , only : sparse
-  use operation_continuous_field, only : continuous_manifold, continuous_field, NUM_AXES
+  use operation_continuous_field, only : continuous_field, NUM_AXES
 
   implicit none
 
@@ -38,20 +38,9 @@ module operation_continuous_lagrangian
 contains
 
   !=====================================================================!
-  ! The unknowns of the continuous Lagrangian, deduced from its
-  ! statement: the multipliers, one a law in the order of the laws,
-  ! then every other unknown in the order it is read. The solution has
-  ! the bases of its unknowns, and every number is zero.
-  !
-  ! An unknown that is differentiated k times along a coordinate joins
-  ! k - 1 derivatives from cell to cell, since the k-th would otherwise
-  ! have a jump that no law reads; its degree is that of the family, or
-  ! 2 k - 1 when that is higher. The multiplier of a law takes the basis
-  ! of the derivative that the law has of the unknown it fixes: its
-  ! degree and its continuity are lower by the order. So a law has as
-  ! many numbers as the state it fixes, less those that its boundary
-  ! fixes. With the basis of the state itself it would have more, and no
-  ! solution.
+  ! The unknowns of the continuous Lagrangian, a solution whose every
+  ! number is zero. The field deduces them from the statement; an
+  ! objective that has the bases of its unknowns is on them already.
   !=====================================================================!
 
   impure function continuous_unknowns(this) result(unknowns)
@@ -59,22 +48,9 @@ contains
     class(continuous_lagrangian), intent(in)  :: this
     class(field)                , allocatable :: unknowns
     type(continuous_field)      , allocatable :: solution
-    type(expression)            , allocatable :: formula(:)
-    type(expression)                          :: multiplier
-    type(continuous_manifold)                 :: region
-    character(len=NAME_LENGTH)                :: name
-    character(len=NAME_LENGTH)  , allocatable :: fixed(:)
-    integer                     , allocatable :: variable(:)
-    character(len=NAME_LENGTH)  , allocatable :: reads(:)
-    integer                     , allocatable :: highest(:,:), order(:), law_order(:,:)
-    integer                     , allocatable :: unknown_degree(:,:), unknown_continuity(:,:)
-    integer                     , allocatable :: degree(:), continuity(:), serials(:), read_orders(:,:)
-    logical                     , allocatable :: whole(:)
-    integer                                   :: item, place, direction, part, serial, level, extent, widest, num_laws, num_terms, num_axes
 
     if (.not. (allocated(this % objective) .and. allocated(this % constraints))) error stop 'unknowns: only an objective with laws is written yet'
 
-    ! An objective that has the bases of its unknowns is on them already
     select type (objective => this % objective)
     class is (continuous_field)
 
@@ -83,291 +59,14 @@ contains
           allocate(solution, source = objective)
           deallocate(solution % integrand, solution % portion)
           allocate(solution % numbers(solution % last_number(size(solution % last_number))), source = 0.0_dp)
-          call move_alloc(solution, unknowns)
-          return
+
+       else
+
+          allocate(solution)
+          solution % manifold => this % manifold
+          call solution % add_unknowns(objective, this % constraints, this % lambda)
 
        end if given_bases
-
-    end select
-
-    allocate(solution)
-    solution % manifold => this % manifold
-
-    select type (objective => this % objective)
-    class is (continuous_field)
-
-       if (objective % formula % root /= 0 .or. .not. allocated(objective % integrand)) &
-            & error stop 'unknowns: an objective that is not an integral is not written yet'
-
-       select type (family => this % manifold % basis)
-       class is (polynomial)
-
-          num_laws  = size(this % constraints % laws)
-          num_terms = size(objective % integrand)
-          allocate(formula(num_laws + num_terms), fixed(num_laws), whole(num_laws))
-          whole = .false.
-          allocate(solution % box % axis(0))
-
-          ! The coordinates of the integrals and of the slices, and
-          ! what each term reads: the laws, then the integrands
-          regions: do item = 1, num_laws + num_terms
-
-             if (allocated(region % axis)) deallocate(region % axis)
-
-             formula_source: if (item > num_laws) then
-
-                formula(item) = objective % integrand(item - num_laws)
-                region % axis = objective % portion(item - num_laws) % axis
-                region % line = objective % portion(item - num_laws) % line
-
-             else
-
-                select type (equation => this % constraints % laws(item) % equation)
-                class is (continuous_field)
-                   formula(item) = equation % formula
-                end select
-
-                select type (slice => this % constraints % laws(item) % slice)
-                class is (continuous_manifold)
-
-                   ! A slice without a coordinate is one point
-                   if (.not. allocated(slice % axis)) cycle regions
-
-                   region % axis = slice % axis
-                   region % line = slice % line
-                   whole(item)   = all(slice % line(:size(slice % axis)) % first < slice % line(:size(slice % axis)) % last)
-
-                end select
-
-             end if formula_source
-
-             axes: do direction = 1, size(region % axis)
-
-                associate (line => region % line(direction))
-
-                  if (line % first == line % last) cycle axes
-                  if (any(solution % box % axis == region % axis(direction))) cycle axes
-
-                  call solution % box % add_coordinate(region % axis(direction), line % first, line % last, family % num_cells)
-
-                end associate
-
-             end do axes
-          end do regions
-
-          ! The multipliers
-          select type (lambda => this % lambda)
-          class is (continuous_field)
-             multiplier = lambda % formula
-          end select
-
-          if (size(multiplier % variables()) /= num_laws) error stop 'unknowns: each law has a multiplier of its own'
-
-          num_axes = size(solution % box % axis)
-          allocate(reads(0), highest(num_axes, 0), order(num_axes), law_order(num_axes, num_laws))
-
-          ! Every unknown but the multipliers, and the highest
-          ! order of its derivatives along each coordinate
-          readers: do item = 1, size(formula)
-
-             variable = formula(item) % variables()
-
-             variables: do place = 1, size(variable)
-
-                if (formula(item) % node(1, variable(place)) == COORDINATE) cycle variables
-
-                name   = formula(item) % unknown_name(variable(place))
-                order  = formula(item) % orders(variable(place), solution % box % axis)
-                serial = findloc(reads == name, .true., dim = 1)
-
-                unknown_entry: if (serial == 0) then
-
-                   reads   = [reads, name]
-                   serial  = size(reads)
-                   highest = reshape([highest, order], [num_axes, serial])
-
-                end if unknown_entry
-
-                highest(:, serial) = max(highest(:, serial), order)
-
-             end do variables
-          end do readers
-
-          ! Each law fixes the unknown that it differentiates
-          ! most, or the one of most coordinates among equals. Two
-          ! laws over the whole manifold fix two unknowns, and the
-          ! law of the higher order is the first to take its own
-          fixed     = ''
-          law_order = 0
-
-          levels: do level = maxval([sum(highest, dim = 1), 0]), 0, -1
-             pairs: do item = 1, num_laws
-
-                ! An inequality fixes no unknown
-                if (this % constraints % laws(item) % inequality) cycle pairs
-
-                variable = formula(item) % variables()
-                variable = pack(variable, formula(item) % node(1, variable) /= COORDINATE)
-
-                if (maxval([(sum(formula(item) % orders(variable(place), solution % box % axis)), place = 1, size(variable))]) /= level) cycle pairs
-
-                extent = -1
-
-                derivatives: do place = 1, size(variable)
-
-                   name   = formula(item) % unknown_name(variable(place))
-                   order  = formula(item) % orders(variable(place), solution % box % axis)
-                   widest = count([(index(name(index(name, '('):), trim(solution % box % axis(direction))) > 0, direction = 1, num_axes)])
-
-                   ! A law over the whole manifold fixes no number, and
-                   ! no unknown that another such law has
-                   if (whole(item) .and. widest == 0) cycle derivatives
-                   if (whole(item) .and. any(whole .and. fixed == name .and. [(serial /= item, serial = 1, num_laws)])) cycle derivatives
-
-                   ! The higher order is taken, and of equal orders the
-                   ! one of more coordinates
-                   if (sum(order) < sum(law_order(:, item))) cycle derivatives
-                   if (sum(order) == sum(law_order(:, item)) .and. widest <= extent) cycle derivatives
-
-                   law_order(:, item) = order
-                   extent             = widest
-                   fixed(item)        = name
-
-                end do derivatives
-             end do pairs
-          end do levels
-
-          ! The degree and the continuity of every unknown
-          unknown_degree     = max(family % degree, 2 * highest - 1)
-          unknown_continuity = max(highest - 1, 0)
-
-          ! A law whose unknowns are all fixed by others fixes one
-          ! that no law does, as a constraint fixes its reaction.
-          ! That one takes the basis of the highest derivative in
-          ! the laws that read it
-          remaining_laws: do item = 1, num_laws
-
-             if (fixed(item) /= '' .or. this % constraints % laws(item) % inequality) cycle remaining_laws
-
-             serial = findloc([(all(fixed /= reads(place)) .and. index(reads(place), '()') == 0, place = 1, size(reads))], .true., dim = 1)
-
-             if (serial == 0) error stop 'unknowns: a law has no unknown to fix'
-
-             fixed(item) = reads(serial)
-             order       = 0
-
-             reading_laws: do place = 1, num_laws
-
-                variable = formula(place) % variables()
-
-                if (any([(formula(place) % unknown_name(variable(direction)) == reads(serial), direction = 1, size(variable))])) &
-                     & order = max(order, law_order(:, place))
-
-             end do reading_laws
-
-             unknown_degree(:, serial)     = unknown_degree(:, serial) - order
-             unknown_continuity(:, serial) = max(order - 1, 0) - order
-
-          end do remaining_laws
-
-          ! A law that gives an unknown as the derivative of another, as
-          ! a velocity, joins their bases along the other coordinates.
-          ! A chain of such laws is as long as their number at most
-          chains: do level = 1, num_laws
-             joined_bases: do item = 1, num_laws
-
-                if (this % constraints % laws(item) % inequality .or. .not. whole(item)) cycle joined_bases
-
-                variable    = formula(item) % variables()
-                variable    = pack(variable, formula(item) % node(1, variable) /= COORDINATE)
-                serials     = [(findloc(reads == formula(item) % unknown_name(variable(place)), .true., dim = 1), place = 1, size(variable))]
-                read_orders = reshape([(formula(item) % orders(variable(place), solution % box % axis), place = 1, size(variable))], [num_axes, size(variable)])
-
-                if (all(read_orders == 0)) cycle joined_bases
-
-                joined_axes: do direction = 1, num_axes
-
-                   if (any(read_orders(direction, :) > 0)) cycle joined_axes
-
-                   unknown_degree(direction, serials)     = maxval(unknown_degree(direction, serials))
-                   unknown_continuity(direction, serials) = maxval(unknown_continuity(direction, serials))
-
-                end do joined_axes
-             end do joined_bases
-          end do chains
-
-          variable = multiplier % variables()
-
-          multiplier_bases: do item = 1, num_laws
-
-             ! An inequality is a condition on the design alone, and its
-             ! multiplier is a number, whose degree nothing reads
-             design_condition: if (this % constraints % laws(item) % inequality) then
-
-                order = formula(item) % variables()
-
-                if (any([(index(formula(item) % unknown_name(order(place)), '()') == 0, place = 1, size(order))])) &
-                     & error stop 'unknowns: an inequality that reads a state or a coordinate is not written yet'
-                if (index(multiplier % unknown_name(variable(item)), '()') == 0) error stop 'unknowns: the multiplier of an inequality is a number'
-
-                call solution % add_unknown(multiplier % unknown_name(variable(item)), spread(0, 1, num_axes), spread(0, 1, num_axes))
-                cycle multiplier_bases
-
-             end if design_condition
-
-             ! Along a coordinate, the basis of the highest derivative
-             ! that the law has there, of the unknown it fixes, or
-             ! of another that has a higher one
-             serial     = findloc(reads == fixed(item), .true., dim = 1)
-             order      = law_order(:, item)
-             degree     = unknown_degree(:, serial) - order
-             continuity = unknown_continuity(:, serial) - order
-             serials    = formula(item) % variables()
-
-             law_variables: do place = 1, size(serials)
-
-                if (formula(item) % node(1, serials(place)) == COORDINATE) cycle law_variables
-
-                serial      = findloc(reads == formula(item) % unknown_name(serials(place)), .true., dim = 1)
-                read_orders = reshape(formula(item) % orders(serials(place), solution % box % axis), [num_axes, 1])
-
-                law_axes: do direction = 1, num_axes
-
-                   if (read_orders(direction, 1) <= order(direction)) cycle law_axes
-
-                   order(direction)      = read_orders(direction, 1)
-                   degree(direction)     = unknown_degree(direction, serial) - order(direction)
-                   continuity(direction) = unknown_continuity(direction, serial) - order(direction)
-
-                end do law_axes
-             end do law_variables
-
-             call solution % add_unknown(multiplier % unknown_name(variable(item)), degree, continuity)
-
-          end do multiplier_bases
-
-          allocate(solution % block(num_laws), source = MULTIPLIERS)
-
-          ! The states, which the laws fix, and then the design
-          blocks: do part = STATES, DESIGN
-             block_unknowns: do item = 1, size(reads)
-
-                if (any(fixed == reads(item)) .neqv. part == STATES) cycle block_unknowns
-
-                call solution % add_unknown(reads(item), unknown_degree(:, item), unknown_continuity(:, item))
-                solution % block = [solution % block, part]
-
-             end do block_unknowns
-          end do blocks
-
-          solution % num_points = max(family % degree, 2 * maxval([highest, 0]) - 1) + 1
-          allocate(solution % numbers(solution % last_number(size(reads) + num_laws + 1)), source = 0.0_dp)
-
-       class default
-
-          error stop 'unknowns: only the polynomial basis is written yet'
-
-       end select
 
     end select
 

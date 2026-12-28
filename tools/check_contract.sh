@@ -56,6 +56,7 @@ compile maths/concrete operation_polynomial operation_discrete_field operation_s
 compile maths/concrete operation_continuous_field operation_expression operation_polynomial operation_sparse
 compile maths/concrete operation_continuous_evaluation operation_continuous_field operation_expression \
         operation_polynomial operation_sparse
+compile maths/concrete operation_continuous_unknowns operation_continuous_field operation_expression operation_polynomial
 compile maths/concrete operation_continuous_lagrangian operation_continuous_field operation_expression \
         operation_polynomial operation_sparse graph_structure
 
