@@ -96,7 +96,7 @@ program physics/concrete front_end
 echo " PASS : the front end links"
 program physics/concrete decay
 run decay
-for motion in forced_oscillator pais_uhlenbeck mass_on_circle van_der_pol van_der_pol_pendulum euler_bernoulli_beam_optimization stochastic_van_der_pol flower_stem triple_pendulum orbiting_satellite satellite_attitude rigid_aircraft elastic_beams elastic_hypotheses taylor_green_vortex airfoil_wake gas_stream van_der_pol_learner rotor_blade cantilever_sheet lifting_wing airplane; do
+for motion in forced_oscillator pais_uhlenbeck mass_on_circle van_der_pol van_der_pol_pendulum euler_bernoulli_beam_optimization stochastic_van_der_pol flower_stem triple_pendulum orbiting_satellite satellite_attitude rigid_aircraft elastic_beams elastic_hypotheses taylor_green_vortex airfoil_wake gas_stream van_der_pol_learner rotor_blade rotor_flight cantilever_sheet lifting_wing airplane; do
     program physics/concrete $motion
     run $motion
 done
