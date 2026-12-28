@@ -347,7 +347,11 @@ contains
   end function nonzeros
 
   !=====================================================================!
-  ! The step dz of GMRES.
+  ! The step dz of GMRES: H dz = -g at z. Each vector of its basis is
+  ! the action of the second partials on the one before, made orthogonal
+  ! to all of them, twice, so that rounding leaves no part along them.
+  ! It ends when the residual is at the rounding of g, or when the basis
+  ! has as many vectors as g has numbers.
   !=====================================================================!
 
   impure function gmres_solve(this, L, z, g) result(dz)
@@ -355,13 +359,79 @@ contains
     class(gmres)     , intent(inout) :: this
     class(lagrangian), intent(in)    :: L
     class(field)     , intent(in)    :: z, g
-    class(field)     , allocatable   :: dz
-    class(field)     , allocatable   :: v, Hv
+    class(field)     , allocatable   :: dz, basis(:), Hv
+    real(dp)         , allocatable   :: triangle(:,:), left(:), cosine(:), sine(:)
+    real(dp)                         :: size_of_g, overlap, length
+    integer                          :: num_numbers, num_vectors, vector, row, repeat
 
-    v  = g
-    Hv = L % second_partial(z, v)
+    if (allocated(this % inner)) error stop 'gmres: a preconditioner is not written yet'
 
-    error stop 'gmres_solve: its body is not written yet; the interface states only its contract'
+    num_numbers = size(g % values())
+    size_of_g   = sqrt(g % manifold % inner_product(g, g))
+    allocate(dz, source = z)
+    call dz % multiply(0.0_dp)
+
+    if (size_of_g == 0.0_dp) return
+
+    allocate(basis(num_numbers + 1), source = g)
+    allocate(triangle(num_numbers + 1, num_numbers), left(num_numbers + 1), cosine(num_numbers), sine(num_numbers), source = 0.0_dp)
+    call basis(1) % multiply(-1.0_dp / size_of_g)
+    left(1) = size_of_g
+
+    vectors: do vector = 1, num_numbers
+
+       num_vectors = vector
+
+       if (allocated(Hv)) deallocate(Hv)
+
+       allocate(Hv, source = L % second_partial(z, basis(vector)))
+
+       ! Orthogonal to the vectors before it; the next place in
+       ! the basis has the part along each of them
+       repeats: do repeat = 1, 2
+          parts: do row = 1, vector
+
+             overlap               = g % manifold % inner_product(Hv, basis(row))
+             triangle(row, vector) = triangle(row, vector) + overlap
+             call basis(vector + 1) % multiply(0.0_dp)
+             call basis(vector + 1) % add(basis(row))
+             call basis(vector + 1) % multiply(-overlap)
+             call Hv % add(basis(vector + 1))
+
+          end do parts
+       end do repeats
+
+       length = sqrt(g % manifold % inner_product(Hv, Hv))
+
+       ! The rotations make the matrix of the parts triangular
+       rotations: do row = 1, vector - 1
+          triangle(row:row + 1, vector) = [cosine(row) * triangle(row, vector) + sine(row) * triangle(row + 1, vector), &
+               &                           cosine(row) * triangle(row + 1, vector) - sine(row) * triangle(row, vector)]
+       end do rotations
+
+       overlap                  = hypot(triangle(vector, vector), length)
+       cosine(vector)           = triangle(vector, vector) / overlap
+       sine(vector)             = length / overlap
+       triangle(vector, vector) = overlap
+       left(vector + 1)         = -sine(vector) * left(vector)
+       left(vector) = cosine(vector) * left(vector)
+
+       if (abs(left(vector + 1)) <= epsilon(1.0_dp) * size_of_g) exit vectors
+
+       call basis(vector + 1) % multiply(0.0_dp)
+       call basis(vector + 1) % add(Hv)
+       call basis(vector + 1) % multiply(1.0_dp / length)
+
+    end do vectors
+
+    ! The step, the sum of the vectors
+    solution: do vector = num_vectors, 1, -1
+
+       left(vector) = (left(vector) - dot_product(triangle(vector, vector + 1:num_vectors), left(vector + 1:num_vectors))) / triangle(vector, vector)
+       call basis(vector) % multiply(left(vector))
+       call dz % add(basis(vector))
+
+    end do solution
 
   end function gmres_solve
 

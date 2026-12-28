@@ -356,7 +356,15 @@ contains
     class(residual)  , intent(in)    :: law
     class(field)     , intent(in)    :: multiplier
 
-    error stop 'construct: its body is not written yet; the interface states only its contract'
+    if (size(law % laws) /= 1) error stop 'construct: each law has a multiplier of its own'
+
+    if (allocated(this % J))      deallocate(this % J)
+    if (allocated(this % r))      deallocate(this % r)
+    if (allocated(this % lambda)) deallocate(this % lambda)
+
+    allocate(this % r, source = law)
+    allocate(this % lambda, source = multiplier)
+    this % manifold => multiplier % manifold
 
   end subroutine construct
 
@@ -390,13 +398,15 @@ contains
   ! Adds to the Lagrangian. The sum of two Lagrangians is their
   ! assembly: the objectives are added, and the laws of both apply. A
   ! field that both read is one unknown. Any other field is added to the
-  ! objective.
+  ! objective. An empty Lagrangian takes the manifold of what is added.
   !=====================================================================!
 
   impure subroutine lagrangian_add(this, other)
 
     class(lagrangian), intent(inout) :: this
     class(field)     , intent(in)    :: other
+
+    if (.not. associated(this % manifold)) this % manifold => other % manifold
 
     select type (other)
     class is (lagrangian)
@@ -436,7 +446,8 @@ contains
   ! Joins the laws of other and their multipliers after those of this
   ! Lagrangian, in the order written. A term that both have, the same
   ! law with the same multiplier, enters once, so two objectives under
-  ! one physics share its laws.
+  ! one physics share its laws. That is not written yet: a multiplier
+  ! that enters twice stops the program when its unknowns are read.
   !=====================================================================!
 
   impure subroutine join_laws(this, other)
@@ -444,7 +455,19 @@ contains
     class(lagrangian), intent(inout) :: this
     class(lagrangian), intent(in)    :: other
 
-    error stop 'join_laws: its body is not written yet; the interface states only its contract'
+    if (.not. allocated(other % r)) return
+
+    joined: if (allocated(this % r)) then
+
+       call this % r % add(other % r)
+       call this % lambda % add(other % lambda)
+
+    else
+
+       allocate(this % r, source = other % r)
+       allocate(this % lambda, source = other % lambda)
+
+    end if joined
 
   end subroutine join_laws
 

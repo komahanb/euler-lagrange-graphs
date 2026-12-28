@@ -243,12 +243,12 @@ contains
   ! is then reversed. The pattern of the matrix is symmetric.
   !=====================================================================!
 
-  impure subroutine order_columns(this)
+  pure subroutine order_columns(this)
 
     class(sparse_matrix), intent(inout) :: this
     integer                             :: degree(this % num_rows), next(this % num_rows)
     logical                             :: placed(this % num_rows)
-    integer                             :: head, tail, item, column, entry, start, least, trial
+    integer                             :: head, tail, item, column, entry, start, least, trial, current, opening
 
     degree = this % first(2:) - this % first(:this % num_rows)
     placed = .false.
@@ -263,7 +263,49 @@ contains
        ends: do trial = 1, 2
 
           tail = head - 1
-          call reach(start)
+
+          ! Places the start and all that are reached from it
+          tail          = tail + 1
+          next(tail)    = start
+          placed(start) = .true.
+          current       = tail
+
+          queue: do while (current <= tail)
+
+             opening = tail + 1
+
+             neighbours: do entry = this % first(next(current)), this % first(next(current) + 1) - 1
+
+                if (placed(this % row(entry))) cycle neighbours
+
+                tail                      = tail + 1
+                next(tail)                = this % row(entry)
+                placed(this % row(entry)) = .true.
+
+             end do neighbours
+
+             ! Those of least neighbours first
+             sorted: do item = opening + 1, tail
+
+                least  = next(item)
+                column = item - 1
+
+                shift: do while (column >= opening)
+
+                   if (degree(next(column)) <= degree(least)) exit shift
+
+                   next(column + 1) = next(column)
+                   column = column - 1
+
+                end do shift
+
+                next(column + 1) = least
+
+             end do sorted
+
+             current = current + 1
+
+          end do queue
 
           again: if (trial == 1) then
 
@@ -280,61 +322,6 @@ contains
 
     this % order = next(this % num_rows:1:-1)
 
-  contains
-
-    !===================================================================!
-    ! Places a column and all that are reached from it.
-    !===================================================================!
-
-    impure subroutine reach(from)
-
-      integer, intent(in) :: from
-      integer             :: at, begin
-
-      tail         = tail + 1
-      next(tail)   = from
-      placed(from) = .true.
-      at           = tail
-
-      queue: do while (at <= tail)
-
-         begin = tail + 1
-
-         neighbours: do entry = this % first(next(at)), this % first(next(at) + 1) - 1
-
-            if (placed(this % row(entry))) cycle neighbours
-
-            tail                      = tail + 1
-            next(tail)                = this % row(entry)
-            placed(this % row(entry)) = .true.
-
-         end do neighbours
-
-         ! Those of least neighbours first
-         sorted: do item = begin + 1, tail
-
-            least  = next(item)
-            column = item - 1
-
-            shift: do while (column >= begin)
-
-               if (degree(next(column)) <= degree(least)) exit shift
-
-               next(column + 1) = next(column)
-               column = column - 1
-
-            end do shift
-
-            next(column + 1) = least
-
-         end do sorted
-
-         at = at + 1
-
-      end do queue
-
-    end subroutine reach
-
   end subroutine order_columns
 
   !=====================================================================!
@@ -342,7 +329,7 @@ contains
   ! above the rounding of its own entries.
   !=====================================================================!
 
-  impure subroutine factor(this, singular)
+  pure subroutine factor(this, singular)
 
     class(sparse_matrix), intent(inout) :: this
     logical             , intent(out)   :: singular

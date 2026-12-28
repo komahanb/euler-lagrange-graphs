@@ -1481,19 +1481,33 @@ contains
   !=====================================================================!
   ! Joins the laws of other after these, so that all of them apply. A
   ! law that both have, the same equation on the same slice, enters
-  ! once. Only a law joins a law: a field that is added to a residual is
-  ! a law that misses its slice.
+  ! once; that is not written yet, so such a law enters twice. Only a
+  ! law joins a law: a field that is added to a residual is a law that
+  ! misses its slice.
   !=====================================================================!
 
   impure subroutine residual_add(this, other)
 
     class(residual), intent(inout) :: this
     class(field)   , intent(in)    :: other
+    type(law)      , allocatable   :: laws(:)
+    integer                        :: number, num_present
 
     select type (other)
     class is (residual)
 
-       error stop 'residual_add: its body is not written yet; the interface states only its contract'
+       num_present = size(this % laws)
+       allocate(laws(num_present + size(other % laws)))
+
+       present_laws: do number = 1, num_present
+          laws(number) = this % laws(number)
+       end do present_laws
+
+       added_laws: do number = 1, size(other % laws)
+          laws(num_present + number) = other % laws(number)
+       end do added_laws
+
+       call move_alloc(laws, this % laws)
 
     class default
 

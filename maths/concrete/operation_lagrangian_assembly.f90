@@ -246,7 +246,7 @@ contains
   ! entries that are not summed yet.
   !=====================================================================!
 
-  impure subroutine evaluate(this, z, value, partial, second_partials)
+  pure subroutine evaluate(this, z, value, partial, second_partials)
 
     class(lagrangian_assembly), intent(in)              :: this
     real(dp)                  , intent(in)              :: z(:)
@@ -267,7 +267,7 @@ contains
     end if restart
 
     terms: do item = 1, size(this % term)
-       call add(this % term(item))
+       call add(this % term(item), value, partial, second_partials)
     end do terms
 
   contains
@@ -276,12 +276,15 @@ contains
     ! Adds one term, cell after cell.
     !===================================================================!
 
-    impure subroutine add(term)
+    pure subroutine add(term, value, partial, second_partials)
 
-      type(lagrangian_term), intent(in)  :: term
-      integer              , allocatable :: variable(:), orders(:,:), reads(:)
-      integer                            :: cell(NUM_AXES), count(NUM_AXES)
-      integer                            :: direction, row, serial
+      type(lagrangian_term), intent(in)              :: term
+      real(dp)             , intent(inout)           :: value
+      real(dp)             , intent(inout), optional :: partial(:)
+      type(sparse_matrix)  , intent(inout), optional :: second_partials
+      integer              , allocatable             :: variable(:), orders(:,:), reads(:)
+      integer                                        :: cell(NUM_AXES), count(NUM_AXES)
+      integer                                        :: direction, row, serial
 
       variable = term % integrand % variables()
       allocate(orders(size(this % coordinate), size(variable)), reads(size(variable)))
@@ -321,7 +324,7 @@ contains
 
          end do places
 
-         call add_cell(term, reads, orders, cell)
+         call add_cell(term, reads, orders, cell, value, partial, second_partials)
 
       end do cells
 
@@ -331,15 +334,18 @@ contains
     ! Adds the integral of a term over one cell.
     !===================================================================!
 
-    impure subroutine add_cell(term, reads, orders, cell)
+    pure subroutine add_cell(term, reads, orders, cell, value, partial, second_partials)
 
-      type(lagrangian_term), intent(in)  :: term
-      integer              , intent(in)  :: reads(:), orders(:,:), cell(NUM_AXES)
-      real(dp)             , allocatable :: points(:,:), weights(:), x(:,:), v(:), g(:,:), h(:,:,:)
-      real(dp)             , allocatable :: table(:,:), weighted(:,:)
-      real(dp)             , allocatable :: tables(:,:,:)
-      integer              , allocatable :: places(:,:), num_local(:)
-      integer                            :: row, column, point
+      type(lagrangian_term), intent(in)              :: term
+      integer              , intent(in)              :: reads(:), orders(:,:), cell(NUM_AXES)
+      real(dp)             , intent(inout)           :: value
+      real(dp)             , intent(inout), optional :: partial(:)
+      type(sparse_matrix)  , intent(inout), optional :: second_partials
+      real(dp)             , allocatable             :: points(:,:), weights(:), x(:,:), v(:), g(:,:), h(:,:,:)
+      real(dp)             , allocatable             :: table(:,:), weighted(:,:)
+      real(dp)             , allocatable             :: tables(:,:,:)
+      integer              , allocatable             :: places(:,:), num_local(:)
+      integer                                        :: row, column, point
 
       call cell_points(term, cell, points, weights)
       allocate(x(size(weights), size(reads)), v(size(weights)), g(size(weights), size(reads)))

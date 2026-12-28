@@ -27,21 +27,23 @@ module operation_field_functions
   private
   public :: integral, sin, cos, exp, log, tanh, sqrt, max, heaviside, normalized_cosh
 
+  interface
+
+     !----------------------------------------------------------------!
+     ! Interface for the integral of integrand over omega, or over any
+     ! portion of it; its body is in operation_field_integral, since it
+     ! reads the kind of the field.
+     !----------------------------------------------------------------!
+
+     module impure function integral(integrand, omega) result(total)
+       class(field)   , intent(in)         :: integrand
+       class(manifold), intent(in), target :: omega
+       class(field)   , allocatable        :: total
+     end function integral
+
+  end interface
+
 contains
-
-  !=====================================================================!
-  ! The integral of integrand over omega, or over any portion of it.
-  !=====================================================================!
-
-  impure function integral(integrand, omega) result(total)
-
-    class(field)   , intent(in)         :: integrand
-    class(manifold), intent(in), target :: omega
-    class(field)   , allocatable        :: total
-
-    error stop 'integral: its body is not written yet; the interface states only its contract'
-
-  end function integral
 
   !=====================================================================!
   ! The sine of angle at each point.

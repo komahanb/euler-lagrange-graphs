@@ -56,9 +56,8 @@ contains
        z % outcome % stationarity = sqrt(g % manifold % inner_product(g, g))
        z % outcome % estimate     = abs(L % estimate(z))
 
-       ! The step, and the change it makes in the Lagrangian,
-       ! -<g, dz>/2: the error of the iteration in the objective
-       call g % multiply(-1.0_dp)
+       ! The step, H dz = -g, and the change it makes in the Lagrangian,
+       ! <g, dz>/2: the error of the iteration in the objective
        dz     = this % solver % solve(L, z, g)
        change = 0.5_dp * abs(g % manifold % inner_product(g, dz))
        call z % add(dz)
