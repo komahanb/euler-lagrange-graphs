@@ -54,7 +54,7 @@ compile maths/concrete operation_polynomial operation_discrete_field operation_s
 compile maths/concrete operation_lagrangian_assembly operation_expression operation_polynomial operation_sparse_matrix
 compile maths/concrete operation_assembly_newton operation_lagrangian_assembly operation_sparse_matrix
 compile maths/concrete operation_continuous_field operation_discrete_field operation_expression operation_lagrangian_assembly \
-        operation_sparse_matrix
+        operation_sparse_matrix operation_assembly_newton
 compile maths/concrete operation_continuous_lagrangian operation_continuous_field operation_expression \
         operation_polynomial operation_sparse_matrix operation_lagrangian_assembly graph_structure
 

@@ -227,7 +227,8 @@ contains
 
   !=====================================================================!
   ! Combines this expression with another by an operator: this is the
-  ! left operand, and other the right one.
+  ! left operand, and other the right one. An empty expression adds
+  ! nothing to a sum.
   !=====================================================================!
 
   pure subroutine combine(this, operation, other)
@@ -237,6 +238,8 @@ contains
     class(expression), intent(in)    :: other
     integer                          :: place(other % num_nodes)
     integer                          :: item, left, right, first
+
+    if (operation == SUM .and. other % root == 0) return
 
     first = this % root
 
@@ -251,17 +254,21 @@ contains
           left = place(left)
        end if names
 
-       operands: if (other % node(1, item) == DERIVATIVE) then
+       right_operand: if (other % node(1, item) == DERIVATIVE) then
           call this % append_name(other % name(other % node(3, item)), right)
        else if (other % node(1, item) > DERIVATIVE .and. other % node(1, item) < POWER) then
           right = place(right)
-       end if operands
+       end if right_operand
 
        call this % append(other % node(1, item), left, right, other % number(item), place(item))
 
     end do nodes
 
-    call this % append_operator(operation, first, place(other % root), this % root)
+    operands: if (operation == SUM .and. first == 0) then
+       this % root = place(other % root)
+    else
+       call this % append_operator(operation, first, place(other % root), this % root)
+    end if operands
 
   end subroutine combine
 

@@ -88,6 +88,7 @@ module operation_lagrangian_assembly
      procedure :: add_coordinate   ! its line, and the cells on it
      procedure :: add_unknown      ! its name, its degrees and its continuities
      procedure :: add_term         ! an expression, and where it applies
+     procedure :: add              ! the terms of another, with their coordinates
      procedure :: numbers          ! the first and the last number of an unknown
      procedure :: evaluate         ! the Lagrangian, and its first and second partials in the solution
 
@@ -221,6 +222,42 @@ contains
     call move_alloc(terms, this % term)
 
   end subroutine add_term
+
+  !=====================================================================!
+  ! Adds the terms of other, each where it applies, and the coordinates
+  ! that only other has.
+  !=====================================================================!
+
+  pure subroutine add(this, other)
+
+    class(lagrangian_assembly), intent(inout) :: this
+    class(lagrangian_assembly), intent(in)    :: other
+    integer                                   :: direction, item, num_axes
+
+    if (.not. allocated(other % term)) return
+    if (.not. allocated(this % coordinate)) allocate(this % coordinate(0))
+
+    num_axes = size(other % coordinate)
+
+    axes: do direction = 1, num_axes
+
+       if (any(this % coordinate == other % coordinate(direction))) cycle axes
+
+       associate (line => other % line(direction))
+         call this % add_coordinate(other % coordinate(direction), line % first, line % last, line % num_cells)
+       end associate
+
+    end do axes
+
+    terms: do item = 1, size(other % term)
+
+       associate (term => other % term(item))
+         call this % add_term(term % integrand, pack(other % coordinate, term % fixed(:num_axes)), pack(term % at(:num_axes), term % fixed(:num_axes)))
+       end associate
+
+    end do terms
+
+  end subroutine add
 
   !=====================================================================!
   ! The first and the last number of an unknown in the solution.

@@ -11,10 +11,9 @@ module operation_continuous_field
   use iso_fortran_env              , only : dp => real64
   use graph_incidence              , only : incidence_graph
   use operation_field              , only : manifold, field, residual
-  use operation_field_functions    , only : integral
-  use operation_sparse_matrix      , only : sparse_matrix
+  use operation_assembly_newton    , only : newton
   use operation_discrete_field     , only : discrete_manifold, discrete_field
-  use operation_lagrangian_assembly, only : lagrangian_assembly
+  use operation_lagrangian_assembly, only : lagrangian_assembly, NUM_AXES
   use operation_expression         , only : expression, NAME_LENGTH, ADDITION => SUM, MULTIPLICATION => PRODUCT, DIVISION => QUOTIENT, &
        & UNKNOWN_NODE => UNKNOWN, COORDINATE_NODE => COORDINATE, STEP => HEAVISIDE
 
@@ -109,56 +108,27 @@ contains
 
     class(continuous_field), intent(inout) :: this
     class(field)           , intent(in)    :: other
-    integer                                :: item, direction
 
     select type (other)
     class is (continuous_field)
 
        if (.not. associated(this % manifold)) this % manifold => other % manifold
 
-       numbers: if (allocated(this % numbers) .and. allocated(other % numbers)) then
+       if (allocated(this % numbers) .neqv. allocated(other % numbers)) &
+            & error stop 'continuous_add: the numbers of unknowns and an expression are not added'
+
+       numbers: if (allocated(this % numbers)) then
 
           if (size(this % numbers) /= size(other % numbers)) error stop 'continuous_add: the two fields are on two bases'
 
           this % numbers = this % numbers + other % numbers
-          return
 
-       else if (allocated(this % numbers) .or. allocated(other % numbers)) then
+       else
 
-          error stop 'continuous_add: the numbers of unknowns and an expression are not added'
+          call this % formula % combine(ADDITION, other % formula)
+          call this % assembly % add(other % assembly)
 
        end if numbers
-
-       formulas: if (this % formula % root == 0) then
-          this % formula = other % formula
-       else if (other % formula % root /= 0) then
-          call this % formula % combine(ADDITION, other % formula)
-       end if formulas
-
-       integrals: if (.not. allocated(this % assembly % coordinate)) then
-          this % assembly = other % assembly
-       else if (allocated(other % assembly % term)) then
-
-          axes: do direction = 1, size(other % assembly % coordinate)
-
-             if (any(this % assembly % coordinate == other % assembly % coordinate(direction))) cycle axes
-
-             associate (line => other % assembly % line(direction))
-               call this % assembly % add_coordinate(other % assembly % coordinate(direction), line % first, line % last, line % num_cells)
-             end associate
-
-          end do axes
-
-          terms: do item = 1, size(other % assembly % term)
-
-             associate (term => other % assembly % term(item), axes_of_other => size(other % assembly % coordinate))
-               call this % assembly % add_term(term % integrand, pack(other % assembly % coordinate, term % fixed(:axes_of_other)), &
-                    & pack(term % at(:axes_of_other), term % fixed(:axes_of_other)))
-             end associate
-
-          end do terms
-
-       end if integrals
 
     class is (discrete_field)
        call this % add(other % prolongation(this % manifold))
@@ -215,11 +185,7 @@ contains
 
     call constant % append_number(value)
 
-    formulas: if (this % formula % root == 0) then
-       this % formula = constant
-    else
-       call this % formula % combine(ADDITION, constant)
-    end if formulas
+    call this % formula % combine(ADDITION, constant)
 
   end subroutine continuous_add_constant
 
@@ -467,6 +433,7 @@ contains
     class(continuous_field), intent(in)    :: this
     class(field)           , intent(inout) :: solution
     integer                                :: item, place, range(2), solution_range(2)
+    logical                                :: same_basis(NUM_AXES)
 
     select type (solution)
     class is (continuous_field)
@@ -479,9 +446,14 @@ contains
 
           associate (own => this % assembly % unknown(item), other => solution % assembly % unknown(place))
 
-            if (any(own % argument .neqv. other % argument) .or. any(own % argument .and. (own % basis % num_cells /= other % basis % num_cells &
-                 & .or. own % basis % degree /= other % basis % degree .or. own % basis % continuity /= other % basis % continuity))) &
-                 & error stop 'continuous_provide_values: a solution on another basis is not written yet'
+            ! The two bases are compared along each coordinate
+            same_basis = own % basis % num_cells == other % basis % num_cells   ! as many cells
+            same_basis = same_basis .and. own % basis % degree == other % basis % degree   ! the same degree
+            same_basis = same_basis .and. own % basis % continuity == other % basis % continuity   ! as many derivatives joined
+            same_basis = same_basis .or. .not. own % argument   ! a coordinate that is no argument has no basis
+            same_basis = same_basis .and. (own % argument .eqv. other % argument)   ! the same arguments
+
+            if (.not. all(same_basis)) error stop 'continuous_provide_values: a solution on another basis is not written yet'
 
             range          = this % assembly % numbers(own % name)
             solution_range = solution % assembly % numbers(other % name)
@@ -503,51 +475,35 @@ contains
 
   !=====================================================================!
   ! Gives the unknowns of the solution the values where these laws
-  ! hold: where the integral of half the squares of the equations is
-  ! least. It is quadratic, so one step of Newton's method gives them.
-  ! An unknown that no law reads keeps its own.
+  ! hold: where the objective, the integral of half the square of each
+  ! equation, is least. An unknown that no law reads keeps its own.
   !=====================================================================!
 
   impure subroutine continuous_law_values(this, solution)
 
     class(continuous_residual), intent(in)    :: this
     class(field)              , intent(inout) :: solution
-    type(continuous_field)                    :: squares
-    type(sparse_matrix)                       :: matrix
-    real(dp)                  , allocatable   :: partial(:)
-    real(dp)                                  :: total
+    type(continuous_field)                    :: objective
+    type(newton)                              :: solver
     integer                                   :: item
-    logical                                   :: singular
+
+    if (any(this % laws % inequality)) error stop 'continuous_law_values: an inequality gives no value'
 
     select type (solution)
     class is (continuous_field)
 
-       squares % manifold => solution % manifold
-       squares % assembly = solution % assembly
+       ! The objective, on the bases of the solution
+       objective % assembly = solution % assembly
 
-       if (allocated(squares % assembly % term)) deallocate(squares % assembly % term)
+       if (allocated(objective % assembly % term)) deallocate(objective % assembly % term)
 
        laws: do item = 1, size(this % laws)
-
-          if (this % laws(item) % inequality) error stop 'continuous_law_values: an inequality gives no value'
-
-          call squares % add(integral(this % laws(item) % equation ** 2 / 2.0_dp, this % laws(item) % slice))
-
+          call objective % add(this % laws(item) % slice % integral(this % laws(item) % equation ** 2 / 2.0_dp))
        end do laws
 
-       allocate(partial(size(solution % numbers)))
-       call squares % assembly % evaluate(solution % numbers, total, partial, matrix)
+       call solver % minimize(objective % assembly, solution % numbers)
 
-       unread_unknowns: do item = 1, size(partial)
-          if (all(matrix % row(:matrix % num_entries) /= item)) call matrix % add([item], [item], reshape([1.0_dp], [1, 1]))
-       end do unread_unknowns
-
-       call matrix % complete()
-       call matrix % factor(singular)
-
-       if (singular) error stop 'continuous_law_values: the laws do not determine every unknown that they read'
-
-       solution % numbers = solution % numbers - matrix % solve(partial)
+       if (.not. solver % converged) error stop 'continuous_law_values: the laws do not determine every unknown that they read'
 
     class default
 
@@ -627,7 +583,7 @@ contains
     class(field)              , intent(in)  :: left, right
     real(dp)                                :: product
     type(continuous_manifold) , target      :: portion
-    type(continuous_field)                  :: total, square
+    type(continuous_field)                  :: total, integrand
     type(expression)                        :: half
     real(dp)                  , allocatable :: partial(:)
     real(dp)                                :: before
@@ -682,11 +638,11 @@ contains
 
                   where (.not. unknown % argument(:num_axes)) portion % assembly % line(:num_axes) % last = portion % assembly % line(:num_axes) % first
 
-                  square % formula = expression()
-                  call square % formula % append_leaf(UNKNOWN_NODE, unknown % name)
-                  call square % formula % raise(2.0_dp)
-                  call square % formula % combine(MULTIPLICATION, half)
-                  call total % add(portion % integral(square))
+                  integrand % formula = expression()
+                  call integrand % formula % append_leaf(UNKNOWN_NODE, unknown % name)
+                  call integrand % formula % raise(2.0_dp)
+                  call integrand % formula % combine(MULTIPLICATION, half)
+                  call total % add(portion % integral(integrand))
 
                 end associate
 

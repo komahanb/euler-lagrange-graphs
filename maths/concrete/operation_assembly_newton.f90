@@ -9,7 +9,7 @@
 ! it cannot fall below their rounding, epsilon |d2L/dz2| |solution|.
 ! The method goes on while the partial falls, and it has converged when
 ! the partial is at that rounding. A step that does not make the
-! partial fall is halved.
+! partial fall is halved. A number that no term reads keeps its value.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -56,6 +56,7 @@ contains
     type(sparse_matrix)                                  :: matrix
     real(dp)                 , dimension(size(solution)) :: partial, trial, step
     real(dp)                                             :: value, length, before
+    integer                                              :: item
     logical                                              :: singular
 
     this % converged = .false.
@@ -71,6 +72,13 @@ contains
 
        if (this % converged) exit steps
 
+       ! The row of a number that no term reads says that it does not
+       ! change
+       unread_numbers: do item = 1, size(solution)
+          if (all(matrix % row(:matrix % num_entries) /= item)) call matrix % add([item], [item], reshape([1.0_dp], [1, 1]))
+       end do unread_numbers
+
+       call matrix % complete()
        call matrix % factor(singular)
 
        if (singular) exit steps

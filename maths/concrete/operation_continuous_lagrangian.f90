@@ -230,8 +230,15 @@ contains
                    order  = formula(item) % orders(variable(place), solution % assembly % coordinate)
                    widest = count([(index(name(index(name, '('):), trim(solution % assembly % coordinate(direction))) > 0, direction = 1, num_axes)])
 
-                   if (whole(item) .and. (widest == 0 .or. any(whole .and. fixed == name .and. [(serial /= item, serial = 1, num_laws)]))) cycle derivatives
-                   if (sum(order) < sum(law_order(:, item)) .or. (sum(order) == sum(law_order(:, item)) .and. widest <= extent)) cycle derivatives
+                   ! A law over the whole manifold fixes no number, and
+                   ! no unknown that another such law has
+                   if (whole(item) .and. widest == 0) cycle derivatives
+                   if (whole(item) .and. any(whole .and. fixed == name .and. [(serial /= item, serial = 1, num_laws)])) cycle derivatives
+
+                   ! The higher order is taken, and of equal orders the
+                   ! one of more coordinates
+                   if (sum(order) < sum(law_order(:, item))) cycle derivatives
+                   if (sum(order) == sum(law_order(:, item)) .and. widest <= extent) cycle derivatives
 
                    law_order(:, item) = order
                    extent             = widest
@@ -300,14 +307,7 @@ contains
 
           ! The terms: the integrals, and each law with its
           ! multiplier on its slice, a coordinate at a point fixed
-          integrals: do item = 1, num_terms
-
-             associate (term => objective % assembly % term(item), axes_of_term => size(objective % assembly % coordinate))
-               call solution % assembly % add_term(term % integrand, pack(objective % assembly % coordinate, term % fixed(:axes_of_term)), &
-                    & pack(term % at(:axes_of_term), term % fixed(:axes_of_term)))
-             end associate
-
-          end do integrals
+          call solution % assembly % add(objective % assembly)
 
           variable = multiplier % variables()
 
