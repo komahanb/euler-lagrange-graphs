@@ -231,14 +231,14 @@ contains
 
             serial = unknown_index(item, variable(place))
 
-            unlisted: if (serial == 0) then
+            names_entry: if (serial == 0) then
 
                name    = formula(item) % unknown_name(variable(place))
                names   = [names, name]
                serial  = size(names)
                highest = reshape([highest, spread(0, 1, num_axes)], [num_axes, serial])
 
-            end if unlisted
+            end if names_entry
 
             highest(:, serial) = max(highest(:, serial), variable_orders(item, variable(place)))
 

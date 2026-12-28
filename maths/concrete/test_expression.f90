@@ -121,6 +121,16 @@ program test_expression
   if (abs(value(1) - 1) > 1.0e-15_dp .or. abs(value(2) * 450 / (cosh(30.0_dp) - 1) - 1) > 1.0e-14_dp .or. any(above /= [0, 1])) &
        & error stop ' FAIL : the normalized hyperbolic cosine, or the step'
 
+  ! The power 0 of a coordinate is 1 also at 0, and its slope is 0
+  formula = expression()
+  call formula % append_leaf(COORDINATE, 'x')
+  state = formula
+  call formula % raise(0.0_dp)
+  call formula % combine(SUM, state)
+  call formula % evaluate(reshape([0.0_dp, 2.0_dp], [2, 1]), value, gradient(:, :1))
+
+  if (any(value /= [1, 3]) .or. any(gradient(:, 1) /= 1)) error stop ' FAIL : the power 0 of an expression'
+
   print '(a)', ' PASS : the functions of an expression'
 
   ! (s u) ** 4 + exp(s u): three partials in the state u and two in the

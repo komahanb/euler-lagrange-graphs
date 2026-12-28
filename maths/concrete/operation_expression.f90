@@ -219,6 +219,8 @@ contains
        call this % append(CONSTANT, 0, 0, numbers(1) + numbers(2), place)
     else if (operation == PRODUCT .and. all(constants)) then
        call this % append(CONSTANT, 0, 0, numbers(1) * numbers(2), place)
+    else if (operation == QUOTIENT .and. all(constants) .and. numbers(2) /= 0.0_dp) then
+       call this % append(CONSTANT, 0, 0, numbers(1) / numbers(2), place)
     else
        call this % append(operation, left, right, 0.0_dp, place)
     end if identities
@@ -308,8 +310,19 @@ contains
 
     class(expression), intent(inout) :: this
     real(dp)         , intent(in)    :: exponent
+    logical                          :: is_constant
 
-    if (exponent /= 1.0_dp) call this % append(POWER, this % root, 0, exponent, this % root)
+    is_constant = this % node(1, this % root) == CONSTANT
+
+    ! The power 0 is 1 at every number, also at 0, where the slope of a
+    ! power is not defined
+    powers: if (exponent == 0.0_dp) then
+       call this % append(CONSTANT, 0, 0, 1.0_dp, this % root)
+    else if (is_constant .and. (this % number(this % root) > 0.0_dp .or. exponent == 2.0_dp)) then
+       call this % append(CONSTANT, 0, 0, this % number(this % root) ** exponent, this % root)
+    else if (exponent /= 1.0_dp) then
+       call this % append(POWER, this % root, 0, exponent, this % root)
+    end if powers
 
   end subroutine raise
 
@@ -660,9 +673,9 @@ contains
     real(dp)         , intent(out)                                           :: value(:)
     real(dp)         , intent(out), optional                                 :: gradient(:,:), hessian(:,:,:)
     integer                                                                  :: place(size(variable_values, 2))
-    real(dp)         , dimension(size(variable_values, 1), this % num_nodes) :: forward, adjoint, increment, curvature
-    real(dp)         , dimension(size(variable_values, 1))                   :: slope, bend
-    logical                                                                  :: read(this % num_nodes)
+    real(dp)         , dimension(size(variable_values, 1), this % num_nodes) :: forward, adjoint, increment, curvature, slope, bend
+    logical          , dimension(this % num_nodes)                           :: read, is_moving, is_curved
+    integer                                                                  :: num_operands(this % num_nodes)
     integer                                                                  :: column, item, left, right
 
     place = this % variables()
@@ -691,7 +704,7 @@ contains
        case (GREATER)
           forward(:, item) = max(forward(:, left), forward(:, right))
        case (POWER:)
-          call unary(item, forward(:, left), forward(:, item))
+          call unary(item, forward(:, left), forward(:, item), slope(:, item), bend(:, item))
        end select
 
     end do values
@@ -732,15 +745,10 @@ contains
           adjoint(:, right) = adjoint(:, right) + merge(adjoint(:, item), 0.0_dp, forward(:, left) < forward(:, right))
 
        case (POWER:)
-
-          call unary(item, forward(:, left), value, slope)
-          adjoint(:, left) = adjoint(:, left) + adjoint(:, item) * slope
-
+          adjoint(:, left) = adjoint(:, left) + adjoint(:, item) * slope(:, item)
        end select
 
     end do adjoints
-
-    value = forward(:, this % root)
 
     gradient_columns: do column = 1, size(place)
        gradient(:, column) = adjoint(:, place(column))
@@ -748,10 +756,22 @@ contains
 
     if (.not. present(hessian)) return
 
+    increment = 0.0_dp
+    curvature = 0.0_dp
+
+    ! A sum, a product, a quotient and the greater have two operands, a
+    ! power and the functions after it one
+    num_operands = merge(1, 0, this % node(1, :this % num_nodes) >= POWER)
+
+    where (any(spread(this % node(1, :this % num_nodes), 2, 4) == spread([SUM, PRODUCT, QUOTIENT, GREATER], 1, this % num_nodes), 2)) num_operands = 2
+
     columns: do column = 1, size(place)
 
-       increment                   = 0.0_dp
        increment(:, place(column)) = 1.0_dp
+
+       ! The nodes that depend on this variable, the only ones that move
+       is_moving                = .false.
+       is_moving(place(column)) = .true.
 
        tangents: do item = 1, this % root
 
@@ -759,6 +779,10 @@ contains
 
           left  = this % node(2, item)
           right = this % node(3, item)
+
+          is_moving(item) = is_moving(item) .or. any(is_moving(this % node(2:1 + num_operands(item), item)))
+
+          if (.not. is_moving(item)) cycle tangents
 
           select case (this % node(1, item))
           case (SUM)
@@ -770,22 +794,24 @@ contains
           case (GREATER)
              increment(:, item) = merge(increment(:, left), increment(:, right), forward(:, left) >= forward(:, right))
           case (POWER:)
-
-             call unary(item, forward(:, left), value, slope)
-             increment(:, item) = slope * increment(:, left)
-
+             increment(:, item) = slope(:, item) * increment(:, left)
           end select
 
        end do tangents
 
-       curvature = 0.0_dp
+       is_curved = .false.
 
        curvatures: do item = this % root, 1, -1
 
           if (.not. read(item)) cycle curvatures
 
+          ! Where nothing moves and no curvature arrives, none goes on
+          if (.not. (is_moving(item) .or. is_curved(item))) cycle curvatures
+
           left  = this % node(2, item)
           right = this % node(3, item)
+
+          is_curved(this % node(2:1 + num_operands(item), item)) = .true.
 
           select case (this % node(1, item))
           case (SUM)
@@ -800,9 +826,9 @@ contains
 
           case (QUOTIENT)
 
-             slope               = 1.0_dp / forward(:, right)
-             curvature(:, left)  = curvature(:, left)  + (curvature(:, item) - adjoint(:, item) * increment(:, right) * slope) * slope
-             curvature(:, right) = curvature(:, right) - (curvature(:, item) * forward(:, item) + adjoint(:, item) * increment(:, item) - adjoint(:, item) * forward(:, item) * increment(:, right) * slope) * slope
+             slope(:, item)      = 1.0_dp / forward(:, right)
+             curvature(:, left)  = curvature(:, left)  + (curvature(:, item) - adjoint(:, item) * increment(:, right) * slope(:, item)) * slope(:, item)
+             curvature(:, right) = curvature(:, right) - (curvature(:, item) * forward(:, item) + adjoint(:, item) * increment(:, item) - adjoint(:, item) * forward(:, item) * increment(:, right) * slope(:, item)) * slope(:, item)
 
           case (GREATER)
 
@@ -810,10 +836,7 @@ contains
              curvature(:, right) = curvature(:, right) + merge(curvature(:, item), 0.0_dp, forward(:, left) < forward(:, right))
 
           case (POWER:)
-
-             call unary(item, forward(:, left), value, slope, bend)
-             curvature(:, left) = curvature(:, left) + curvature(:, item) * slope + adjoint(:, item) * bend * increment(:, left)
-
+             curvature(:, left) = curvature(:, left) + curvature(:, item) * slope(:, item) + adjoint(:, item) * bend(:, item) * increment(:, left)
           end select
 
        end do curvatures
@@ -821,9 +844,15 @@ contains
        rows: do item = 1, size(place)
           hessian(:, item, column) = curvature(:, place(item))
        end do rows
-    end do columns
 
-    value = forward(:, this % root)
+       ! Only the places that were used are cleared for the next one
+       resets: do item = 1, this % root
+
+          if (is_moving(item)) increment(:, item) = 0.0_dp
+          if (is_curved(item)) curvature(:, item) = 0.0_dp
+
+       end do resets
+    end do columns
 
   contains
 
@@ -831,15 +860,13 @@ contains
     ! A function of one operand, its slope and its curvature.
     !===================================================================!
 
-    pure subroutine unary(item, operand, image, first, second)
+    pure subroutine unary(item, operand, image, slope, bend)
 
-      integer , intent(in)            :: item
-      real(dp), intent(in)            :: operand(:)
-      real(dp), intent(out)           :: image(:)
-      real(dp), intent(out), optional :: first(:), second(:)
-      real(dp)                        :: exponent, factor, change, series(0:2)
-      real(dp)                        :: slope(size(operand)), bend(size(operand))
-      integer                         :: point, order, term
+      integer , intent(in)  :: item
+      real(dp), intent(in)  :: operand(:)
+      real(dp), intent(out) :: image(:), slope(:), bend(:)
+      real(dp)              :: exponent, factor, change, series(0:2)
+      integer               :: point, order, term
 
       select case (this % node(1, item))
       case (POWER)
@@ -943,9 +970,6 @@ contains
          end do each_point
 
       end select
-
-      if (present(first))  first  = slope
-      if (present(second)) second = bend
 
     end subroutine unary
 
