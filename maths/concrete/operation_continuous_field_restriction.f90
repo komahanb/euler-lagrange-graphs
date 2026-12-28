@@ -38,7 +38,7 @@ contains
 
        numbers: if (allocated(this % numbers)) then
 
-          if (omega % family % number_of_basis_functions() /= this % manifold % basis % number_of_basis_functions()) &
+          if (omega % origin % basis % number_of_basis_functions() /= this % manifold % basis % number_of_basis_functions()) &
                & error stop 'continuous_restriction: that onto the points of another basis is not written yet'
 
           nodal_field % numbers = this % numbers

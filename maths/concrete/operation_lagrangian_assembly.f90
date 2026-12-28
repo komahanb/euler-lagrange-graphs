@@ -232,7 +232,7 @@ contains
 
     class(lagrangian_assembly), intent(inout) :: this
     class(lagrangian_assembly), intent(in)    :: other
-    integer                                   :: direction, item, num_axes
+    integer                                   :: direction, item, num_axes, place
 
     if (.not. allocated(other % term)) return
     if (.not. allocated(this % coordinate)) allocate(this % coordinate(0))
@@ -241,10 +241,22 @@ contains
 
     axes: do direction = 1, num_axes
 
-       if (any(this % coordinate == other % coordinate(direction))) cycle axes
+       place = findloc(this % coordinate == other % coordinate(direction), .true., dim = 1)
 
        associate (line => other % line(direction))
-         call this % add_coordinate(other % coordinate(direction), line % first, line % last, line % num_cells)
+
+         coordinate_line: if (place == 0) then
+            call this % add_coordinate(other % coordinate(direction), line % first, line % last, line % num_cells)
+         else if (.not. all(other % term % fixed(direction))) then
+
+            ! Every integral along a coordinate has the same ends, and a
+            ! line of one point has none
+            if (this % line(place) % first == this % line(place) % last) this % line(place) = line
+            if (this % line(place) % first /= line % first .or. this % line(place) % last /= line % last) &
+                 & error stop 'lagrangian_assembly: two integrals over one coordinate with different ends are not written yet'
+
+         end if coordinate_line
+
        end associate
 
     end do axes

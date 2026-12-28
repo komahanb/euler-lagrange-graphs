@@ -28,7 +28,7 @@
 module operation_polynomial
 
   use iso_fortran_env         , only : dp => real64, int64
-  use operation_field         , only : basis, manifold, field
+  use operation_field         , only : basis, manifold, field, assignment(=)
   use operation_discrete_field, only : discrete_manifold, nodal
   use operation_sparse_matrix , only : sparse_matrix
 
@@ -342,15 +342,21 @@ contains
   ! the discrete manifold of its nodes.
   !=====================================================================!
 
-  impure function polynomial_unisolvent_points(this) result(unisolvent_points)
+  impure function polynomial_unisolvent_points(this, omega) result(unisolvent_points)
 
     class(polynomial)      , intent(in)  :: this
+    class(manifold)        , intent(in)  :: omega
     class(manifold)        , allocatable :: unisolvent_points
     type(discrete_manifold), allocatable :: points
 
     allocate(points)
     allocate(nodal :: points % basis)
-    allocate(points % family, source = this)
+    allocate(points % origin, source = omega)
+    points % orientation = omega % orientation
+
+    if (allocated(omega % joined)) error stop 'polynomial_unisolvent_points: those of a sum are not written yet'
+    if (allocated(omega % laws))   points % laws = omega % laws % restriction(points)
+
     call move_alloc(points, unisolvent_points)
 
   end function polynomial_unisolvent_points

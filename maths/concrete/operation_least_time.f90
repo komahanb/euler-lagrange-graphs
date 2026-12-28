@@ -498,7 +498,7 @@ contains
     class(field)      , allocatable         :: nodal_solution, nodal_gradient, nodal_increment
     class(lagrangian) , allocatable         :: nodal_problem
 
-    unisolvent_points = problem % manifold % basis % unisolvent_points()
+    unisolvent_points = problem % manifold % basis % unisolvent_points(problem % manifold)
 
     ! the solution, the gradient and the Lagrangian restricted onto the
     ! unisolvent points of the basis

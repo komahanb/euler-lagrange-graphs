@@ -61,18 +61,63 @@ contains
 
   module impure function field_difference(left, right) result(difference)
 
-    class(field), intent(in)  :: left, right
-    class(field), allocatable :: difference, negative
+    class(field)   , intent(in)  :: left, right
+    class(field)   , allocatable :: difference, negative
+    class(residual), allocatable :: remaining
+    type(law)      , allocatable :: laws(:)
+    logical        , allocatable :: removed(:)
+    integer                      :: item, place
 
     if (is_law(left) .neqv. is_law(right)) error stop 'field_difference: only a law is taken from a law'
 
-    if (is_law(right)) &
-         & error stop 'field_difference: the removal of laws is not written yet; the interface states only its contract'
+    kinds: if (.not. is_law(right)) then
 
-    allocate(negative, source = right)
-    call negative % multiply(-1.0_dp)
+       allocate(negative, source = right)
+       call negative % multiply(-1.0_dp)
+       allocate(difference, source = left % field_sum(negative))
+       return
 
-    allocate(difference, source = left % field_sum(negative))
+    end if kinds
+
+    remaining = left
+
+    select type (right)
+    class is (residual)
+
+       allocate(removed(size(remaining % laws)), source = .false.)
+
+       ! Each law of right is taken away once
+       removals: do item = 1, size(right % laws)
+          search: do place = 1, size(removed)
+
+             if (removed(place)) cycle search
+             if (remaining % laws(place) % inequality .neqv. right % laws(item) % inequality) cycle search
+             if (remaining % laws(place) % equation % equals(right % laws(item) % equation)) exit search
+
+          end do search
+
+          if (place > size(removed)) error stop 'field_difference: a law that is not there is not taken away'
+
+          removed(place) = .true.
+
+       end do removals
+
+    end select
+
+    allocate(laws(count(.not. removed)))
+    place = 0
+
+    laws_left: do item = 1, size(removed)
+
+       if (removed(item)) cycle laws_left
+
+       place       = place + 1
+       laws(place) = remaining % laws(item)
+
+    end do laws_left
+
+    call move_alloc(laws, remaining % laws)
+    call move_alloc(remaining, difference)
 
   end function field_difference
 
@@ -90,11 +135,16 @@ contains
     class(field)   , intent(in)  :: left
     class(manifold), intent(in)  :: right
     class(field)   , allocatable :: product
+    integer                      :: num_equations
 
-    if (.not. allocated(right % equation)) &
-         & error stop 'field_manifold_product: only a slice by one equation has a law, and its multiplier'
+    num_equations = 0
 
-    allocate(product, source = left * right % residual(right % equation))
+    if (allocated(right % laws)) num_equations = count(.not. right % laws % laws % inequality)
+    if (num_equations /= 1) error stop 'field_manifold_product: only a slice by one equation has a law, and its multiplier'
+
+    associate (equation => right % laws % laws(findloc(right % laws % laws % inequality, .false., dim = 1)) % equation)
+      allocate(product, source = left * right % residual(equation))
+    end associate
 
   end function field_manifold_product
 

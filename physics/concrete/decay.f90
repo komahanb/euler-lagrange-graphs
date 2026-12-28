@@ -24,13 +24,13 @@ program decay
 
   implicit none
 
-  type(continuous_manifold)                      :: time, design
-  class(manifold)          , allocatable, target :: positive, omega, first, points
-  class(field)             , allocatable         :: instant, u, decay_rate, lambda, nu, kappa, objective, solution, amount, action, guess
+  type(continuous_manifold), target              :: time, design, space
+  class(manifold)          , allocatable, target :: positive, omega, first, points, half, breadth, plate, factor, last, ends, empty, start
+  class(field)             , allocatable         :: instant, u, decay_rate, lambda, nu, kappa, objective, solution, amount, action, guess, length, one
   class(lagrangian)        , allocatable         :: problem, nodal_problem
   type(newton)                                   :: solver
   integer                                        :: degree, level
-  real(dp)                                       :: error(3), slope_error(3), estimate(3), exact, slope, order(2), values(1), total
+  real(dp)                                       :: error(3), slope_error(3), estimate(3), exact, slope, order(2), values(1), total, measure(3)
 
   exact = (1 - exp(-4.0_dp)) / 4
   slope = exp(-4.0_dp) / 2 - (1 - exp(-4.0_dp)) / 8
@@ -88,7 +88,7 @@ program decay
   ! The same, with nothing chosen but the basis it starts on
   deallocate(omega % basis)
   allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 16, 3, 0))
-  points   = omega % basis % unisolvent_points()
+  points   = omega % basis % unisolvent_points(omega)
   solution = problem % unknowns()
   call problem % minimize(solution)
   amount = objective % value(solution)
@@ -175,6 +175,41 @@ program decay
   call nodal_problem % minimize(amount)
 
   if (maxval(abs(amount % values() - guess % values())) > 1.0e-12_dp) error stop ' FAIL : the minimization on the points'
+
+  ! The manifolds made of others. The length of omega is one, that of
+  ! the line of the place x is two, and that of their product is two
+  length     = space % coordinate('x')
+  one        = 0.0_dp * instant + 1.0_dp
+  half       = space % slice(space % inequality(-length))
+  breadth    = half % slice(half % inequality(length - 2.0_dp))
+  plate      = omega * breadth
+  factor     = plate / breadth
+  measure(1) = breadth % inner_product(one, one)
+  measure(2) = plate % inner_product(one, one)
+  measure(3) = factor % inner_product(one, one)
+
+  if (maxval(abs(measure - [2.0_dp, 2.0_dp, 1.0_dp])) > 1.0e-14_dp) error stop ' FAIL : the product and the quotient of manifolds'
+
+  ! The integral of a derivative is that on the last instant less that
+  ! on the first, and a manifold less itself has no length
+  last       = omega % slice(instant - 1.0_dp)
+  ends       = last - first
+  empty      = omega - omega
+  guess      = instant ** 2 / (1.0_dp + instant)
+  measure(1) = ends % inner_product(guess, one)
+  measure(2) = omega % inner_product(guess % derivative(instant), one)
+  measure(3) = empty % inner_product(one, one)
+
+  if (maxval(abs(measure - [0.5_dp, 0.5_dp, 0.0_dp])) > 1.0e-14_dp) error stop ' FAIL : the sum and the negative of manifolds'
+
+  ! The points of omega give its coordinate, and its first instant
+  guess      = points % coordinate('t')
+  start      = points % slice(guess)
+  action     = guess + 3.0_dp
+  measure(1) = points % inner_product(action, action)
+  measure(2) = start % inner_product(action, action)
+
+  if (maxval(abs(measure(:2) - [37.0_dp / 3, 9.0_dp])) > 1.0e-13_dp) error stop ' FAIL : the coordinate and the slice of the points'
 
   print '(a)', ' PASS : decay by the contract'
 

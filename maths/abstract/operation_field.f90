@@ -183,14 +183,14 @@ module operation_field
   ! besides its values (the unknowns and the multipliers): the
   ! norm of the stationarity, the estimate of the discretization error
   ! in the objective, which is zero until a discretization estimates
-  ! it, and the adjoint error left where enrich's adjointness loop
-  ! stopped above round-off, zero when it reached round-off.
+  ! it, and the adjoint error that enrich found, zero when it is at
+  ! round-off.
   !=====================================================================!
 
   type :: outcome
      real(dp) :: stationarity  = huge(1.0_dp)   ! the norm of the stationarity
      real(dp) :: estimate      = 0.0_dp         ! the discretization error in the objective
-     real(dp) :: adjoint_error = 0.0_dp         ! left where adjointness stopped above round-off
+     real(dp) :: adjoint_error = 0.0_dp         ! that enrich found, above round-off
   end type outcome
 
   !=====================================================================!
@@ -234,10 +234,17 @@ module operation_field
   ! loop, ab + bc + cd + da, which has no boundary. With dc in place of
   ! cd it has one.
   !
-  ! The coordinates of time, of space and of the design are those of
-  ! three factors, time, space and design. A field of a factor is a
-  ! field of the product, constant along the other factors, so an
-  ! unknown of time alone is an unknown of the factor time.
+  ! A field of a factor is a field of the product, constant along the
+  ! other factors, so an unknown of time alone is an unknown of the
+  ! factor whose coordinate is time.
+  !
+  ! A manifold keeps the laws that its points satisfy, and they alone
+  ! determine its region. So a slice joins a law, a product joins the
+  ! laws of its two factors, and a quotient takes those of a factor
+  ! away: each is the operation of a residual, written once here, and a
+  ! child states only bound, the region that the laws leave. A sum keeps
+  ! its portions, each joined to the one before it, and the integral
+  ! over it is the sum of theirs, each with its orientation.
   !
   ! A portion of a manifold is a manifold too, defined in one of two
   ! ways. The implicit one is by an equation: slice takes the points
@@ -270,14 +277,17 @@ module operation_field
 
   type, abstract :: manifold
 
-     class(basis), allocatable :: basis      ! a family, or nodal on the discrete manifold
-     class(field), allocatable :: equation   ! of a slice: the one equation zero at its points
+     class(basis)   , allocatable :: basis             ! a family, or nodal on the discrete manifold
+     class(residual), allocatable :: laws              ! that its points satisfy, in order
+     class(manifold), allocatable :: joined            ! the next portion of a sum
+     integer                      :: orientation = 1   ! or -1, the opposite, or 0, cancelled
 
    contains
 
-     procedure(inner_product_interface)        , deferred :: inner_product
-     procedure(add_quadrature_points_interface), deferred :: add_quadrature_points
-     procedure(integral_interface)             , deferred :: integral   ! of a field over it, a field without a coordinate
+     procedure(inner_product_interface), deferred :: inner_product
+     procedure                                    :: integral => manifold_integral   ! of a field over it, a field without a coordinate
+     procedure(integral_interface)     , deferred :: portion_integral                ! over one portion, in the positive orientation
+     procedure(bound_interface)        , deferred :: bound                           ! its region, by its laws
 
      ! The fields of the manifold, and the laws stated on it
      procedure(coordinate_interface), deferred :: coordinate                          ! a coordinate, by its name
@@ -287,24 +297,24 @@ module operation_field
      procedure                                 :: inequality => manifold_inequality   ! the law that it is at most zero here
 
      ! The portions of the manifold
-     procedure(slice_interface)          , deferred :: slice             ! the points that satisfy an equation
-     procedure(parametrization_interface), deferred :: parametrization   ! the points at given coordinates
-     procedure(portion_interface)        , deferred :: boundary          ! where the manifold ends
-     procedure(portion_interface)        , deferred :: wireframe         ! where its pieces end and meet
-     procedure(structure_interface)      , deferred :: structure         ! which pieces meet where
+     procedure                                      :: slice => manifold_slice   ! the points that satisfy an equation
+     procedure(parametrization_interface), deferred :: parametrization           ! the points at given coordinates
+     procedure(portion_interface)        , deferred :: boundary                  ! where the manifold ends
+     procedure(portion_interface)        , deferred :: wireframe                 ! where its pieces end and meet
+     procedure(structure_interface)      , deferred :: structure                 ! which pieces meet where
 
      ! The manifolds made of others
-     procedure(manifold_interface), deferred        :: sum
-     procedure(negative_interface), deferred        :: negative   ! the opposite orientation
-     procedure(manifold_interface), deferred        :: product
-     procedure(manifold_interface), deferred        :: quotient
-     procedure                                      :: difference => manifold_difference
-     procedure                                      :: power      => manifold_power
-     procedure                    , non_overridable :: inverse_error
-     procedure                    , non_overridable :: adjoint_error
-     procedure                                      :: projection_error
-     procedure                    , non_overridable :: closure_error
-     procedure                    , non_overridable :: enrich
+     procedure                  :: sum        => manifold_sum
+     procedure                  :: negative   => manifold_negative   ! the opposite orientation
+     procedure                  :: product    => manifold_product
+     procedure                  :: quotient   => manifold_quotient
+     procedure                  :: difference => manifold_difference
+     procedure                  :: power      => manifold_power
+     procedure, non_overridable :: inverse_error
+     procedure, non_overridable :: adjoint_error
+     procedure                  :: projection_error
+     procedure, non_overridable :: closure_error
+     procedure, non_overridable :: enrich
 
      ! The operators on manifolds
      generic :: operator(+)  => sum
@@ -382,6 +392,7 @@ module operation_field
      procedure                                       :: divide_field   => field_divide_field     ! this = this / other
      procedure                                       :: raise          => field_raise            ! this = this ** exponent
      procedure(transform_interface), deferred        :: transform                                ! this = a function of this
+     procedure                                       :: equals         => field_equals           ! whether other is the same field
      procedure                                       :: derivative     => field_derivative       ! along one coordinate or several
      procedure(slope_interface)    , deferred        :: slope                                    ! along one coordinate
      procedure(partial_interface)  , deferred        :: partial                                  ! in an unknown
@@ -424,8 +435,8 @@ module operation_field
   ! Type that models one law, the implicit definition: its equation is
   ! zero on a slice of the manifold, or at most zero when the law is an
   ! inequality. A residual is made of laws, which its fields satisfy. A
-  ! slice of a manifold satisfies a law by its points, and keeps the
-  ! equation alone, from which residual states the law. In both, a
+  ! manifold satisfies its laws by its points, and it keeps them, each
+  ! without a slice, since they apply at its own points. In both, a
   ! multiplier makes the law a term of a Lagrangian.
   !=====================================================================!
 
@@ -471,6 +482,7 @@ module operation_field
      procedure, non_overridable :: divide_field   => residual_divide_field     ! the equations, one by one
      procedure, non_overridable :: raise          => residual_raise            ! the equations, one by one
      procedure, non_overridable :: transform      => residual_transform        ! the equations, one by one
+     procedure, non_overridable :: equals         => residual_equals           ! the equations, one by one
      procedure, non_overridable :: slope          => residual_slope            ! the equations, one by one
      procedure, non_overridable :: partial        => residual_partial          ! the equations, one by one
      procedure, non_overridable :: dot            => residual_dot              ! the equations, one by one
@@ -525,18 +537,19 @@ module operation_field
      end function enrich_interface
 
      !----------------------------------------------------------------!
-     ! Interface for the unisolvent points of the basis, where
+     ! Interface for the unisolvent points of the basis on omega, where
      ! restriction is the identity. They are the discrete manifold, one
      ! point per basis function, chosen to drive inverse_error down on
      ! the basis as it is. A nodal basis has no others to pick: its own
      ! are the discrete manifold that contains it.
      !----------------------------------------------------------------!
 
-     impure function unisolvent_points_interface(this) result(unisolvent_points)
+     impure function unisolvent_points_interface(this, omega) result(unisolvent_points)
 
        import :: basis, manifold
 
        class(basis)   , intent(in)  :: this
+       class(manifold), intent(in)  :: omega
        class(manifold), allocatable :: unisolvent_points
 
      end function unisolvent_points_interface
@@ -558,19 +571,20 @@ module operation_field
      end function number_of_basis_functions_interface
 
      !----------------------------------------------------------------!
-     ! Interface for adding quadrature points to the inner product.
-     ! enrich calls it while adjoint_error is above round-off and
-     ! falls. There is no knob. A discrete inner product is exact at
-     ! its points and adds none.
+     ! Interface for the region of this manifold, by all its laws, one
+     ! after another. When second_factor is given, the laws from that
+     ! one on are those of the second factor of a product, whose
+     ! coordinates are not those of the first.
      !----------------------------------------------------------------!
 
-     pure subroutine add_quadrature_points_interface(this)
+     impure subroutine bound_interface(this, second_factor)
 
        import :: manifold
 
-       class(manifold), intent(inout) :: this
+       class(manifold), intent(inout)        :: this
+       integer        , intent(in), optional :: second_factor
 
-     end subroutine add_quadrature_points_interface
+     end subroutine bound_interface
 
      !----------------------------------------------------------------!
      ! Interface for the integral of a field over the manifold: a field
@@ -617,42 +631,6 @@ module operation_field
        class(field)    , allocatable          :: unknown
 
      end function unknown_interface
-
-     !----------------------------------------------------------------!
-     ! Interface for the slice of this manifold by an equation: the
-     ! points where the equation is zero, of one dimension less. The
-     ! equation reads coordinates, design variables or unknowns, so a
-     ! slice follows the design and the state. A residual is taken as
-     ! its laws, one after the other: an inequality keeps the points
-     ! where its equation is at most zero, of the same dimension, and
-     ! two laws keep the points that satisfy both.
-     !
-     ! A slice belongs to its points, not to the way its equation is
-     ! written: 2 * equation gives the slice of equation, and -equation
-     ! the same points with the opposite normal and orientation. An
-     ! equation that is zero nowhere, or whose gradient is zero where
-     ! it is, as equation ** 2, defines no slice and stops the program;
-     ! an inequality that is satisfied nowhere has no point. The
-     ! gradient is along the coordinates of space, or of time when the
-     ! equation reads time alone, never along the design.
-     !
-     ! A slice A keeps the equation that is zero at its points, so it
-     ! has a multiplier: kappa * A. Points that satisfy two equations
-     ! have two multipliers, so A keeps neither, and each law is stated
-     ! by itself: kappa * A % residual(equation). The order of the laws
-     ! changes nothing, nor does slicing a slice in place of both at
-     ! once.
-     !----------------------------------------------------------------!
-
-     impure function slice_interface(this, equation) result(slice)
-
-       import :: manifold, field
-
-       class(manifold), intent(in)  :: this
-       class(field)   , intent(in)  :: equation
-       class(manifold), allocatable :: slice
-
-     end function slice_interface
 
      !----------------------------------------------------------------!
      ! Interface for the points of this manifold at given coordinates.
@@ -752,36 +730,6 @@ module operation_field
        class(residual), allocatable :: law
 
      end function law_interface
-
-     !----------------------------------------------------------------!
-     ! Interface for a manifold made of this manifold and other, in this
-     ! order: their sum, product or quotient. Both are of one kind, and
-     ! the result is of that kind.
-     !----------------------------------------------------------------!
-
-     impure function manifold_interface(this, other) result(made)
-
-       import :: manifold
-
-       class(manifold), intent(in)  :: this, other
-       class(manifold), allocatable :: made
-
-     end function manifold_interface
-
-     !----------------------------------------------------------------!
-     ! Interface for the points of this manifold with the opposite
-     ! orientation. The slice by equation becomes the slice by
-     ! -equation.
-     !----------------------------------------------------------------!
-
-     impure function negative_interface(this) result(negative)
-
-       import :: manifold
-
-       class(manifold), intent(in)  :: this
-       class(manifold), allocatable :: negative
-
-     end function negative_interface
 
      !----------------------------------------------------------------!
      ! Interface for adding another field to this one: this = this +
@@ -1085,9 +1033,8 @@ contains
   ! product. You get the same number. The error is the gap between the
   ! two numbers, | <R whole_field, other_nodal_field>_{M_h} -
   ! <whole_field, P other_nodal_field>_M |, on the unisolvent points
-  ! that other_nodal_field is defined on. It drives the quadrature
-  ! points: while it is above round-off and falls, enrich calls
-  ! add_quadrature_points. It is zero on a nodal basis.
+  ! that other_nodal_field is defined on. enrich reports
+  ! it when it is above round-off. It is zero on a nodal basis.
   !=====================================================================!
 
   impure function adjoint_error(this, whole_field, other_nodal_field) result(gap)
@@ -1121,7 +1068,7 @@ contains
     class(manifold), allocatable, target :: unisolvent_points
     class(field)   , allocatable         :: nodal_field, other_field
 
-    unisolvent_points = this % basis % unisolvent_points()
+    unisolvent_points = this % basis % unisolvent_points(this)
     nodal_field       = whole_field % restriction(unisolvent_points)
     other_field       = nodal_field % prolongation(this)
     call other_field % multiply(-1.0_dp)
@@ -1191,11 +1138,8 @@ contains
   ! field, on the same manifold and basis, is added to it; add changes
   ! no basis.
   !
-  ! While adjoint_error is above round-off and falls, enrich calls
-  ! add_quadrature_points: the loop stops at round-off, or when an
-  ! addition no longer lowers the adjoint error, the same exit as the
-  ! enrichment loop in minimize, so it ends when the integrand does not
-  ! close. There is no knob and no tolerance.
+  ! When adjoint_error is above round-off, enrich reports it in the
+  ! outcome of the solution.
   !
   ! enrich does not loop over enrichments: the minimization is the only
   ! loop over enrichments, and it stops on the estimate.
@@ -1210,7 +1154,7 @@ contains
     logical                                :: enriched
     class(manifold), allocatable, target   :: unisolvent_points
     class(field)   , allocatable           :: nodal_solution
-    real(dp)                               :: gap, previous
+    real(dp)                               :: gap
 
     ! Nothing to enrich when the projection error of the solution is at
     ! round-off
@@ -1226,7 +1170,7 @@ contains
 
     ! The unisolvent points of the enriched basis, picked again, and
     ! the solution on them, from the basis it is on
-    if (enriched) unisolvent_points = this % basis % unisolvent_points()
+    if (enriched) unisolvent_points = this % basis % unisolvent_points(this)
     if (enriched) nodal_solution                = solution % restriction(unisolvent_points)
 
     ! The copy goes, and the solution is on the manifold again: its
@@ -1248,29 +1192,200 @@ contains
     call solution % multiply(0.0_dp)
     call solution % add(nodal_solution % prolongation(this))
 
-    ! Adjointness, R^T M_h = M P: quadrature points are added until the
-    ! adjoint error is at round-off or no longer falls, the same exit
-    ! as the enrichment loop in minimize; no knob, no tolerance. Where
-    ! it stops above round-off, the adjoint error left is reported in
-    ! solution % outcome
-    previous = huge(1.0_dp)
+    ! Adjointness, R^T M_h = M P. Where its error is above round-off, it
+    ! is reported in solution % outcome
+    gap = this % adjoint_error(solution, nodal_solution)
 
-    adjointness: do
-
-       gap = this % adjoint_error(solution, nodal_solution)
-
-       if (gap <= epsilon(1.0_dp) * sqrt(this % inner_product(solution, solution))) exit
-       if (gap >= previous) exit
-
-       previous = gap
-       call this % add_quadrature_points()
-
-    end do adjointness
-
-    ! The adjoint error left, when the loop stopped above round-off
-    solution % outcome % adjoint_error = merge(gap, 0.0_dp, gap >= previous)
+    solution % outcome % adjoint_error = merge(gap, 0.0_dp, gap > epsilon(1.0_dp) * sqrt(this % inner_product(solution, solution)))
 
   end function enrich
+
+  !=====================================================================!
+  ! The integral of integrand over this manifold: the sum of those over
+  ! its portions, each with the sign of its orientation.
+  !=====================================================================!
+
+  recursive impure function manifold_integral(this, integrand) result(total)
+
+    class(manifold), intent(in), target :: this
+    class(field)   , intent(in)         :: integrand
+    class(field)   , allocatable        :: total
+
+    allocate(total, source = this % portion_integral(integrand))
+
+    if (this % orientation /= 1) call total % multiply(real(this % orientation, dp))
+    if (allocated(this % joined)) call total % add(this % joined % integral(integrand))
+
+  end function manifold_integral
+
+  !=====================================================================!
+  ! The points of this manifold that satisfy equation: zero there, or
+  ! each law of a residual. They satisfy the laws of this manifold too.
+  !=====================================================================!
+
+  impure function manifold_slice(this, equation) result(slice)
+
+    class(manifold), intent(in)  :: this
+    class(field)   , intent(in)  :: equation
+    class(manifold), allocatable :: slice
+    class(residual), allocatable :: laws
+    integer                      :: item
+
+    if (allocated(this % joined)) error stop 'manifold_slice: that of a sum is not written yet'
+
+    select type (equation)
+    class is (residual)
+       allocate(laws, source = equation)
+    class default
+       allocate(laws, source = this % residual(equation))
+    end select
+
+    ! The laws apply at the points of the slice itself
+    applications: do item = 1, size(laws % laws)
+       if (allocated(laws % laws(item) % slice)) deallocate(laws % laws(item) % slice)
+    end do applications
+
+    allocate(slice, source = this)
+
+    joined_laws: if (allocated(slice % laws)) then
+       call slice % laws % add(laws)
+    else
+       call move_alloc(laws, slice % laws)
+    end if joined_laws
+
+    call slice % bound()
+
+  end function manifold_slice
+
+  !=====================================================================!
+  ! The product of two manifolds, in this order: the points that satisfy
+  ! the laws of both, along the coordinates of the first and then those
+  ! of the second. The orientation is the product of the two.
+  !=====================================================================!
+
+  impure function manifold_product(this, other) result(product)
+
+    class(manifold), intent(in)  :: this, other
+    class(manifold), allocatable :: product
+    integer                      :: num_laws
+
+    if (allocated(this % joined) .or. allocated(other % joined)) error stop 'manifold_product: that of a sum is not written yet'
+
+    num_laws = 0
+
+    if (allocated(this % laws)) num_laws = size(this % laws % laws)
+
+    allocate(product, source = this)
+    product % orientation = this % orientation * other % orientation
+
+    second_factor: if (allocated(product % laws) .and. allocated(other % laws)) then
+       call product % laws % add(other % laws)
+    else if (allocated(other % laws)) then
+       allocate(product % laws, source = other % laws)
+    end if second_factor
+
+    call product % bound(second_factor = num_laws + 1)
+
+  end function manifold_product
+
+  !=====================================================================!
+  ! The factor of this manifold that is left without other: its laws
+  ! without those of other.
+  !=====================================================================!
+
+  impure function manifold_quotient(this, other) result(quotient)
+
+    class(manifold), intent(in)  :: this, other
+    class(manifold), allocatable :: quotient
+
+    if (allocated(this % joined) .or. allocated(other % joined)) error stop 'manifold_quotient: that of a sum is not written yet'
+    if (.not. (allocated(this % laws) .and. allocated(other % laws))) error stop 'manifold_quotient: a factor is known by its laws'
+
+    allocate(quotient, source = this)
+    quotient % orientation = this % orientation * other % orientation
+    quotient % laws        = this % laws - other % laws
+    call quotient % bound()
+
+  end function manifold_quotient
+
+  !=====================================================================!
+  ! The two manifolds joined: the portions of the first, then those of
+  ! the second. A portion that both have is there once, and cancels when
+  ! its two orientations are opposite. Two portions are one when their
+  ! laws are equal, in the same order.
+  !=====================================================================!
+
+  impure function manifold_sum(this, other) result(sum)
+
+    class(manifold), intent(in)          :: this
+    class(manifold), intent(in), target  :: other
+    class(manifold), allocatable, target :: sum
+    class(manifold), pointer             :: portion, place
+
+    allocate(sum, source = this)
+    portion => other
+
+    portions: do
+
+       if (.not. allocated(portion % laws)) error stop 'manifold_sum: a portion is known by its laws'
+
+       place => sum
+
+       places: do
+
+          if (.not. allocated(place % laws)) error stop 'manifold_sum: a portion is known by its laws'
+
+          same_portion: if (place % laws % equals(portion % laws)) then
+
+             place % orientation = max(-1, min(1, place % orientation + portion % orientation))
+             exit places
+
+          else if (.not. allocated(place % joined)) then
+
+             allocate(place % joined, source = portion)
+
+             if (allocated(place % joined % joined)) deallocate(place % joined % joined)
+
+             exit places
+
+          end if same_portion
+
+          place => place % joined
+
+       end do places
+
+       if (.not. allocated(portion % joined)) exit portions
+
+       portion => portion % joined
+
+    end do portions
+
+  end function manifold_sum
+
+  !=====================================================================!
+  ! This manifold with the opposite orientation of every portion.
+  !=====================================================================!
+
+  impure function manifold_negative(this) result(negative)
+
+    class(manifold), intent(in)          :: this
+    class(manifold), allocatable, target :: negative
+    class(manifold), pointer             :: portion
+
+    allocate(negative, source = this)
+    portion => negative
+
+    portions: do
+
+       portion % orientation = -portion % orientation
+
+       if (.not. allocated(portion % joined)) exit portions
+
+       portion => portion % joined
+
+    end do portions
+
+  end function manifold_negative
 
   !=====================================================================!
   ! A - B: B is added with the opposite orientation.
@@ -1532,6 +1647,25 @@ contains
   end function field_values
 
   !=====================================================================!
+  ! Whether other is the same field. Two fields of numbers are, when
+  ! their numbers are equal.
+  !=====================================================================!
+
+  recursive pure function field_equals(this, other) result(equals)
+
+    class(field), intent(in) :: this, other
+    logical                  :: equals
+
+    equals = .false.
+
+    if (.not. (allocated(this % numbers) .and. allocated(other % numbers))) return
+    if (size(this % numbers) /= size(other % numbers)) return
+
+    equals = all(this % numbers == other % numbers)
+
+  end function field_equals
+
+  !=====================================================================!
   ! The dot product of two fields at each point. Each has one component,
   ! so it is their product.
   !=====================================================================!
@@ -1562,19 +1696,24 @@ contains
   end function manifold_inequality
 
   !=====================================================================!
-  ! Makes this residual the one law that equation is zero on slice.
+  ! Makes this residual the one law that equation is zero on slice, or
+  ! at the points of the manifold that keeps the law.
   !=====================================================================!
 
   impure subroutine residual_construct(this, equation, slice)
 
-    class(residual), intent(inout) :: this
-    class(field)   , intent(in)    :: equation
-    class(manifold), intent(in)    :: slice
+    class(residual), intent(inout)        :: this
+    class(field)   , intent(in)           :: equation
+    class(manifold), intent(in), optional :: slice
 
     if (allocated(this % laws)) deallocate(this % laws)
 
     allocate(this % laws(1))
     allocate(this % laws(1) % equation, source = equation)
+
+    if (.not. present(slice)) return
+    if (allocated(slice % joined) .or. slice % orientation /= 1) error stop 'residual_construct: a law on a sum is not written yet'
+
     allocate(this % laws(1) % slice, source = slice)
 
   end subroutine residual_construct
@@ -1768,6 +1907,31 @@ contains
     if (any(this % laws % inequality)) error stop 'residual: an inequality is scaled by a positive number alone'
 
   end subroutine refuse_inequality
+
+  !=====================================================================!
+  ! Whether other states the same laws, in the same order.
+  !=====================================================================!
+
+  recursive pure function residual_equals(this, other) result(equals)
+
+    class(residual), intent(in) :: this
+    class(field)   , intent(in) :: other
+    logical                     :: equals
+    integer                     :: item
+
+    equals = .false.
+
+    select type (other)
+    class is (residual)
+
+       if (size(this % laws) /= size(other % laws)) return
+       if (any(this % laws % inequality .neqv. other % laws % inequality)) return
+
+       equals = all([(this % laws(item) % equation % equals(other % laws(item) % equation), item = 1, size(this % laws))])
+
+    end select
+
+  end function residual_equals
 
   !=====================================================================!
   ! The derivative of each equation, on its own slice: a law that is

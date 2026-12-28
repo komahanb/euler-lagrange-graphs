@@ -38,6 +38,7 @@ module operation_continuous_field
      procedure :: multiply       => continuous_multiply
      procedure :: transform      => continuous_transform
      procedure :: slope          => continuous_slope
+     procedure :: equals         => continuous_equals
      procedure :: partial        => continuous_partial
      procedure :: value          => continuous_value
      procedure :: provide_values => continuous_provide_values
@@ -66,22 +67,17 @@ module operation_continuous_field
      type(lagrangian_assembly) :: assembly   ! its coordinates, each with its line
 
    contains
-     procedure :: inner_product         => continuous_inner_product
-     procedure :: add_quadrature_points => continuous_add_quadrature_points
-     procedure :: integral              => continuous_integral
-     procedure :: coordinate            => continuous_coordinate
-     procedure :: unknown               => continuous_unknown
-     procedure :: normal                => continuous_normal
-     procedure :: residual              => continuous_law
-     procedure :: slice                 => continuous_slice
-     procedure :: parametrization       => continuous_parametrization
-     procedure :: boundary              => continuous_boundary
-     procedure :: wireframe             => continuous_wireframe
-     procedure :: structure             => continuous_structure
-     procedure :: sum                   => continuous_sum
-     procedure :: negative              => continuous_negative
-     procedure :: product               => continuous_product
-     procedure :: quotient              => continuous_quotient
+     procedure :: inner_product    => continuous_inner_product
+     procedure :: portion_integral => continuous_integral
+     procedure :: coordinate       => continuous_coordinate
+     procedure :: unknown          => continuous_unknown
+     procedure :: normal           => continuous_normal
+     procedure :: residual         => continuous_law
+     procedure :: bound            => continuous_bound
+     procedure :: parametrization  => continuous_parametrization
+     procedure :: boundary         => continuous_boundary
+     procedure :: wireframe        => continuous_wireframe
+     procedure :: structure        => continuous_structure
   end type continuous_manifold
 
   interface
@@ -246,6 +242,44 @@ contains
     call move_alloc(differentiated, slope)
 
   end function continuous_slope
+
+  !=====================================================================!
+  ! Whether other is the same formula, written in the same way.
+  !=====================================================================!
+
+  recursive pure function continuous_equals(this, other) result(equals)
+
+    class(continuous_field), intent(in) :: this
+    class(field)           , intent(in) :: other
+    logical                             :: equals
+
+    equals = .false.
+
+    select type (other)
+    class is (continuous_field)
+
+       associate (left => this % formula, right => other % formula)
+
+         if (left % root == 0 .or. left % root /= right % root .or. left % num_nodes /= right % num_nodes) return
+         if (any(left % node(:, :left % num_nodes) /= right % node(:, :right % num_nodes))) return
+         if (any(left % number(:left % num_nodes) /= right % number(:right % num_nodes))) return
+         if (allocated(left % name) .neqv. allocated(right % name)) return
+
+         equals = .true.
+
+         names: if (allocated(left % name)) then
+
+            equals = size(left % name) == size(right % name)
+
+            if (equals) equals = all(left % name == right % name)
+
+         end if names
+
+       end associate
+
+    end select
+
+  end function continuous_equals
 
   !=====================================================================!
   ! The partial derivative of this continuous field in an unknown.
@@ -476,6 +510,8 @@ contains
 
           else if (allocated(left % numbers) .and. allocated(right % numbers)) then
 
+             if (allocated(this % joined) .or. this % orientation /= 1) error stop 'continuous_inner_product: that of two solutions on a sum is not written yet'
+
              ! The integral of left * right is the partial, along right,
              ! of the integral of left ** 2 / 2
              total % assembly = left % assembly
@@ -523,19 +559,8 @@ contains
   end function continuous_inner_product
 
   !=====================================================================!
-  ! Adds quadrature points to the continuous inner product.
-  !=====================================================================!
-
-  pure subroutine continuous_add_quadrature_points(this)
-
-    class(continuous_manifold), intent(inout) :: this
-
-    error stop 'continuous_add_quadrature_points: its body is not written yet; the interface states only its contract'
-
-  end subroutine continuous_add_quadrature_points
-
-  !=====================================================================!
-  ! The integral of integrand over the continuous manifold. It keeps the
+  ! The integral of integrand over one portion of the continuous
+  ! manifold. It keeps the
   ! integrand and the lines that it is integrated on.
   !=====================================================================!
 
@@ -610,6 +635,8 @@ contains
        if (num_components /= 1) error stop 'continuous_unknown: one of several components is not written yet'
     end if components
 
+    if (allocated(this % joined)) error stop 'continuous_unknown: that of a sum is not written yet'
+
     arguments = ''
 
     coordinates: if (allocated(this % assembly % coordinate)) then
@@ -639,96 +666,77 @@ contains
   end function continuous_unknown
 
   !=====================================================================!
-  ! The slice of the continuous manifold by an equation, or by each law
-  ! of a residual in turn. Each equation is linear in one coordinate:
-  ! where it is zero is a point of the line of that coordinate, and
-  ! where it is at most zero is the part of the line on one side.
+  ! The region of the continuous manifold, by each of its laws in turn:
+  ! a line for each coordinate. Each equation is linear in one
+  ! coordinate: where it is zero is a point of the line of that
+  ! coordinate, and where it is at most zero is the part of the line on
+  ! one side.
   !=====================================================================!
 
-  impure function continuous_slice(this, equation) result(slice)
+  impure subroutine continuous_bound(this, second_factor)
 
-    class(continuous_manifold), intent(in)  :: this
-    class(field)              , intent(in)  :: equation
-    class(manifold)           , allocatable :: slice
-    type(continuous_manifold) , allocatable :: portion
-    type(expression)                        :: formula
-    integer                   , allocatable :: variable(:)
-    real(dp)                                :: height(3), root
-    integer                                 :: item, num_laws, direction
-    logical                                 :: inequality
+    class(continuous_manifold), intent(inout)        :: this
+    integer                   , intent(in), optional :: second_factor
+    type(expression)                                 :: formula
+    integer                   , allocatable          :: variable(:)
+    integer                                          :: item, direction, num_coordinates
+    real(dp)                                         :: height(3), root
 
-    allocate(portion, source = this)
+    this % assembly = lagrangian_assembly()
+    num_coordinates = 0
 
-    if (allocated(portion % equation)) deallocate(portion % equation)
+    if (.not. allocated(this % laws)) return
 
-    num_laws = 1
+    allocate(this % assembly % coordinate(0))
 
-    select type (equation)
-    class is (residual)
-       num_laws = size(equation % laws)
-    class default
-       allocate(portion % equation, source = equation)
-    end select
+    laws: do item = 1, size(this % laws % laws)
 
-    laws: do item = 1, num_laws
+       factors: if (present(second_factor)) then
+          if (item == second_factor) num_coordinates = size(this % assembly % coordinate)
+       end if factors
 
-       inequality = .false.
-
-       select type (equation)
-       class is (residual)
-
-          inequality = equation % laws(item) % inequality
-
-          select type (left => equation % laws(item) % equation)
-          class is (continuous_field)
-             formula = left % formula
-          end select
-
+       select type (equation => this % laws % laws(item) % equation)
        class is (continuous_field)
           formula = equation % formula
        end select
 
        variable = formula % variables()
 
-       if (size(variable) /= 1) error stop 'continuous_slice: that by an equation of several variables is not written yet'
-       if (formula % node(1, variable(1)) /= COORDINATE_NODE) error stop 'continuous_slice: that by an unknown is not written yet'
+       if (size(variable) /= 1) error stop 'continuous_bound: that by an equation of several variables is not written yet'
+       if (formula % node(1, variable(1)) /= COORDINATE_NODE) error stop 'continuous_bound: that by an unknown is not written yet'
 
+       ! The line of the coordinate that the law reads
+       direction = findloc(this % assembly % coordinate == formula % unknown_name(variable(1)), .true., dim = 1)
+
+       if (direction > 0 .and. direction <= num_coordinates) error stop 'continuous_bound: two factors have no coordinate in common'
+       if (direction == 0) call this % assembly % add_coordinate(formula % unknown_name(variable(1)), -huge(1.0_dp), huge(1.0_dp), 1)
+       if (direction == 0) direction = size(this % assembly % coordinate)
+
+       ! The equation at three points of the line, which tell where it
+       ! is zero and whether it is linear
        call formula % evaluate(reshape([0.0_dp, 1.0_dp, 2.0_dp], [3, 1]), height)
 
-       if (height(1) == height(2)) error stop 'continuous_slice: the equation does not change along its coordinate'
+       if (height(1) == height(2)) error stop 'continuous_bound: the equation does not change along its coordinate'
 
        if (abs(height(3) - 2.0_dp * height(2) + height(1)) > 8.0_dp * epsilon(1.0_dp) * maxval(abs(height))) &
-            & error stop 'continuous_slice: that by an equation that is not linear is not written yet'
+            & error stop 'continuous_bound: that by an equation that is not linear is not written yet'
 
-       root      = height(1) / (height(1) - height(2))
-       direction = 0
+       root = height(1) / (height(1) - height(2))
 
-       if (allocated(portion % assembly % coordinate)) &
-            & direction = findloc(portion % assembly % coordinate == formula % unknown_name(variable(1)), .true., dim = 1)
-
-       line_entry: if (direction == 0) then
-
-          call portion % assembly % add_coordinate(formula % unknown_name(variable(1)), -huge(1.0_dp), huge(1.0_dp), 1)
-          direction = size(portion % assembly % coordinate)
-
-       end if line_entry
-
-       associate (line => portion % assembly % line(direction))
+       associate (line => this % assembly % line(direction), inequality => this % laws % laws(item) % inequality)
 
          if (.not. inequality .and. (root < line % first .or. root > line % last)) &
-              & error stop 'continuous_slice: the equation is zero nowhere on the manifold'
+              & error stop 'continuous_bound: the equation is zero nowhere on the manifold'
 
          if (.not. inequality .or. height(2) < height(1)) line % first = max(line % first, root)
          if (.not. inequality .or. height(2) > height(1)) line % last  = min(line % last, root)
-         if (line % first > line % last) error stop 'continuous_slice: no point satisfies the laws'
+         if (line % first > line % last) error stop 'continuous_bound: no point satisfies the laws'
 
        end associate
 
     end do laws
 
-    call move_alloc(portion, slice)
-
-  end function continuous_slice
+  end subroutine continuous_bound
 
   !=====================================================================!
   ! The points of the continuous manifold at given coordinates.
@@ -817,61 +825,5 @@ contains
     call law % construct(equation, this)
 
   end function continuous_law
-
-  !=====================================================================!
-  ! Two continuous manifolds joined along the points they share. A part
-  ! that both have in opposite orientations cancels.
-  !=====================================================================!
-
-  impure function continuous_sum(this, other) result(made)
-
-    class(continuous_manifold), intent(in)  :: this
-    class(manifold)           , intent(in)  :: other
-    class(manifold)           , allocatable :: made
-
-    error stop 'continuous_sum: its body is not written yet; the interface states only its contract'
-
-  end function continuous_sum
-
-  !=====================================================================!
-  ! The continuous manifold with the opposite orientation.
-  !=====================================================================!
-
-  impure function continuous_negative(this) result(negative)
-
-    class(continuous_manifold), intent(in)  :: this
-    class(manifold)           , allocatable :: negative
-
-    error stop 'continuous_negative: its body is not written yet; the interface states only its contract'
-
-  end function continuous_negative
-
-  !=====================================================================!
-  ! The product of two continuous manifolds, in this order.
-  !=====================================================================!
-
-  impure function continuous_product(this, other) result(made)
-
-    class(continuous_manifold), intent(in)  :: this
-    class(manifold)           , intent(in)  :: other
-    class(manifold)           , allocatable :: made
-
-    error stop 'continuous_product: its body is not written yet; the interface states only its contract'
-
-  end function continuous_product
-
-  !=====================================================================!
-  ! The factor of the continuous manifold that is left without other.
-  !=====================================================================!
-
-  impure function continuous_quotient(this, other) result(made)
-
-    class(continuous_manifold), intent(in)  :: this
-    class(manifold)           , intent(in)  :: other
-    class(manifold)           , allocatable :: made
-
-    error stop 'continuous_quotient: its body is not written yet; the interface states only its contract'
-
-  end function continuous_quotient
 
 end module operation_continuous_field

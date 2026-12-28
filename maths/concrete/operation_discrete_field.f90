@@ -11,7 +11,7 @@ module operation_discrete_field
 
   use iso_fortran_env     , only : dp => real64, int64
   use graph_incidence     , only : incidence_graph
-  use operation_field     , only : manifold, basis, field, residual
+  use operation_field     , only : manifold, basis, field, residual, assignment(=)
   use operation_expression, only : expression, COORDINATE
 
   implicit none
@@ -37,6 +37,7 @@ module operation_discrete_field
      procedure :: multiply       => discrete_multiply
      procedure :: transform      => discrete_transform
      procedure :: slope          => discrete_slope
+     procedure :: equals         => discrete_equals
      procedure :: partial        => discrete_partial
      procedure :: value          => discrete_value
      procedure :: provide_values => discrete_provide_values
@@ -55,32 +56,29 @@ module operation_discrete_field
   end type discrete_residual
 
   !=====================================================================!
-  ! Type that models the discrete manifold. Its basis is nodal, and its
-  ! inner product M_h is a sum over its points, exact there.
+  ! Type that models the discrete manifold: the points of a manifold,
+  ! where its basis is unisolvent. Its own basis is nodal. What is asked
+  ! of the points is asked of the manifold that they are on, and
+  ! restricted.
   !=====================================================================!
 
   type, extends(manifold) :: discrete_manifold
 
-     class(basis), allocatable :: family   ! whose unisolvent points these are
+     class(manifold), allocatable :: origin   ! the manifold that its points are on
 
    contains
-     procedure :: inner_product         => discrete_inner_product
-     procedure :: add_quadrature_points => discrete_add_quadrature_points
-     procedure :: integral              => discrete_integral
-     procedure :: projection_error      => discrete_projection_error
-     procedure :: coordinate            => discrete_coordinate
-     procedure :: unknown               => discrete_unknown
-     procedure :: normal                => discrete_normal
-     procedure :: residual              => discrete_law
-     procedure :: slice                 => discrete_slice
-     procedure :: parametrization       => discrete_parametrization
-     procedure :: boundary              => discrete_boundary
-     procedure :: wireframe             => discrete_wireframe
-     procedure :: structure             => discrete_structure
-     procedure :: sum                   => discrete_sum
-     procedure :: negative              => discrete_negative
-     procedure :: product               => discrete_product
-     procedure :: quotient              => discrete_quotient
+     procedure :: inner_product    => discrete_inner_product
+     procedure :: portion_integral => discrete_integral
+     procedure :: projection_error => discrete_projection_error
+     procedure :: coordinate       => discrete_coordinate
+     procedure :: unknown          => discrete_unknown
+     procedure :: normal           => discrete_normal
+     procedure :: residual         => discrete_law
+     procedure :: bound            => discrete_bound
+     procedure :: parametrization  => discrete_parametrization
+     procedure :: boundary         => discrete_boundary
+     procedure :: wireframe        => discrete_wireframe
+     procedure :: structure        => discrete_structure
   end type discrete_manifold
 
   !=====================================================================!
@@ -244,6 +242,34 @@ contains
   end function discrete_slope
 
   !=====================================================================!
+  ! Whether other is the same field: two expressions are, when those
+  ! that were restricted are.
+  !=====================================================================!
+
+  recursive pure function discrete_equals(this, other) result(equals)
+
+    class(discrete_field), intent(in) :: this
+    class(field)         , intent(in) :: other
+    logical                           :: equals
+
+    equals = .false.
+
+    select type (other)
+    class is (discrete_field)
+
+       if (allocated(this % numbers) .neqv. allocated(other % numbers)) return
+
+       kinds: if (.not. allocated(this % numbers)) then
+          equals = this % origin % equals(other % origin)
+       else if (size(this % numbers) == size(other % numbers)) then
+          equals = all(this % numbers == other % numbers)
+       end if kinds
+
+    end select
+
+  end function discrete_equals
+
+  !=====================================================================!
   ! The partial derivative of this discrete field in an unknown.
   !=====================================================================!
 
@@ -350,32 +376,12 @@ contains
     class(field)            , intent(in) :: left, right
     real(dp)                             :: product
 
-    product = 0.0_dp
+    if (allocated(this % joined)) error stop 'discrete_inner_product: that on a sum is not written yet'
 
-    select type (left)
-    class is (discrete_field)
-       product = left % origin % manifold % inner_product(left % prolongation(left % origin % manifold), &
-            &                                             right % prolongation(left % origin % manifold))
-    class default
-
-       error stop 'discrete_inner_product: that of two discrete fields'
-
-    end select
+    product = this % orientation * this % origin % inner_product(left % prolongation(this % origin), right % prolongation(this % origin))
 
   end function discrete_inner_product
 
-  !=====================================================================!
-  ! A sum over the points is exact, so the discrete inner product adds
-  ! no quadrature point.
-  !=====================================================================!
-
-  pure subroutine discrete_add_quadrature_points(this)
-
-    class(discrete_manifold), intent(inout) :: this
-
-  end subroutine discrete_add_quadrature_points
-
-  !=====================================================================!
   !=====================================================================!
   ! The projection error on the discrete manifold: zero, since the
   ! points of a nodal basis are its own.
@@ -391,28 +397,19 @@ contains
 
   end function discrete_projection_error
 
-  ! The integral of integrand over the discrete manifold: that of the
-  ! field prolonged.
+  !=====================================================================!
+  ! The integral of integrand over one portion of the discrete manifold:
+  ! that of the field prolonged.
   !=====================================================================!
 
   impure function discrete_integral(this, integrand) result(total)
 
     class(discrete_manifold), intent(in), target :: this
     class(field)            , intent(in)         :: integrand
-    class(field)            , allocatable        :: total
-    class(field)            , allocatable        :: whole
+    class(field)            , allocatable        :: total, whole
 
-    select type (integrand)
-    class is (discrete_field)
-
-       allocate(whole, source = integrand % origin % manifold % integral(integrand % prolongation(integrand % origin % manifold)))
-       allocate(total, source = whole % restriction(this))
-
-    class default
-
-       error stop 'discrete_integral: that of a discrete field'
-
-    end select
+    allocate(whole, source = this % origin % portion_integral(integrand % prolongation(this % origin)))
+    allocate(total, source = whole % restriction(this))
 
   end function discrete_integral
 
@@ -424,9 +421,10 @@ contains
 
     class(discrete_manifold), intent(in), target :: this
     character(len=*)        , intent(in)         :: name
-    class(field)            , allocatable        :: coordinate
+    class(field)            , allocatable        :: coordinate, whole
 
-    error stop 'discrete_coordinate: its body is not written yet; the interface states only its contract'
+    allocate(whole, source = this % origin % coordinate(name))
+    allocate(coordinate, source = whole % restriction(this))
 
   end function discrete_coordinate
 
@@ -439,26 +437,12 @@ contains
     class(discrete_manifold), intent(in), target   :: this
     character(len=*)        , intent(in)           :: name
     integer                 , intent(in), optional :: num_components
-    class(field)            , allocatable          :: unknown
+    class(field)            , allocatable          :: unknown, whole
 
-    error stop 'discrete_unknown: its body is not written yet; the interface states only its contract'
+    allocate(whole, source = this % origin % unknown(name, num_components))
+    allocate(unknown, source = whole % restriction(this))
 
   end function discrete_unknown
-
-  !=====================================================================!
-  ! The slice of the discrete manifold by an equation:
-  ! each cell is cut where the values of the equation change sign.
-  !=====================================================================!
-
-  impure function discrete_slice(this, equation) result(slice)
-
-    class(discrete_manifold), intent(in)  :: this
-    class(field)            , intent(in)  :: equation
-    class(manifold)         , allocatable :: slice
-
-    error stop 'discrete_slice: its body is not written yet; the interface states only its contract'
-
-  end function discrete_slice
 
   !=====================================================================!
   ! The points of the discrete manifold at given coordinates.
@@ -525,9 +509,10 @@ contains
 
     class(discrete_manifold), intent(in), target :: this
     class(field)            , intent(in)         :: coordinate
-    class(field)            , allocatable        :: component
+    class(field)            , allocatable        :: component, whole
 
-    error stop 'discrete_normal: its body is not written yet; the interface states only its contract'
+    allocate(whole, source = this % origin % normal(coordinate % prolongation(this % origin)))
+    allocate(component, source = whole % restriction(this))
 
   end function discrete_normal
 
@@ -547,60 +532,20 @@ contains
   end function discrete_law
 
   !=====================================================================!
-  ! The points and the cells of two discrete manifolds, each once. Cells
-  ! that both have with opposite roles cancel.
+  ! The region of the discrete manifold: that of the manifold that its
+  ! points are on, by the same laws, prolonged.
   !=====================================================================!
 
-  impure function discrete_sum(this, other) result(made)
+  impure subroutine discrete_bound(this, second_factor)
 
-    class(discrete_manifold), intent(in)  :: this
-    class(manifold)         , intent(in)  :: other
-    class(manifold)         , allocatable :: made
+    class(discrete_manifold), intent(inout)        :: this
+    integer                 , intent(in), optional :: second_factor
 
-    error stop 'discrete_sum: its body is not written yet; the interface states only its contract'
+    if (allocated(this % laws)) this % origin % laws = this % laws % prolongation(this % origin)
 
-  end function discrete_sum
+    call this % origin % bound(second_factor)
 
-  !=====================================================================!
-  ! The discrete manifold with the role of every cell reversed.
-  !=====================================================================!
-
-  impure function discrete_negative(this) result(negative)
-
-    class(discrete_manifold), intent(in)  :: this
-    class(manifold)         , allocatable :: negative
-
-    error stop 'discrete_negative: its body is not written yet; the interface states only its contract'
-
-  end function discrete_negative
-
-  !=====================================================================!
-  ! Every point of this discrete manifold with every point of other.
-  !=====================================================================!
-
-  impure function discrete_product(this, other) result(made)
-
-    class(discrete_manifold), intent(in)  :: this
-    class(manifold)         , intent(in)  :: other
-    class(manifold)         , allocatable :: made
-
-    error stop 'discrete_product: its body is not written yet; the interface states only its contract'
-
-  end function discrete_product
-
-  !=====================================================================!
-  ! The points of the factor that is left without other.
-  !=====================================================================!
-
-  impure function discrete_quotient(this, other) result(made)
-
-    class(discrete_manifold), intent(in)  :: this
-    class(manifold)         , intent(in)  :: other
-    class(manifold)         , allocatable :: made
-
-    error stop 'discrete_quotient: its body is not written yet; the interface states only its contract'
-
-  end function discrete_quotient
+  end subroutine discrete_bound
 
   !=====================================================================!
   ! A nodal basis enriches nothing.
@@ -622,9 +567,10 @@ contains
   ! that contains it, so there are no others to pick.
   !=====================================================================!
 
-  impure function nodal_unisolvent_points(this) result(unisolvent_points)
+  impure function nodal_unisolvent_points(this, omega) result(unisolvent_points)
 
     class(nodal)   , intent(in)  :: this
+    class(manifold), intent(in)  :: omega
     class(manifold), allocatable :: unisolvent_points
 
     error stop 'nodal_unisolvent_points: a nodal basis is its own unisolvent points'

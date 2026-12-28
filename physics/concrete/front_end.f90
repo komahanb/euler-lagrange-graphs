@@ -42,7 +42,7 @@ program front_end
   ! Omega has a polynomial family as its basis, whose unisolvent points
   ! are the discrete manifold omega_h
   allocate(polynomial :: omega % basis)
-  omega_h = omega % basis % unisolvent_points()
+  omega_h = omega % basis % unisolvent_points(omega)
 
   ! The physics, an overdamped pendulum: the term of the law of its
   ! angle u and its multiplier, and the law of the first instant; u,
