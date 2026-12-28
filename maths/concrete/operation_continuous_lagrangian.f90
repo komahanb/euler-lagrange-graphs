@@ -13,7 +13,7 @@ module operation_continuous_lagrangian
   use operation_lagrangian         , only : lagrangian, MULTIPLIERS, STATES, DESIGN
   use graph_incidence              , only : incidence_graph
   use graph_structure              , only : structure
-  use operation_expression         , only : expression, NAME_LENGTH, UNKNOWN, COORDINATE, PRODUCT, CONSTANT, GREATER, ADDITION => SUM
+  use operation_expression         , only : expression, NAME_LENGTH, UNKNOWN, COORDINATE, PRODUCT, CONSTANT, GREATER, ROOT, LOGARITHM, SINE, ADDITION => SUM
   use operation_polynomial         , only : polynomial, quadrature
   use operation_sparse_matrix      , only : sparse_matrix
   use operation_lagrangian_assembly, only : lagrangian_assembly, NUM_AXES
@@ -689,6 +689,11 @@ contains
           associate (integrand => solution % assembly % term(item) % integrand)
 
             where (integrand % node(1, :integrand % num_nodes) == GREATER) integrand % node(1, :integrand % num_nodes) = ADDITION
+
+            ! A root and a logarithm are read as a sine, which every
+            ! number has and whose partials have the same places
+            where (integrand % node(1, :integrand % num_nodes) == ROOT .or. integrand % node(1, :integrand % num_nodes) == LOGARITHM) &
+                 & integrand % node(1, :integrand % num_nodes) = SINE
 
             where (integrand % node(1, :integrand % num_nodes) == CONSTANT)
                integrand % number(:integrand % num_nodes) = integrand % number(:integrand % num_nodes) * (1.0_dp + 0.01_dp * sin([(real(place, dp), place = 1, integrand % num_nodes)]))
