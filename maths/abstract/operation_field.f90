@@ -386,6 +386,7 @@ module operation_field
      procedure(dot_interface)         , deferred        :: dot                  ! the products of the components, summed
      procedure(value_interface)       , deferred        :: value                ! this, where the unknowns are those of z
      procedure(values_interface)      , deferred        :: values               ! its numbers, point after point
+     procedure(provide_interface)     , deferred        :: provide_values       ! to the unknowns of z
      procedure(map_interface)         , deferred        :: restriction          ! this, restricted onto omega
      procedure(map_interface)         , deferred        :: prolongation         ! this, prolonged onto omega
      procedure                        , non_overridable :: cost => field_cost   ! one exchange of a part's halo
@@ -914,6 +915,22 @@ module operation_field
        class(field), allocatable :: value
 
      end function value_interface
+
+     !----------------------------------------------------------------!
+     ! Interface for the values that this field gives to the unknowns
+     ! of z: a solution gives its own, laws give those where they hold,
+     ! and a Lagrangian gives those of its minimum. An unknown that this
+     ! field does not have keeps the values it has in z.
+     !----------------------------------------------------------------!
+
+     impure subroutine provide_interface(this, z)
+
+       import :: field
+
+       class(field), intent(in)    :: this
+       class(field), intent(inout) :: z
+
+     end subroutine provide_interface
 
      !----------------------------------------------------------------!
      ! Interface for the numbers of this field, point after point, the

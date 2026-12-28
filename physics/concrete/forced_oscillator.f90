@@ -82,6 +82,8 @@ program forced_oscillator
         print '(a, i2, a, i2, 2(3es10.2, a, f5.2, a))', '  objective', choice, ', degree', degree, error, ' order', &
              & log(error(2) / error(3)) / log(2.0_dp), '  |', slope_error, ' order', log(slope_error(2) / slope_error(3)) / log(2.0_dp), ''
 
+        if (any(error(2:) >= error(:2)) .or. any(slope_error(2:) >= slope_error(:2))) error stop ' FAIL : an error that does not fall'
+
         ! The errors fall with the length of a cell to the power of
         ! twice the degree less one. The exact slope is itself a
         ! difference, known to about 1e-10

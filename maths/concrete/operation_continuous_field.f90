@@ -11,6 +11,8 @@ module operation_continuous_field
   use iso_fortran_env              , only : dp => real64
   use graph_incidence              , only : incidence_graph
   use operation_field              , only : manifold, field, residual
+  use operation_field_functions    , only : integral
+  use operation_sparse_matrix      , only : sparse_matrix
   use operation_discrete_field     , only : discrete_manifold, discrete_field
   use operation_lagrangian_assembly, only : lagrangian_assembly
   use operation_expression         , only : expression, NAME_LENGTH, ADDITION => SUM, MULTIPLICATION => PRODUCT, DIVISION => QUOTIENT, &
@@ -46,6 +48,7 @@ module operation_continuous_field
      procedure :: dot            => continuous_dot
      procedure :: value          => continuous_value
      procedure :: values         => continuous_values
+     procedure :: provide_values => continuous_provide_values
      procedure :: restriction    => continuous_restriction
      procedure :: prolongation   => continuous_prolongation
   end type continuous_field
@@ -56,6 +59,8 @@ module operation_continuous_field
   !=====================================================================!
 
   type, extends(residual) :: continuous_residual
+   contains
+     procedure :: provide_values => continuous_law_values
   end type continuous_residual
 
   !=====================================================================!
@@ -424,6 +429,107 @@ contains
     values = this % numbers
 
   end function continuous_values
+
+  !=====================================================================!
+  ! Gives the unknowns of z the numbers that they have in this field.
+  ! They are matched by name, on the same basis. On points, add
+  ! restricts this field first.
+  !=====================================================================!
+
+  impure subroutine continuous_provide_values(this, z)
+
+    class(continuous_field), intent(in)    :: this
+    class(field)           , intent(inout) :: z
+    integer                                :: item, place, range(2), zrange(2)
+
+    select type (z)
+    class is (continuous_field)
+
+       unknowns: do item = 1, size(this % assembly % unknown)
+
+          place = findloc(z % assembly % unknown % name == this % assembly % unknown(item) % name, .true., dim = 1)
+
+          if (place == 0) cycle unknowns
+
+          associate (own => this % assembly % unknown(item), other => z % assembly % unknown(place))
+
+            if (any(own % argument .neqv. other % argument) .or. any(own % argument .and. (own % basis % num_cells /= other % basis % num_cells &
+                 & .or. own % basis % degree /= other % basis % degree .or. own % basis % continuity /= other % basis % continuity))) &
+                 & error stop 'continuous_provide_values: a solution on another basis is not written yet'
+
+            range  = this % assembly % numbers(own % name)
+            zrange = z % assembly % numbers(other % name)
+
+          end associate
+
+          z % numbers(zrange(1):zrange(2)) = this % numbers(range(1):range(2))
+
+       end do unknowns
+
+    class default
+
+       call z % multiply(0.0_dp)
+       call z % add(this)
+
+    end select
+
+  end subroutine continuous_provide_values
+
+  !=====================================================================!
+  ! Gives the unknowns of z the values where these laws hold: where the
+  ! integral of half the squares of the equations is least. It is
+  ! quadratic, so one step of Newton's method gives them. An unknown
+  ! that no law reads keeps its own.
+  !=====================================================================!
+
+  impure subroutine continuous_law_values(this, z)
+
+    class(continuous_residual), intent(in)    :: this
+    class(field)              , intent(inout) :: z
+    type(continuous_field)                    :: squares
+    type(sparse_matrix)                       :: matrix
+    real(dp)                  , allocatable   :: partial(:)
+    real(dp)                                  :: total
+    integer                                   :: item
+    logical                                   :: singular
+
+    select type (z)
+    class is (continuous_field)
+
+       squares % manifold => z % manifold
+       squares % assembly = z % assembly
+
+       if (allocated(squares % assembly % term)) deallocate(squares % assembly % term)
+
+       laws: do item = 1, size(this % laws)
+
+          if (this % laws(item) % inequality) error stop 'continuous_law_values: an inequality gives no value'
+
+          call squares % add(integral(this % laws(item) % equation ** 2 / 2.0_dp, this % laws(item) % slice))
+
+       end do laws
+
+       allocate(partial(size(z % numbers)))
+       call squares % assembly % evaluate(z % numbers, total, partial, matrix)
+
+       unread_unknowns: do item = 1, size(partial)
+          if (all(matrix % row(:matrix % num_entries) /= item)) call matrix % add([item], [item], reshape([1.0_dp], [1, 1]))
+       end do unread_unknowns
+
+       call matrix % complete()
+       call matrix % factor(singular)
+
+       if (singular) error stop 'continuous_law_values: the laws do not determine every unknown that they read'
+
+       z % numbers = z % numbers - matrix % solve(partial)
+
+    class default
+
+       error stop 'continuous_law_values: that on points is not written yet'
+
+    end select
+
+  end subroutine continuous_law_values
 
   !=====================================================================!
   ! Restricts this continuous field onto omega: the value of each

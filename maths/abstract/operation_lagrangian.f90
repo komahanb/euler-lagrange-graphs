@@ -92,6 +92,7 @@ module operation_lagrangian
      procedure, non_overridable :: dot            => lagrangian_dot              ! the product: L has one component
      procedure, non_overridable :: value          => lagrangian_value            ! J and each term, at the values of z
      procedure, non_overridable :: values         => lagrangian_values           ! the number of J
+     procedure, non_overridable :: provide_values => lagrangian_provide_values   ! those of its minimum
      procedure, private         :: add_objective
      procedure, private         :: join_laws
 
@@ -335,7 +336,7 @@ module operation_lagrangian
      ! that the laws do not read keeps its values in z.
      !----------------------------------------------------------------!
 
-     module impure subroutine minimize(this, z, M, P, guess)
+     recursive module impure subroutine minimize(this, z, M, P, guess)
        class(lagrangian) , intent(in)            :: this
        class(field)      , intent(inout), target :: z
        class(minimizer)  , intent(in), optional  :: M
@@ -642,6 +643,23 @@ contains
     error stop 'lagrangian_value: its body is not written yet; the interface states only its contract'
 
   end function lagrangian_value
+
+  !=====================================================================!
+  ! Gives the unknowns of z the values that they have at the minimum of
+  ! this Lagrangian.
+  !=====================================================================!
+
+  recursive impure subroutine lagrangian_provide_values(this, z)
+
+    class(lagrangian), intent(in)    :: this
+    class(field)     , intent(inout) :: z
+    class(field)     , allocatable   :: solution
+
+    allocate(solution, source = this % unknowns())
+    call this % minimize(solution)
+    call solution % provide_values(z)
+
+  end subroutine lagrangian_provide_values
 
   !=====================================================================!
   ! The number of a Lagrangian whose laws hold: that of its objective.

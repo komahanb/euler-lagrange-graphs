@@ -113,7 +113,18 @@ program decay
 
   end do sides
 
-  ! A continuous field added to a discrete one
+  ! The guess from a Lagrangian: that of the same laws has the same
+  ! minimum
+  amount = L % unknowns()
+  call L % minimize(amount, guess = L)
+  call amount % multiply(-1.0_dp)
+  call amount % add(z)
+
+  if (maxval(abs(amount % values())) > 1.0e-12_dp) error stop ' FAIL : the guess from a Lagrangian'
+
+  ! The solution given to a field on the points, and added to it
+  call guess % multiply(0.0_dp)
+  call z % provide_values(guess)
   call guess % add(z)
 
   if (maxval(abs(guess % values() - 2 * z % values())) > 0.0_dp) error stop ' FAIL : the sum on the points'

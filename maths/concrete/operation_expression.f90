@@ -86,6 +86,7 @@ module operation_expression
      ! Calculus
      procedure          :: differentiate   ! along a coordinate
      procedure          :: variables       ! the nodes of its variables
+     procedure, private :: reads           ! whether the root reads each node
      procedure          :: unknown_name    ! the unknown of a variable
      procedure          :: orders          ! the orders of a variable, along coordinates
      procedure          :: evaluate        ! value, gradient and hessian at points
@@ -527,8 +528,24 @@ contains
 
     class(expression), intent(in)  :: this
     integer          , allocatable :: places(:)
-    logical                        :: reads(this % num_nodes)
     integer                        :: item
+
+    associate (operation => this % node(1, 1:this % num_nodes))
+      places = pack([(item, item = 1, this % num_nodes)], this % reads() .and. operation > CONSTANT .and. operation <= DERIVATIVE)
+    end associate
+
+  end function variables
+
+  !=====================================================================!
+  ! Whether the root reads each node. A derivative that was simplified
+  ! leaves nodes that it does not read.
+  !=====================================================================!
+
+  pure function reads(this)
+
+    class(expression), intent(in) :: this
+    logical                       :: reads(this % num_nodes)
+    integer                       :: item
 
     reads              = .false.
     reads(this % root) = .true.
@@ -543,11 +560,7 @@ contains
 
     end do nodes
 
-    associate (operation => this % node(1, 1:this % num_nodes))
-      places = pack([(item, item = 1, this % num_nodes)], reads .and. operation > CONSTANT .and. operation <= DERIVATIVE)
-    end associate
-
-  end function variables
+  end function reads
 
   !=====================================================================!
   ! The name of the unknown of a variable, or of a coordinate.
@@ -611,15 +624,19 @@ contains
     integer                                                    :: place(size(x, 2))
     real(dp)         , dimension(size(x, 1), this % num_nodes) :: forward, adjoint, increment, curvature
     real(dp)         , dimension(size(x, 1))                   :: slope, bend
+    logical                                                    :: read(this % num_nodes)
     integer                                                    :: column, item, left, right
 
     place = this % variables()
+    read  = this % reads()
 
     seeds: do column = 1, size(place)
        forward(:, place(column)) = x(:, column)
     end do seeds
 
     values: do item = 1, this % root
+
+       if (.not. read(item)) cycle values
 
        left  = this % node(2, item)
        right = this % node(3, item)
@@ -649,6 +666,8 @@ contains
     adjoint(:, this % root) = 1.0_dp
 
     adjoints: do item = this % root, 1, -1
+
+       if (.not. read(item)) cycle adjoints
 
        left  = this % node(2, item)
        right = this % node(3, item)
@@ -698,6 +717,8 @@ contains
 
        tangents: do item = 1, this % root
 
+          if (.not. read(item)) cycle tangents
+
           left  = this % node(2, item)
           right = this % node(3, item)
 
@@ -722,6 +743,8 @@ contains
        curvature = 0.0_dp
 
        curvatures: do item = this % root, 1, -1
+
+          if (.not. read(item)) cycle curvatures
 
           left  = this % node(2, item)
           right = this % node(3, item)

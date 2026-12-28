@@ -40,6 +40,7 @@ module operation_discrete_field
      procedure :: dot            => discrete_dot
      procedure :: value          => discrete_value
      procedure :: values         => discrete_values
+     procedure :: provide_values => discrete_provide_values
      procedure :: restriction    => discrete_restriction
      procedure :: prolongation   => discrete_prolongation
   end type discrete_field
@@ -50,6 +51,8 @@ module operation_discrete_field
   !=====================================================================!
 
   type, extends(residual) :: discrete_residual
+   contains
+     procedure :: provide_values => discrete_law_values
   end type discrete_residual
 
   !=====================================================================!
@@ -273,6 +276,37 @@ contains
     values = this % numbers
 
   end function discrete_values
+
+  !=====================================================================!
+  ! Gives the unknowns of z the values of this discrete field: those of
+  ! the field that it was restricted from.
+  !=====================================================================!
+
+  impure subroutine discrete_provide_values(this, z)
+
+    class(discrete_field), intent(in)    :: this
+    class(field)         , intent(inout) :: z
+    class(field)         , allocatable   :: solution
+
+    if (.not. allocated(this % origin)) error stop 'discrete_provide_values: that of a field made on the points is not written yet'
+
+    allocate(solution, source = this % prolongation(this % origin % manifold))
+    call solution % provide_values(z)
+
+  end subroutine discrete_provide_values
+
+  !=====================================================================!
+  ! Gives the unknowns of z the values where these laws hold.
+  !=====================================================================!
+
+  impure subroutine discrete_law_values(this, z)
+
+    class(discrete_residual), intent(in)    :: this
+    class(field)            , intent(inout) :: z
+
+    error stop 'discrete_law_values: its body is not written yet; the interface states only its contract'
+
+  end subroutine discrete_law_values
 
   !=====================================================================!
   ! Restricts this discrete field onto omega.

@@ -35,7 +35,8 @@ module operation_newton
 contains
 
   !=====================================================================!
-  ! Minimizes L from z by Newton's method.
+  ! Minimizes L from z by Newton's method. A step that does not make the
+  ! stationarity fall is halved.
   !=====================================================================!
 
   impure subroutine newton_minimize(this, L, z)
@@ -43,16 +44,15 @@ contains
     class(newton)    , intent(inout) :: this
     class(lagrangian), intent(in)    :: L
     class(field)     , intent(inout) :: z
-    class(field)     , allocatable   :: g, dz
-    real(dp)                         :: change
+    class(field)     , allocatable   :: g, dz, trial
+    real(dp)                         :: change, length
+
+    allocate(g, source = L % partial(z))
 
     steps: do
 
-       ! The partial at z, whose norm is the stationarity, and the size
-       ! of the estimate of the discretization error in the objective;
-       ! the sign of the estimate is the direction of the error, not its
+       ! The sign of the estimate is the direction of the error, not its
        ! size
-       g                          = L % partial(z)
        z % outcome % stationarity = sqrt(g % manifold % inner_product(g, g))
        z % outcome % estimate     = abs(L % estimate(z))
 
@@ -60,11 +60,38 @@ contains
        ! <g, dz>/2: the error of the iteration in the objective
        dz     = this % solver % solve(L, z, g)
        change = 0.5_dp * abs(g % manifold % inner_product(g, dz))
+
+       length = 1.0_dp
+
+       halvings: do
+
+          trial = z
+          call trial % add(dz)
+          g = L % partial(trial)
+
+          if (sqrt(g % manifold % inner_product(g, g)) < z % outcome % stationarity) exit halvings
+
+          call dz % multiply(0.5_dp)
+          length = 0.5_dp * length
+
+          ! No step along dz makes the partial fall: z is stationary to
+          ! rounding, or the second partials are singular
+          floor: if (length < sqrt(epsilon(1.0_dp))) then
+
+             if (change <= z % outcome % estimate) return
+
+             error stop 'newton: no step makes the partial of L fall'
+
+          end if floor
+
+       end do halvings
+
        call z % add(dz)
 
        ! Stop when the error of the iteration is below the error of the
-       ! discretization
-       if (change <= z % outcome % estimate) exit
+       ! discretization. Both are read only where the full step makes
+       ! the partial fall: far from the solution neither is an error
+       if (length == 1.0_dp .and. change <= z % outcome % estimate) exit steps
 
     end do steps
 
