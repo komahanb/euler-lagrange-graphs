@@ -20,19 +20,18 @@
 
 module operation_least_time
 
-  use iso_fortran_env           , only : dp => real64, int64
-  use graph_incidence           , only : incidence_graph, GRAPH_SIDE_A, GRAPH_SIDE_B
-  use operation_cost            , only : cost
-  use operation_memory          , only : memory
-  use operation_field           , only : field, manifold
-  use operation_matrix          , only : matrix_block, matrix
-  use operation_dense           , only : dense
-  use operation_sparse          , only : sparse
-  use operation_sparse_matrix   , only : sparse_matrix
-  use operation_continuous_field, only : continuous_field
-  use operation_machine         , only : machine
-  use operation_lagrangian      , only : lagrangian, assignment(=), MULTIPLIERS, DESIGN, entries_interface
-  use operation_linear_solver   , only : linear_solver
+  use iso_fortran_env        , only : dp => real64, int64
+  use graph_incidence        , only : incidence_graph, GRAPH_SIDE_A, GRAPH_SIDE_B
+  use operation_cost         , only : cost
+  use operation_memory       , only : memory
+  use operation_field        , only : field, manifold
+  use operation_matrix       , only : matrix_block, matrix
+  use operation_dense        , only : dense
+  use operation_sparse       , only : sparse
+  use operation_sparse_matrix, only : sparse_matrix
+  use operation_machine      , only : machine
+  use operation_lagrangian   , only : lagrangian, assignment(=), MULTIPLIERS, DESIGN, entries_interface
+  use operation_linear_solver, only : linear_solver
 
   implicit none
 
@@ -262,7 +261,7 @@ contains
   ! problem % block_entries, as a procedure that fill takes.
   !=====================================================================!
 
-  pure subroutine block_entries(problem, solution, row_block, column_block, block)
+  impure subroutine block_entries(problem, solution, row_block, column_block, block)
 
     class(lagrangian), intent(in)    :: problem
     class(field)     , intent(in)    :: solution
@@ -279,7 +278,7 @@ contains
   ! preconditioner_entries, as a procedure that fill takes.
   !=====================================================================!
 
-  pure subroutine preconditioner_entries(problem, solution, row_block, column_block, block)
+  impure subroutine preconditioner_entries(problem, solution, row_block, column_block, block)
 
     class(lagrangian), intent(in)    :: problem
     class(field)     , intent(in)    :: solution
@@ -501,9 +500,6 @@ contains
 
     unisolvent_points = problem % manifold % basis % unisolvent_points()
 
-    if (.not. allocated(unisolvent_points)) &
-         & error stop 'inner_solve: a nodal basis is its own unisolvent points'
-
     ! the solution, the gradient and the Lagrangian restricted onto the
     ! unisolvent points of the basis
     nodal_solution = solution % restriction(unisolvent_points)
@@ -720,14 +716,7 @@ contains
 
     allocate(increment, source = solution)
 
-    select type (increment)
-    class is (continuous_field)
-       increment % numbers = whole % solve(-gradient % values())
-    class default
-
-       error stop 'direct: the step of a discrete field is not written yet'
-
-    end select
+    increment % numbers = whole % solve(-gradient % values())
 
   end function direct_solve
 

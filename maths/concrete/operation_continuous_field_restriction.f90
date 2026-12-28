@@ -17,7 +17,8 @@ contains
   ! unknown at its own points of omega. A function of the polynomial
   ! family is one at its own point, so on its own points the values are
   ! the numbers. On a smoother basis the numbers of a point are the
-  ! value there and its derivatives.
+  ! value there and its derivatives. An expression has no numbers until
+  ! its unknowns have, so its restriction keeps the expression.
   !=====================================================================!
 
   module impure function continuous_restriction(this, omega) result(mapped)
@@ -26,20 +27,28 @@ contains
     class(manifold)        , intent(in), target :: omega
     class(field)           , allocatable        :: mapped
     type(discrete_field)   , allocatable        :: nodal_field
-
-    if (.not. allocated(this % numbers)) error stop 'continuous_restriction: that of an expression is not written yet'
+    integer                                     :: item
 
     select type (omega)
     class is (discrete_manifold)
 
-       if (omega % family % number_of_basis_functions() /= this % manifold % basis % number_of_basis_functions()) &
-            & error stop 'continuous_restriction: that onto the points of another basis is not written yet'
-
        allocate(nodal_field)
        nodal_field % manifold => omega
-
        allocate(nodal_field % origin, source = this)
-       nodal_field % numbers = this % numbers
+
+       numbers: if (allocated(this % numbers)) then
+
+          if (omega % family % number_of_basis_functions() /= this % manifold % basis % number_of_basis_functions()) &
+               & error stop 'continuous_restriction: that onto the points of another basis is not written yet'
+
+          nodal_field % numbers = this % numbers
+
+          if (allocated(this % assembly % unknown)) &
+               & nodal_field % differentiated = any([(any(this % assembly % unknown(item) % argument .and. &
+               &                                         this % assembly % unknown(item) % basis % continuity > 0), &
+               &                                     item = 1, size(this % assembly % unknown))])
+
+       end if numbers
 
     class default
 

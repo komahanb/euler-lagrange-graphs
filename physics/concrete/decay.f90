@@ -16,7 +16,7 @@ program decay
   use iso_fortran_env           , only : dp => real64
   use operation_field           , only : field, manifold
   use operation_continuous_field, only : continuous_manifold
-  use operation_field_functions , only : integral
+  use operation_field_functions , only : integral, sine => sin
   use operation_polynomial      , only : polynomial
   use operation_lagrangian      , only : lagrangian, assignment(=)
   use operation_newton          , only : newton
@@ -26,8 +26,8 @@ program decay
 
   type(continuous_manifold)                      :: time, design
   class(manifold)          , allocatable, target :: positive, omega, first, points
-  class(field)             , allocatable         :: instant, u, decay_rate, lambda, nu, kappa, objective, solution, amount, guess
-  class(lagrangian)        , allocatable         :: problem
+  class(field)             , allocatable         :: instant, u, decay_rate, lambda, nu, kappa, objective, solution, amount, action, guess
+  class(lagrangian)        , allocatable         :: problem, nodal_problem
   type(newton)                                   :: solver
   integer                                        :: degree, level
   real(dp)                                       :: error(3), slope_error(3), estimate(3), exact, slope, order(2), values(1), total
@@ -148,6 +148,33 @@ program decay
   total  = total + sum(amount % values() ** 2)
 
   if (abs(omega % inner_product(solution, solution) - total) > 1.0e-13_dp * total) error stop ' FAIL : the inner product of two solutions'
+
+  ! The operators on the points act on the values there
+  guess  = solution % restriction(points)
+  amount = sine(guess) * guess / (guess ** 2 + 1.0_dp)
+
+  associate (value => guess % values())
+
+    if (maxval(abs(amount % values() - sin(value) * value / (value ** 2 + 1.0_dp))) > 1.0e-15_dp) error stop ' FAIL : the operators on the points'
+  end associate
+
+  ! The problem on the points: its inner product, the action of its
+  ! second partials, its estimate and its minimum are those of the
+  ! problem
+  nodal_problem = problem % restriction(points)
+
+  if (abs(points % inner_product(guess, guess) - total) > 1.0e-13_dp * total) error stop ' FAIL : the inner product on the points'
+
+  amount = problem % second_partial(solution, solution)
+  action = nodal_problem % second_partial(guess, guess)
+
+  if (any(abs(action % values() - amount % values()) > 0.0_dp)) error stop ' FAIL : the second partials on the points'
+  if (abs(nodal_problem % estimate(guess) - problem % estimate(solution)) > 0.0_dp) error stop ' FAIL : the estimate on the points'
+
+  amount = nodal_problem % unknowns()
+  call nodal_problem % minimize(amount)
+
+  if (maxval(abs(amount % values() - guess % values())) > 1.0e-12_dp) error stop ' FAIL : the minimization on the points'
 
   print '(a)', ' PASS : decay by the contract'
 

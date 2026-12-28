@@ -26,8 +26,6 @@ module operation_continuous_lagrangian
 
   type, extends(lagrangian) :: continuous_lagrangian
    contains
-     procedure :: restriction            => continuous_restriction
-     procedure :: prolongation           => continuous_prolongation
      procedure :: unknowns               => continuous_unknowns
      procedure :: partial                => continuous_partial
      procedure :: second_partial         => continuous_second_partial
@@ -38,34 +36,6 @@ module operation_continuous_lagrangian
   end type continuous_lagrangian
 
 contains
-
-  !=====================================================================!
-  ! Restricts the continuous Lagrangian onto omega.
-  !=====================================================================!
-
-  impure function continuous_restriction(this, omega) result(mapped)
-
-    class(continuous_lagrangian), intent(in)         :: this
-    class(manifold)             , intent(in), target :: omega
-    class(field)                , allocatable        :: mapped
-
-    error stop 'continuous_restriction: its body is not written yet; the interface states only its contract'
-
-  end function continuous_restriction
-
-  !=====================================================================!
-  ! Prolongs the continuous Lagrangian onto omega.
-  !=====================================================================!
-
-  impure function continuous_prolongation(this, omega) result(mapped)
-
-    class(continuous_lagrangian), intent(in)         :: this
-    class(manifold)             , intent(in), target :: omega
-    class(field)                , allocatable        :: mapped
-
-    error stop 'continuous_prolongation: its body is not written yet; the interface states only its contract'
-
-  end function continuous_prolongation
 
   !=====================================================================!
   ! The unknowns of the continuous Lagrangian, deduced from its
@@ -411,7 +381,7 @@ contains
   ! added into block, each at its row and its column within the block.
   !=====================================================================!
 
-  pure subroutine continuous_block_entries(this, solution, row_block, column_block, block)
+  impure subroutine continuous_block_entries(this, solution, row_block, column_block, block)
 
     class(continuous_lagrangian), intent(in)    :: this
     class(field)                , intent(in)    :: solution
@@ -458,7 +428,7 @@ contains
   ! at the solution, added into matrix.
   !=====================================================================!
 
-  pure subroutine continuous_preconditioner_entries(this, solution, row_block, column_block, block)
+  impure subroutine continuous_preconditioner_entries(this, solution, row_block, column_block, block)
 
     class(continuous_lagrangian), intent(in)    :: this
     class(field)                , intent(in)    :: solution
@@ -485,7 +455,7 @@ contains
   ! adds, since the objective is known no better than that.
   !=====================================================================!
 
-  pure function continuous_estimate(this, solution) result(estimate)
+  impure function continuous_estimate(this, solution) result(estimate)
 
     class(continuous_lagrangian), intent(in)  :: this
     class(field)                , intent(in)  :: solution

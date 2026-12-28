@@ -14,7 +14,7 @@ module operation_continuous_field
   use operation_assembly_newton    , only : newton
   use operation_lagrangian_assembly, only : lagrangian_assembly, NUM_AXES
   use operation_expression         , only : expression, NAME_LENGTH, ADDITION => SUM, MULTIPLICATION => PRODUCT, &
-       & UNKNOWN_NODE => UNKNOWN, COORDINATE_NODE => COORDINATE, STEP => HEAVISIDE, EXPONENTIATION => POWER
+       & UNKNOWN_NODE => UNKNOWN, COORDINATE_NODE => COORDINATE, STEP => HEAVISIDE
 
   implicit none
 
@@ -31,17 +31,15 @@ module operation_continuous_field
      type(expression)                       :: formula                ! of the coordinates and the unknowns
      type(lagrangian_assembly)              :: assembly               ! its integrals; of the solution, the bases and the terms of the Lagrangian
      integer                  , allocatable :: block(:)               ! of each unknown of the solution: multipliers, states or design
-     real(dp)                 , allocatable :: numbers(:)             ! of the unknowns, one unknown after another
      logical                                :: integrated = .false.   ! the numbers are those of a partial, dL/dz
 
    contains
      procedure :: add            => continuous_add
      procedure :: multiply       => continuous_multiply
      procedure :: transform      => continuous_transform
-     procedure :: derivative     => continuous_derivative
+     procedure :: slope          => continuous_slope
      procedure :: partial        => continuous_partial
      procedure :: value          => continuous_value
-     procedure :: values         => continuous_values
      procedure :: provide_values => continuous_provide_values
      procedure :: restriction    => continuous_restriction
      procedure :: prolongation   => continuous_prolongation
@@ -189,7 +187,6 @@ contains
     integer                , intent(in)           :: operation
     real(dp)               , intent(in), optional :: number
     class(field)           , intent(in), optional :: other
-    type(expression)                              :: constant
 
     if (allocated(this % numbers)) error stop 'continuous_transform: only that of a formula is written yet'
     if (this % formula % root == 0 .and. operation /= ADDITION) error stop 'continuous_transform: that of an integral is not written yet'
@@ -206,7 +203,7 @@ contains
 
           if (other % formula % root == 0) error stop 'continuous_transform: only that by a formula is written yet'
 
-          call this % formula % combine(operation, other % formula)
+          call this % formula % transform(operation, other = other % formula)
 
        class default
 
@@ -214,57 +211,44 @@ contains
 
        end select
 
-    else if (operation == EXPONENTIATION) then
-       call this % formula % raise(number)
-    else if (present(number)) then
-
-       call constant % append_number(number)
-       call this % formula % combine(operation, constant)
-
     else
-       call this % formula % transform(operation)
+       call this % formula % transform(operation, number)
     end if operands
 
   end subroutine continuous_transform
 
   !=====================================================================!
-  ! The derivative of a continuous field along a coordinate, or along
-  ! several.
+  ! The derivative of a continuous field along a coordinate.
   !=====================================================================!
 
-  recursive impure function continuous_derivative(this, first, second, third, fourth) result(derivative)
+  impure function continuous_slope(this, coordinate) result(slope)
 
-    class(continuous_field), intent(in)           :: this
-    class(field)           , intent(in)           :: first
-    class(field)           , intent(in), optional :: second, third, fourth
-    class(field)           , allocatable          :: derivative
-    type(continuous_field) , allocatable          :: slope
+    class(continuous_field), intent(in)  :: this
+    class(field)           , intent(in)  :: coordinate
+    class(field)           , allocatable :: slope
+    type(continuous_field) , allocatable :: differentiated
 
-    if (this % formula % root == 0) error stop 'continuous_derivative: only that of a formula is written yet'
+    if (this % formula % root == 0) error stop 'continuous_slope: only that of a formula is written yet'
 
-    select type (first)
+    select type (coordinate)
     class is (continuous_field)
 
-       if (first % formula % root == 0) error stop 'continuous_derivative: a derivative is taken along a coordinate'
+       if (coordinate % formula % root == 0) error stop 'continuous_slope: a derivative is taken along a coordinate'
 
-       associate (node => first % formula % node(:, first % formula % root))
+       associate (node => coordinate % formula % node(:, coordinate % formula % root))
 
-         if (node(1) /= COORDINATE_NODE) error stop 'continuous_derivative: a derivative is taken along a coordinate'
+         if (node(1) /= COORDINATE_NODE) error stop 'continuous_slope: a derivative is taken along a coordinate'
 
-         allocate(slope, source = this)
-         call slope % formula % differentiate(first % formula % name(node(2)))
+         allocate(differentiated, source = this)
+         call differentiated % formula % differentiate(coordinate % formula % name(node(2)))
 
        end associate
 
     end select
 
-    orders: if (present(second)) then
-       allocate(derivative, source = slope % derivative(second, third, fourth))
-    else
-       call move_alloc(slope, derivative)
-    end if orders
+    call move_alloc(differentiated, slope)
 
-  end function continuous_derivative
+  end function continuous_slope
 
   !=====================================================================!
   ! The partial derivative of this continuous field in an unknown.
@@ -332,21 +316,6 @@ contains
     call move_alloc(evaluated, value)
 
   end function continuous_value
-
-  !=====================================================================!
-  ! The numbers of this continuous field.
-  !=====================================================================!
-
-  pure function continuous_values(this) result(values)
-
-    class(continuous_field), intent(in)  :: this
-    real(dp)               , allocatable :: values(:)
-
-    if (.not. allocated(this % numbers)) error stop 'continuous_values: an expression has values once its unknowns have'
-
-    values = this % numbers
-
-  end function continuous_values
 
   !=====================================================================!
   ! Gives the unknowns of the solution the numbers that they have in
@@ -440,7 +409,8 @@ contains
   end subroutine continuous_law_values
 
   !=====================================================================!
-  ! Prolongs this continuous field onto omega.
+  ! Prolongs this continuous field onto omega. On the same basis it is
+  ! the same field.
   !=====================================================================!
 
   impure function continuous_prolongation(this, omega) result(mapped)
@@ -449,7 +419,11 @@ contains
     class(manifold)        , intent(in), target :: omega
     class(field)           , allocatable        :: mapped
 
-    error stop 'continuous_prolongation: its body is not written yet; the interface states only its contract'
+    if (this % manifold % basis % number_of_basis_functions() /= omega % basis % number_of_basis_functions()) &
+         & error stop 'continuous_prolongation: that onto another basis is not written yet'
+
+    allocate(mapped, source = this)
+    mapped % manifold => omega
 
   end function continuous_prolongation
 

@@ -80,7 +80,7 @@ module operation_expression
      procedure :: append_leaf     ! a coordinate or an unknown, by its name
      procedure :: append_number   ! a constant
      procedure :: combine         ! this and other, by an operator
-     procedure :: transform       ! this, by a function
+     procedure :: transform       ! this, by any operation
      procedure :: raise           ! this, to a number
 
      ! Calculus
@@ -273,15 +273,30 @@ contains
   end subroutine combine
 
   !=====================================================================!
-  ! Transforms this expression by a function of one operand.
+  ! Transforms this expression by an operation: a function of it, or an
+  ! operator on it and a number, or on it and another expression.
   !=====================================================================!
 
-  pure subroutine transform(this, operation)
+  pure subroutine transform(this, operation, number, other)
 
-    class(expression), intent(inout) :: this
-    integer          , intent(in)    :: operation
+    class(expression), intent(inout)        :: this
+    integer          , intent(in)           :: operation
+    real(dp)         , intent(in), optional :: number
+    class(expression), intent(in), optional :: other
+    type(expression)                        :: constant
 
-    call this % append(operation, this % root, 0, 0.0_dp, this % root)
+    operands: if (present(other)) then
+       call this % combine(operation, other)
+    else if (operation == POWER .and. present(number)) then
+       call this % raise(number)
+    else if (present(number)) then
+
+       call constant % append_number(number)
+       call this % combine(operation, constant)
+
+    else
+       call this % append(operation, this % root, 0, 0.0_dp, this % root)
+    end if operands
 
   end subroutine transform
 

@@ -305,7 +305,7 @@ module operation_field
      procedure                                      :: power      => manifold_power
      procedure                    , non_overridable :: inverse_error
      procedure                    , non_overridable :: adjoint_error
-     procedure                    , non_overridable :: projection_error
+     procedure                                      :: projection_error
      procedure                    , non_overridable :: closure_error
      procedure                    , non_overridable :: enrich
 
@@ -371,28 +371,30 @@ module operation_field
 
   type, abstract :: field
 
-     class(manifold)       , pointer :: manifold => null()   ! the manifold it is defined on
-     class(incidence_graph), pointer :: share    => null()   ! the partition it is split by, when set
-     type(outcome)                   :: outcome              ! what a minimizer reports besides the solution
+     class(manifold)       , pointer     :: manifold => null()   ! the manifold it is defined on
+     real(dp)              , allocatable :: numbers(:)           ! its coefficients in the basis of the manifold; an expression has none
+     class(incidence_graph), pointer     :: share    => null()   ! the partition it is split by, when set
+     type(outcome)                       :: outcome              ! what a minimizer reports besides the solution
 
    contains
 
-     procedure(add_interface)       , deferred        :: add                                      ! this = this + other
-     procedure(multiply_interface)  , deferred        :: multiply                                 ! this = factor * this
-     procedure                                        :: add_constant   => field_add_constant     ! this = this + value
-     procedure                                        :: multiply_field => field_multiply_field   ! this = this * other
-     procedure                                        :: divide_field   => field_divide_field     ! this = this / other
-     procedure                                        :: raise          => field_raise            ! this = this ** exponent
-     procedure(transform_interface) , deferred        :: transform                                ! this = a function of this
-     procedure(derivative_interface), deferred        :: derivative                               ! along one coordinate or several
-     procedure(partial_interface)   , deferred        :: partial                                  ! in an unknown
-     procedure                                        :: dot            => field_dot              ! the products of the components, summed
-     procedure(value_interface)     , deferred        :: value                                    ! this, where the unknowns are those of the solution
-     procedure(values_interface)    , deferred        :: values                                   ! its numbers, point after point
-     procedure(provide_interface)   , deferred        :: provide_values                           ! to the unknowns of the solution
-     procedure(map_interface)       , deferred        :: restriction                              ! this, restricted onto omega
-     procedure(map_interface)       , deferred        :: prolongation                             ! this, prolonged onto omega
-     procedure                      , non_overridable :: cost           => field_cost             ! one exchange of a part's halo
+     procedure(add_interface)      , deferred        :: add                                      ! this = this + other
+     procedure(multiply_interface) , deferred        :: multiply                                 ! this = factor * this
+     procedure                                       :: add_constant   => field_add_constant     ! this = this + value
+     procedure                                       :: multiply_field => field_multiply_field   ! this = this * other
+     procedure                                       :: divide_field   => field_divide_field     ! this = this / other
+     procedure                                       :: raise          => field_raise            ! this = this ** exponent
+     procedure(transform_interface), deferred        :: transform                                ! this = a function of this
+     procedure                                       :: derivative     => field_derivative       ! along one coordinate or several
+     procedure(slope_interface)    , deferred        :: slope                                    ! along one coordinate
+     procedure(partial_interface)  , deferred        :: partial                                  ! in an unknown
+     procedure                                       :: dot            => field_dot              ! the products of the components, summed
+     procedure(value_interface)    , deferred        :: value                                    ! this, where the unknowns are those of the solution
+     procedure                                       :: values         => field_values           ! its numbers, point after point
+     procedure(provide_interface)  , deferred        :: provide_values                           ! to the unknowns of the solution
+     procedure(map_interface)      , deferred        :: restriction                              ! this, restricted onto omega
+     procedure(map_interface)      , deferred        :: prolongation                             ! this, prolonged onto omega
+     procedure                     , non_overridable :: cost           => field_cost             ! one exchange of a part's halo
 
      ! The operators, for two fields, a field and a real, and a real
      ! and a field
@@ -472,7 +474,7 @@ module operation_field
      procedure, non_overridable :: divide_field   => residual_divide_field     ! the equations, one by one
      procedure, non_overridable :: raise          => residual_raise            ! the equations, one by one
      procedure, non_overridable :: transform      => residual_transform        ! the equations, one by one
-     procedure, non_overridable :: derivative     => residual_derivative       ! the equations, one by one
+     procedure, non_overridable :: slope          => residual_slope            ! the equations, one by one
      procedure, non_overridable :: partial        => residual_partial          ! the equations, one by one
      procedure, non_overridable :: dot            => residual_dot              ! the equations, one by one
      procedure, non_overridable :: value          => residual_value            ! the equations, one by one
@@ -529,8 +531,8 @@ module operation_field
      ! Interface for the unisolvent points of the basis, where
      ! restriction is the identity. They are the discrete manifold, one
      ! point per basis function, chosen to drive inverse_error down on
-     ! the basis as it is. Unallocated for a nodal basis, whose
-     ! unisolvent points are the discrete manifold that contains it.
+     ! the basis as it is. A nodal basis has no others to pick: its own
+     ! are the discrete manifold that contains it.
      !----------------------------------------------------------------!
 
      impure function unisolvent_points_interface(this) result(unisolvent_points)
@@ -852,21 +854,18 @@ module operation_field
      end subroutine transform_interface
 
      !----------------------------------------------------------------!
-     ! Interface for the derivative of this field along a coordinate, or
-     ! along several, one after the other: u % derivative(t, t) is the
-     ! second derivative in time.
+     ! Interface for the derivative of this field along one coordinate.
+     ! That along several is written once, in field.
      !----------------------------------------------------------------!
 
-     impure function derivative_interface(this, first, second, third, fourth) result(derivative)
+     impure function slope_interface(this, coordinate) result(slope)
 
        import :: field
 
-       class(field), intent(in)           :: this
-       class(field), intent(in)           :: first
-       class(field), intent(in), optional :: second, third, fourth
-       class(field), allocatable          :: derivative
+       class(field), intent(in)  :: this, coordinate
+       class(field), allocatable :: slope
 
-     end function derivative_interface
+     end function slope_interface
 
      !----------------------------------------------------------------!
      ! Interface for the partial derivative of this field in the
@@ -916,21 +915,6 @@ module operation_field
        class(field), intent(inout) :: solution
 
      end subroutine provide_interface
-
-     !----------------------------------------------------------------!
-     ! Interface for the numbers of this field, point after point, the
-     ! components of each point together. A field that still reads an
-     ! unknown without values has none and stops the program.
-     !----------------------------------------------------------------!
-
-     pure function values_interface(this) result(values)
-
-       import :: field, dp
-
-       class(field), intent(in)  :: this
-       real(dp)    , allocatable :: values(:)
-
-     end function values_interface
 
      !----------------------------------------------------------------!
      ! Interface for the field on omega. Restriction R onto the
@@ -1157,13 +1141,9 @@ contains
     class(manifold), allocatable, target :: unisolvent_points
     class(field)   , allocatable         :: nodal_field, other_field
 
-    distance          = 0.0_dp
     unisolvent_points = this % basis % unisolvent_points()
-
-    if (.not. allocated(unisolvent_points)) return
-
-    nodal_field = whole_field % restriction(unisolvent_points)
-    other_field = nodal_field % prolongation(this)
+    nodal_field       = whole_field % restriction(unisolvent_points)
+    other_field       = nodal_field % prolongation(this)
     call other_field % multiply(-1.0_dp)
     call other_field % add(whole_field)
     distance = sqrt(this % inner_product(other_field, other_field))
@@ -1535,6 +1515,43 @@ contains
   end subroutine assign_residual
 
   !=====================================================================!
+  ! The derivative of a field along a coordinate, or along several, one
+  ! after another.
+  !=====================================================================!
+
+  recursive impure function field_derivative(this, first, second, third, fourth) result(derivative)
+
+    class(field), intent(in)           :: this
+    class(field), intent(in)           :: first
+    class(field), intent(in), optional :: second, third, fourth
+    class(field), allocatable          :: derivative, slope
+
+    allocate(slope, source = this % slope(first))
+
+    orders: if (present(second)) then
+       allocate(derivative, source = slope % derivative(second, third, fourth))
+    else
+       call move_alloc(slope, derivative)
+    end if orders
+
+  end function field_derivative
+
+  !=====================================================================!
+  ! The numbers of this field, point after point.
+  !=====================================================================!
+
+  pure function field_values(this) result(values)
+
+    class(field), intent(in)  :: this
+    real(dp)    , allocatable :: values(:)
+
+    if (.not. allocated(this % numbers)) error stop 'field_values: an expression has values once its unknowns have'
+
+    values = this % numbers
+
+  end function field_values
+
+  !=====================================================================!
   ! The dot product of two fields at each point. Each has one component,
   ! so it is their product.
   !=====================================================================!
@@ -1777,28 +1794,26 @@ contains
   ! zero along a coordinate has a derivative along it that is zero too.
   !=====================================================================!
 
-  impure function residual_derivative(this, first, second, third, fourth) result(derivative)
+  impure function residual_slope(this, coordinate) result(slope)
 
-    class(residual), intent(in)           :: this
-    class(field)   , intent(in)           :: first
-    class(field)   , intent(in), optional :: second, third, fourth
-    class(field)   , allocatable          :: derivative
-    class(residual), allocatable          :: derivatives
-    integer                               :: number
+    class(residual), intent(in)  :: this
+    class(field)   , intent(in)  :: coordinate
+    class(field)   , allocatable :: slope
+    class(residual), allocatable :: slopes
+    integer                      :: item
 
-    allocate(derivatives, source = this)
+    allocate(slopes, source = this)
 
-    equations: do number = 1, size(this % laws)
+    equations: do item = 1, size(this % laws)
 
-       deallocate(derivatives % laws(number) % equation)
-       allocate(derivatives % laws(number) % equation, &
-            & source = this % laws(number) % equation % derivative(first, second, third, fourth))
+       deallocate(slopes % laws(item) % equation)
+       allocate(slopes % laws(item) % equation, source = this % laws(item) % equation % slope(coordinate))
 
     end do equations
 
-    call move_alloc(derivatives, derivative)
+    call move_alloc(slopes, slope)
 
-  end function residual_derivative
+  end function residual_slope
 
   !=====================================================================!
   ! The partial derivative of each equation in an unknown, on its own
@@ -1924,8 +1939,25 @@ contains
     class(residual), intent(in)         :: this
     class(manifold), intent(in), target :: omega
     class(field)   , allocatable        :: mapped
+    class(field)   , allocatable        :: equation
+    class(residual), allocatable        :: law
+    integer                             :: item
 
-    error stop 'residual_restriction: its body is not written yet; the interface states only its contract'
+    laws: do item = 1, size(this % laws)
+
+       if (allocated(equation)) deallocate(equation)
+       if (allocated(law))      deallocate(law)
+
+       ! A law of the kind of omega, where this law applies
+       allocate(equation, source = this % laws(item) % equation % restriction(omega))
+       allocate(law, source = omega % residual(equation))
+       call law % construct(equation, this % laws(item) % slice)
+       law % laws(1) % inequality = this % laws(item) % inequality
+
+       if (item == 1) allocate(mapped, source = law)
+       if (item > 1)  call mapped % add(law)
+
+    end do laws
 
   end function residual_restriction
 
@@ -1939,8 +1971,25 @@ contains
     class(residual), intent(in)         :: this
     class(manifold), intent(in), target :: omega
     class(field)   , allocatable        :: mapped
+    class(field)   , allocatable        :: equation
+    class(residual), allocatable        :: law
+    integer                             :: item
 
-    error stop 'residual_prolongation: its body is not written yet; the interface states only its contract'
+    laws: do item = 1, size(this % laws)
+
+       if (allocated(equation)) deallocate(equation)
+       if (allocated(law))      deallocate(law)
+
+       ! A law of the kind of omega, where this law applies
+       allocate(equation, source = this % laws(item) % equation % prolongation(omega))
+       allocate(law, source = omega % residual(equation))
+       call law % construct(equation, this % laws(item) % slice)
+       law % laws(1) % inequality = this % laws(item) % inequality
+
+       if (item == 1) allocate(mapped, source = law)
+       if (item > 1)  call mapped % add(law)
+
+    end do laws
 
   end function residual_prolongation
 

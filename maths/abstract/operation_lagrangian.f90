@@ -35,7 +35,7 @@
 module operation_lagrangian
 
   use iso_fortran_env   , only : dp => real64, int64
-  use operation_field   , only : field, residual
+  use operation_field   , only : field, residual, manifold, assignment(=)
   use operation_matrix  , only : matrix
   use operation_cost    , only : cost
   use operation_memory  , only : memory
@@ -91,7 +91,9 @@ module operation_lagrangian
      procedure, non_overridable :: divide_field   => lagrangian_divide_field     ! the objective divided, the laws of both
      procedure, non_overridable :: raise          => lagrangian_raise            ! the objective raised, the laws as they are
      procedure, non_overridable :: transform      => lagrangian_transform        ! a function of the objective, the laws as they are
-     procedure, non_overridable :: derivative     => lagrangian_derivative       ! the derivative of the objective and of each law
+     procedure, non_overridable :: slope          => lagrangian_slope            ! the slope of the objective and of each law
+     procedure, non_overridable :: restriction    => lagrangian_restriction      ! the objective, the laws and the multipliers, on omega
+     procedure, non_overridable :: prolongation   => lagrangian_prolongation     ! the objective, the laws and the multipliers, on omega
      procedure, non_overridable :: value          => lagrangian_value            ! the objective and each term, at the values of the solution
      procedure, non_overridable :: values         => lagrangian_values           ! the number of the objective
      procedure, non_overridable :: provide_values => lagrangian_provide_values   ! those of its minimum
@@ -185,7 +187,7 @@ module operation_lagrangian
      ! in the block's own rows and columns.
      !----------------------------------------------------------------!
 
-     pure subroutine entries_interface(this, solution, row_block, column_block, block)
+     impure subroutine entries_interface(this, solution, row_block, column_block, block)
 
        import :: lagrangian, field, matrix
 
@@ -202,7 +204,7 @@ module operation_lagrangian
      ! multipliers.
      !----------------------------------------------------------------!
 
-     pure function estimate_interface(this, solution) result(estimate)
+     impure function estimate_interface(this, solution) result(estimate)
 
        import :: lagrangian, field, dp
 
@@ -629,16 +631,71 @@ contains
   ! objective, and that of each law, with its multiplier.
   !=====================================================================!
 
-  impure function lagrangian_derivative(this, first, second, third, fourth) result(derivative)
+  impure function lagrangian_slope(this, coordinate) result(slope)
 
-    class(lagrangian), intent(in)           :: this
-    class(field)     , intent(in)           :: first
-    class(field)     , intent(in), optional :: second, third, fourth
-    class(field)     , allocatable          :: derivative
+    class(lagrangian), intent(in)  :: this
+    class(field)     , intent(in)  :: coordinate
+    class(field)     , allocatable :: slope
 
-    error stop 'lagrangian_derivative: its body is not written yet; the interface states only its contract'
+    error stop 'lagrangian_slope: its body is not written yet; the interface states only its contract'
 
-  end function lagrangian_derivative
+  end function lagrangian_slope
+
+  !=====================================================================!
+  ! Restricts the Lagrangian onto omega. The restriction keeps the
+  ! operators, so it is that of the objective, of each law and of each
+  ! multiplier.
+  !=====================================================================!
+
+  impure function lagrangian_restriction(this, omega) result(mapped)
+
+    class(lagrangian), intent(in)         :: this
+    class(manifold)  , intent(in), target :: omega
+    class(field)     , allocatable        :: mapped
+    class(field)     , allocatable        :: multipliers
+    class(lagrangian), allocatable        :: problem
+
+    if (.not. allocated(this % constraints)) error stop 'lagrangian_restriction: that of an objective without laws is not written yet'
+
+    ! A Lagrangian of the kind of omega, with every law and multiplier
+    allocate(multipliers, source = this % lambda % restriction(omega))
+    problem               = multipliers * omega % residual(multipliers)
+    problem % constraints = this % constraints % restriction(omega)
+    problem % manifold => omega
+
+    if (allocated(this % objective)) call problem % add(this % objective % restriction(omega))
+
+    call move_alloc(problem, mapped)
+
+  end function lagrangian_restriction
+
+  !=====================================================================!
+  ! Prolongs the Lagrangian onto omega. The prolongation keeps the
+  ! operators, so it is that of the objective, of each law and of each
+  ! multiplier.
+  !=====================================================================!
+
+  impure function lagrangian_prolongation(this, omega) result(mapped)
+
+    class(lagrangian), intent(in)         :: this
+    class(manifold)  , intent(in), target :: omega
+    class(field)     , allocatable        :: mapped
+    class(field)     , allocatable        :: multipliers
+    class(lagrangian), allocatable        :: problem
+
+    if (.not. allocated(this % constraints)) error stop 'lagrangian_prolongation: that of an objective without laws is not written yet'
+
+    ! A Lagrangian of the kind of omega, with every law and multiplier
+    allocate(multipliers, source = this % lambda % prolongation(omega))
+    problem               = multipliers * omega % residual(multipliers)
+    problem % constraints = this % constraints % prolongation(omega)
+    problem % manifold => omega
+
+    if (allocated(this % objective)) call problem % add(this % objective % prolongation(omega))
+
+    call move_alloc(problem, mapped)
+
+  end function lagrangian_prolongation
 
   !=====================================================================!
   ! The Lagrangian, where its unknowns have the values of those of the

@@ -31,7 +31,7 @@ contains
 
     select type (mapped)
     class is (continuous_field)
-       mapped % numbers = this % numbers
+       if (allocated(this % numbers)) mapped % numbers = this % numbers
     end select
 
   end function discrete_prolongation

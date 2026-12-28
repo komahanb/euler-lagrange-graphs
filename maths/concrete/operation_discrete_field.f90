@@ -9,9 +9,10 @@
 
 module operation_discrete_field
 
-  use iso_fortran_env, only : dp => real64, int64
-  use graph_incidence, only : incidence_graph
-  use operation_field, only : manifold, basis, field, residual
+  use iso_fortran_env     , only : dp => real64, int64
+  use graph_incidence     , only : incidence_graph
+  use operation_field     , only : manifold, basis, field, residual
+  use operation_expression, only : expression, COORDINATE
 
   implicit none
 
@@ -19,23 +20,25 @@ module operation_discrete_field
   public :: discrete_manifold, discrete_field, discrete_residual, nodal
 
   !=====================================================================!
-  ! Type that models a discrete field: its coefficients in a nodal
-  ! basis.
+  ! Type that models a discrete field, the restriction of a field onto
+  ! points: its coefficients in a nodal basis. An expression has none
+  ! until its unknowns have values, so the operators act on the
+  ! expression that was restricted. What is not an operation on the
+  ! numbers is that of the field prolonged, restricted back.
   !=====================================================================!
 
   type, extends(field) :: discrete_field
 
-     real(dp)    , allocatable :: numbers(:)   ! the values at the points
-     class(field), allocatable :: origin       ! the field that was restricted onto the points
+     class(field), allocatable :: origin                     ! the field that was restricted onto the points
+     logical                   :: differentiated = .false.   ! some numbers are derivatives there
 
    contains
      procedure :: add            => discrete_add
      procedure :: multiply       => discrete_multiply
      procedure :: transform      => discrete_transform
-     procedure :: derivative     => discrete_derivative
+     procedure :: slope          => discrete_slope
      procedure :: partial        => discrete_partial
      procedure :: value          => discrete_value
-     procedure :: values         => discrete_values
      procedure :: provide_values => discrete_provide_values
      procedure :: restriction    => discrete_restriction
      procedure :: prolongation   => discrete_prolongation
@@ -64,6 +67,7 @@ module operation_discrete_field
      procedure :: inner_product         => discrete_inner_product
      procedure :: add_quadrature_points => discrete_add_quadrature_points
      procedure :: integral              => discrete_integral
+     procedure :: projection_error      => discrete_projection_error
      procedure :: coordinate            => discrete_coordinate
      procedure :: unknown               => discrete_unknown
      procedure :: normal                => discrete_normal
@@ -126,9 +130,18 @@ contains
     select type (other)
     class is (discrete_field)
 
-       if (size(this % numbers) /= size(other % numbers)) error stop 'discrete_add: the two fields are on two sets of points'
+       if (allocated(this % numbers) .neqv. allocated(other % numbers)) &
+            & error stop 'discrete_add: the numbers of unknowns and an expression are not added'
 
-       this % numbers = this % numbers + other % numbers
+       numbers: if (allocated(this % numbers)) then
+
+          if (size(this % numbers) /= size(other % numbers)) error stop 'discrete_add: the two fields are on two sets of points'
+
+          this % numbers = this % numbers + other % numbers
+
+       else
+          call this % origin % add(other % origin)
+       end if numbers
 
     class default
        call this % add(other % restriction(this % manifold))
@@ -145,12 +158,18 @@ contains
     class(discrete_field), intent(inout) :: this
     real(dp)             , intent(in)    :: factor
 
-    this % numbers = factor * this % numbers
+    numbers: if (allocated(this % numbers)) then
+       this % numbers = factor * this % numbers
+    else
+       call this % origin % multiply(factor)
+    end if numbers
 
   end subroutine discrete_multiply
 
   !=====================================================================!
-  ! Transforms this discrete field by a function of it at each point.
+  ! Transforms this discrete field by an operation at each point: that
+  ! of an expression, evaluated at the numbers. The transform of an
+  ! expression is that of the field that was restricted.
   !=====================================================================!
 
   pure subroutine discrete_transform(this, operation, number, other)
@@ -159,26 +178,73 @@ contains
     integer              , intent(in)           :: operation
     real(dp)             , intent(in), optional :: number
     class(field)         , intent(in), optional :: other
+    type(expression)                            :: formula, operand
+    real(dp)             , allocatable          :: operands(:)
 
-    error stop 'discrete_transform: its body is not written yet; the interface states only its contract'
+    if (this % differentiated) error stop 'discrete_transform: some numbers are derivatives, not values at the points'
+
+    ! The first operand, and the numbers of both
+    call formula % append_leaf(COORDINATE, 'first')
+
+    if (allocated(this % numbers)) operands = this % numbers
+
+    second_operand: if (present(other)) then
+
+       select type (other)
+       class is (discrete_field)
+
+          if (other % differentiated) error stop 'discrete_transform: some numbers are derivatives, not values at the points'
+          if (allocated(this % numbers) .neqv. allocated(other % numbers)) &
+               & error stop 'discrete_transform: that of the numbers of unknowns and an expression is not written yet'
+
+          call operand % append_leaf(COORDINATE, 'second')
+          call formula % transform(operation, other = operand)
+
+          kinds: if (allocated(this % numbers)) then
+
+             if (size(this % numbers) /= size(other % numbers)) error stop 'discrete_transform: the two fields are on two sets of points'
+
+             operands = [this % numbers, other % numbers]
+
+          else
+             call this % origin % transform(operation, other = other % origin)
+          end if kinds
+
+       class default
+
+          error stop 'discrete_transform: the other operand is a discrete field'
+
+       end select
+
+    else
+
+       call formula % transform(operation, number)
+
+       if (.not. allocated(this % numbers)) call this % origin % transform(operation, number)
+
+    end if second_operand
+
+    if (allocated(this % numbers)) &
+         & call formula % evaluate(reshape(operands, [size(this % numbers), size(formula % variables())]), this % numbers)
 
   end subroutine discrete_transform
 
   !=====================================================================!
-  ! The derivative of a discrete field along a coordinate, or along
-  ! several.
+  ! The derivative of a discrete field along a coordinate.
   !=====================================================================!
 
-  impure function discrete_derivative(this, first, second, third, fourth) result(derivative)
+  impure function discrete_slope(this, coordinate) result(slope)
 
-    class(discrete_field), intent(in)           :: this
-    class(field)         , intent(in)           :: first
-    class(field)         , intent(in), optional :: second, third, fourth
-    class(field)         , allocatable          :: derivative
+    class(discrete_field), intent(in)  :: this
+    class(field)         , intent(in)  :: coordinate
+    class(field)         , allocatable :: slope
+    class(field)         , allocatable :: prolonged, mapped
 
-    error stop 'discrete_derivative: its body is not written yet; the interface states only its contract'
+    allocate(prolonged, source = this % prolongation(this % origin % manifold))
+    allocate(mapped, source = prolonged % slope(coordinate % prolongation(this % origin % manifold)))
+    allocate(slope, source = mapped % restriction(this % manifold))
 
-  end function discrete_derivative
+  end function discrete_slope
 
   !=====================================================================!
   ! The partial derivative of this discrete field in an unknown.
@@ -189,8 +255,11 @@ contains
     class(discrete_field), intent(in)  :: this
     class(field)         , intent(in)  :: solution
     class(field)         , allocatable :: gradient
+    class(field)         , allocatable :: prolonged, mapped
 
-    error stop 'discrete_partial: its body is not written yet; the interface states only its contract'
+    allocate(prolonged, source = this % prolongation(this % origin % manifold))
+    allocate(mapped, source = prolonged % partial(solution % prolongation(this % origin % manifold)))
+    allocate(gradient, source = mapped % restriction(this % manifold))
 
   end function discrete_partial
 
@@ -204,23 +273,13 @@ contains
     class(discrete_field), intent(in)  :: this
     class(field)         , intent(in)  :: solution
     class(field)         , allocatable :: value
+    class(field)         , allocatable :: prolonged, mapped
 
-    error stop 'discrete_value: its body is not written yet; the interface states only its contract'
+    allocate(prolonged, source = this % prolongation(this % origin % manifold))
+    allocate(mapped, source = prolonged % value(solution % prolongation(this % origin % manifold)))
+    allocate(value, source = mapped % restriction(this % manifold))
 
   end function discrete_value
-
-  !=====================================================================!
-  ! The numbers of this discrete field, point after point.
-  !=====================================================================!
-
-  pure function discrete_values(this) result(values)
-
-    class(discrete_field), intent(in)  :: this
-    real(dp)             , allocatable :: values(:)
-
-    values = this % numbers
-
-  end function discrete_values
 
   !=====================================================================!
   ! Gives the unknowns of the solution the values of this discrete
@@ -249,13 +308,26 @@ contains
 
     class(discrete_residual), intent(in)    :: this
     class(field)            , intent(inout) :: solution
+    class(field)            , allocatable   :: laws, values
 
-    error stop 'discrete_law_values: its body is not written yet; the interface states only its contract'
+    select type (solution)
+    class is (discrete_field)
+
+       allocate(laws, source = this % prolongation(solution % origin % manifold))
+       allocate(values, source = solution % prolongation(solution % origin % manifold))
+       call laws % provide_values(values)
+       solution % numbers = values % values()
+
+    class default
+
+       error stop 'discrete_law_values: the solution is a discrete field'
+
+    end select
 
   end subroutine discrete_law_values
 
   !=====================================================================!
-  ! Restricts this discrete field onto omega.
+  ! Restricts this discrete field onto omega, other points.
   !=====================================================================!
 
   impure function discrete_restriction(this, omega) result(mapped)
@@ -263,14 +335,16 @@ contains
     class(discrete_field), intent(in)         :: this
     class(manifold)      , intent(in), target :: omega
     class(field)         , allocatable        :: mapped
+    class(field)         , allocatable        :: prolonged
 
-    error stop 'discrete_restriction: its body is not written yet; the interface states only its contract'
+    allocate(prolonged, source = this % prolongation(this % origin % manifold))
+    allocate(mapped, source = prolonged % restriction(omega))
 
   end function discrete_restriction
 
   !=====================================================================!
-  ! The discrete inner product M_h: the integral of left * right over
-  ! the discrete manifold, a sum over its points.
+  ! The discrete inner product M_h = P^T M P: that of the two fields,
+  ! prolonged. So R^T M_h = M P, and the points need no weights.
   !=====================================================================!
 
   impure function discrete_inner_product(this, left, right) result(product)
@@ -281,7 +355,15 @@ contains
 
     product = 0.0_dp
 
-    error stop 'discrete_inner_product: its body is not written yet; the interface states only its contract'
+    select type (left)
+    class is (discrete_field)
+       product = left % origin % manifold % inner_product(left % prolongation(left % origin % manifold), &
+            &                                             right % prolongation(left % origin % manifold))
+    class default
+
+       error stop 'discrete_inner_product: that of two discrete fields'
+
+    end select
 
   end function discrete_inner_product
 
@@ -297,7 +379,23 @@ contains
   end subroutine discrete_add_quadrature_points
 
   !=====================================================================!
-  ! The integral of integrand over the discrete manifold.
+  !=====================================================================!
+  ! The projection error on the discrete manifold: zero, since the
+  ! points of a nodal basis are its own.
+  !=====================================================================!
+
+  impure function discrete_projection_error(this, whole_field) result(distance)
+
+    class(discrete_manifold), intent(in), target :: this
+    class(field)            , intent(in)         :: whole_field
+    real(dp)                                     :: distance
+
+    distance = 0.0_dp
+
+  end function discrete_projection_error
+
+  ! The integral of integrand over the discrete manifold: that of the
+  ! field prolonged.
   !=====================================================================!
 
   impure function discrete_integral(this, integrand) result(total)
@@ -305,8 +403,19 @@ contains
     class(discrete_manifold), intent(in), target :: this
     class(field)            , intent(in)         :: integrand
     class(field)            , allocatable        :: total
+    class(field)            , allocatable        :: whole
 
-    error stop 'discrete_integral: its body is not written yet; the interface states only its contract'
+    select type (integrand)
+    class is (discrete_field)
+
+       allocate(whole, source = integrand % origin % manifold % integral(integrand % prolongation(integrand % origin % manifold)))
+       allocate(total, source = whole % restriction(this))
+
+    class default
+
+       error stop 'discrete_integral: that of a discrete field'
+
+    end select
 
   end function discrete_integral
 
@@ -552,14 +661,16 @@ contains
   end function nodal_enrich
 
   !=====================================================================!
-  ! Unallocated: the unisolvent points of a nodal basis are the discrete
-  ! manifold that contains it.
+  ! The unisolvent points of a nodal basis are the discrete manifold
+  ! that contains it, so there are no others to pick.
   !=====================================================================!
 
   impure function nodal_unisolvent_points(this) result(unisolvent_points)
 
     class(nodal)   , intent(in)  :: this
     class(manifold), allocatable :: unisolvent_points
+
+    error stop 'nodal_unisolvent_points: a nodal basis is its own unisolvent points'
 
   end function nodal_unisolvent_points
 
