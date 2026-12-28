@@ -37,22 +37,27 @@
 ! minus this law, at the two edges of the section and on its two faces
 ! where it is thickest.
 !
+! The skin is that of the bodies, and of each surface from the edge of
+! its joint, less the part of each host that a joint covers. The edge is
+! one more unknown distance, at each angle a. An element of the covered
+! skin is the element of the section of the surface, times the gradient
+! of the law of the host over its slope along the span.
+!
 ! Two questions are asked of the one statement:
 !
-!      the volume and its derivatives by the 48 numbers, each fixed by
-!          a law, whose multiplier is minus the derivative;
-!      the length and the radius of the fuselage with the least skin,
-!          for the same volume, with each joint at least half as deep as
-!          the given one, as in the first library.
+!      the volume, the skin and their derivatives by the 48 numbers,
+!          each fixed by a law, whose multiplier is minus the
+!          derivative;
+!      the length and the radius of the fuselage with the least skin of
+!          the airplane, for the same volume, with each joint at least
+!          half as deep as the given one, as in the first library.
 !
 ! In the second the volume is an integral of numbers and states, so its
-! multiplier is an unknown of the objective. The skin is that of the
-! whole fuselage, with the part that the surfaces cover. A shorter and
-! wider fuselage has less skin, and what stops it is the rear edge of
-! the tail, which has to stay inside: without the joints the answer was
-! 29.9 m, and the tail starts at 30.2 m. From the given airplane Newton
-! left the shapes that have a joint, so a first stage states this one
-! bound as a law, and the second states all twenty as inequalities.
+! multiplier is an unknown of the objective. A shorter and wider
+! fuselage has less skin, and what stops it is the rear edge of the
+! tail, which has to stay inside. From the given airplane Newton left
+! the shapes that have a joint, so a first stage states this one bound
+! as a law, and the second states all twenty as inequalities.
 !
 ! Some numbers are fixed by the symmetry of the airplane, such as the
 ! place of the fuselage to the side. Their derivatives are those of one
@@ -61,12 +66,16 @@
 ! The numbers are those of the plain airplane of the first library. The
 ! first question is then asked of three others: one with a long wing,
 ! one swept far back, and one with a wide fuselage. For these the volume
-! is compared, and its growth when all numbers grow in proportion. The
-! reference is a separate computation, which finds the joint at each
-! point and takes differences for the derivatives. The largest
-! differences are those of the length and the radius of the engine, 7
-! parts in 10,000: its blunt nose is coarse on this basis. On a finer
-! one, of degree 6, they fall to 3 in a million.
+! is compared, its growth when all numbers grow in proportion, and the
+! skin.
+!
+! The reference is a separate computation. It finds the joint at each
+! point, cuts the skin into small triangles, and takes differences for
+! the derivatives. The basis here is coarse, for its time. The length
+! and the radius of the engine, with its blunt nose, are off by 7 parts
+! in 10,000 in the volume. In the skin the largest error for its size is
+! that of the thickness of the wing, 6.0 in place of 4.9 m2, since the
+! skin turns fast at the front edge. On a basis of degree 6 it is 4.92.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -89,6 +98,7 @@ program airplane_shape
   integer         , parameter :: num_airplanes                   = 4                                                                    ! of the first library with a fuselage
   character(len=5), parameter :: airplanes(num_airplanes)        = [character(len=5) :: 'plain', 'long', 'swept', 'wide']               ! their names
   real(dp)        , parameter :: volume_reference(num_airplanes) = [412.1280045_dp, 211.3850657_dp, 296.1103107_dp, 727.5683056_dp]     ! in m3, by the separate computation
+  real(dp)        , parameter :: skin_reference(num_airplanes)   = [793.8794144_dp, 713.9276523_dp, 788.6149436_dp, 1020.7649756_dp]    ! in m2, outside the joints
   real(dp)        , parameter :: growth_reference(num_airplanes) = [1314.9661676_dp, 708.2770989_dp, 991.3999537_dp, 2294.8616416_dp]   ! of the volume with all numbers in proportion
   integer                     :: airplane                        = 1                                                                    ! the one that is stated
 
@@ -119,15 +129,18 @@ program airplane_shape
   real(dp)        , parameter :: near_distance(num_joints, num_airplanes) = reshape([1.7_dp, 0.6_dp, 0.7_dp, 0.6_dp, 1.45_dp, 1.2_dp, 0.5_dp, 0.5_dp, 0.5_dp, 1.35_dp, 1.1_dp, 0.5_dp, 0.6_dp, 0.6_dp, 1.0_dp, 1.9_dp, 0.7_dp, 0.7_dp, 0.6_dp, 1.1_dp], [num_joints, num_airplanes])   ! of the joint along the span, in m
   real(dp)        , parameter :: corner_angles(4)                         = [0.0_dp, 0.5_dp, 1.0_dp / 6.0_dp, -1.0_dp / 6.0_dp] * half_turn                                                                                                                                            ! at the two edges and where it is thickest
 
-  ! The derivatives of the volume, by the separate computation
-  real(dp)                 , parameter           :: body_reference(6, num_bodies)      = reshape([-0.5268103_dp, -8.7818032_dp, 1.0164700_dp, 8.6671715_dp, 318.5162547_dp, -0.9848718_dp, -0.2185897_dp, 0.0000000_dp, -0.7431169_dp, 5.4210954_dp, 45.8770057_dp, -0.0635340_dp], [6, num_bodies])                                                                                                                                                                                                                                                                                                                                                    ! in the order of body_numbers
-  real(dp)                 , parameter           :: surface_reference(9, num_surfaces) = reshape([0.0793092_dp, 7.0657706_dp, -2.4572029_dp, 3.3956204_dp, 12.6312310_dp, 61.4555284_dp, 0.4212869_dp, 0.0133328_dp, 227.0552835_dp, 0.3283185_dp, 1.5667451_dp, 0.5906019_dp, 1.0051111_dp, 2.4696760_dp, 6.6582991_dp, 0.2735308_dp, 0.5066898_dp, 27.6627413_dp, 0.1871228_dp, 1.8945469_dp, 0.0000000_dp, 1.1297875_dp, 2.0676332_dp, 8.4467484_dp, 0.1735043_dp, 0.0000000_dp, 35.2838058_dp, 0.1506495_dp, -0.3012990_dp, 0.1492875_dp, 0.0000000_dp, 0.5235110_dp, 1.0210259_dp, 0.0535621_dp, 0.1998973_dp, 5.5893072_dp], [9, num_surfaces])   ! in the order of surface_numbers
+  ! The derivatives of the volume and of the skin, by the separate
+  ! computation
+  real(dp)                 , parameter           :: volume_body_reference(6, num_bodies)      = reshape([-0.5268103_dp, -8.7818032_dp, 1.0164700_dp, 8.6671715_dp, 318.5162547_dp, -0.9848718_dp, -0.2185897_dp, 0.0000000_dp, -0.7431169_dp, 5.4210954_dp, 45.8770057_dp, -0.0635340_dp], [6, num_bodies])                                                                                                                                                                                                                                                                                                                                                    ! in the order of body_numbers
+  real(dp)                 , parameter           :: volume_surface_reference(9, num_surfaces) = reshape([0.0793092_dp, 7.0657706_dp, -2.4572029_dp, 3.3956204_dp, 12.6312310_dp, 61.4555284_dp, 0.4212869_dp, 0.0133328_dp, 227.0552835_dp, 0.3283185_dp, 1.5667451_dp, 0.5906019_dp, 1.0051111_dp, 2.4696760_dp, 6.6582991_dp, 0.2735308_dp, 0.5066898_dp, 27.6627413_dp, 0.1871228_dp, 1.8945469_dp, 0.0000000_dp, 1.1297875_dp, 2.0676332_dp, 8.4467484_dp, 0.1735043_dp, 0.0000000_dp, 35.2838058_dp, 0.1506495_dp, -0.3012990_dp, 0.1492875_dp, 0.0000000_dp, 0.5235110_dp, 1.0210259_dp, 0.0535621_dp, 0.1998973_dp, 5.5893072_dp], [9, num_surfaces])   ! in the order of surface_numbers
+  real(dp)                 , parameter           :: skin_body_reference(6, num_bodies)        = reshape([-4.190065_dp, -40.901174_dp, -3.069567_dp, 6.395200_dp, 146.523219_dp, -6.295965_dp, -3.082117_dp, 0.000000_dp, -8.027646_dp, 8.132767_dp, 54.188839_dp, -1.135587_dp], [6, num_bodies])                                                                                                                                                                                                                                                                                                                                                              ! in the order of body_numbers
+  real(dp)                 , parameter           :: skin_surface_reference(9, num_surfaces)   = reshape([0.656275_dp, 25.908416_dp, 1.837572_dp, 18.114449_dp, 33.866332_dp, 245.241339_dp, 7.653408_dp, 76.236309_dp, 4.870881_dp, 2.946503_dp, 13.230449_dp, 3.889471_dp, 11.026875_dp, 14.902085_dp, 50.396840_dp, 3.201033_dp, 9.011194_dp, 2.423451_dp, 1.153372_dp, 10.402230_dp, 0.000000_dp, 8.231553_dp, 7.997398_dp, 42.444260_dp, 1.939593_dp, 0.000000_dp, 1.339853_dp, 2.516030_dp, -5.032060_dp, 1.762309_dp, 0.000000_dp, 4.041808_dp, 6.516459_dp, 1.360402_dp, 2.259621_dp, -9.170963_dp], [9, num_surfaces])                                 ! in the order of surface_numbers
   type(continuous_manifold)                      :: along, across, design
   class(manifold)          , allocatable, target :: beyond, reach, above, turn, square
   class(field)             , allocatable         :: x, y, volume, skin, solution, former, guess
   class(lagrangian)        , allocatable         :: laws, problem
   integer                                        :: corner, stage
-  real(dp)                                       :: body_slope(6, num_bodies), surface_slope(9, num_surfaces)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           ! the derivatives of the volume
+  real(dp)                                       :: body_slope(6, num_bodies), surface_slope(9, num_surfaces)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  ! the derivatives of the volume
   real(dp)                                       :: whole_volume, given_skin, given_depth(4, num_joints), found(3)
 
   ! The square whose two coordinates cover each part of the airplane
@@ -142,16 +155,27 @@ program airplane_shape
   allocate(square % basis, source = polynomial(0.0_dp, 1.0_dp, 2, 4, 0))
 
   call state_airplane()
-  call state_skin()
-  call find_derivatives()
+  call find_derivatives(volume)
 
   whole_volume = total(integral(volume, square), former)
   given_skin   = total(integral(skin, square), former)
-  print '(a, f16.9)', ' the volume', whole_volume
+  print '(a, 2f16.9)', ' the volume and the skin', whole_volume, given_skin
 
   if (abs(whole_volume / volume_reference(1) - 1) > 2.0e-4_dp) error stop ' FAIL : the volume of the airplane'
+  if (abs(given_skin / skin_reference(1) - 1) > 2.0e-4_dp) error stop ' FAIL : the skin of the airplane'
 
-  call check_derivatives()
+  call print_derivatives('volume')
+
+  if (any(abs(body_slope - volume_body_reference) > 1.0e-3_dp * max(1.0_dp, abs(volume_body_reference)))) error stop ' FAIL : the derivatives of the volume by the bodies'
+  if (any(abs(surface_slope - volume_surface_reference) > 2.0e-4_dp * max(1.0_dp, abs(volume_surface_reference)))) error stop ' FAIL : the derivatives of the volume by the surfaces'
+
+  ! The derivatives of the skin, from the same solution. Each is held to
+  ! 1 per cent of the largest one of its part
+  call find_derivatives(skin)
+  call print_derivatives('skin')
+
+  if (any(abs(body_slope - skin_body_reference) > 1.0e-2_dp * spread(maxval(abs(skin_body_reference), 1), 1, 6))) error stop ' FAIL : the derivatives of the skin by the bodies'
+  if (any(abs(surface_slope - skin_surface_reference) > 1.0e-2_dp * spread(maxval(abs(skin_surface_reference), 1), 1, 9))) error stop ' FAIL : the derivatives of the skin by the surfaces'
 
   depths: do item = 1, num_joints
      edges: do corner = 1, 4
@@ -184,10 +208,9 @@ program airplane_shape
   found(1) = total(integral(skin, square), former)
   found(2) = total(design % unknown('fuselage_length'), former)
   found(3) = total(design % unknown('fuselage_radius'), former)
-  print '(a, 2f15.8, a, 2f14.9)', ' the skin of the fuselage, given and least', given_skin, found(1), '   length and radius', found(2:)
+  print '(a, 2f15.8, a, 2f14.9)', ' the skin, given and least', given_skin, found(1), '   length and radius', found(2:)
 
-  if (abs(given_skin / 370.3738921_dp - 1) > 2.0e-4_dp) error stop ' FAIL : the skin of the given fuselage'
-  if (abs(found(1) / 368.2609594_dp - 1) > 2.0e-4_dp) error stop ' FAIL : the least skin of the fuselage'
+  if (abs(found(1) / 792.9277441_dp - 1) > 2.0e-4_dp) error stop ' FAIL : the least skin'
   if (any(abs(found(2:) / [35.5800808_dp, 2.0114998_dp] - 1) > 1.0e-6_dp)) error stop ' FAIL : the fuselage of the least skin'
 
   call check_airplanes()
@@ -226,8 +249,8 @@ contains
   end function depth_name
 
   !=====================================================================!
-  ! States the volume and the laws of the joints, with a guess of each
-  ! unknown.
+  ! States the volume, the skin and the laws of the joints, with a guess
+  ! of each unknown.
   !=====================================================================!
 
   impure subroutine state_airplane()
@@ -235,9 +258,13 @@ contains
     integer :: part
 
     volume = 0.0_dp * x
+    skin   = 0.0_dp * x
 
     round_bodies: do part = 1, num_bodies
+
        call add_body(part)
+       call add_body_skin(part)
+
     end do round_bodies
 
     ! The pylon has no tip: its volume is between its two joints
@@ -248,9 +275,16 @@ contains
     joints: do part = 1, num_joints
 
        call add_joint(part)
+       call add_edge(part)
        call add_depths(part)
+       call add_covered_skin(part)
 
     end do joints
+
+    ! The pylon goes from its first joint to its second
+    skins: do part = 1, num_surfaces
+       call add_surface_skin(part)
+    end do skins
 
   end subroutine state_airplane
 
@@ -384,41 +418,13 @@ contains
 
   impure subroutine state_law(part, distance, sine_square, relative, law)
 
-    integer         , intent(in)               :: part
-    class(field)    , intent(in)               :: distance, sine_square, relative
-    class(field)    , allocatable, intent(out) :: law
-    character(len=:), allocatable              :: surface
-    class(field)    , allocatable              :: front, base, level, span, chord, taper, sweep, dihedral, thickness, local_chord, axial, lateral, along_span, sideways, height
-    integer                                    :: body
+    integer     , intent(in)               :: part
+    class(field), intent(in)               :: distance, sine_square, relative
+    class(field), allocatable, intent(out) :: law
+    class(field), allocatable              :: axial, sideways, height
+    integer                                :: body
 
-    surface   = trim(surfaces(joint_surface(part)))
-    front     = design % unknown(surface // '_front')
-    base      = design % unknown(surface // '_root')
-    level     = design % unknown(surface // '_level')
-    span      = design % unknown(surface // '_span')
-    chord     = design % unknown(surface // '_chord')
-    taper     = design % unknown(surface // '_taper')
-    sweep     = design % unknown(surface // '_sweep')
-    dihedral  = design % unknown(surface // '_dihedral')
-    thickness = design % unknown(surface // '_thickness')
-
-    local_chord = chord * (1.0_dp - (1.0_dp - taper) * distance / span)
-    axial       = front + sweep * distance + local_chord * sine_square
-    lateral     = level + dihedral * distance + local_chord * thickness * relative
-    along_span  = base + distance
-
-    ! Up and sideways change places for a surface whose span goes up
-    directions: if (is_upright(joint_surface(part))) then
-
-       sideways = 1.0_dp * lateral
-       height   = 1.0_dp * along_span
-
-    else
-
-       sideways = 1.0_dp * along_span
-       height   = 1.0_dp * lateral
-
-    end if directions
+    call state_point(part, distance, sine_square, relative, axial, sideways, height)
 
     body = findloc(bodies, joint_host(part), 1)
 
@@ -426,6 +432,39 @@ contains
     if (body == 0) call state_wing_law(axial, sideways, height, law)
 
   end subroutine state_law
+
+  !=====================================================================!
+  ! A point of the surface of a joint, in the axes of the airplane.
+  !=====================================================================!
+
+  impure subroutine state_point(part, distance, sine_square, relative, axial, sideways, height)
+
+    integer         , intent(in)               :: part
+    class(field)    , intent(in)               :: distance, sine_square, relative
+    class(field)    , allocatable, intent(out) :: axial, sideways, height
+    character(len=:), allocatable              :: surface
+    class(field)    , allocatable              :: base, local_chord, lateral
+
+    surface     = trim(surfaces(joint_surface(part)))
+    base        = design % unknown(surface // '_root')
+    local_chord = design % unknown(surface // '_chord') * (1.0_dp - (1.0_dp - design % unknown(surface // '_taper')) * distance / design % unknown(surface // '_span'))
+    lateral     = design % unknown(surface // '_level') + design % unknown(surface // '_dihedral') * distance + local_chord * design % unknown(surface // '_thickness') * relative
+    axial       = design % unknown(surface // '_front') + design % unknown(surface // '_sweep') * distance + local_chord * sine_square
+
+    ! Up and sideways change places for a surface whose span goes up
+    directions: if (is_upright(joint_surface(part))) then
+
+       sideways = 1.0_dp * lateral
+       height   = base + distance
+
+    else
+
+       sideways = base + distance
+       height   = 1.0_dp * lateral
+
+    end if directions
+
+  end subroutine state_point
 
   !=====================================================================!
   ! The law of the skin of a round body at a point.
@@ -471,31 +510,233 @@ contains
   end subroutine state_wing_law
 
   !=====================================================================!
-  ! The skin of the fuselage: twice the half from below to above. Its
-  ! stations are closer at the nose and at the end, where the radius
+  ! Adds the skin of a round body: twice the half from below to above.
+  ! The stations are closer at the nose and at the end, where the radius
   ! falls to zero as a power below 2 of the distance, and the factors of
   ! the profile are written without a difference of close numbers.
   !=====================================================================!
 
-  impure subroutine state_skin()
+  impure subroutine add_body_skin(part)
 
-    class(field), allocatable :: angle, station, stretch, opening, closing, profile, profile_slope, length, radius, rise
+    integer         , intent(in)  :: part
+    character(len=:), allocatable :: name
+    class(field)    , allocatable :: angle, station, remainder, stretch, opening, closing, profile, profile_slope, length, radius, rise
 
-    length        = design % unknown('fuselage_length')
-    radius        = design % unknown('fuselage_radius')
-    rise          = design % unknown('fuselage_rise')
-    angle         = half_turn / 2 * x
-    station       = cosine(angle) ** 2
-    stretch       = half_turn * sine(angle) * cosine(angle)
-    closing       = sine(angle) ** 2 * (1.0_dp + station) * (1.0_dp + station ** 2) * (1.0_dp + station ** 4)
-    opening       = station * (1.0_dp + sine(angle) ** 2) * (1.0_dp + sine(angle) ** 4) * (1.0_dp + sine(angle) ** 8 + sine(angle) ** 16)
-    profile       = opening * closing ** 3
-    profile_slope = 12.0_dp * sine(angle) ** 22 * closing ** 3 - 24.0_dp * opening * closing ** 2 * station ** 7
+    name      = trim(bodies(part))
+    length    = design % unknown(name // '_length')
+    radius    = design % unknown(name // '_radius')
+    rise      = design % unknown(name // '_rise')
+    angle     = half_turn / 2 * x
+    station   = cosine(angle) ** 2
+    remainder = sine(angle) ** 2
+    stretch   = half_turn * sine(angle) * cosine(angle)
+
+    ! 1 - (1 - s) ** p and 1 - s ** q, as products with a sum of powers
+    call add_powers(remainder, nose_power(part), opening)
+    call add_powers(station, end_power(part), closing)
+
+    profile = station * opening * (remainder * closing) ** 3
+    profile_slope = real(nose_power(part), dp) * remainder ** (nose_power(part) - 1) * (remainder * closing) ** 3 &
+         & - 3.0_dp * end_power(part) * station * opening * (remainder * closing) ** 2 * station ** (end_power(part) - 1)
+
     deallocate(angle)
     angle = half_turn * (y - 0.5_dp)
-    skin  = 2 * half_turn * stretch * radius * root(length ** 2 * profile + (radius * profile_slope / 2.0_dp + 6.0_dp * rise * station ** 5 * root(profile) * sine(angle)) ** 2)
 
-  end subroutine state_skin
+    call skin % add(body_multiplicity(part) * 2 * half_turn * stretch * radius &
+         & * root(length ** 2 * profile + (radius * profile_slope / 2.0_dp + 6.0_dp * rise * station ** 5 * root(profile) * sine(angle)) ** 2))
+
+  end subroutine add_body_skin
+
+  !=====================================================================!
+  ! The sum of the first powers of a field, from the power 0.
+  !=====================================================================!
+
+  impure subroutine add_powers(base, num_powers, sum_powers)
+
+    class(field), intent(in)               :: base
+    integer     , intent(in)               :: num_powers
+    class(field), allocatable, intent(out) :: sum_powers
+    integer                                :: power
+
+    sum_powers = 1.0_dp + base
+
+    powers: do power = 2, num_powers - 1
+       call sum_powers % add(base ** power)
+    end do powers
+
+  end subroutine add_powers
+
+  !=====================================================================!
+  ! Adds the edge of a joint: the distance along the span at which the
+  ! surface meets the skin of its host, at each angle around it.
+  !=====================================================================!
+
+  impure subroutine add_edge(part)
+
+    integer         , intent(in)  :: part
+    character(len=:), allocatable :: label
+    class(field)    , allocatable :: angle, edge, law
+
+    label = trim(surfaces(joint_surface(part))) // '_' // trim(joint_host(part)) // '_edge'
+    angle = half_turn * (x - 0.5_dp)
+    edge  = reach % unknown(label)
+
+    call state_law(part, edge, sine(angle) ** 2, sine(angle) * cosine(angle) ** 3, law)
+    call laws % add(reach % unknown('lambda_' // label) * reach % residual(law))
+    call guess % add(reach % residual(edge - near_distance(part, airplane)))
+
+  end subroutine add_edge
+
+  !=====================================================================!
+  ! Adds the skin of a surface outside its hosts. A surface with a tip
+  ! goes from the edge of its joint to the tip, where y is zero and its
+  ! thickness falls to zero; the pylon goes from one edge to the other.
+  !=====================================================================!
+
+  impure subroutine add_surface_skin(part)
+
+    integer         , intent(in)  :: part
+    character(len=:), allocatable :: name
+    class(field)    , allocatable :: angle, edge, span, chord_slope, thickness, local_chord, distance, stretch, closing, closing_slope
+    class(field)    , allocatable :: outside, place, relative, axial_turn, lateral_turn, axial_slope, lateral_slope
+
+    name        = trim(surfaces(part))
+    span        = design % unknown(name // '_span')
+    thickness   = design % unknown(name // '_thickness')
+    chord_slope = design % unknown(name // '_chord') * (design % unknown(name // '_taper') - 1.0_dp) / span
+    edge        = reach % unknown(name // '_' // trim(joint_host(part)) // '_edge')
+
+    ends: if (part < num_surfaces) then
+
+       outside       = 1.0_dp - edge / span
+       place         = 1.0_dp - 2.0_dp * outside * sine(half_turn / 4 * y) ** 2
+       distance      = span * place
+       stretch       = half_turn / 2 * span * outside * sine(half_turn / 2 * y)
+       closing       = sine(half_turn / 4 * y) * root(2.0_dp * outside * (1.0_dp + place) * (1.0_dp + place ** 2) * (1.0_dp + place ** 4))
+       closing_slope = -4.0_dp * half_turn * place ** 7 * outside * cosine(half_turn / 4 * y) / root(2.0_dp * outside * (1.0_dp + place) * (1.0_dp + place ** 2) * (1.0_dp + place ** 4))
+
+    else
+
+       outside       = reach % unknown(name // '_wing_edge') - edge
+       distance      = edge + outside * y
+       stretch       = 1.0_dp * outside
+       closing       = y ** 0
+       closing_slope = 0.0_dp * y
+
+    end if ends
+
+    ! The skin turns with the angle and moves with the distance
+    angle         = half_turn * (x - 0.5_dp)
+    relative      = sine(angle) * cosine(angle) ** 3
+    local_chord   = design % unknown(name // '_chord') + chord_slope * distance
+    axial_turn    = 2.0_dp * local_chord * sine(angle) * cosine(angle)
+    lateral_turn  = local_chord * thickness * closing * (cosine(angle) ** 4 - 3.0_dp * sine(angle) ** 2 * cosine(angle) ** 2)
+    axial_slope   = stretch * (design % unknown(name // '_sweep') + chord_slope * sine(angle) ** 2)
+    lateral_slope = stretch * (design % unknown(name // '_dihedral') + chord_slope * thickness * relative * closing) + local_chord * thickness * relative * closing_slope
+
+    call skin % add(surface_multiplicity(part) * half_turn * root(stretch ** 2 * (axial_turn ** 2 + lateral_turn ** 2) + (axial_turn * lateral_slope - axial_slope * lateral_turn) ** 2))
+
+  end subroutine add_surface_skin
+
+  !=====================================================================!
+  ! Takes off the skin of a host inside the joint. An element of it is
+  ! the element of the section of the surface times the gradient of the
+  ! law of the host over the slope of this law along the span.
+  !=====================================================================!
+
+  impure subroutine add_covered_skin(part)
+
+    integer         , intent(in)  :: part
+    integer                       :: body
+    character(len=:), allocatable :: name
+    class(field)    , allocatable :: angle, sine_square, relative, joint, thickness, chord_slope, local_chord, axial, sideways, height
+    class(field)    , allocatable :: slope_aft, slope_sideways, slope_up, lateral_slope, crossing
+
+    name        = trim(surfaces(joint_surface(part)))
+    joint       = square % unknown(name // '_' // trim(joint_host(part)))
+    angle       = half_turn / 2 * x
+    sine_square = sine(angle) ** 2
+    relative    = (2.0_dp * y - 1.0_dp) * sine(angle) * cosine(angle) ** 3
+    thickness   = design % unknown(name // '_thickness')
+    chord_slope = design % unknown(name // '_chord') * (design % unknown(name // '_taper') - 1.0_dp) / design % unknown(name // '_span')
+    local_chord = design % unknown(name // '_chord') + chord_slope * joint
+
+    call state_point(part, joint, sine_square, relative, axial, sideways, height)
+
+    body = findloc(bodies, joint_host(part), 1)
+
+    if (body > 0) call state_body_slopes(body, axial, sideways, height, slope_aft, slope_sideways, slope_up)
+    if (body == 0) call state_wing_slopes(axial, sideways, height, slope_aft, slope_sideways, slope_up)
+
+    ! The slope of the law along the span, positive on the way out
+    lateral_slope = design % unknown(name // '_dihedral') + chord_slope * thickness * relative
+    crossing      = slope_aft * (design % unknown(name // '_sweep') + chord_slope * sine_square)
+
+    directions: if (is_upright(joint_surface(part))) then
+       call crossing % add(slope_sideways * lateral_slope + slope_up)
+    else
+       call crossing % add(slope_up * lateral_slope + slope_sideways)
+    end if directions
+
+    call skin % add(merge(1.0_dp, -1.0_dp, is_end(part)) * surface_multiplicity(joint_surface(part)) * 2 * half_turn * local_chord ** 2 * thickness * sine_square * cosine(angle) ** 4 &
+         & * root(slope_aft ** 2 + slope_sideways ** 2 + slope_up ** 2) / crossing)
+
+  end subroutine add_covered_skin
+
+  !=====================================================================!
+  ! The gradient of the law of a round body at a point.
+  !=====================================================================!
+
+  impure subroutine state_body_slopes(body, axial, sideways, height, slope_aft, slope_sideways, slope_up)
+
+    integer         , intent(in)               :: body
+    class(field)    , intent(in)               :: axial, sideways, height
+    class(field)    , allocatable, intent(out) :: slope_aft, slope_sideways, slope_up
+    character(len=:), allocatable              :: name
+    class(field)    , allocatable              :: length, rise, station, opening, closing, profile_slope
+
+    name    = trim(bodies(body))
+    length  = design % unknown(name // '_length')
+    rise    = design % unknown(name // '_rise')
+    station = (axial - design % unknown(name // '_front')) / length
+    opening = 1.0_dp - (1.0_dp - station) ** nose_power(body)
+    closing = 1.0_dp - station ** end_power(body)
+
+    profile_slope = real(nose_power(body), dp) * (1.0_dp - station) ** (nose_power(body) - 1) * closing ** 3 - 3.0_dp * end_power(body) * opening * closing ** 2 * station ** (end_power(body) - 1)
+
+    slope_sideways = 2.0_dp * (sideways - design % unknown(name // '_side'))
+    slope_up       = 2.0_dp * (height - design % unknown(name // '_height') - rise * station ** 6)
+    slope_aft      = -1.0_dp * (6.0_dp * rise * station ** 5 * slope_up + design % unknown(name // '_radius') ** 2 * profile_slope) / length
+
+  end subroutine state_body_slopes
+
+  !=====================================================================!
+  ! The gradient of the law of the wing at a point.
+  !=====================================================================!
+
+  impure subroutine state_wing_slopes(axial, sideways, height, slope_aft, slope_sideways, slope_up)
+
+    class(field), intent(in)               :: axial, sideways, height
+    class(field), allocatable, intent(out) :: slope_aft, slope_sideways, slope_up
+    class(field), allocatable              :: span, distance, chord_slope, local_chord, dihedral, chord_fraction, closing, section_square, section_slope, thickness
+
+    span           = design % unknown('wing_span')
+    distance       = sideways - design % unknown('wing_root')
+    chord_slope    = design % unknown('wing_chord') * (design % unknown('wing_taper') - 1.0_dp) / span
+    local_chord    = design % unknown('wing_chord') + chord_slope * distance
+    dihedral       = design % unknown('wing_dihedral')
+    thickness      = design % unknown('wing_thickness')
+    chord_fraction = (axial - design % unknown('wing_front') - design % unknown('wing_sweep') * distance) / local_chord
+    closing        = 1.0_dp - (distance / span) ** 8
+    section_square = chord_fraction * (1.0_dp - chord_fraction) ** 3
+    section_slope  = (1.0_dp - chord_fraction) ** 2 * (1.0_dp - 4.0_dp * chord_fraction)
+
+    slope_up  = 2.0_dp * (height - design % unknown('wing_level') - dihedral * distance)
+    slope_aft = -1.0_dp * local_chord * thickness ** 2 * closing * section_slope
+    slope_sideways = -1.0_dp * dihedral * slope_up - slope_aft * (design % unknown('wing_sweep') + chord_slope * chord_fraction) &
+         & - thickness ** 2 * local_chord * section_square * (2.0_dp * chord_slope * closing - 8.0_dp * local_chord / span * (distance / span) ** 7)
+
+  end subroutine state_wing_slopes
 
   !=====================================================================!
   ! Fixes the numbers of the airplane at the given ones, by a law each.
@@ -556,19 +797,29 @@ contains
   end subroutine bound_depths
 
   !=====================================================================!
-  ! Finds the volume and its derivatives by the numbers, each fixed by a
+  ! Finds the derivatives of a quantity by the numbers, each fixed by a
   ! law, whose multiplier is minus the derivative.
   !=====================================================================!
 
-  impure subroutine find_derivatives()
+  impure subroutine find_derivatives(quantity)
 
-    integer :: part, entry
+    class(field), intent(in) :: quantity
+    integer                  :: part, entry
 
-    problem = integral(volume, square) + laws
+    if (allocated(problem)) deallocate(problem)
+
+    problem = integral(quantity, square) + laws
     call fix_numbers(.false.)
 
-    former = problem % unknowns()
-    call problem % minimize(former, guess = guess)
+    solution = problem % unknowns()
+
+    ! A solution that was found before is nearer than the guess
+    if (allocated(former)) call problem % minimize(solution, guess = former)
+    if (.not. allocated(former)) call problem % minimize(solution, guess = guess)
+    if (allocated(former)) deallocate(former)
+
+    former = solution
+    deallocate(solution)
 
     round_bodies: do part = 1, num_bodies
        body_entries: do entry = 1, 6
@@ -585,15 +836,15 @@ contains
   end subroutine find_derivatives
 
   !=====================================================================!
-  ! Prints the derivatives of the volume, and compares them with the
-  ! reference.
+  ! Prints the derivatives of a quantity, by the numbers of each part.
   !=====================================================================!
 
-  impure subroutine check_derivatives()
+  impure subroutine print_derivatives(name)
 
-    integer :: part
+    character(len=*), intent(in) :: name
+    integer                      :: part
 
-    print '(a)', ' its derivatives by the numbers of each part'
+    print '(a)', ' the derivatives of the ' // name // ' by the numbers of each part'
 
     round_bodies: do part = 1, num_bodies
        print '(a, 9f13.7)', '   ' // bodies(part), body_slope(:, part)
@@ -603,10 +854,7 @@ contains
        print '(a, 9f13.7)', '   ' // surfaces(part), surface_slope(:, part)
     end do all_surfaces
 
-    if (any(abs(body_slope - body_reference) > 1.0e-3_dp * max(1.0_dp, abs(body_reference)))) error stop ' FAIL : the derivatives by the numbers of the bodies'
-    if (any(abs(surface_slope - surface_reference) > 2.0e-4_dp * max(1.0_dp, abs(surface_reference)))) error stop ' FAIL : the derivatives by the numbers of the surfaces'
-
-  end subroutine check_derivatives
+  end subroutine print_derivatives
 
   !=====================================================================!
   ! Asks the first question of each other airplane. The change of its
@@ -623,12 +871,16 @@ contains
        deallocate(problem, laws, guess, volume, former)
        call set_airplane()
        call state_airplane()
-       call find_derivatives()
+       call find_derivatives(volume)
 
        whole_volume = total(integral(volume, square), former)
        growth       = sum(given_bodies * body_slope) + sum(given_surfaces * surface_slope)
        print '(a, 2f16.7)', ' the volume and its growth, ' // airplanes(airplane), whole_volume, growth
 
+       given_skin = total(integral(skin, square), former)
+       print '(a, f16.7)', ' its skin                            ', given_skin
+
+       if (abs(given_skin / skin_reference(airplane) - 1) > 5.0e-4_dp) error stop ' FAIL : the skin of another airplane'
        if (abs(whole_volume / volume_reference(airplane) - 1) > 5.0e-4_dp) error stop ' FAIL : the volume of another airplane'
        if (abs(growth / growth_reference(airplane) - 1) > 5.0e-4_dp) error stop ' FAIL : the growth of another airplane'
 
