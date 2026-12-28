@@ -26,10 +26,10 @@
 
 module operation_lagrangian_assembly
 
-  use iso_fortran_env        , only : dp => real64
-  use operation_expression   , only : expression, NAME_LENGTH, COORDINATE
-  use operation_polynomial   , only : polynomial, quadrature
-  use operation_sparse_matrix, only : sparse_matrix
+  use iso_fortran_env     , only : dp => real64, int64
+  use operation_expression, only : expression, NAME_LENGTH, COORDINATE
+  use operation_polynomial, only : polynomial, quadrature
+  use operation_sparse    , only : sparse
 
   implicit none
 
@@ -301,19 +301,14 @@ contains
     real(dp)                  , intent(in)              :: solution(:)
     real(dp)                  , intent(out)             :: value
     real(dp)                  , intent(out)  , optional :: partial(:)
-    type(sparse_matrix)       , intent(inout), optional :: second_partials
+    type(sparse)              , intent(inout), optional :: second_partials
     integer                                             :: item
 
     value = 0.0_dp
 
     if (present(partial)) partial = 0.0_dp
 
-    restart: if (present(second_partials)) then
-
-       second_partials            = sparse_matrix()
-       second_partials % num_rows = this % num_numbers
-
-    end if restart
+    if (present(second_partials)) call second_partials % reserve(int(this % num_numbers, int64), int(this % num_numbers, int64), int(this % num_numbers, int64))
 
     terms: do item = 1, size(this % term)
        call add(this % term(item), value, partial, second_partials)
@@ -330,7 +325,7 @@ contains
       type(lagrangian_term), intent(in)              :: term
       real(dp)             , intent(inout)           :: value
       real(dp)             , intent(inout), optional :: partial(:)
-      type(sparse_matrix)  , intent(inout), optional :: second_partials
+      type(sparse)         , intent(inout), optional :: second_partials
       integer              , allocatable             :: variable(:), orders(:,:), reads(:)
       real(dp)             , allocatable             :: derivatives(:,:,:)
       integer                                        :: cell(NUM_AXES), count(NUM_AXES)
@@ -393,11 +388,11 @@ contains
       real(dp)             , intent(inout), allocatable :: derivatives(:,:,:)
       real(dp)             , intent(inout)              :: value
       real(dp)             , intent(inout), optional    :: partial(:)
-      type(sparse_matrix)  , intent(inout), optional    :: second_partials
+      type(sparse)         , intent(inout), optional    :: second_partials
       real(dp)             , allocatable                :: points(:,:), weights(:), variable_values(:,:), integrand_values(:), gradient(:,:), hessian(:,:,:)
-      real(dp)             , allocatable                :: derivative(:,:), weighted(:,:)
+      real(dp)             , allocatable                :: derivative(:,:), weighted(:,:), products(:,:)
       integer              , allocatable                :: places(:,:), num_local(:)
-      integer                                           :: row, column, point
+      integer                                           :: row, column, point, first, second
       logical                                           :: first_cell
 
       call cell_points(term, cell, points, weights)
@@ -468,9 +463,13 @@ contains
                weighted(point, :) = weighted(point, :) * weights(point) * hessian(point, row, column)
             end do scaling
 
-            call second_partials % add(places(1:num_local(row), row), places(1:num_local(column), column), &
-                 &                     matmul(transpose(weighted), derivative))
+            products = matmul(transpose(weighted), derivative)
 
+            local_columns: do second = 1, num_local(column)
+               local_rows: do first = 1, num_local(row)
+                  call second_partials % add(int(places(first, row), int64), int(places(second, column), int64), products(first, second))
+               end do local_rows
+            end do local_columns
          end do columns
       end do rows
 

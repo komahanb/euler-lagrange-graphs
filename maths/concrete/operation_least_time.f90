@@ -28,7 +28,6 @@ module operation_least_time
   use operation_matrix       , only : matrix_block, matrix
   use operation_dense        , only : dense
   use operation_sparse       , only : sparse
-  use operation_sparse_matrix, only : sparse_matrix
   use operation_machine      , only : machine
   use operation_lagrangian   , only : lagrangian, assignment(=), MULTIPLIERS, DESIGN, entries_interface
   use operation_linear_solver, only : linear_solver
@@ -669,9 +668,9 @@ contains
     class(field)          , intent(in)    :: solution, gradient
     class(field)          , allocatable   :: increment
     class(incidence_graph), allocatable   :: structure
-    type(sparse_matrix)                   :: whole
+    type(sparse)                          :: whole
     real(dp)                              :: seconds, remainder
-    integer                               :: row_block, column_block, item, first(MULTIPLIERS:DESIGN + 1)
+    integer                               :: row_block, column_block, item, column, first(MULTIPLIERS:DESIGN + 1)
     logical                               :: singular
 
     ! Its forms, when not yet chosen
@@ -694,7 +693,7 @@ contains
        first(row_block + 1) = first(row_block) + int(extent(structure, row_block))
     end do extents
 
-    whole % num_rows = first(DESIGN + 1)
+    call whole % reserve(int(first(DESIGN + 1), int64), int(first(DESIGN + 1), int64), int(first(DESIGN + 1), int64))
 
     join_columns: do column_block = MULTIPLIERS, DESIGN
        join_rows: do row_block = MULTIPLIERS, DESIGN
@@ -705,13 +704,17 @@ contains
           type is (sparse)
 
              entries: do item = 1, size(block % values)
-                call whole % add([first(row_block) + int(block % rows(item))], [first(column_block) + int(block % columns(item))], &
-                     &           reshape(block % values(item:item), [1, 1]))
+                call whole % add(first(row_block) + block % rows(item), first(column_block) + block % columns(item), block % values(item))
              end do entries
 
           type is (dense)
-             call whole % add([(first(row_block) + item, item = 1, size(block % values, 1))], &
-                  &           [(first(column_block) + item, item = 1, size(block % values, 2))], block % values)
+
+             block_columns: do column = 1, size(block % values, 2)
+                block_rows: do item = 1, size(block % values, 1)
+                   call whole % add(int(first(row_block) + item, int64), int(first(column_block) + column, int64), block % values(item, column))
+                end do block_rows
+             end do block_columns
+
           end select
 
        end do join_rows

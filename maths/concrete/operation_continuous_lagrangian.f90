@@ -15,7 +15,7 @@ module operation_continuous_lagrangian
   use graph_structure              , only : structure
   use operation_expression         , only : expression, NAME_LENGTH, UNKNOWN, COORDINATE, PRODUCT, CONSTANT, GREATER, ROOT, LOGARITHM, SINE, ADDITION => SUM
   use operation_polynomial         , only : polynomial, quadrature
-  use operation_sparse_matrix      , only : sparse_matrix
+  use operation_sparse             , only : sparse
   use operation_lagrangian_assembly, only : lagrangian_assembly, NUM_AXES
   use operation_continuous_field   , only : continuous_manifold, continuous_field
 
@@ -444,7 +444,7 @@ contains
     class(field)                , intent(in)  :: solution, direction
     class(field)                , allocatable :: action
     type(continuous_field)      , allocatable :: product
-    type(sparse_matrix)                       :: matrix
+    type(sparse)                              :: matrix
     real(dp)                    , allocatable :: partial(:)
     real(dp)                                  :: value
 
@@ -475,7 +475,7 @@ contains
     class(field)                , intent(in)    :: solution
     integer                     , intent(in)    :: row_block, column_block
     class(matrix)               , intent(inout) :: block
-    type(sparse_matrix)                         :: whole
+    type(sparse)                                :: whole
     real(dp)                    , allocatable   :: partial(:)
     real(dp)                                    :: value
     integer                                     :: item, first(MULTIPLIERS:DESIGN + 1)
@@ -498,12 +498,12 @@ contains
 
     entries: do item = 1, whole % num_entries
 
-       associate (row => whole % row(item) - first(row_block), column => whole % column(item) - first(column_block))
+       associate (row => whole % rows(item) - first(row_block), column => whole % columns(item) - first(column_block))
 
          if (row    < 1 .or. row    > first(row_block + 1) - first(row_block)) cycle entries
          if (column < 1 .or. column > first(column_block + 1) - first(column_block)) cycle entries
 
-         call block % add(int(row, int64), int(column, int64), whole % weight(item))
+         call block % add(row, column, whole % values(item))
 
        end associate
 
@@ -549,7 +549,7 @@ contains
     class(field)                , intent(in)  :: solution
     real(dp)                                  :: estimate
     type(lagrangian_assembly)                 :: assembly
-    type(sparse_matrix)                       :: matrix, values
+    type(sparse)                              :: matrix, values
     real(dp)                    , allocatable :: numbers(:), partial(:), place(:), weight(:), transfer(:,:)
     real(dp)                    , allocatable :: unknown_numbers(:), given_numbers(:,:,:), finer_numbers(:,:,:)
     real(dp)                                  :: value, change(0:1), rounding(0:1)
@@ -592,10 +592,16 @@ contains
                     place  = [(0.0_dp, point = 0, fine % degree)]
                     weight = place
                     call quadrature(place, weight)
-                    place             = fine % first + 0.5_dp * (place + 1.0_dp) * (fine % last - fine % first) / fine % num_cells
-                    values            = sparse_matrix()
-                    values % num_rows = size(place)
-                    call values % add([(point, point = 1, size(place))], [(point, point = 1, size(place))], fine % derivative(1, place, 0))
+                    place    = fine % first + 0.5_dp * (place + 1.0_dp) * (fine % last - fine % first) / fine % num_cells
+                    transfer = fine % derivative(1, place, 0)
+                    call values % reserve(size(place, kind = int64), size(place, kind = int64), size(transfer, kind = int64))
+
+                    value_columns: do cell = 1, size(transfer, 2)
+                       value_rows: do point = 1, size(transfer, 1)
+                          call values % add(int(point, int64), int(cell, int64), transfer(point, cell))
+                       end do value_rows
+                    end do value_columns
+
                     call values % complete()
                     call values % factor(singular)
                     transfer = coarse % derivative(1, place, 0)
@@ -669,7 +675,7 @@ contains
     class(incidence_graph)      , allocatable :: graph
     type(structure)             , allocatable :: places
     class(field)                , allocatable :: solution
-    type(sparse_matrix)                       :: whole
+    type(sparse)                              :: whole
     real(dp)                    , allocatable :: partial(:)
     integer(int64)              , allocatable :: part(:), row(:), column(:), entry(:)
     logical                     , allocatable :: coupling(:)
@@ -714,8 +720,8 @@ contains
 
     ! complete puts the entries column after column. The matrix is
     ! symmetric, so its columns are read as its rows
-    row      = whole % column
-    column   = whole % row
+    row      = whole % columns
+    column   = whole % rows
     entry    = [(int(item, int64), item = 1, size(row))]
     coupling = row /= column
     allocate(places)

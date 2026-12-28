@@ -7,19 +7,19 @@
 
 program test_kernels
 
-  use iso_fortran_env        , only : dp => real64
-  use operation_polynomial   , only : polynomial, quadrature
-  use operation_sparse_matrix, only : sparse_matrix
+  use iso_fortran_env     , only : dp => real64, int64
+  use operation_polynomial, only : polynomial, quadrature
+  use operation_sparse    , only : sparse
 
   implicit none
 
-  type(polynomial)                 :: basis
-  type(sparse_matrix)              :: matrix
-  real(dp)                         :: points(5), weights(5), places(3), value(3), slope(3), curvature(3)
-  real(dp)                         :: error(5), start, finish
-  real(dp)           , allocatable :: node(:), right(:), solution(:), exact(:)
-  integer                          :: first, cell, width, row, column, item, law
-  logical                          :: singular
+  type(polynomial)              :: basis
+  type(sparse)                  :: matrix
+  real(dp)                      :: points(5), weights(5), places(3), value(3), slope(3), curvature(3)
+  real(dp)                      :: error(5), start, finish
+  real(dp)        , allocatable :: node(:), right(:), solution(:), exact(:)
+  integer                       :: first, cell, width, row, column, item, law
+  logical                       :: singular
 
   call quadrature(points, weights)
   error(1) = abs(sum(weights * points ** 8) - 2.0_dp / 9)
@@ -46,14 +46,13 @@ program test_kernels
   ! The matrix of a grid, with a block of zeros for its laws
   grids: do width = 40, 80, 40
 
-     matrix            = sparse_matrix()
-     matrix % num_rows = width * width + width
+     call matrix % reserve(int(width * width + width, int64), int(width * width + width, int64), int(7 * width * width, int64))
 
      lines: do column = 1, width
         line_places: do row = 1, width
 
            item = (column - 1) * width + row
-           call matrix % add([item], [item], reshape([4.0_dp], [1, 1]))
+           call matrix % add(int(item, int64), int(item, int64), 4.0_dp)
 
            if (row < width)    call couple(item, item + 1, -1.0_dp)
            if (column < width) call couple(item, item + width, -1.0_dp)
@@ -91,7 +90,8 @@ contains
     integer , intent(in) :: left, right
     real(dp), intent(in) :: weight
 
-    call matrix % add([left, right], [left, right], reshape([0.0_dp, weight, weight, 0.0_dp], [2, 2]))
+    call matrix % add(int(left, int64), int(right, int64), weight)
+    call matrix % add(int(right, int64), int(left, int64), weight)
 
   end subroutine couple
 

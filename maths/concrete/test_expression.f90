@@ -1,6 +1,7 @@
 !=====================================================================!
 ! Tests of the expression: its gradient and its hessian against
-! differences, after two derivatives along coordinates.
+! differences, after two derivatives along coordinates; its functions;
+! and its partials of the fifth and the sixth order.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -121,5 +122,39 @@ program test_expression
        & error stop ' FAIL : the normalized hyperbolic cosine, or the step'
 
   print '(a)', ' PASS : the functions of an expression'
+
+  ! (s u) ** 4 + exp(s u): three partials in the state u and two in the
+  ! design s, and a sixth in u by the gradient of the fifth
+  state = expression()
+  width = expression()
+  call state % append_leaf(UNKNOWN, 'u(t)')
+  call width % append_leaf(UNKNOWN, 's()')
+  formula = state
+  call formula % combine(PRODUCT, width)
+  place = formula
+  call place % transform(EXPONENTIAL)
+  call formula % raise(4.0_dp)
+  call formula % combine(SUM, place)
+  variables = formula % variables()
+
+  partials: do item = 1, 5
+     call formula % differentiate(variable = variables(merge(1, 2, item <= 3)))
+  end do partials
+
+  deallocate(points, gradient)
+  allocate(gradient(2, 2))
+  points = reshape([0.7_dp, 0.4_dp, 1.3_dp, 0.9_dp], [2, 2])
+  call formula % evaluate(points, value, gradient)
+
+  associate (u => points(:, 1), design => points(:, 2))
+    error(1) = maxval(abs(value - 288 * u * design ** 2 - exp(u * design) * (design ** 3 * u ** 2 + 6 * design ** 2 * u + 6 * design)))
+    error(2) = maxval(abs(gradient(:, 1) - 288 * design ** 2 - exp(u * design) * (design ** 4 * u ** 2 + 8 * design ** 3 * u + 12 * design ** 2)))
+  end associate
+
+  print '(a, 2es10.2)', ' the fifth and the sixth partial in state and design: ', error(:2)
+
+  if (any(error(:2) > 1.0e-11_dp)) error stop ' FAIL : a higher partial of an expression'
+
+  print '(a)', ' PASS : the higher partials of an expression'
 
 end program test_expression

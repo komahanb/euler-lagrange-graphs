@@ -30,7 +30,7 @@ module operation_polynomial
   use iso_fortran_env         , only : dp => real64, int64
   use operation_field         , only : basis, manifold, field, assignment(=)
   use operation_discrete_field, only : discrete_manifold, nodal
-  use operation_sparse_matrix , only : sparse_matrix
+  use operation_sparse        , only : sparse
 
   implicit none
 
@@ -154,16 +154,16 @@ contains
 
   recursive pure function derivative(this, cell, points, order)
 
-    class(polynomial)  , intent(in) :: this
-    integer            , intent(in) :: cell, order
-    real(dp)           , intent(in) :: points(:)
-    real(dp)                        :: derivative(size(points), this % degree + 1)
-    real(dp)                        :: node(this % degree + 1), place(size(points)), product_slope(size(points), 0:order)
-    real(dp)                        :: length, sums(this % degree + 1, this % degree + 1), weight(this % degree - 2 * this % continuity - 1)
-    type(polynomial)                :: nodal_basis, unit
-    type(sparse_matrix)             :: inverse
-    integer                         :: column, item, level
-    logical                         :: singular
+    class(polynomial), intent(in) :: this
+    integer          , intent(in) :: cell, order
+    real(dp)         , intent(in) :: points(:)
+    real(dp)                      :: derivative(size(points), this % degree + 1)
+    real(dp)                      :: node(this % degree + 1), place(size(points)), product_slope(size(points), 0:order)
+    real(dp)                      :: length, sums(this % degree + 1, this % degree + 1), weight(this % degree - 2 * this % continuity - 1)
+    type(polynomial)              :: nodal_basis, unit
+    type(sparse)                  :: inverse
+    integer                       :: column, item, level
+    logical                       :: singular
 
     smooth_basis: if (this % continuity > 0) then
 
@@ -188,8 +188,14 @@ contains
 
        end associate
 
-       inverse % num_rows = this % degree + 1
-       call inverse % add([(item, item = 1, this % degree + 1)], [(item, item = 1, this % degree + 1)], transpose(sums))
+       call inverse % reserve(size(sums, 2, int64), size(sums, 1, int64), size(sums, kind = int64))
+
+       sum_rows: do item = 1, size(sums, 1)
+          sum_columns: do column = 1, size(sums, 2)
+             call inverse % add(int(column, int64), int(item, int64), sums(item, column))
+          end do sum_columns
+       end do sum_rows
+
        call inverse % complete()
        call inverse % factor(singular)
        derivative = nodal_basis % derivative(cell, points, order)

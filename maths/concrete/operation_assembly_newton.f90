@@ -16,9 +16,9 @@
 
 module operation_assembly_newton
 
-  use iso_fortran_env              , only : dp => real64
+  use iso_fortran_env              , only : dp => real64, int64
   use operation_lagrangian_assembly, only : lagrangian_assembly
-  use operation_sparse_matrix      , only : sparse_matrix
+  use operation_sparse             , only : sparse
 
   implicit none
 
@@ -53,7 +53,7 @@ contains
     class(newton)            , intent(inout)             :: this
     type(lagrangian_assembly), intent(in)                :: lagrangian
     real(dp)                 , intent(inout)             :: solution(:)
-    type(sparse_matrix)                                  :: matrix
+    type(sparse)                                         :: matrix
     real(dp)                 , dimension(size(solution)) :: partial, trial, step
     real(dp)                                             :: value, length, before
     integer                                              :: item
@@ -75,7 +75,7 @@ contains
        ! The row of a number that no term reads says that it does not
        ! change
        unread_numbers: do item = 1, size(solution)
-          if (all(matrix % row(:matrix % num_entries) /= item)) call matrix % add([item], [item], reshape([1.0_dp], [1, 1]))
+          if (all(matrix % rows(:matrix % num_entries) /= item)) call matrix % add(int(item, int64), int(item, int64), 1.0_dp)
        end do unread_numbers
 
        call matrix % complete()
