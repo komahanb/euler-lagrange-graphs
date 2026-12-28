@@ -1,5 +1,5 @@
 !=====================================================================!
-! The number of an integral where its unknowns are those of a solution,
+! The number of an integral where its fields are those of a solution,
 ! and its partials in the numbers of the solution.
 !
 ! An integral is a sum of formulas, each over its own portion: a box of
@@ -7,7 +7,7 @@
 ! an end or at a corner. A portion of orientation zero is cancelled, and
 ! adds nothing.
 !
-! Each unknown has a basis along each of its arguments. At the points of
+! Each field has a basis along each of its arguments. At the points of
 ! a quadrature the functions T of the bases turn numbers into values,
 ! the formula gives its derivatives there, and the same functions turn
 ! them back into the partials of the integral:
@@ -107,7 +107,7 @@ contains
 
       variables: do row = 1, size(variable)
 
-         associate (name => integrand % unknown_name(variable(row)))
+         associate (name => integrand % leaf_name(variable(row)))
 
            variable_kind: if (integrand % node(1, variable(row)) == COORDINATE_NODE) then
 
@@ -119,7 +119,7 @@ contains
 
               reads(row) = findloc(names == name, .true., dim = 1)
 
-              if (reads(row) == 0) error stop 'continuous_evaluate: a formula reads an unknown that the solution does not have'
+              if (reads(row) == 0) error stop 'continuous_evaluate: a formula reads a field that the solution does not have'
 
               associate (own => solution % portion(reads(row)))
 
@@ -127,13 +127,13 @@ contains
 
                    place(direction, row) = findloc(portion % axis == own % axis(direction), .true., dim = 1)
 
-                   if (place(direction, row) == 0) error stop 'continuous_evaluate: a formula reads an unknown where one of its arguments has no value'
+                   if (place(direction, row) == 0) error stop 'continuous_evaluate: a formula reads a field where one of its arguments has no value'
 
                    associate (whole => own % line(direction), along => line(place(direction, row)))
 
                      if (along % first == along % last) cycle arguments
                      if (along % first /= whole % first .or. along % last /= whole % last .or. along % num_cells /= whole % num_cells) &
-                          & error stop 'continuous_evaluate: an unknown read on a part of its line is not written yet'
+                          & error stop 'continuous_evaluate: a field read on a part of its line is not written yet'
 
                    end associate
 
@@ -215,9 +215,9 @@ contains
          else
 
             functions: if (first_cell) then
-               call unknown_derivative(reads(row), place(:, row), points, orders(:, row), places(1:num_local(row), row), derivatives(:, 1:num_local(row), row))
+               call field_derivative(reads(row), place(:, row), points, orders(:, row), places(1:num_local(row), row), derivatives(:, 1:num_local(row), row))
             else
-               call unknown_derivative(reads(row), place(:, row), points, orders(:, row), places(1:num_local(row), row))
+               call field_derivative(reads(row), place(:, row), points, orders(:, row), places(1:num_local(row), row))
             end if functions
 
             variable_values(:, row)                = matmul(derivatives(:, 1:num_local(row), row), solution % numbers(places(1:num_local(row), row)))
@@ -319,13 +319,13 @@ contains
     end subroutine cell_points
 
     !===================================================================!
-    ! The places in the solution of the numbers of an unknown in a
+    ! The places in the solution of the numbers of a field in a
     ! cell, and, when asked, its functions, or a derivative of them, at
     ! the points of the cell. place has, for each coordinate of the
-    ! unknown, its index among those of the points.
+    ! field, its index among those of the points.
     !===================================================================!
 
-    pure subroutine unknown_derivative(item, place, points, orders, places, derivative)
+    pure subroutine field_derivative(item, place, points, orders, places, derivative)
 
       integer         , intent(in)            :: item
       integer         , intent(in)            :: place(:)
@@ -364,7 +364,7 @@ contains
 
       end do axes
 
-    end subroutine unknown_derivative
+    end subroutine field_derivative
 
   end subroutine continuous_evaluate
 

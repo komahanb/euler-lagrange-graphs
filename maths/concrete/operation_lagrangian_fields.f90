@@ -1,6 +1,6 @@
 !=====================================================================!
-! The unknowns of the continuous Lagrangian: the fields that its
-! statement reads, each on its bases. Which of them are fixed and which
+! The fields of the continuous Lagrangian: those that its statement
+! reads, each on its bases. Which of them are fixed and which
 ! are free is read from the structure of the laws.
 !
 ! A field that is differentiated k times along a coordinate joins
@@ -16,11 +16,11 @@
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
 
-submodule (operation_continuous_lagrangian) operation_continuous_unknowns
+submodule (operation_continuous_lagrangian) operation_lagrangian_fields
 
   use operation_field           , only : residual
   use operation_continuous_field, only : continuous_manifold, NUM_AXES
-  use operation_expression      , only : expression, NAME_LENGTH, UNKNOWN, COORDINATE
+  use operation_expression      , only : expression, NAME_LENGTH, COORDINATE, FIELD_NODE => FIELD
   use operation_lagrangian      , only : FIXED
   use graph_incidence           , only : GRAPH_SIDE_B
 
@@ -29,17 +29,17 @@ submodule (operation_continuous_lagrangian) operation_continuous_unknowns
 contains
 
   !=====================================================================!
-  ! The unknowns of the continuous Lagrangian, a solution whose every
+  ! The fields of the continuous Lagrangian, a solution whose every
   ! number is zero: the multipliers, one a law in the order of the laws,
   ! then the fields that the laws fix, then those that are free. A
   ! statement without a law has the bases of its fields already, on the
   ! portions that are cancelled.
   !=====================================================================!
 
-  module impure function continuous_unknowns(this) result(unknowns)
+  module impure function continuous_lagrangian_fields(this) result(fields)
 
     class(continuous_lagrangian), intent(in)  :: this
-    class(field)                , allocatable :: unknowns
+    class(field)                , allocatable :: fields
     type(continuous_field)      , allocatable :: solution
     type(continuous_manifold)                 :: box                ! every coordinate, with its cells
     type(polynomial)                          :: family
@@ -50,7 +50,7 @@ contains
     logical                     , allocatable :: is_inequality(:)   ! of each law
     integer                                   :: num_laws, num_axes, range(2)
 
-    if (.not. (allocated(this % objective) .and. allocated(this % constraints))) error stop 'unknowns: only an objective with laws is written yet'
+    if (.not. (allocated(this % objective) .and. allocated(this % constraints))) error stop 'fields: only an objective with laws is written yet'
 
     allocate(solution)
     solution % manifold => this % manifold
@@ -83,7 +83,7 @@ contains
 
     range = solution % number_range(size(solution % integrand))
     allocate(solution % numbers(range(2)), source = 0.0_dp)
-    call move_alloc(solution, unknowns)
+    call move_alloc(solution, fields)
 
   contains
 
@@ -133,7 +133,7 @@ contains
          family = basis
       class default
 
-         error stop 'unknowns: only the polynomial basis is written yet'
+         error stop 'fields: only the polynomial basis is written yet'
 
       end select
 
@@ -141,7 +141,7 @@ contains
       class is (continuous_field)
 
          if (objective % formula % root /= 0 .or. .not. allocated(objective % integrand)) &
-              & error stop 'unknowns: an objective that is not an integral is not written yet'
+              & error stop 'fields: an objective that is not an integral is not written yet'
 
          allocate(formula(num_laws + size(objective % integrand)), is_inequality(num_laws))
 
@@ -201,10 +201,10 @@ contains
     end subroutine add_axes
 
     !===================================================================!
-    ! The variables of a formula that are unknowns.
+    ! The variables of a formula that are fields.
     !===================================================================!
 
-    pure function unknown_variables(item) result(variable)
+    pure function field_variables(item) result(variable)
 
       integer, intent(in)  :: item
       integer, allocatable :: variable(:)
@@ -212,7 +212,7 @@ contains
       variable = formula(item) % variables()
       variable = pack(variable, formula(item) % node(1, variable) /= COORDINATE)
 
-    end function unknown_variables
+    end function field_variables
 
     !===================================================================!
     ! The orders of the derivatives of a variable, along each coordinate
@@ -236,7 +236,7 @@ contains
 
       integer, intent(in) :: item, variable
 
-      name_index = findloc(names == formula(item) % unknown_name(variable), .true., dim = 1)
+      name_index = findloc(names == formula(item) % leaf_name(variable), .true., dim = 1)
 
     end function name_index
 
@@ -259,18 +259,18 @@ contains
 
       variable = multiplier % variables()
 
-      if (size(variable) /= num_laws) error stop 'unknowns: each law has a multiplier of its own'
+      if (size(variable) /= num_laws) error stop 'fields: each law has a multiplier of its own'
 
       allocate(names(num_laws), highest(num_axes, num_laws))
       highest = 0
 
       multiplier_names: do item = 1, num_laws
-         names(item) = multiplier % unknown_name(variable(item))
+         names(item) = multiplier % leaf_name(variable(item))
       end do multiplier_names
 
       formulas: do item = 1, size(formula)
 
-         variable = unknown_variables(item)
+         variable = field_variables(item)
 
          variables: do place = 1, size(variable)
 
@@ -278,7 +278,7 @@ contains
 
             names_entry: if (serial == 0) then
 
-               name    = formula(item) % unknown_name(variable(place))
+               name    = formula(item) % leaf_name(variable(place))
                names   = [names, name]
                serial  = size(names)
                highest = reshape([highest, spread(0, 1, num_axes)], [num_axes, serial])
@@ -321,7 +321,7 @@ contains
             if (graph % incidence_role(GRAPH_SIDE_B, int(item, int64), members(place)) == 1) fixed_field(item) = int(members(place))
          end do incidences
 
-         variable = unknown_variables(item)
+         variable = field_variables(item)
 
          variables: do place = 1, size(variable)
 
@@ -344,7 +344,7 @@ contains
       integer, allocatable :: variable(:)
       integer              :: place
 
-      variable = unknown_variables(item)
+      variable = field_variables(item)
       reads    = any([(name_index(item, variable(place)) == serial, place = 1, size(variable))])
 
     end function reads
@@ -393,7 +393,7 @@ contains
 
             if (is_inequality(item)) cycle laws
 
-            variable = unknown_variables(item)
+            variable = field_variables(item)
             serials  = [(name_index(item, variable(place)), place = 1, size(variable))]
             orders   = reshape([(variable_orders(item, variable(place)), place = 1, size(variable))], [num_axes, size(variable)])
 
@@ -431,7 +431,7 @@ contains
 
          order    = law_order(:, item)
          source   = fixed_field(item)
-         variable = unknown_variables(item)
+         variable = field_variables(item)
 
          variables: do place = 1, size(variable)
 
@@ -464,9 +464,9 @@ contains
 
       variable = formula(item) % variables()
 
-      if (any([(index(formula(item) % unknown_name(variable(place)), '()') == 0, place = 1, size(variable))])) &
-           & error stop 'unknowns: an inequality that reads a coordinate, or a field of one, is not written yet'
-      if (index(names(item), '()') == 0) error stop 'unknowns: the multiplier of an inequality is a number'
+      if (any([(index(formula(item) % leaf_name(variable(place)), '()') == 0, place = 1, size(variable))])) &
+           & error stop 'fields: an inequality that reads a coordinate, or a field of one, is not written yet'
+      if (index(names(item), '()') == 0) error stop 'fields: the multiplier of an inequality is a number'
 
     end subroutine check_inequality
 
@@ -517,11 +517,11 @@ contains
 
       end do axes
 
-      call member % formula % append_leaf(UNKNOWN, names(item))
+      call member % formula % append_leaf(FIELD_NODE, names(item))
       call solution % add(portion % portion_integral(member))
 
     end subroutine add_field
 
-  end function continuous_unknowns
+  end function continuous_lagrangian_fields
 
-end submodule operation_continuous_unknowns
+end submodule operation_lagrangian_fields

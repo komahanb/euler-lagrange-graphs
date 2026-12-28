@@ -75,18 +75,18 @@ program satellite_attitude
 
   ! The scalar of the attitude. The guess is a smooth turn about the
   ! first axis alone
-  scalar    = omega % unknown('scalar')
+  scalar    = omega % field('scalar')
   angle     = half_turn / 4 * (instant / final_time) ** 2 * (3.0_dp - 2.0_dp * (instant / final_time))
   objective = integral(dot('motor', 'motor') / 2.0_dp, omega)
-  laws = omega % unknown('lambda_scalar') * omega % residual(scalar % derivative(instant) + dot('vector', 'rate') / 2.0_dp) &
-       & + first % unknown('first_scalar') * first % residual(scalar - 1.0_dp)
+  laws = omega % field('lambda_scalar') * omega % residual(scalar % derivative(instant) + dot('vector', 'rate') / 2.0_dp) &
+       & + first % field('first_scalar') * first % residual(scalar - 1.0_dp)
   rest = omega % residual(scalar - cosine(angle)) + omega % residual(component('vector', 1) - sine(angle))
 
   axes: do item = 1, 3
 
      ! The moment of inertia is given
      amount = component('inertia', item) - given_inertia(item)
-     call laws % add(design % unknown(name('kappa', item)) * design % residual(amount))
+     call laws % add(design % field(name('kappa', item)) * design % residual(amount))
      call rest % add(design % residual(amount))
 
      ! The attitude, and the momentum of the satellite with its wheels
@@ -94,14 +94,14 @@ program satellite_attitude
      call add_state('momentum', 3.0_dp * cross('direction', 'pull', item) - cross('rate', 'momentum', item))
 
      ! The satellite starts and ends at rest, turned as it is asked to
-     call laws % add(first % unknown(name('first_rate', item)) * first % residual(component('rate', item)))
-     call laws % add(last % unknown(name('last_rate', item)) * last % residual(component('rate', item)))
-     call laws % add(last % unknown(name('last_vector', item)) * last % residual(component('vector', item) - last_vector(item)))
+     call laws % add(first % field(name('first_rate', item)) * first % residual(component('rate', item)))
+     call laws % add(last % field(name('last_rate', item)) * last % residual(component('rate', item)))
+     call laws % add(last % field(name('last_vector', item)) * last % residual(component('vector', item) - last_vector(item)))
 
   end do axes
 
   problem  = objective + laws
-  solution = problem % unknowns()
+  solution = problem % fields()
   call problem % minimize(solution, guess = rest)
 
   amount               = objective % value(solution)
@@ -111,7 +111,7 @@ program satellite_attitude
 
      if (allocated(multiplier)) deallocate(multiplier)
 
-     multiplier = design % unknown(name('kappa', item))
+     multiplier = design % field(name('kappa', item))
      amount     = multiplier % value(solution)
      stationary_values(item + 1) = -sum(amount % values())
 
@@ -138,15 +138,15 @@ contains
 
     state = component(vector_name, item)
 
-    call laws % add(omega % unknown(name('lambda_' // vector_name, item)) * omega % residual(state % derivative(instant) - change))
-    call laws % add(first % unknown(name('first_' // vector_name, item)) * first % residual(state))
+    call laws % add(omega % field(name('lambda_' // vector_name, item)) * omega % residual(state % derivative(instant) - change))
+    call laws % add(first % field(name('first_' // vector_name, item)) * first % residual(state))
 
   end subroutine add_state
 
   !=====================================================================!
   ! The component of a vector along an axis of the body: the position of
   ! the satellite is known, its direction is read in the turned axes,
-  ! the motor gives the wheel its momentum, and the others are unknowns.
+  ! the motor gives the wheel its momentum, and the others are fields.
   !=====================================================================!
 
   recursive impure function component(vector_name, item) result(amount)
@@ -173,9 +173,9 @@ contains
        amount = wheel % derivative(instant)
 
     case ('inertia')
-       amount = design % unknown(name(vector_name, item))
+       amount = design % field(name(vector_name, item))
     case default
-       amount = omega % unknown(name(vector_name, item))
+       amount = omega % field(name(vector_name, item))
     end select vectors
 
   end function component

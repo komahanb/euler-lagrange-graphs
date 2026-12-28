@@ -50,7 +50,7 @@
 ! was close to the least.
 !
 ! The lift and the powers of the stress are summed along the blade by
-! unknowns of their own, whose values at the tip fix the pitch and the
+! fields of their own, whose values at the tip fix the pitch and the
 ! peak, since a law over the whole blade fixes no number.
 !
 ! The references are separate computations: an adaptive method for the
@@ -109,28 +109,28 @@ program rotor_blade
 
   allocate(span % basis, source = polynomial(0.0_dp, 1.0_dp, 8, 5, 0))
 
-  ! The unknowns: the tension in 1e5 N, the moment and the shear in
+  ! The fields: the tension in 1e5 N, the moment and the shear in
   ! 1e3 N m and 1e3 N, the thickness in cm
-  tension    = span % unknown('tension')
-  deflection = span % unknown('deflection')
-  slope      = span % unknown('slope')
-  moment     = span % unknown('moment')
-  shear      = span % unknown('shear')
-  thrust_sum = span % unknown('thrust_sum')
-  power_sum  = span % unknown('power_sum')
-  pitch      = design % unknown('pitch')
-  peak       = design % unknown('peak')
+  tension    = span % field('tension')
+  deflection = span % field('deflection')
+  slope      = span % field('slope')
+  moment     = span % field('moment')
+  shear      = span % field('shear')
+  thrust_sum = span % field('thrust_sum')
+  power_sum  = span % field('power_sum')
+  pitch      = design % field('pitch')
+  peak       = design % field('peak')
 
-  extra         = span % unknown('extra')
-  upper_reserve = span % unknown('upper_reserve')
-  lower_reserve = span % unknown('lower_reserve')
+  extra         = span % field('extra')
+  upper_reserve = span % field('upper_reserve')
+  lower_reserve = span % field('lower_reserve')
 
   ! The given taper, and then the blade of the least mass
   blades: do blade = 1, 2
 
      if (allocated(laws)) deallocate(laws, mass, thickness)
 
-     if (blade == 1) thickness = design % unknown('d1') + design % unknown('d2') * place + design % unknown('d3') * place ** 2
+     if (blade == 1) thickness = design % field('d1') + design % field('d2') * place + design % field('d3') * place ** 2
      if (blade == 2) thickness = least_thickness + exponential(extra)
 
      ! The blade, its lift, and the two parts of its stress
@@ -142,27 +142,27 @@ program rotor_blade
      bent   = 6.0e3_dp / (chord * 1.0e-4_dp * limit) * moment / thickness ** 2
      mass   = integral(weight, span)
 
-     ! The laws, each with the end where its unknown is known
-     laws = span % unknown('lambda_tension') * span % residual(tension % derivative(radius) + 1.0e-5_dp * turning ** 2 * weight * radius)
-     call laws % add(span % unknown('lambda_deflection') * span % residual(deflection % derivative(radius) - slope))
-     call laws % add(span % unknown('lambda_slope') * span % residual(young_modulus * chord * 1.0e-9_dp / 12 * thickness ** 3 * slope % derivative(radius) - moment))
-     call laws % add(span % unknown('lambda_moment') * span % residual(moment % derivative(radius) - shear - 100.0_dp * tension * slope))
-     call laws % add(span % unknown('lambda_shear') * span % residual(shear % derivative(radius) - 1.0e-3_dp * (lift - gravity * weight)))
-     call laws % add(span % unknown('lambda_thrust') * span % residual(thrust_sum % derivative(radius) - 4 / thrust * lift))
-     call laws % add(tip % unknown('tip_tension') * tip % residual(tension))
-     call laws % add(hub % unknown('hub_deflection') * hub % residual(deflection))
-     call laws % add(hub % unknown('hub_slope') * hub % residual(slope))
-     call laws % add(tip % unknown('tip_moment') * tip % residual(moment))
-     call laws % add(tip % unknown('tip_shear') * tip % residual(shear))
-     call laws % add(hub % unknown('hub_thrust') * hub % residual(thrust_sum))
-     call laws % add(tip % unknown('tip_thrust') * tip % residual(thrust_sum - 1.0_dp))
+     ! The laws, each with the end where its field is known
+     laws = span % field('lambda_tension') * span % residual(tension % derivative(radius) + 1.0e-5_dp * turning ** 2 * weight * radius)
+     call laws % add(span % field('lambda_deflection') * span % residual(deflection % derivative(radius) - slope))
+     call laws % add(span % field('lambda_slope') * span % residual(young_modulus * chord * 1.0e-9_dp / 12 * thickness ** 3 * slope % derivative(radius) - moment))
+     call laws % add(span % field('lambda_moment') * span % residual(moment % derivative(radius) - shear - 100.0_dp * tension * slope))
+     call laws % add(span % field('lambda_shear') * span % residual(shear % derivative(radius) - 1.0e-3_dp * (lift - gravity * weight)))
+     call laws % add(span % field('lambda_thrust') * span % residual(thrust_sum % derivative(radius) - 4 / thrust * lift))
+     call laws % add(tip % field('tip_tension') * tip % residual(tension))
+     call laws % add(hub % field('hub_deflection') * hub % residual(deflection))
+     call laws % add(hub % field('hub_slope') * hub % residual(slope))
+     call laws % add(tip % field('tip_moment') * tip % residual(moment))
+     call laws % add(tip % field('tip_shear') * tip % residual(shear))
+     call laws % add(hub % field('hub_thrust') * hub % residual(thrust_sum))
+     call laws % add(tip % field('tip_thrust') * tip % residual(thrust_sum - 1.0_dp))
 
      questions: if (blade == 1) then
 
         ! The peak of the taper, whose design is fixed by laws
-        call laws % add(span % unknown('lambda_power') * span % residual(power_sum % derivative(radius) - (((pulled + bent) / peak) ** 8 + ((pulled - bent) / peak) ** 8) / (2 * length)))
-        call laws % add(hub % unknown('hub_power') * hub % residual(power_sum))
-        call laws % add(tip % unknown('tip_power') * tip % residual(power_sum - 1.0_dp))
+        call laws % add(span % field('lambda_power') * span % residual(power_sum % derivative(radius) - (((pulled + bent) / peak) ** 8 + ((pulled - bent) / peak) ** 8) / (2 * length)))
+        call laws % add(hub % field('hub_power') * hub % residual(power_sum))
+        call laws % add(tip % field('tip_power') * tip % residual(power_sum - 1.0_dp))
 
         problem = integral(peak / length, span) + laws
         rest    = design % residual(pitch - 0.1_dp) + design % residual(peak - 1.0_dp) + span % residual(tension - 1.4_dp * (1.0_dp - place ** 2))
@@ -170,12 +170,12 @@ program rotor_blade
         pins: do item = 1, 3
 
            write(number, '(i1)') item
-           call problem % add(design % unknown('kappa' // number) * design % residual(design % unknown('d' // number) - given_design(item)))
-           call rest % add(design % residual(design % unknown('d' // number) - given_design(item)))
+           call problem % add(design % field('kappa' // number) * design % residual(design % field('d' // number) - given_design(item)))
+           call rest % add(design % residual(design % field('d' // number) - given_design(item)))
 
         end do pins
 
-        solution = problem % unknowns()
+        solution = problem % fields()
         call problem % minimize(solution, guess = rest)
 
         stationary_values(1) = number_value('peak', solution)
@@ -194,8 +194,8 @@ program rotor_blade
      else
 
         ! Both faces within the limit, with the margin lowered in steps
-        call laws % add(span % unknown('lambda_upper_reserve') * span % residual(1.0_dp - pulled - bent - exponential(upper_reserve)))
-        call laws % add(span % unknown('lambda_lower_reserve') * span % residual(1.0_dp - pulled + bent - exponential(lower_reserve)))
+        call laws % add(span % field('lambda_upper_reserve') * span % residual(1.0_dp - pulled - bent - exponential(upper_reserve)))
+        call laws % add(span % field('lambda_lower_reserve') * span % residual(1.0_dp - pulled + bent - exponential(lower_reserve)))
 
         allocate(former, source = design % residual(pitch - 0.127_dp) + span % residual(tension - 1.4_dp * (1.0_dp - place ** 2)) &
              & + span % residual(extra - 1.0_dp + place) + span % residual(upper_reserve + 1.0_dp) + span % residual(lower_reserve + 0.7_dp))
@@ -208,7 +208,7 @@ program rotor_blade
 
            objective = integral(weight - margin(level) * (extra + upper_reserve + lower_reserve), span)
            problem   = objective + laws
-           solution  = problem % unknowns()
+           solution  = problem % fields()
            call problem % minimize(solution, guess = former)
            deallocate(former)
            allocate(former, source = solution)
@@ -246,11 +246,11 @@ contains
     character(len=*), intent(in)  :: name
     class(field)    , intent(in)  :: given
     real(dp)                      :: number
-    class(field)    , allocatable :: unknown_number, value
+    class(field)    , allocatable :: quantity, value
 
-    unknown_number = design % unknown(name)
-    value          = unknown_number % value(given)
-    number         = sum(value % values())
+    quantity = design % field(name)
+    value    = quantity % value(given)
+    number   = sum(value % values())
 
   end function number_value
 

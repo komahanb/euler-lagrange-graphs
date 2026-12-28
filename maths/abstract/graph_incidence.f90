@@ -10,7 +10,7 @@
 ! part relation. A whole graph is one part of itself. When the parts of
 ! a graph are graphs, inner returns the graph of each part, so graphs
 ! nest: a node of a cluster is a graph of cores, and a share of a
-! problem is a graph of unknowns. A problem partitioned onto a machine
+! problem is a graph of fields. A problem partitioned onto a machine
 ! shares the machine's part relation: part k of the problem is placed
 ! on the processors that part k of the machine owns.
 !

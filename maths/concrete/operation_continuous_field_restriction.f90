@@ -14,11 +14,11 @@ contains
 
   !=====================================================================!
   ! Restricts this continuous field onto omega: the value of each
-  ! unknown at its own points of omega. A function of the polynomial
+  ! field at its own points of omega. A function of the polynomial
   ! family is one at its own point, so on its own points the values are
   ! the numbers. On a smoother basis the numbers of a point are the
   ! value there and its derivatives. An expression has no numbers until
-  ! its unknowns have, so its restriction keeps the expression.
+  ! its fields have, so its restriction keeps the expression.
   !=====================================================================!
 
   module impure function continuous_restriction(this, omega) result(mapped)

@@ -69,7 +69,7 @@ contains
     ! The term of an inequality g <= 0 is half of max(0, mu + g) ** 2 -
     ! mu ** 2. It is stationary in mu where the larger of 0 and mu + g
     ! is mu: mu is at least zero, g at most zero, and one of the two is
-    ! zero. In a free unknown its partial is that of mu g.
+    ! zero. In a free field its partial is that of mu g.
     !===================================================================!
 
     impure subroutine add_terms(problem)
@@ -93,7 +93,7 @@ contains
          law => problem % constraints % law(item)
 
          term % formula = expression()
-         call term % formula % append_leaf(UNKNOWN_NODE, multiplier % unknown_name(variable(item)))
+         call term % formula % append_leaf(FIELD_NODE, multiplier % leaf_name(variable(item)))
          squared = term % formula
 
          select type (equation => law % equation)

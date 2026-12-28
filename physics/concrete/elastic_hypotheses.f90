@@ -127,14 +127,14 @@ program elastic_hypotheses
   allocate(volume % basis, source = polynomial(0.0_dp, 1.0_dp, 1, 4, 0))
   allocate(blade_volume % basis, source = polynomial(0.0_dp, 1.0_dp, 1, 10, 0))
 
-  thickness = design % unknown('thickness')
+  thickness = design % field('thickness')
   height    = thickness * level
 
   bodies: do body = 1, 4
 
      if (allocated(laws)) deallocate(laws, problem, solution, objective, multiplier, rest, u, v, deflection, load, dilatation, energy)
 
-     laws = design % unknown('kappa') * design % residual(thickness - given_thickness(body))
+     laws = design % field('kappa') * design % residual(thickness - given_thickness(body))
      rest = design % residual(thickness - given_thickness(body))
 
      ! The places of the points, and the supports. Where two faces
@@ -146,7 +146,7 @@ program elastic_hypotheses
 
         num_stretches = 2
 
-        deflection = plane % unknown('deflection')
+        deflection = plane % field('deflection')
         u          = -1.0_dp * height * deflection % derivative(x)
         v          = -1.0_dp * height * deflection % derivative(y)
         load       = amplitude * cosine(half_turn * x) * cosine(half_turn * y) * deflection
@@ -155,16 +155,16 @@ program elastic_hypotheses
         edge_x     = plane % slice(x - middle)
         edge_y     = plane % slice(y - middle)
 
-        call laws % add(middle_x % unknown('deflection_middle_x') * middle_x % residual(deflection % derivative(x, y)))
-        call laws % add(middle_y % unknown('deflection_middle_y') * middle_y % residual(deflection % derivative(x, x, y)))
+        call laws % add(middle_x % field('deflection_middle_x') * middle_x % residual(deflection % derivative(x, y)))
+        call laws % add(middle_y % field('deflection_middle_y') * middle_y % residual(deflection % derivative(x, x, y)))
 
      case (2)
 
         num_stretches = 3
 
-        u          = volume % unknown('u')
-        v          = volume % unknown('v')
-        deflection = volume % unknown('deflection')
+        u          = volume % field('u')
+        v          = volume % field('v')
+        deflection = volume % field('deflection')
         load       = amplitude * cosine(half_turn * x) * cosine(half_turn * y) * deflection
         middle_x   = volume % slice(x)
         middle_y   = volume % slice(y)
@@ -172,35 +172,35 @@ program elastic_hypotheses
         edge_x     = volume % slice(x - middle)
         edge_y     = volume % slice(y - middle)
 
-        call laws % add(middle_x % unknown('u_middle_x') * middle_x % residual(u))
-        call laws % add(edge_y % unknown('u_edge_y') * edge_y % residual(u % derivative(x)))
-        call laws % add(middle_z % unknown('u_middle_z') * middle_z % residual(u % derivative(x, y)))
-        call laws % add(middle_y % unknown('v_middle_y') * middle_y % residual(v))
-        call laws % add(edge_x % unknown('v_edge_x') * edge_x % residual(v % derivative(y)))
-        call laws % add(middle_z % unknown('v_middle_z') * middle_z % residual(v % derivative(x, y)))
+        call laws % add(middle_x % field('u_middle_x') * middle_x % residual(u))
+        call laws % add(edge_y % field('u_edge_y') * edge_y % residual(u % derivative(x)))
+        call laws % add(middle_z % field('u_middle_z') * middle_z % residual(u % derivative(x, y)))
+        call laws % add(middle_y % field('v_middle_y') * middle_y % residual(v))
+        call laws % add(edge_x % field('v_edge_x') * edge_x % residual(v % derivative(y)))
+        call laws % add(middle_z % field('v_middle_z') * middle_z % residual(v % derivative(x, y)))
 
      case (3)
 
         num_stretches = 1
 
-        u          = section % unknown('warping')
+        u          = section % field('warping')
         v          = -1.0_dp * amplitude * height * x
         deflection = amplitude * x * y
         load       = 0.0_dp * deflection
         middle_y   = section % slice(y)
         middle_z   = section % slice(level)
 
-        call laws % add(middle_y % unknown('u_middle_y') * middle_y % residual(u))
-        call laws % add(middle_z % unknown('u_middle_z') * middle_z % residual(u % derivative(y)))
+        call laws % add(middle_y % field('u_middle_y') * middle_y % residual(u))
+        call laws % add(middle_z % field('u_middle_z') * middle_z % residual(u % derivative(y)))
 
      case (4)
 
         num_stretches = 1
 
-        extension  = blade_span % unknown('extension')
-        lag        = blade_span % unknown('lag')
-        flap       = blade_span % unknown('flap')
-        twist      = blade_span % unknown('twist')
+        extension  = blade_span % field('extension')
+        lag        = blade_span % field('lag')
+        flap       = blade_span % field('flap')
+        twist      = blade_span % field('twist')
         lag_slope  = lag % derivative(x)
         flap_slope = flap % derivative(x)
         twist_rate = twist % derivative(x)
@@ -223,21 +223,21 @@ program elastic_hypotheses
              & + 0.63_dp * shear_modulus * thickness ** 4 * twist_rate ** 2 / 6.0_dp
 
         ! The hub holds its root, with the slopes and the warping
-        call laws % add(root % unknown('extension_root') * root % residual(extension))
-        call laws % add(root % unknown('lag_root') * root % residual(lag))
-        call laws % add(root % unknown('flap_root') * root % residual(flap))
-        call laws % add(root % unknown('twist_root') * root % residual(twist))
-        call laws % add(root % unknown('lag_slope_root') * root % residual(lag_slope))
-        call laws % add(root % unknown('flap_slope_root') * root % residual(flap_slope))
-        call laws % add(root % unknown('twist_rate_root') * root % residual(twist_rate))
+        call laws % add(root % field('extension_root') * root % residual(extension))
+        call laws % add(root % field('lag_root') * root % residual(lag))
+        call laws % add(root % field('flap_root') * root % residual(flap))
+        call laws % add(root % field('twist_root') * root % residual(twist))
+        call laws % add(root % field('lag_slope_root') * root % residual(lag_slope))
+        call laws % add(root % field('flap_slope_root') * root % residual(flap_slope))
+        call laws % add(root % field('twist_rate_root') * root % residual(twist_rate))
 
      end select hypothesis
 
      ! The plate and the solid rest on their edges alike
      supports: if (body < 3) then
 
-        call laws % add(edge_x % unknown('deflection_edge_x') * edge_x % residual(deflection))
-        call laws % add(edge_y % unknown('deflection_edge_y') * edge_y % residual(deflection % derivative(x)))
+        call laws % add(edge_x % field('deflection_edge_x') * edge_x % residual(deflection))
+        call laws % add(edge_y % field('deflection_edge_y') * edge_y % residual(deflection % derivative(x)))
 
      end if supports
 
@@ -264,12 +264,12 @@ program elastic_hypotheses
      if (body == 4) objective = integral(thickness * energy - load, blade_volume)
 
      problem  = objective + laws
-     solution = problem % unknowns()
+     solution = problem % fields()
      call problem % minimize(solution, guess = rest)
 
      amount               = objective % value(solution)
      stationary_values(1) = sum(amount % values())
-     multiplier           = design % unknown('kappa')
+     multiplier           = design % field('kappa')
      amount               = multiplier % value(solution)
      stationary_values(2) = -sum(amount % values())
 
@@ -283,7 +283,7 @@ program elastic_hypotheses
   parts: do first = 1, 4
 
      deallocate(objective)
-     objective           = integral(blade_span % unknown(trim(part_name(first))), tip)
+     objective           = integral(blade_span % field(trim(part_name(first))), tip)
      amount              = objective % value(solution)
      tip_movement(first) = sum(amount % values())
 

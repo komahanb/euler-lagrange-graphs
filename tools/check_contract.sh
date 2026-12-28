@@ -60,7 +60,7 @@ compile maths/concrete operation_continuous_integral operation_continuous_field 
 compile maths/concrete operation_law_structure operation_continuous_field operation_expression graph_structure
 compile maths/concrete operation_continuous_lagrangian operation_continuous_field operation_expression \
         operation_polynomial operation_sparse graph_structure
-compile maths/concrete operation_continuous_unknowns operation_continuous_lagrangian operation_continuous_field \
+compile maths/concrete operation_lagrangian_fields operation_continuous_lagrangian operation_continuous_field \
         operation_expression operation_polynomial
 
 # The bodies that make a concretion for an abstraction

@@ -143,7 +143,7 @@ contains
 
          if (formula % node(1, variable(place)) == COORDINATE_NODE) cycle variables
 
-         name = findloc(names == formula % unknown_name(variable(place)), .true., dim = 1)
+         name = findloc(names == formula % leaf_name(variable(place)), .true., dim = 1)
 
          if (name == 0) error stop 'structure: a law reads a field that is not among the names'
 
@@ -190,7 +190,7 @@ contains
 
          if (formula % node(1, variable(place)) == COORDINATE_NODE) cycle variables
 
-         name   = findloc(names == formula % unknown_name(variable(place)), .true., dim = 1)
+         name   = findloc(names == formula % leaf_name(variable(place)), .true., dim = 1)
          order  = total_order(formula, variable(place))
          extent = num_arguments(names(name))
 

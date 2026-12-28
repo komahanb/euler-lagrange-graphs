@@ -7,7 +7,7 @@
 ! is that term written by the operator. The objective and the terms are
 ! added into one Lagrangian, problem = objective + lambda *
 ! constraints. The sum of two Lagrangians is their assembly, with their
-! shared unknowns identified.
+! shared fields identified.
 !
 ! The terms are the only statement; the blocks are deduced, and nothing
 ! is flagged. The law of a term fixes one field. The multiplier is
@@ -47,10 +47,10 @@ module operation_lagrangian
   public :: lagrangian, minimizer, partitioner, MULTIPLIERS, FIXED, FREE, entries_interface
   public :: assignment(=)
 
-  ! The three blocks of the unknowns, treated alike
+  ! The three blocks of the fields, treated alike
   integer, parameter :: MULTIPLIERS = 1   ! the multipliers lambda, one a law
   integer, parameter :: FIXED       = 2   ! the fields that the laws fix
-  integer, parameter :: FREE        = 3   ! every other unknown
+  integer, parameter :: FREE        = 3   ! every other field
 
   !=====================================================================!
   ! Type that models a Lagrangian. Its operators are those of a field.
@@ -65,7 +65,7 @@ module operation_lagrangian
   !      factor * problem    both, scaled by a number or a field.
   !
   ! Where the laws hold, the value is the operator on the values. A
-  ! multiplier is an unknown, so its scale and its sign are free, and
+  ! multiplier is a field, so its scale and its sign are free, and
   ! every stationary point is one of the operator taken on the values
   ! everywhere. That operator has others, where a value is zero and the
   ! laws need not hold, so it is not the one meant here. A term alone
@@ -101,7 +101,7 @@ module operation_lagrangian
 
      ! The facts the Lagrangian states, beside the one of every field:
      ! its partial is dL/dz, over the three blocks alike
-     procedure(unknowns_interface)      , deferred :: unknowns                 ! every unknown, one field
+     procedure(fields_interface)        , deferred :: fields                   ! its fields, as one
      procedure(second_partial_interface), deferred :: second_partial           ! the action on direction
      procedure(entries_interface)       , deferred :: block_entries            ! block (row_block, column_block) of the second partials
      procedure(entries_interface)       , deferred :: preconditioner_entries   ! its leading part
@@ -148,22 +148,22 @@ module operation_lagrangian
   abstract interface
 
      !----------------------------------------------------------------!
-     ! Interface for the unknowns, deduced from the statement: the
+     ! Interface for the fields, deduced from the statement: the
      ! multipliers lambda in MULTIPLIERS, the field that the law of each
      ! term fixes in FIXED, and every other field that the objective or
-     ! the constraints read in FREE. A field read twice is one unknown.
+     ! the constraints read in FREE. A field read twice is one field.
      ! An inequality that reads a fixed field is refused, since an
      ! inequality is a condition on the free block alone.
      !----------------------------------------------------------------!
 
-     impure function unknowns_interface(this) result(solution)
+     impure function fields_interface(this) result(solution)
 
        import :: lagrangian, field
 
        class(lagrangian), intent(in)  :: this
        class(field)     , allocatable :: solution
 
-     end function unknowns_interface
+     end function fields_interface
 
      !----------------------------------------------------------------!
      ! Interface for the action of the second partials of the
@@ -215,9 +215,9 @@ module operation_lagrangian
 
      !----------------------------------------------------------------!
      ! Interface for the structure of the second partials, without their
-     ! values: the unknowns in the global numbering (side A), and the
+     ! values: the fields in the global numbering (side A), and the
      ! entries of every block, the free one included (side B), each
-     ! entry incident on its row and its column. Each unknown field has
+     ! entry incident on its row and its column. Each field has
      ! as many side-A members as number_of_basis_functions of the basis
      ! of its own manifold, read through its own manifold pointer, so a
      ! field on another manifold is counted by its own basis. It is
@@ -228,12 +228,12 @@ module operation_lagrangian
      !
      ! An entry's row and column are the roles of its incidences: +1 on
      ! its row and -1 on its column. An entry on the diagonal has one
-     ! incidence, +1, on the unknown that is both its row and its
+     ! incidence, +1, on the field that is both its row and its
      ! column.
      !
      ! The structure marks the blocks itself. Its first level of parts
      ! is the three blocks, MULTIPLIERS, FIXED and FREE: part a owns
-     ! the unknowns of block a. The extent of block a is the number of
+     ! the fields of block a. The extent of block a is the number of
      ! side-A members that part row_block owns. The nonzeros of block
      ! (row_block, column_block) are the entries whose row part a owns
      ! and whose column part b owns. The processor partition nests
@@ -337,9 +337,9 @@ module operation_lagrangian
      ! its body is in operation_lagrangian_minimization.
      !
      ! guess gives the values that the minimization starts from. It is
-     ! a field: the laws that the unknowns meet at the start, as omega
+     ! a field: the laws that the fields meet at the start, as omega
      ! % residual(u - f), with f a formula or the output of a network;
-     ! or a solution found before, continuous or at points. An unknown
+     ! or a solution found before, continuous or at points. A field
      ! that the laws do not read keeps its values in the solution.
      !----------------------------------------------------------------!
 
@@ -372,7 +372,7 @@ contains
   ! law>, a Lagrangian by itself: the law is in constraints, the
   ! multiplier is lambda, and what this Lagrangian had before is gone.
   ! A residual of several laws is refused, since each law has a
-  ! multiplier of its own. The multiplier is an unknown on the slice
+  ! multiplier of its own. The multiplier is a field on the slice
   ! where the law applies. The law fixes one field, unless it is an
   ! inequality, which fixes no field and reads only the free block.
   !=====================================================================!
@@ -425,7 +425,7 @@ contains
   !=====================================================================!
   ! Adds to the Lagrangian. The sum of two Lagrangians is their
   ! assembly: the objectives are added, and the laws of both apply. A
-  ! field that both read is one unknown. Any other field is added to the
+  ! field that both read is one field. Any other field is added to the
   ! objective. An empty Lagrangian takes the manifold of what is added.
   !=====================================================================!
 
@@ -475,7 +475,7 @@ contains
   ! Lagrangian, in the order written. A term that both have, the same
   ! law with the same multiplier, enters once, so two objectives under
   ! one physics share its laws. That is not written yet: a multiplier
-  ! that enters twice stops the program when its unknowns are read.
+  ! that enters twice stops the program when its fields are read.
   !=====================================================================!
 
   impure subroutine join_laws(this, other)
@@ -691,7 +691,7 @@ contains
   end function lagrangian_prolongation
 
   !=====================================================================!
-  ! The Lagrangian, where its unknowns have the values of those of the
+  ! The Lagrangian, where its fields have the values of those of the
   ! solution: the objective, and each law with its multiplier.
   !=====================================================================!
 
@@ -706,7 +706,7 @@ contains
   end function lagrangian_value
 
   !=====================================================================!
-  ! Gives the unknowns of the solution the values that they have at the
+  ! Gives the fields of the solution the values that they have at the
   ! minimum of this Lagrangian.
   !=====================================================================!
 
@@ -716,7 +716,7 @@ contains
     class(field)     , intent(inout) :: solution
     class(field)     , allocatable   :: minimum
 
-    allocate(minimum, source = this % unknowns())
+    allocate(minimum, source = this % fields())
     call this % minimize(minimum)
     call minimum % provide_values(solution)
 

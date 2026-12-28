@@ -14,12 +14,12 @@
 !
 ! The density of the action is that of a particle: its momentum times
 ! the rate of its place, less half the momentum times the velocity,
-! less the energy of its strain. The velocities are unknowns of their
+! less the energy of its strain. The velocities are fields of their
 ! own, so each law has one derivative in time.
 !
-! The law of an unknown is the partial of the density in it. It is
-! integrated over every coordinate that the unknown does not have, by
-! the multiplier, which has the coordinates of the unknown: over y for
+! The law of a field is the partial of the density in it. It is
+! integrated over every coordinate that the field does not have, by
+! the multiplier, which has the coordinates of the field: over y for
 ! the deflection, and over the blade for the angle of the hub. So the
 ! inertia of the section, and that of the blade about the hub, are
 ! computed and entered nowhere. A multiplier has one law, so the energy
@@ -97,20 +97,20 @@ program elastic_beams
 
   ! The deflection, the turn of the sections and the angle of the hub,
   ! each with its rate
-  deflection = plane % unknown('deflection')
-  velocity   = plane % unknown('velocity')
-  turn       = plane % unknown('turn')
-  spin       = plane % unknown('spin')
-  angle      = duration % unknown('angle')
-  rate       = duration % unknown('rate')
+  deflection = plane % field('deflection')
+  velocity   = plane % field('velocity')
+  turn       = plane % field('turn')
+  spin       = plane % field('spin')
+  angle      = duration % field('angle')
+  rate       = duration % field('rate')
   shape      = sine(half_turn / length * x)
 
   beams: do beam = 1, 3
 
      if (allocated(laws)) deallocate(laws, problem, solution, rest, density, objective, variable, multiplier)
 
-     variable = design % unknown(trim(design_name(beam)))
-     laws     = design % unknown('kappa') * design % residual(variable - design_value(beam))
+     variable = design % field(trim(design_name(beam)))
+     laws     = design % field('kappa') * design % residual(variable - design_value(beam))
      rest     = design % residual(variable - design_value(beam))
 
      statement: select case (beam)
@@ -176,12 +176,12 @@ program elastic_beams
      end if supports
 
      problem  = objective + laws
-     solution = problem % unknowns()
+     solution = problem % fields()
      call problem % minimize(solution, guess = rest)
 
      amount               = objective % value(solution)
      stationary_values(1) = sum(amount % values())
-     multiplier           = design % unknown('kappa')
+     multiplier           = design % field('kappa')
      amount               = multiplier % value(solution)
      stationary_values(2) = -sum(amount % values())
 
@@ -196,7 +196,7 @@ program elastic_beams
 contains
 
   !=====================================================================!
-  ! Adds the law that fixes one unknown of time and the beam, on the
+  ! Adds the law that fixes one field of time and the beam, on the
   ! manifold it is integrated over, and its value at the first instant.
   !=====================================================================!
 
@@ -206,12 +206,12 @@ contains
     class(manifold) , intent(in) :: region
     class(field)    , intent(in) :: equation, start
 
-    call laws % add(plane % unknown('lambda_' // name) * region % residual(equation) + first % unknown('nu_' // name) * first % residual(plane % unknown(name) - start))
+    call laws % add(plane % field('lambda_' // name) * region % residual(equation) + first % field('nu_' // name) * first % residual(plane % field(name) - start))
 
   end subroutine add_state
 
   !=====================================================================!
-  ! Adds the law that fixes one unknown of time alone, which starts from
+  ! Adds the law that fixes one field of time alone, which starts from
   ! zero.
   !=====================================================================!
 
@@ -220,7 +220,7 @@ contains
     character(len=*), intent(in) :: name
     class(field)    , intent(in) :: equation
 
-    call laws % add(duration % unknown('lambda_' // name) * plane % residual(equation) + hub_start % unknown('nu_' // name) * hub_start % residual(duration % unknown(name)))
+    call laws % add(duration % field('lambda_' // name) * plane % residual(equation) + hub_start % field('nu_' // name) * hub_start % residual(duration % field(name)))
 
   end subroutine add_hub_state
 
@@ -234,7 +234,7 @@ contains
     class(manifold) , intent(in), target :: edge
     class(field)    , intent(in)         :: amount
 
-    call laws % add(edge % unknown(name) * edge % residual(amount % derivative(instant)))
+    call laws % add(edge % field(name) * edge % residual(amount % derivative(instant)))
 
   end subroutine add_end
 

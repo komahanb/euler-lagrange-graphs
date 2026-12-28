@@ -2,7 +2,7 @@
 ! The stem of a flower of least volume: a column clamped at the ground
 ! that bears a head at its top, whose area a changes along the length.
 !
-! The unknowns are the area a, the slope s of the bent stem, the moment
+! The fields are the area a, the slope s of the bent stem, the moment
 ! M and the weight N that the stem bears, along the place p, from 0 at
 ! the ground to 1 at the head:
 !
@@ -23,7 +23,7 @@
 !
 ! The area falls to zero at the head as the power 2/3 of the distance to
 ! it, which no polynomial in p follows. The coordinate is therefore z,
-! with p = 1 - (1 - z) ** 3, in which every unknown is smooth.
+! with p = 1 - (1 - z) ** 3, in which every field is smooth.
 !
 ! With w = 0 the least volume is sqrt(3) / 2 of that of the uniform
 ! stem. With the weight of the first library, w = 1.13793, that library
@@ -40,8 +40,8 @@
 ! 1 / (1 + exp(-free)), and the logarithm of its distance from 1 is
 ! taken off the volume, times a margin and the area that this stress
 ! asks for. Without that area the free field grew at the head, where
-! the stem is thin, and Newton found no solution. The unknown is the
-! radius here, and a is its square. The wind is raised from 10 to
+! the stem is thin, and Newton found no solution. The field is
+! the radius here, and a is its square. The wind is raised from 10 to
 ! 14 m/s, and then the margin is lowered, each time from the solution
 ! before.
 !
@@ -106,14 +106,14 @@ program flower_stem
   place      = 1.0_dp - (1.0_dp - coordinate) ** 3
   stretch    = 3.0_dp * (1.0_dp - coordinate) ** 2
 
-  ! The unknowns that every stem has
-  slope       = omega % unknown('s')
-  moment      = omega % unknown('m')
-  load        = omega % unknown('n')
-  load_factor = design % unknown('c')
-  mu          = design % unknown('mu')
-  radius      = omega % unknown('r')
-  free        = omega % unknown('free')
+  ! The fields that every stem has
+  slope       = omega % field('s')
+  moment      = omega % field('m')
+  load        = omega % field('n')
+  load_factor = design % field('c')
+  mu          = design % field('mu')
+  radius      = omega % field('r')
+  free        = omega % field('free')
   weight_part = head_weight / (unit_area * largest_stress)
 
   ! The stem of no weight on 2, 4 and 8 cells, then that of weight,
@@ -125,7 +125,7 @@ program flower_stem
 
      shape_choice: if (item == 4) then
 
-        area        = design % unknown('a')
+        area        = design % field('a')
         area_values = design % residual(area - 1.0_dp)
 
      else if (item > 5) then
@@ -138,7 +138,7 @@ program flower_stem
 
      else
 
-        area        = omega % unknown('a')
+        area        = omega % field('a')
         area_values = omega % residual(area - 1.3_dp * (1.0_dp - 3.0_dp * coordinate ** 2 + 2.0_dp * coordinate ** 3))
 
      end if shape_choice
@@ -149,22 +149,22 @@ program flower_stem
 
      if (item > 5) call objective % add(integral(margin(item) * stress_area * logarithm(1.0_dp + exponential(free)) * stretch, omega))
 
-     stem      = objective + omega % unknown('lambda_s') * omega % residual(slope % derivative(coordinate) - stretch * moment / area ** 2) &
-          & + omega % unknown('lambda_m') * omega % residual(moment % derivative(coordinate) + stretch * load_factor * load * slope) &
-          & + omega % unknown('lambda_n') * omega % residual(load % derivative(coordinate) + weight * stretch * area) &
-          & + ground % unknown('nu_s') * ground % residual(slope) + ground % unknown('nu_m') * ground % residual(moment - 1.0_dp) &
-          & + head % unknown('mu_m') * head % residual(moment) + head % unknown('mu_n') * head % residual(load - 1.0_dp) &
+     stem      = objective + omega % field('lambda_s') * omega % residual(slope % derivative(coordinate) - stretch * moment / area ** 2) &
+          & + omega % field('lambda_m') * omega % residual(moment % derivative(coordinate) + stretch * load_factor * load * slope) &
+          & + omega % field('lambda_n') * omega % residual(load % derivative(coordinate) + weight * stretch * area) &
+          & + ground % field('nu_s') * ground % residual(slope) + ground % field('nu_m') * ground % residual(moment - 1.0_dp) &
+          & + head % field('mu_m') * head % residual(moment) + head % field('mu_n') * head % residual(load - 1.0_dp) &
           & + mu * design % inequality(least_load - load_factor)
 
      ! The stress in the wind, times the cube of the radius
-     if (item > 5) call stem % add(omega % unknown('lambda_r') * omega % residual(weight_part * radius + wind_part * (1.0_dp - coordinate) ** 3 - radius ** 3 / (1.0_dp + exponential(-1.0_dp * free))))
+     if (item > 5) call stem % add(omega % field('lambda_r') * omega % residual(weight_part * radius + wind_part * (1.0_dp - coordinate) ** 3 - radius ** 3 / (1.0_dp + exponential(-1.0_dp * free))))
 
      ! The first guess: the uniform stem as it bends, with the
      ! multipliers that go with it
      guess = area_values + omega % residual(slope - 2 / pi * sine(pi / 2 * place)) + omega % residual(moment - cosine(pi / 2 * place)) &
           & + omega % residual(load - 1.0_dp) + design % residual(load_factor - least_load) + design % residual(mu - 0.3_dp) &
-          & + omega % residual(omega % unknown('lambda_s') + cosine(pi / 2 * place)) &
-          & + omega % residual(omega % unknown('lambda_m') - 2 / pi * sine(pi / 2 * place))
+          & + omega % residual(omega % field('lambda_s') + cosine(pi / 2 * place)) &
+          & + omega % residual(omega % field('lambda_m') - 2 / pi * sine(pi / 2 * place))
 
      if (allocated(omega % basis)) deallocate(omega % basis)
 
@@ -174,7 +174,7 @@ program flower_stem
      if (allocated(former)) allocate(guess, source = former)
      if (allocated(solution)) deallocate(solution)
 
-     solution = stem % unknowns()
+     solution = stem % fields()
      call stem % minimize(solution, guess = guess)
 
      if (allocated(former)) deallocate(former)

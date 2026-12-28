@@ -26,14 +26,14 @@
 !      with the misfit at 1e-4.
 !
 ! The last one bounds an integral of the state, which an inequality on
-! the design may not read. Its multiplier rho is therefore an unknown of
+! the design may not read. Its multiplier rho is therefore a field of
 ! the objective, which is the mean stiffness + rho (misfit - 1e-4), and
 ! the stationarity in rho is the condition. This is a law and not a
 ! bound, and it is the answer to the bound where rho is positive, as it
 ! is found here. The first solution has rho fixed at 100, and the
 ! second has it free.
 !
-! The velocity is an unknown of its own. With the second derivative in
+! The velocity is a field of its own. With the second derivative in
 ! time in one law, the vibrations that the cells do not resolve grow by
 ! 3 + sqrt(8) from cell to cell, on the cubic basis; with two laws they
 ! do not grow. The laws of the clamps are differentiated in time, since
@@ -101,20 +101,20 @@ program euler_bernoulli_beam_optimization
   right    = omega % slice(x - length)
 
   ! The design, and the multipliers of its bound and of its law
-  slope     = design % unknown('s1')
-  curvature = design % unknown('s2')
-  mu        = design % unknown('mu')
-  kappa     = design % unknown('kappa')
-  rho       = design % unknown('rho')
+  slope     = design % field('s1')
+  curvature = design % field('s2')
+  mu        = design % field('mu')
+  kappa     = design % field('kappa')
+  rho       = design % field('rho')
 
   ! The second motion, and then the first, which is kept for the bound
   motions: do harmonic = 2, 1, -1
 
      write(number, '(i1)') harmonic
 
-     ! The unknowns of this motion
-     deflection = omega % unknown('w' // number)
-     velocity   = omega % unknown('v' // number)
+     ! The fields of this motion
+     deflection = omega % field('w' // number)
+     velocity   = omega % field('v' // number)
 
      ! The deflection to be found, and the load that gives it
      target_deflection = sine(pi / length * x) ** 2 * cosine(harmonic * frequency * instant)
@@ -127,11 +127,11 @@ program euler_bernoulli_beam_optimization
      moment    = scale * deflection % derivative(x, x)
      objective = integral((deflection - target_deflection) ** 2 / 2.0_dp, omega)
 
-     beam_laws = omega % unknown('lambda_v' // number) * omega % residual(mass * velocity % derivative(instant) + moment % derivative(x, x) - load) &
-          & + omega % unknown('lambda_w' // number) * omega % residual(deflection % derivative(instant) - velocity) &
-          & + first % unknown('nu_w' // number) * first % residual(deflection - target_deflection) + first % unknown('nu_v' // number) * first % residual(velocity) &
-          & + left % unknown('left_w' // number) * left % residual(deflection % derivative(instant)) + left % unknown('left_s' // number) * left % residual(deflection % derivative(instant, x)) &
-          & + right % unknown('right_w' // number) * right % residual(deflection % derivative(instant)) + right % unknown('right_s' // number) * right % residual(deflection % derivative(instant, x))
+     beam_laws = omega % field('lambda_v' // number) * omega % residual(mass * velocity % derivative(instant) + moment % derivative(x, x) - load) &
+          & + omega % field('lambda_w' // number) * omega % residual(deflection % derivative(instant) - velocity) &
+          & + first % field('nu_w' // number) * first % residual(deflection - target_deflection) + first % field('nu_v' // number) * first % residual(velocity) &
+          & + left % field('left_w' // number) * left % residual(deflection % derivative(instant)) + left % field('left_s' // number) * left % residual(deflection % derivative(instant, x)) &
+          & + right % field('right_w' // number) * right % residual(deflection % derivative(instant)) + right % field('right_s' // number) * right % residual(deflection % derivative(instant, x))
 
      beam = objective + beam_laws
 
@@ -171,7 +171,7 @@ program euler_bernoulli_beam_optimization
 
         end if choice
 
-        solution = problem % unknowns()
+        solution = problem % fields()
         call problem % minimize(solution, guess = joined_guess)
 
         amount               = slope % value(solution)
@@ -195,7 +195,7 @@ program euler_bernoulli_beam_optimization
      if (level == 1) problem = beam + mu * design % inequality(slope - largest_slope)
      if (level == 2) problem = beam + kappa * design % residual(slope - largest_slope)
 
-     solution = problem % unknowns()
+     solution = problem % fields()
      call problem % minimize(solution, guess = guess)
 
      if (level == 1) amount = mu % value(solution)
@@ -222,12 +222,12 @@ program euler_bernoulli_beam_optimization
   objective    = integral((1.0_dp + slope / 2.0_dp + curvature / 3.0_dp) / length + rho * ((deflection - target_deflection) ** 2 / 2.0_dp - given_misfit / length), omega)
   joined_guess = guess + design % residual(slope - given_design(1)) + design % residual(curvature - given_design(2)) + design % residual(rho - given_multiplier)
   problem      = objective + beam_laws + kappa * design % residual(rho - given_multiplier)
-  former       = problem % unknowns()
+  former       = problem % fields()
   call problem % minimize(former, guess = joined_guess)
 
   deallocate(solution)
   problem  = objective + beam_laws
-  solution = problem % unknowns()
+  solution = problem % fields()
   call problem % minimize(solution, guess = former)
 
   amount               = slope % value(solution)

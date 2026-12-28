@@ -14,7 +14,7 @@ module operation_continuous_field
   use operation_polynomial, only : polynomial
   use operation_sparse    , only : sparse
   use operation_expression, only : expression, NAME_LENGTH, ADDITION => SUM, MULTIPLICATION => PRODUCT, &
-       & UNKNOWN_NODE => UNKNOWN, COORDINATE_NODE => COORDINATE, STEP => HEAVISIDE
+       & FIELD_NODE => FIELD, COORDINATE_NODE => COORDINATE, STEP => HEAVISIDE
 
   implicit none
 
@@ -39,7 +39,7 @@ module operation_continuous_field
      procedure :: inner_product    => continuous_inner_product
      procedure :: portion_integral => continuous_integral
      procedure :: coordinate       => continuous_coordinate
-     procedure :: unknown          => continuous_unknown
+     procedure :: field            => continuous_manifold_field
      procedure :: normal           => continuous_normal
      procedure :: residual         => continuous_law
      procedure :: bound            => continuous_bound
@@ -50,7 +50,7 @@ module operation_continuous_field
 
   !=====================================================================!
   ! Type that models a continuous field: the formula that the operators
-  ! make of coordinates and unknowns; or an integral, which has a
+  ! make of coordinates and fields; or an integral, which has a
   ! formula on each of its portions; or a solution, which has the
   ! numbers of several fields, each the formula of one portion, whose
   ! lines are the bases of that field.
@@ -58,7 +58,7 @@ module operation_continuous_field
 
   type, extends(field) :: continuous_field
 
-     type(expression)                       :: formula                ! of the coordinates and the unknowns
+     type(expression)                       :: formula                ! of the coordinates and the fields
      type(expression)         , allocatable :: integrand(:)           ! of an integral or a solution: the formula on each portion
      type(continuous_manifold), allocatable :: portion(:)             ! of each integrand: its coordinates, and the line of each
      integer                                :: num_points = 2         ! of the quadrature, along a cell
@@ -143,7 +143,7 @@ module operation_continuous_field
      end function continuous_law_structure
 
      !----------------------------------------------------------------!
-     ! Interface for the values of the unknowns where these laws hold;
+     ! Interface for the values of the fields where these laws hold;
      ! its body is in operation_law_values, since it
      ! minimizes a Lagrangian.
      !----------------------------------------------------------------!
@@ -171,7 +171,7 @@ contains
     allocate(names(size(this % integrand)))
 
     fields: do item = 1, size(names)
-       names(item) = this % integrand(item) % unknown_name(this % integrand(item) % root)
+       names(item) = this % integrand(item) % leaf_name(this % integrand(item) % root)
     end do fields
 
   end function continuous_names
@@ -229,7 +229,7 @@ contains
 
   !=====================================================================!
   ! Adds another field to this continuous field: the numbers of two
-  ! fields of unknowns, or the formulas and the integrals of two
+  ! solutions, or the formulas and the integrals of two
   ! expressions. A discrete field is prolonged first.
   !=====================================================================!
 
@@ -335,7 +335,7 @@ contains
   ! Transforms this continuous field by an operation at each point: its
   ! formula is the operand of a node that is added to it.
   ! The slope of a step is not read by a quadrature, so the step of an
-  ! unknown is refused.
+  ! field is refused.
   !=====================================================================!
 
   pure subroutine continuous_transform(this, operation, number, other)
@@ -350,7 +350,7 @@ contains
 
     steps: if (operation == STEP) then
        if (any(this % formula % node(1, this % formula % variables()) /= COORDINATE_NODE)) &
-            & error stop 'heaviside: the step of an unknown has no slope that a quadrature reads'
+            & error stop 'heaviside: the step of a field has no slope that a quadrature reads'
     end if steps
 
     operands: if (present(other)) then
@@ -446,13 +446,13 @@ contains
   end function continuous_equals
 
   !=====================================================================!
-  ! The partial derivative of this continuous field in an unknown. This
-  ! field is a density, to be integrated, so a derivative of the unknown
+  ! The partial derivative of this continuous field in a field u that
+  ! it reads. It is a density, to be integrated, so a derivative of u
   ! is moved by parts from its variation onto the partial in it:
   !
   !      dl/du - (dl/du_t)_t + (dl/du_tt)_tt - ....
   !
-  ! It is the law of the unknown inside the manifold. The terms that
+  ! It is the law of u inside the manifold. The terms that
   ! this leaves on the boundary are not in it.
   !
   ! The partial of an integral at a solution is that in each number of
@@ -496,9 +496,9 @@ contains
     class is (continuous_field)
 
        if (solution % formula % root == 0) error stop 'continuous_partial: that at the values of a solution is not written yet'
-       if (solution % formula % node(1, solution % formula % root) /= UNKNOWN_NODE) error stop 'continuous_partial: a partial is taken in one unknown'
+       if (solution % formula % node(1, solution % formula % root) /= FIELD_NODE) error stop 'continuous_partial: a partial is taken in one field'
 
-       name     = solution % formula % unknown_name(solution % formula % root)
+       name     = solution % formula % leaf_name(solution % formula % root)
        variable = this % formula % variables()
 
        ! The names of the coordinates are among those of the formula
@@ -506,7 +506,7 @@ contains
 
        variables: do place = 1, size(variable)
 
-          if (this % formula % unknown_name(variable(place)) /= name) cycle variables
+          if (this % formula % leaf_name(variable(place)) /= name) cycle variables
 
           if (allocated(term)) deallocate(term)
 
@@ -531,7 +531,7 @@ contains
 
     class default
 
-       error stop 'continuous_partial: the unknown is a continuous field'
+       error stop 'continuous_partial: a partial is taken in a continuous field'
 
     end select
 
@@ -540,8 +540,8 @@ contains
   end function continuous_partial
 
   !=====================================================================!
-  ! This continuous field, where its unknowns have the values of the
-  ! solution: the numbers of an unknown, or the number of an integral.
+  ! This continuous field, where its fields have the values of the
+  ! solution: the numbers of a field, or the number of an integral.
   !=====================================================================!
 
   impure function continuous_value(this, solution) result(value)
@@ -568,12 +568,12 @@ contains
 
        else
 
-          if (this % formula % node(1, this % formula % root) /= UNKNOWN_NODE) &
-               & error stop 'continuous_value: that of a formula is not written yet; an unknown and an integral have one'
+          if (this % formula % node(1, this % formula % root) /= FIELD_NODE) &
+               & error stop 'continuous_value: that of a formula is not written yet; a field and an integral have one'
 
-          item = findloc(solution % names() == this % formula % unknown_name(this % formula % root), .true., dim = 1)
+          item = findloc(solution % names() == this % formula % leaf_name(this % formula % root), .true., dim = 1)
 
-          if (item == 0) error stop 'continuous_value: the solution does not have this unknown'
+          if (item == 0) error stop 'continuous_value: the solution does not have this field'
 
           range               = solution % number_range(item)
           evaluated % numbers = solution % numbers(range(1):range(2))
@@ -591,7 +591,7 @@ contains
   end function continuous_value
 
   !=====================================================================!
-  ! Gives the unknowns of the solution the numbers that they have in
+  ! Gives the fields of the solution the numbers that they have in
   ! this field. They are matched by name, on the same basis. On points,
   ! add restricts this field first.
   !=====================================================================!
@@ -665,8 +665,8 @@ contains
 
   !=====================================================================!
   ! The inner product of the continuous manifold: the integral of the
-  ! product of the two fields. That of two fields of unknowns is taken
-  ! unknown after unknown, each over its own coordinates, and summed. A
+  ! product of the two fields. That of two solutions is taken
+  ! field after field, each over its own coordinates, and summed. A
   ! partial, dL/dz, is integrated already, number by number, so its
   ! product with a field is the sum of the products of their numbers.
   !
@@ -700,7 +700,7 @@ contains
           else if (left % formula % root /= 0 .and. right % formula % root /= 0) then
 
              ! A formula of coordinates alone, read at a solution that
-             ! has no unknown
+             ! has no fields
              call total % add(this % integral(left * right))
              call left_square % add(this % integral(left ** 2))
              call right_square % add(this % integral(right ** 2))
@@ -743,7 +743,7 @@ contains
 
           else
 
-             error stop 'continuous_inner_product: that of a formula and the numbers of unknowns is not written yet'
+             error stop 'continuous_inner_product: that of a formula and the numbers of fields is not written yet'
 
           end if kinds
 
@@ -772,27 +772,27 @@ contains
   end function continuous_coordinate
 
   !=====================================================================!
-  ! An unknown of the continuous manifold, by its name. Its arguments
+  ! A field of the continuous manifold, by its name. Its arguments
   ! are the coordinates that the laws of the manifold bound, so one on a
   ! point, or on a manifold without coordinates, is a number. Blanks at
   ! the end of a name are no part of it.
   !=====================================================================!
 
-  impure function continuous_unknown(this, name, num_components) result(unknown)
+  impure function continuous_manifold_field(this, name, num_components) result(quantity)
 
     class(continuous_manifold), intent(in), target   :: this
     character(len=*)          , intent(in)           :: name
     integer                   , intent(in), optional :: num_components
-    class(field)              , allocatable          :: unknown
+    class(field)              , allocatable          :: quantity
     type(continuous_field)    , allocatable          :: symbol
     character(len=:)          , allocatable          :: arguments
     integer                                          :: direction
 
     components: if (present(num_components)) then
-       if (num_components /= 1) error stop 'continuous_unknown: one of several components is not written yet'
+       if (num_components /= 1) error stop 'continuous_manifold_field: one of several components is not written yet'
     end if components
 
-    if (allocated(this % joined)) error stop 'continuous_unknown: that of a sum is not written yet'
+    if (allocated(this % joined)) error stop 'continuous_manifold_field: that of a sum is not written yet'
 
     arguments = ''
 
@@ -805,7 +805,7 @@ contains
             if (line % first == line % last) cycle axes
 
             if (max(-line % first, line % last) == huge(1.0_dp)) &
-                 & error stop 'continuous_unknown: a coordinate does not end; slice the manifold by its two ends'
+                 & error stop 'continuous_manifold_field: a coordinate does not end; slice the manifold by its two ends'
 
           end associate
 
@@ -817,10 +817,10 @@ contains
 
     allocate(symbol)
     symbol % manifold => this
-    call symbol % formula % append_leaf(UNKNOWN_NODE, trim(name) // '(' // arguments(2:) // ')')
-    call move_alloc(symbol, unknown)
+    call symbol % formula % append_leaf(FIELD_NODE, trim(name) // '(' // arguments(2:) // ')')
+    call move_alloc(symbol, quantity)
 
-  end function continuous_unknown
+  end function continuous_manifold_field
 
   !=====================================================================!
   ! The region of the continuous manifold, by each of its laws in turn:
@@ -870,13 +870,13 @@ contains
        variable = formula % variables()
 
        if (size(variable) /= 1) error stop 'continuous_bound: that by an equation of several variables is not written yet'
-       if (formula % node(1, variable(1)) /= COORDINATE_NODE) error stop 'continuous_bound: that by an unknown is not written yet'
+       if (formula % node(1, variable(1)) /= COORDINATE_NODE) error stop 'continuous_bound: that by a field is not written yet'
 
        ! The line of the coordinate that the law reads
-       direction = findloc(this % axis == formula % unknown_name(variable(1)), .true., dim = 1)
+       direction = findloc(this % axis == formula % leaf_name(variable(1)), .true., dim = 1)
 
        if (direction > 0 .and. direction <= num_coordinates) error stop 'continuous_bound: two factors have no coordinate in common'
-       if (direction == 0) call this % add_coordinate(formula % unknown_name(variable(1)), -huge(1.0_dp), huge(1.0_dp), 1)
+       if (direction == 0) call this % add_coordinate(formula % leaf_name(variable(1)), -huge(1.0_dp), huge(1.0_dp), 1)
        if (direction == 0) direction = size(this % axis)
 
        ! The equation at three points of the line, which tell where it

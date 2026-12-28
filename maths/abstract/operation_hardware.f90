@@ -91,7 +91,7 @@ contains
   ! matrices, by the members of side A it owns, plus, for each field of
   ! the demand, the values that it owns, one for each side-A member
   ! that the part owns, and its halo, which is what one exchange of the
-  ! solution's halo sends. The side-A members are every unknown field's
+  ! solution's halo sends. The side-A members are every field's
   ! values, each numbered from the basis of its own manifold
   ! (structure), so a field on another manifold is counted by its own
   ! basis. The demand must fit within the capacity of the processors of

@@ -81,10 +81,10 @@ program cantilever_sheet
   allocate(plane % basis, source = polynomial(0.0_dp, 1.0_dp, 2, 5, 0))
 
   ! The displacements and the thickness
-  u                 = plane % unknown('u')
-  v                 = plane % unknown('v')
-  free              = plane % unknown('free')
-  volume_multiplier = design % unknown('volume_multiplier')
+  u                 = plane % field('u')
+  v                 = plane % field('v')
+  free              = plane % field('free')
+  volume_multiplier = design % field('volume_multiplier')
   thickness         = 1.0_dp / (1.0_dp + exponential(-1.0_dp * free))
   distances         = -1.0_dp * free - 2.0_dp * logarithm(1.0_dp + exponential(-1.0_dp * free))
 
@@ -99,9 +99,9 @@ program cantilever_sheet
   ! The corner is in the law of the fixed end, so that of the middle is
   ! differentiated in x
   laws = volume_multiplier * plane % residual(thickness - volume_fraction)
-  call laws % add(fixed_end % unknown('fixed_u') * fixed_end % residual(u))
-  call laws % add(fixed_end % unknown('fixed_v') * fixed_end % residual(v))
-  call laws % add(middle % unknown('middle_u') * middle % residual(u % derivative(x)))
+  call laws % add(fixed_end % field('fixed_u') * fixed_end % residual(u))
+  call laws % add(fixed_end % field('fixed_v') * fixed_end % residual(v))
+  call laws % add(middle % field('middle_u') * middle % residual(u % derivative(x)))
 
   ! The first guess is a sheet of the thickness 1 / 2, at rest
   former = plane % residual(free)
@@ -112,7 +112,7 @@ program cantilever_sheet
 
      objective = integral(2.0_dp * load_work - strain_energy - margin(level) * distances, plane)
      problem   = objective + laws
-     solution  = problem % unknowns()
+     solution  = problem % fields()
      call problem % minimize(solution, guess = former)
 
      deallocate(former, objective)

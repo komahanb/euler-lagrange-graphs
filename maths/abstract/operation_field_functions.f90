@@ -108,7 +108,7 @@ module operation_field_functions
 
      !----------------------------------------------------------------!
      ! Interface for the unit step of argument at each point: one where
-     ! it is positive, and zero elsewhere. A step of an unknown stops
+     ! it is positive, and zero elsewhere. A step of a field stops
      ! the program.
      !----------------------------------------------------------------!
 

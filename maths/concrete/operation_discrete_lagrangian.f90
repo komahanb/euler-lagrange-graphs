@@ -1,8 +1,8 @@
 !=====================================================================!
 ! Module for the discrete Lagrangian: the restriction of a continuous
-! Lagrangian onto the unisolvent points of its basis. Its unknowns are
+! Lagrangian onto the unisolvent points of its basis. Its fields are
 ! the coefficients in the nodal basis of those points, and it is the
-! continuous Lagrangian at the unknowns prolonged, L_h(z_h) = L(P z_h).
+! continuous Lagrangian at the fields prolonged, L_h(z_h) = L(P z_h).
 ! So by the chain rule each fact it states is that of the continuous
 ! one there, restricted back; the statement and both maps are written
 ! once, in lagrangian.
@@ -26,7 +26,7 @@ module operation_discrete_lagrangian
 
   type, extends(lagrangian) :: discrete_lagrangian
    contains
-     procedure          :: unknowns               => discrete_unknowns
+     procedure          :: fields                 => discrete_lagrangian_fields
      procedure          :: partial                => discrete_partial
      procedure          :: second_partial         => discrete_second_partial
      procedure          :: block_entries          => discrete_block_entries
@@ -57,21 +57,21 @@ contains
   end function discrete_origin
 
   !=====================================================================!
-  ! The unknowns of the discrete Lagrangian: those of the continuous
+  ! The fields of the discrete Lagrangian: those of the continuous
   ! one, restricted.
   !=====================================================================!
 
-  impure function discrete_unknowns(this) result(solution)
+  impure function discrete_lagrangian_fields(this) result(solution)
 
     class(discrete_lagrangian), intent(in)  :: this
     class(field)              , allocatable :: solution, whole_solution
     class(lagrangian)         , allocatable :: problem
 
     problem = this % origin()
-    allocate(whole_solution, source = problem % unknowns())
+    allocate(whole_solution, source = problem % fields())
     allocate(solution, source = whole_solution % restriction(this % manifold))
 
-  end function discrete_unknowns
+  end function discrete_lagrangian_fields
 
   !=====================================================================!
   ! The partial of the discrete Lagrangian at the solution, dL/dz.

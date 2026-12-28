@@ -41,12 +41,12 @@ program decay
   omega   = time % slice(time % inequality(-instant) + time % inequality(instant - 1.0_dp))
   first   = omega % slice(instant)
 
-  ! The unknowns: the state, the design, and a multiplier for each law
-  u          = omega % unknown('u')
-  decay_rate = design % unknown('s')
-  lambda     = omega % unknown('lambda')
-  nu         = first % unknown('nu')
-  kappa      = design % unknown('kappa')
+  ! The fields: the state, the design, and a multiplier for each law
+  u          = omega % field('u')
+  decay_rate = design % field('s')
+  lambda     = omega % field('lambda')
+  nu         = first % field('nu')
+  kappa      = design % field('kappa')
 
   ! The Lagrangian: the objective, and each law with its multiplier
   objective = integral(u ** 2, omega)
@@ -62,7 +62,7 @@ program decay
 
         allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 2 ** (level + 1), degree, 0))
 
-        solution = problem % unknowns()
+        solution = problem % fields()
         call solver % minimize(problem, solution)
 
         amount = objective % value(solution)
@@ -88,7 +88,7 @@ program decay
   deallocate(omega % basis)
   allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 16, 3, 0))
   points   = omega % basis % unisolvent_points(omega)
-  solution = problem % unknowns()
+  solution = problem % fields()
   call problem % minimize(solution)
   amount = objective % value(solution)
   values = amount % values()
@@ -103,7 +103,7 @@ program decay
 
      if (level == 2) guess = solution % restriction(points)
 
-     amount = problem % unknowns()
+     amount = problem % fields()
      call problem % minimize(amount, guess = guess)
      call amount % multiply(-1.0_dp)
      call amount % add(guess)
@@ -114,7 +114,7 @@ program decay
 
   ! The guess from a Lagrangian: that of the same laws has the same
   ! minimum
-  amount = problem % unknowns()
+  amount = problem % fields()
   call problem % minimize(amount, guess = problem)
   call amount % multiply(-1.0_dp)
   call amount % add(solution)
@@ -129,7 +129,7 @@ program decay
   if (maxval(abs(guess % values() - 2 * solution % values())) > 0.0_dp) error stop ' FAIL : the sum on the points'
 
   ! The inner product is the integral of the product: that of a formula,
-  ! 1 / (1 + t), and that of the solution, unknown after unknown
+  ! 1 / (1 + t), and that of the solution, field after field
   guess = 1.0_dp / (1.0_dp + instant)
 
   if (abs(omega % inner_product(guess, guess) - 0.5_dp) > 1.0e-14_dp) error stop ' FAIL : the inner product of two formulas'
@@ -170,7 +170,7 @@ program decay
   if (any(abs(action % values() - amount % values()) > 0.0_dp)) error stop ' FAIL : the second partials on the points'
   if (abs(nodal_problem % estimate(guess) - problem % estimate(solution)) > 0.0_dp) error stop ' FAIL : the estimate on the points'
 
-  amount = nodal_problem % unknowns()
+  amount = nodal_problem % fields()
   call nodal_problem % minimize(amount)
 
   if (maxval(abs(amount % values() - guess % values())) > 1.0e-12_dp) error stop ' FAIL : the minimization on the points'
@@ -253,12 +253,12 @@ program decay
   ! u reaches the bound at log(2)
   half    = time % slice(time % inequality(-instant) + time % inequality(instant - 2.0_dp))
   start   = half % slice(instant)
-  height  = half % unknown('u')
-  support = half % unknown('k')
+  height  = half % field('u')
+  support = half % field('k')
   area    = integral(height, half)
-  bounded_problem = area + half % unknown('lambda') * half % residual(height % derivative(instant) + height + support) &
-       & + half % unknown('lambda_k') * half % residual(support - larger(0.0_dp, support + height + 0.5_dp)) &
-       & + start % unknown('nu') * start % residual(height + 1.0_dp)
+  bounded_problem = area + half % field('lambda') * half % residual(height % derivative(instant) + height + support) &
+       & + half % field('lambda_k') * half % residual(support - larger(0.0_dp, support + height + 0.5_dp)) &
+       & + start % field('nu') * start % residual(height + 1.0_dp)
   guess = half % residual(height + 1.0_dp) + half % residual(support - 0.1_dp)
 
   bound_levels: do level = 1, 3
@@ -266,7 +266,7 @@ program decay
      if (allocated(half % basis)) deallocate(half % basis)
 
      allocate(half % basis, source = polynomial(0.0_dp, 2.0_dp, 4 * 2 ** level, 2, 0))
-     solution = bounded_problem % unknowns()
+     solution = bounded_problem % fields()
      call bounded_problem % minimize(solution, guess = guess)
      amount         = area % value(solution)
      values         = amount % values()
@@ -290,7 +290,7 @@ program decay
 
      bounded_problem = area + lambda * omega % residual(u % derivative(instant) - decay_rate) + nu * first % residual(u - 1.0_dp) &
           & + kappa * design % inequality(decay_rate - 2.0_dp / level ** 2)
-     solution = bounded_problem % unknowns()
+     solution = bounded_problem % fields()
      call bounded_problem % minimize(solution, guess = omega % residual(u - 1.0_dp) + design % residual(decay_rate - 3.0_dp))
      amount       = decay_rate % value(solution)
      measure(1:1) = amount % values()

@@ -53,21 +53,21 @@ program mass_on_circle
   omega   = time % slice(time % inequality(-instant) + time % inequality(instant - final_time))
   first   = omega % slice(instant)
 
-  ! The unknowns: the motion, the reaction, the design, the multipliers
-  horizontal        = omega % unknown('x')
-  height            = omega % unknown('y')
-  reaction          = omega % unknown('m')
-  gravity           = design % unknown('g')
-  radius            = design % unknown('l')
-  lambda_horizontal = omega % unknown('lambda_x')
-  lambda_height     = omega % unknown('lambda_y')
-  lambda_circle     = omega % unknown('lambda_m')
-  nu_horizontal     = first % unknown('nu_x')
-  nu_height         = first % unknown('nu_y')
-  mu_horizontal     = first % unknown('mu_x')
-  mu_height         = first % unknown('mu_y')
-  kappa_gravity     = design % unknown('kappa_g')
-  kappa_radius      = design % unknown('kappa_l')
+  ! The fields: the motion, the reaction, the design, the multipliers
+  horizontal        = omega % field('x')
+  height            = omega % field('y')
+  reaction          = omega % field('m')
+  gravity           = design % field('g')
+  radius            = design % field('l')
+  lambda_horizontal = omega % field('lambda_x')
+  lambda_height     = omega % field('lambda_y')
+  lambda_circle     = omega % field('lambda_m')
+  nu_horizontal     = first % field('nu_x')
+  nu_height         = first % field('nu_y')
+  mu_horizontal     = first % field('mu_x')
+  mu_height         = first % field('mu_y')
+  kappa_gravity     = design % field('kappa_g')
+  kappa_radius      = design % field('kappa_l')
 
   ! The body, from rest, and the closure
   kinetic = integral((horizontal % derivative(instant) ** 2 + height % derivative(instant) ** 2) / 2.0_dp, omega)
@@ -104,7 +104,7 @@ program mass_on_circle
         if (allocated(omega % basis)) deallocate(omega % basis)
 
         allocate(omega % basis, source = polynomial(0.0_dp, final_time, 4 * 2 ** level, degree, 0))
-        solution = problem % unknowns()
+        solution = problem % fields()
 
         call problem % minimize(solution, guess = rest)
 
@@ -130,7 +130,7 @@ program mass_on_circle
   end do degrees
 
   ! From the solution itself the numbers stay as they are
-  amount = problem % unknowns()
+  amount = problem % fields()
   call problem % minimize(amount, guess = solution)
   call amount % multiply(-1.0_dp)
   call amount % add(solution)

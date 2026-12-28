@@ -6,7 +6,7 @@
 ! The integral of the pressure over the plane is stationary at the
 ! flow, by the rule of Bateman, in every change of the potential. The
 ! conservation of the mass follows from it, and so does the condition
-! that no gas passes the wall. So the potential is one unknown field,
+! that no gas passes the wall. So the potential is one field,
 ! and no law is stated for it. In units of the stream's speed and
 ! density, with q the speed and M the Mach number of the stream, the
 ! pressure less that of the stream is:
@@ -89,9 +89,9 @@ program gas_stream
 
   allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 2, 8, 0))
 
-  change      = omega % unknown('change')
-  mach        = design % unknown('mach')
-  slenderness = design % unknown('slenderness')
+  change      = omega % field('change')
+  mach        = design % field('mach')
+  slenderness = design % field('slenderness')
 
   ! The velocity along the ray and across it is that of the stream, plus
   ! nearness ** 2 times these two
@@ -116,18 +116,18 @@ program gas_stream
 
      if (allocated(laws)) deallocate(laws, problem, solution, rest)
 
-     laws = design % unknown('kappa_mach') * design % residual(mach - given_mach(flow)) + middle % unknown('nu') * middle % residual(change)
+     laws = design % field('kappa_mach') * design % residual(mach - given_mach(flow)) + middle % field('nu') * middle % residual(change)
      rest = design % residual(mach - given_mach(flow)) + design % residual(slenderness - given_slenderness(flow))
 
      ! The section is given, or it is a spring
      section: if (flow < 4) then
-        call laws % add(design % unknown('kappa_slenderness') * design % residual(slenderness - given_slenderness(flow)))
+        call laws % add(design % field('kappa_slenderness') * design % residual(slenderness - given_slenderness(flow)))
      else
         call laws % add(integral(slenderness ** 2 * (-stiffness / (2 * quarter_turn)), omega))
      end if section
 
      problem  = objective + laws
-     solution = problem % unknowns()
+     solution = problem % fields()
      call problem % minimize(solution, guess = rest)
 
      amount               = objective % value(solution)
@@ -140,7 +140,7 @@ program gas_stream
 
         if (allocated(multiplier)) deallocate(multiplier)
 
-        multiplier              = design % unknown(trim(number_name(merge(3, item - 1, flow == 4 .and. item == 3))))
+        multiplier              = design % field(trim(number_name(merge(3, item - 1, flow == 4 .and. item == 3))))
         amount                  = multiplier % value(solution)
         stationary_values(item) = -sum(amount % values())
 

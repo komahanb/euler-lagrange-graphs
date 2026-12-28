@@ -132,13 +132,13 @@ program rotor_flight
 
   allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 2, 6, 0))
 
-  advance       = design % unknown('advance')
-  inflow        = design % unknown('inflow')
-  collective    = design % unknown('collective')
-  twist         = design % unknown('twist')
-  arm_pitch     = design % unknown('arm_pitch')
-  section_pitch = blade % unknown('section_pitch')
-  control_pitch = design % unknown('cosine_pitch') * cosine(azimuth) + design % unknown('sine_pitch') * sine(azimuth)
+  advance       = design % field('advance')
+  inflow        = design % field('inflow')
+  collective    = design % field('collective')
+  twist         = design % field('twist')
+  arm_pitch     = design % field('arm_pitch')
+  section_pitch = blade % field('section_pitch')
+  control_pitch = design % field('cosine_pitch') * cosine(azimuth) + design % field('sine_pitch') * sine(azimuth)
 
   ! The stream in the plane of the disk and through it, and the air that
   ! comes down at each place, over the speed of the tip
@@ -164,9 +164,9 @@ program rotor_flight
 
   ! The flight, the inflow, the pitch of the arm, and the motion that
   ! repeats after a turn
-  laws = design % unknown('kappa_advance') * design % residual(advance - given_advance) &
-       & + design % unknown('kappa_inflow') * design % residual(inflow * total_speed - thrust * mass_unit / (2 * half_turn * air_density * radius ** 2)) &
-       & + start % unknown('lambda_arm') * start % residual(section_pitch - arm_pitch)
+  laws = design % field('kappa_advance') * design % residual(advance - given_advance) &
+       & + design % field('kappa_inflow') * design % residual(inflow * total_speed - thrust * mass_unit / (2 * half_turn * air_density * radius ** 2)) &
+       & + start % field('lambda_arm') * start % residual(section_pitch - arm_pitch)
 
   motions: do item = 1, size(motion_name)
 
@@ -187,19 +187,19 @@ program rotor_flight
      call problem % add(integral(control_stiffness * motion('bearing_twist') * motion('virtual_bearing_twist'), turn))
 
      ! The trim: the thrust, and no moment on the hub about its two axes
-     call problem % add(integral(design % unknown('kappa_thrust') * (lift - thrust / (4 * air_factor * (1.0_dp - root_ratio))) &
-          & + (design % unknown('kappa_cosine') * cosine(azimuth) + design % unknown('kappa_sine') * sine(azimuth)) * place * lift, omega))
+     call problem % add(integral(design % field('kappa_thrust') * (lift - thrust / (4 * air_factor * (1.0_dp - root_ratio))) &
+          & + (design % field('kappa_cosine') * cosine(azimuth) + design % field('kappa_sine') * sine(azimuth)) * place * lift, omega))
 
      ! The pitch of the first question; that of the second is free
      given_pitch: if (question == 1) then
 
-        call problem % add(blade % unknown('lambda_pitch') * blade % residual(section_pitch - collective - twist * (place - 0.75_dp)))
-        call problem % add(design % unknown('kappa_twist') * design % residual(twist - given_twist))
+        call problem % add(blade % field('lambda_pitch') * blade % residual(section_pitch - collective - twist * (place - 0.75_dp)))
+        call problem % add(design % field('kappa_twist') * design % residual(twist - given_twist))
         call rest % add(design % residual(twist - given_twist) + design % residual(collective - 0.07_dp))
 
      end if given_pitch
 
-     solution = problem % unknowns()
+     solution = problem % fields()
      call problem % minimize(solution, guess = rest)
 
      ! A derivative is the multiplier of its law, with its sign changed
@@ -211,7 +211,7 @@ program rotor_flight
 
         if (item == 1) quantity = objective
         if (item == 2) quantity = tip_twist
-        if (item > 2)  quantity = design % unknown(number_name(item))
+        if (item > 2)  quantity = design % field(number_name(item))
 
         amount                  = quantity % value(solution)
         stationary_values(item) = merge(-1.0_dp, 1.0_dp, number_name(item)(1:5) == 'kappa') * sum(amount % values())
@@ -239,9 +239,9 @@ contains
     class(field)    , allocatable :: amount
 
     parts: if (index(name, 'blade') > 0) then
-       amount = omega % unknown(name)
+       amount = omega % field(name)
     else
-       amount = turn % unknown(name)
+       amount = turn % field(name)
     end if parts
 
   end function motion
@@ -259,9 +259,9 @@ contains
     state = motion(name)
 
     parts: if (index(name, 'blade') > 0) then
-       call laws % add(blade % unknown('period_' // name) * omega % residual(state % derivative(azimuth)))
+       call laws % add(blade % field('period_' // name) * omega % residual(state % derivative(azimuth)))
     else
-       call laws % add(design % unknown('period_' // name) * turn % residual(state % derivative(azimuth)))
+       call laws % add(design % field('period_' // name) * turn % residual(state % derivative(azimuth)))
     end if parts
 
   end subroutine add_period

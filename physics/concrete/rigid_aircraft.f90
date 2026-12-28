@@ -122,10 +122,10 @@ program rigid_aircraft
 
   ! The numbers: the speed at the start, and the trim, with the thrust
   ! for a unit of mass
-  speed         = design % unknown('speed')
-  trim_pitch    = design % unknown('trim_pitch')
-  trim_elevator = design % unknown('trim_elevator')
-  trim_thrust   = design % unknown('trim_thrust')
+  speed         = design % field('speed')
+  trim_pitch    = design % field('trim_pitch')
+  trim_elevator = design % field('trim_elevator')
+  trim_thrust   = design % field('trim_thrust')
   pulse         = (1.0_dp - heaviside(instant - 1.0_dp)) * sine(half_turn * instant) ** 2
 
   ! The kinetic energy for a unit of mass
@@ -146,13 +146,13 @@ program rigid_aircraft
      ! The trim: nothing accelerates at the start
      is_flying = .false.
      power     = virtual_power(0.0_dp * speed, trim_elevator, 0.0_dp * speed)
-     laws      = design % unknown('kappa_x') * design % residual(power % partial(design % unknown('kappa_x'))) &
-          &    + design % unknown('kappa_height') * design % residual(power % partial(design % unknown('kappa_height'))) &
-          &    + design % unknown('kappa_pitch') * design % residual(power % partial(design % unknown('kappa_pitch')))
+     laws      = design % field('kappa_x') * design % residual(power % partial(design % field('kappa_x'))) &
+          &    + design % field('kappa_height') * design % residual(power % partial(design % field('kappa_height'))) &
+          &    + design % field('kappa_pitch') * design % residual(power % partial(design % field('kappa_pitch')))
      rest      = design % residual(speed - merge(30.0_dp, initial_speed, item == 2)) + design % residual(trim_thrust - 1.2_dp) &
-          &    + design % residual(design % unknown('kappa_x') + mass)
+          &    + design % residual(design % field('kappa_x') + mass)
 
-     if (item /= 2) call laws % add(design % unknown('kappa') * design % residual(speed - initial_speed))
+     if (item /= 2) call laws % add(design % field('kappa') * design % residual(speed - initial_speed))
 
      ! The thrust in N, or the flight from the trim
      motion: if (item < 3) then
@@ -162,18 +162,18 @@ program rigid_aircraft
         is_flying = .true.
         deallocate(power)
         power     = virtual_power(0.05_dp * pulse, trim_elevator + 0.02_dp * pulse, 0.05_dp * pulse)
-        objective = integral((omega % unknown('height') ** 2 + omega % unknown('side') ** 2) / 2.0_dp, omega)
+        objective = integral((omega % field('height') ** 2 + omega % field('side') ** 2) / 2.0_dp, omega)
 
         coordinates: do coordinate = 1, 6
            call add_motion(trim(coordinate_name(coordinate)))
         end do coordinates
 
-        call rest % add(omega % residual(omega % unknown('x') - initial_speed * instant))
+        call rest % add(omega % residual(omega % field('x') - initial_speed * instant))
 
      end if motion
 
      problem  = objective + laws
-     solution = problem % unknowns()
+     solution = problem % fields()
      call problem % minimize(solution, guess = rest)
 
      if (allocated(multiplier)) deallocate(multiplier)
@@ -181,7 +181,7 @@ program rigid_aircraft
      ! The second number is the derivative in the speed, or the speed
      amount               = objective % value(solution)
      stationary_values(1) = sum(amount % values())
-     multiplier           = design % unknown(merge('speed', 'kappa', item == 2))
+     multiplier           = design % field(merge('speed', 'kappa', item == 2))
      amount               = multiplier % value(solution)
      stationary_values(2) = merge(1.0_dp, -1.0_dp, item == 2) * sum(amount % values())
 
@@ -205,16 +205,16 @@ contains
     character(len=*), intent(in)  :: name
     class(field)    , allocatable :: state, load, start, start_rate
 
-    state      = omega % unknown(name)
+    state      = omega % field(name)
     load       = power % partial(rate(name, .true.))
     is_flying  = .false.
     start      = angle(name)
     start_rate = rate(name, .false.)
     is_flying  = .true.
 
-    call laws % add(omega % unknown('lambda_' // name) * omega % residual(density % partial(state) + load) &
-         & + first % unknown('nu_' // name) * first % residual(state - start) &
-         & + first % unknown('mu_' // name) * first % residual(state % derivative(instant) - start_rate))
+    call laws % add(omega % field('lambda_' // name) * omega % residual(density % partial(state) + load) &
+         & + first % field('nu_' // name) * first % residual(state - start) &
+         & + first % field('mu_' // name) * first % residual(state % derivative(instant) - start_rate))
 
   end subroutine add_motion
 
@@ -228,7 +228,7 @@ contains
     class(field)    , allocatable :: amount
 
     values: if (is_flying) then
-       amount = omega % unknown(name)
+       amount = omega % field(name)
     else if (name == 'pitch') then
        amount = trim_pitch
     else
@@ -249,12 +249,12 @@ contains
     class(field)    , allocatable :: amount, state
 
     values: if (is_virtual .and. is_flying) then
-       amount = omega % unknown('lambda_' // name)
+       amount = omega % field('lambda_' // name)
     else if (is_virtual) then
-       amount = design % unknown('kappa_' // name)
+       amount = design % field('kappa_' // name)
     else if (is_flying) then
 
-       state  = omega % unknown(name)
+       state  = omega % field(name)
        amount = state % derivative(instant)
 
     else

@@ -25,7 +25,7 @@ module operation_continuous_lagrangian
 
   type, extends(lagrangian) :: continuous_lagrangian
    contains
-     procedure :: unknowns               => continuous_unknowns
+     procedure :: fields                 => continuous_lagrangian_fields
      procedure :: partial                => continuous_partial
      procedure :: second_partial         => continuous_second_partial
      procedure :: block_entries          => continuous_block_entries
@@ -37,14 +37,14 @@ module operation_continuous_lagrangian
   interface
 
      !----------------------------------------------------------------!
-     ! Interface for the unknowns of the continuous Lagrangian; its
-     ! body is in operation_continuous_unknowns.
+     ! Interface for the fields of the continuous Lagrangian; its
+     ! body is in operation_lagrangian_fields.
      !----------------------------------------------------------------!
 
-     module impure function continuous_unknowns(this) result(unknowns)
+     module impure function continuous_lagrangian_fields(this) result(fields)
        class(continuous_lagrangian), intent(in)  :: this
-       class(field)                , allocatable :: unknowns
-     end function continuous_unknowns
+       class(field)                , allocatable :: fields
+     end function continuous_lagrangian_fields
 
   end interface
 
@@ -198,7 +198,7 @@ contains
     type(polynomial)                          :: coarse, fine
     type(sparse)                              :: matrix, values
     real(dp)                    , allocatable :: partial(:), place(:), weight(:), transfer(:,:)
-    real(dp)                    , allocatable :: unknown_numbers(:), given_numbers(:,:,:), finer_numbers(:,:,:)
+    real(dp)                    , allocatable :: field_numbers(:), given_numbers(:,:,:), finer_numbers(:,:,:)
     real(dp)                                  :: value, change(0:1), rounding(0:1)
     integer                                   :: raised, item, direction, point, cell, stride, range(2)
     logical                                   :: singular
@@ -224,9 +224,9 @@ contains
              ! Along each coordinate in turn, the numbers of the
              ! finer basis that have the same values. All cells are
              ! equal, so those of the first cell tell the others
-             range           = solution % number_range(item)
-             unknown_numbers = solution % numbers(range(1):range(2))
-             stride          = 1
+             range         = solution % number_range(item)
+             field_numbers = solution % numbers(range(1):range(2))
+             stride        = 1
 
              axes: do direction = 1, size(solution % portion(item) % axis)
 
@@ -257,8 +257,8 @@ contains
                    transfer(:, point) = values % solve(transfer(:, point))
                 end do functions
 
-                given_numbers = reshape(unknown_numbers, [stride, int(coarse % number_of_basis_functions()), &
-                     &                                 size(unknown_numbers) / stride / int(coarse % number_of_basis_functions())])
+                given_numbers = reshape(field_numbers, [stride, int(coarse % number_of_basis_functions()), &
+                     &                                 size(field_numbers) / stride / int(coarse % number_of_basis_functions())])
 
                 if (allocated(finer_numbers)) deallocate(finer_numbers)
 
@@ -272,12 +272,12 @@ contains
                    end do other_axes
                 end do cells
 
-                unknown_numbers = reshape(finer_numbers, [size(finer_numbers)])
-                stride          = stride * int(fine % number_of_basis_functions())
+                field_numbers = reshape(finer_numbers, [size(finer_numbers)])
+                stride        = stride * int(fine % number_of_basis_functions())
 
              end do axes
 
-             finer % numbers = [finer % numbers, unknown_numbers]
+             finer % numbers = [finer % numbers, field_numbers]
 
           end do fields
 
@@ -305,7 +305,7 @@ contains
 
   !=====================================================================!
   ! The structure of the second partials of the continuous Lagrangian,
-  ! without values. The unknowns are side A, in their blocks, and the
+  ! without values. The fields are side A, in their blocks, and the
   ! entries side B, row after row. An entry joins its row, with the role
   ! +1, and its column, with the role -1; one on the diagonal joins its
   ! row alone. The places are read at numbers without a relation among
@@ -327,7 +327,7 @@ contains
     real(dp)                                  :: value
     integer                                   :: item, place, range(2)
 
-    allocate(solution, source = this % unknowns())
+    allocate(solution, source = this % fields())
 
     select type (solution)
     class is (continuous_field)

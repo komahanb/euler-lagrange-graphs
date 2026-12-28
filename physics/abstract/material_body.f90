@@ -3,7 +3,7 @@
 ! material, the manifold whose coordinates name its particles at each
 ! instant; the density of its mass; and its parametrization, the place
 ! of each particle in space, a field of those coordinates and of the
-! unknowns. The unknowns tell the kinds of body apart:
+! fields. The fields tell the kinds of body apart:
 !
 !      x = c                      a point, by its centre c
 !      x = c + C(q) X             a rigid body, by its attitude q too
@@ -11,7 +11,7 @@
 !
 ! The rest is calculus. The velocity is the derivative of the
 ! parametrization in time, the kinetic energy is half the density times
-! the square of the velocity, and the law of each unknown is the
+! the square of the velocity, and the law of each field is the
 ! stationarity in it of the Lagrangian density, the kinetic energy less
 ! the potential energy. So both are written here once, for every kind of
 ! body. Rigid bodies, elastic bodies and vehicles are its kinds.
@@ -46,7 +46,7 @@ module material_body
 
      procedure(parametrization_interface), deferred        :: parametrization   ! the place of each particle
      procedure                           , non_overridable :: kinetic_energy    ! its density, half rho v . v
-     procedure                           , non_overridable :: laws              ! one for each unknown
+     procedure                           , non_overridable :: laws              ! one for each field
 
   end type body
 
@@ -55,7 +55,7 @@ module material_body
      !----------------------------------------------------------------!
      ! Interface for the parametrization of the body: the place of each
      ! particle at each instant, a field of the material with one
-     ! component for each dimension of space. It reads the unknowns of
+     ! component for each dimension of space. It reads the fields of
      ! the body.
      !----------------------------------------------------------------!
 
@@ -91,10 +91,10 @@ contains
   end function kinetic_energy
 
   !=====================================================================!
-  ! The laws of the body: one for each unknown that its parametrization
+  ! The laws of the body: one for each field that its parametrization
   ! reads, the stationarity in it of the Lagrangian density. The law of
-  ! an unknown is integrated over the coordinates of the material that
-  ! the unknown does not depend on: over the whole body for an unknown
+  ! a field is integrated over the coordinates of the material that
+  ! the field does not depend on: over the whole body for a field
   ! of time alone, and over the section of a beam for one of time and of
   ! the place along the beam.
   !=====================================================================!

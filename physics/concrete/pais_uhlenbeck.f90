@@ -45,17 +45,17 @@ program pais_uhlenbeck
   omega   = time % slice(time % inequality(-instant) + time % inequality(instant - final_time))
   first   = omega % slice(instant)
 
-  ! The unknowns: the motion, the frequencies, and the multipliers
-  u              = omega % unknown('u')
-  slow_frequency = design % unknown('a')
-  fast_frequency = design % unknown('b')
-  lambda         = omega % unknown('lambda')
-  nu_value       = first % unknown('nu_value')
-  nu_slope       = first % unknown('nu_slope')
-  nu_curvature   = first % unknown('nu_curvature')
-  nu_third       = first % unknown('nu_third')
-  kappa_slow     = design % unknown('kappa_slow')
-  kappa_fast     = design % unknown('kappa_fast')
+  ! The fields: the motion, the frequencies, and the multipliers
+  u              = omega % field('u')
+  slow_frequency = design % field('a')
+  fast_frequency = design % field('b')
+  lambda         = omega % field('lambda')
+  nu_value       = first % field('nu_value')
+  nu_slope       = first % field('nu_slope')
+  nu_curvature   = first % field('nu_curvature')
+  nu_third       = first % field('nu_third')
+  kappa_slow     = design % field('kappa_slow')
+  kappa_fast     = design % field('kappa_fast')
 
   density   = (u % derivative(instant, instant) ** 2 - (slow_frequency ** 2 + fast_frequency ** 2) * u % derivative(instant) ** 2 + slow_frequency ** 2 * fast_frequency ** 2 * u ** 2) / 2.0_dp
   objective = integral(u ** 2 / 2.0_dp, omega)
@@ -81,7 +81,7 @@ program pais_uhlenbeck
         if (allocated(omega % basis)) deallocate(omega % basis)
 
         allocate(omega % basis, source = polynomial(0.0_dp, final_time, 2 * 2 ** level, degree, 0))
-        solution = problem % unknowns()
+        solution = problem % fields()
         call problem % minimize(solution)
 
         amount = objective % value(solution)

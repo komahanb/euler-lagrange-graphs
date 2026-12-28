@@ -5,7 +5,7 @@
 ! wide and thick. At the start they lie in one line and turn about the
 ! vertical at the rate 1. Gravity then pulls them down.
 !
-! The five angles are the unknowns: three turns of the first bar, about
+! The five angles are the fields: three turns of the first bar, about
 ! the vertical, about its hinge axis and about itself, and one of each
 ! hinge. The place of every particle is written by them alone:
 !
@@ -52,7 +52,7 @@ program triple_pendulum
   real(dp)                 , parameter           :: first_rate(5) = [1.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp]                      ! of each angle
   real(dp)                 , parameter           :: reference(3)  = [3.852928541600_dp, -2.617621504e-2_dp, -8.759508736e-3_dp]   ! J, and its two derivatives
   integer                  , parameter           :: num_loads     = 2                                                             ! the steps of gravity
-  character(len=*)         , parameter           :: angle_name(5) = ['turn  ', 'fall  ', 'roll  ', 'hinge2', 'hinge3']            ! of the unknowns
+  character(len=*)         , parameter           :: angle_name(5) = ['turn  ', 'fall  ', 'roll  ', 'hinge2', 'hinge3']            ! of the fields
   type(continuous_manifold)                      :: time, design
   class(manifold)          , allocatable, target :: omega, first
   class(field)             , allocatable         :: instant, angle, gravity, mass_factor, lift_factor, density, objective
@@ -67,9 +67,9 @@ program triple_pendulum
   first   = omega % slice(instant)
 
   ! The designs
-  gravity     = design % unknown('g')
-  mass_factor = design % unknown('s1')
-  lift_factor = design % unknown('s2')
+  gravity     = design % field('g')
+  mass_factor = design % field('s1')
+  lift_factor = design % field('s2')
 
   ! The action, one direction of space after another: the two level ones
   ! and the vertical
@@ -81,15 +81,15 @@ program triple_pendulum
      axial   = merge(1.0_dp, 0.0_dp, direction == 1) + 0.0_dp * instant
      lateral = merge(1.0_dp, 0.0_dp, direction == 2) + 0.0_dp * instant
      normal  = merge(1.0_dp, 0.0_dp, direction == 3) + 0.0_dp * instant
-     call turn(axial, lateral, omega % unknown(trim(angle_name(1))))
-     call turn(normal, axial, omega % unknown(trim(angle_name(2))))
-     call turn(lateral, normal, omega % unknown(trim(angle_name(3))))
+     call turn(axial, lateral, omega % field(trim(angle_name(1))))
+     call turn(normal, axial, omega % field(trim(angle_name(2))))
+     call turn(lateral, normal, omega % field(trim(angle_name(3))))
 
      joint = merge(0.01_dp, 0.0_dp, direction == 3) * (lift_factor - 1.0_dp) * (1.0_dp - cosine(2.0_dp * instant))
 
      bars: do bar = 1, 3
 
-        if (bar > 1) call turn(normal, axial, omega % unknown(trim(angle_name(bar + 2))))
+        if (bar > 1) call turn(normal, axial, omega % field(trim(angle_name(bar + 2))))
 
         ! The mass of each bar is its number, and so is its length
         centre = joint + bar / 2.0_dp * axial
@@ -109,26 +109,26 @@ program triple_pendulum
   objective = integral(centre ** 2, omega)
 
   ! The law of each angle, with its two values at the first instant
-  laws = design % unknown('kappa1') * design % residual(mass_factor - 1.0_dp) + design % unknown('kappa2') * design % residual(lift_factor - 1.0_dp)
+  laws = design % field('kappa1') * design % residual(mass_factor - 1.0_dp) + design % field('kappa2') * design % residual(lift_factor - 1.0_dp)
 
   angles: do item = 1, 5
 
-     angle = omega % unknown(trim(angle_name(item)))
-     call laws % add(omega % unknown('lambda_' // trim(angle_name(item))) * omega % residual(density % partial(angle)) &
-          & + first % unknown('nu_' // trim(angle_name(item))) * first % residual(angle) &
-          & + first % unknown('mu_' // trim(angle_name(item))) * first % residual(angle % derivative(instant) - first_rate(item)))
+     angle = omega % field(trim(angle_name(item)))
+     call laws % add(omega % field('lambda_' // trim(angle_name(item))) * omega % residual(density % partial(angle)) &
+          & + first % field('nu_' // trim(angle_name(item))) * first % residual(angle) &
+          & + first % field('mu_' // trim(angle_name(item))) * first % residual(angle % derivative(instant) - first_rate(item)))
 
   end do angles
 
   allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 8, 6, 0))
 
   ! The motion with no gravity is a steady turn, known in full
-  rest = design % residual(mass_factor - 1.0_dp) + design % residual(lift_factor - 1.0_dp) + omega % residual(omega % unknown(trim(angle_name(1))) - instant)
+  rest = design % residual(mass_factor - 1.0_dp) + design % residual(lift_factor - 1.0_dp) + omega % residual(omega % field(trim(angle_name(1))) - instant)
 
   loads: do load = 0, num_loads
 
-     problem  = objective + laws + design % unknown('kappa_g') * design % residual(gravity - load * full_gravity / num_loads)
-     solution = problem % unknowns()
+     problem  = objective + laws + design % field('kappa_g') * design % residual(gravity - load * full_gravity / num_loads)
+     solution = problem % fields()
 
      if (load == 0) call problem % minimize(solution, guess = rest)
      if (load > 0)  call problem % minimize(solution, guess = previous)
@@ -143,7 +143,7 @@ program triple_pendulum
 
   derivatives: do item = 1, 2
 
-     kappa  = design % unknown('kappa' // merge('1', '2', item == 1))
+     kappa  = design % field('kappa' // merge('1', '2', item == 1))
      amount = kappa % value(solution)
      stationary_values(item + 1) = -sum(amount % values())
 

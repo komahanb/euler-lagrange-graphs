@@ -10,7 +10,7 @@
 !      the motion at e = 1, its objective J and dJ/de;
 !      the damping of least J, once the law that fixes e is removed;
 !      the motion of two oscillators, joined by a spring of stiffness k
-!      whose force is an unknown, with J and dJ/dk;
+!      whose force is a field, with J and dJ/dk;
 !      the motions of a family of eight dampings, on a line of time to
 !      6, first from rest and then with a network beside the motion.
 !
@@ -92,7 +92,7 @@ program van_der_pol
         if (allocated(omega % basis)) deallocate(omega % basis)
 
         allocate(omega % basis, source = polynomial(0.0_dp, final_time, 4 * 2 ** level, degree, 0))
-        solution = problem % unknowns()
+        solution = problem % fields()
         call problem % minimize(solution, guess = rest)
 
         error(level)       = abs(total(objective) - exact)
@@ -114,7 +114,7 @@ program van_der_pol
   ! the law does not read the damping
   problem      = motion
   given_motion = solution
-  solution     = problem % unknowns()
+  solution     = problem % fields()
   call problem % minimize(solution, guess = given_motion)
   least_damping = total(damping)
 
@@ -123,14 +123,14 @@ program van_der_pol
   if (abs(least_damping - recorded_damping) > 1.0e-8_dp) error stop ' FAIL : the damping of least J'
 
   ! The second oscillator, and the spring, whose force both laws read
-  second          = omega % unknown('w')
-  force           = omega % unknown('f')
-  stiffness       = design % unknown('k')
-  lambda_second   = omega % unknown('lambda_w')
-  lambda_force    = omega % unknown('lambda_f')
-  nu_second       = first % unknown('nu_w')
-  mu_second       = first % unknown('mu_w')
-  kappa_stiffness = design % unknown('kappa_k')
+  second          = omega % field('w')
+  force           = omega % field('f')
+  stiffness       = design % field('k')
+  lambda_second   = omega % field('lambda_w')
+  lambda_force    = omega % field('lambda_f')
+  nu_second       = first % field('nu_w')
+  mu_second       = first % field('mu_w')
+  kappa_stiffness = design % field('kappa_k')
 
   energy_sum = objective + integral((second ** 2 + second % derivative(instant) ** 2) / 2.0_dp, omega)
   problem         = energy_sum + lambda * omega % residual(u % derivative(instant, instant) - given_damping * (1.0_dp - u ** 2) * u % derivative(instant) + u + force) &
@@ -142,7 +142,7 @@ program van_der_pol
   rest = omega % residual(u - start(1)) + omega % residual(second - start(2)) + omega % residual(force - given_stiffness * (start(1) - start(2))) &
        & + design % residual(stiffness - given_stiffness)
 
-  solution = problem % unknowns()
+  solution = problem % fields()
   call problem % minimize(solution, guess = rest)
 
   exact = energy(given_damping, given_stiffness, start)
@@ -177,7 +177,7 @@ program van_der_pol
 
         if (is_learning) call add_network()
 
-        solution = problem % unknowns()
+        solution = problem % fields()
         call problem % minimize(solution, guess = rest)
 
         exact = energy(dampings(member), 0.0_dp, [start(1), 0.0_dp])
@@ -194,7 +194,7 @@ program van_der_pol
      end do family
   end do trials
 
-  ! The network is one of the unknowns, and changes no derivative
+  ! The network is one of the fields, and changes no derivative
   if (any(abs(slopes(:, 2) - slopes(:, 1)) > 1.0e-6_dp)) error stop ' FAIL : dJ/de beside the network'
 
   print '(a)', ' PASS : the oscillator of Van der Pol by the contract'
@@ -202,7 +202,7 @@ program van_der_pol
 contains
 
   !=====================================================================!
-  ! States the motion on a line of time: its unknowns, its objective and
+  ! States the motion on a line of time: its fields, its objective and
   ! its laws.
   !=====================================================================!
 
@@ -217,13 +217,13 @@ contains
     omega   = time % slice(time % inequality(-instant) + time % inequality(instant - final_time))
     first   = omega % slice(instant)
 
-    ! The unknowns: the motion, the damping, and the multipliers
-    u       = omega % unknown('u')
-    damping = design % unknown('e')
-    lambda  = omega % unknown('lambda')
-    nu      = first % unknown('nu')
-    mu      = first % unknown('mu')
-    kappa   = design % unknown('kappa')
+    ! The fields: the motion, the damping, and the multipliers
+    u       = omega % field('u')
+    damping = design % field('e')
+    lambda  = omega % field('lambda')
+    nu      = first % field('nu')
+    mu      = first % field('mu')
+    kappa   = design % field('kappa')
 
     ! The objective, and the laws of the motion
     objective = integral((u ** 2 + u % derivative(instant) ** 2) / 2.0_dp, omega)
@@ -258,13 +258,13 @@ contains
     ! It keeps what it learned of the motions before
     memories: do item = 1, num_units
 
-       remembered = 1.0e-6_dp * (unit_unknown('weight_', item) - weights(item))
+       remembered = 1.0e-6_dp * (unit_field('weight_', item) - weights(item))
 
        others: do other = 1, num_units
-          call remembered % add(products(item, other) * (unit_unknown('weight_', other) - weights(other)))
+          call remembered % add(products(item, other) * (unit_field('weight_', other) - weights(other)))
        end do others
 
-       call problem % add(unit_unknown('multiplier_', item) * design % residual(remembered))
+       call problem % add(unit_field('multiplier_', item) * design % residual(remembered))
 
     end do memories
 
@@ -274,7 +274,7 @@ contains
     rest = omega % residual(u - start(1) - network('weight_', dampings(member))) + design % residual(damping - dampings(member))
 
     guesses: do item = 1, num_units
-       call rest % add(design % residual(unit_unknown('weight_', item) - weights(item)))
+       call rest % add(design % residual(unit_field('weight_', item) - weights(item)))
     end do guesses
 
   end subroutine add_network
@@ -288,7 +288,7 @@ contains
 
     all_units: do item = 1, num_units
 
-       weights(item) = total(unit_unknown('weight_', item))
+       weights(item) = total(unit_field('weight_', item))
 
        others: do other = 1, item
 
@@ -299,7 +299,7 @@ contains
     end do all_units
 
     print '(a, es9.1, a, es9.1)', '   its distance from the motion', sqrt(total(integral((start(1) + network('weight_', dampings(member)) - u) ** 2, omega))), &
-         & ', its multiplier', maxval([(abs(total(unit_unknown('multiplier_', item))), item = 1, num_units)])
+         & ', its multiplier', maxval([(abs(total(unit_field('multiplier_', item))), item = 1, num_units)])
 
   end subroutine read_network
 
@@ -324,7 +324,7 @@ contains
   end function unit
 
   !=====================================================================!
-  ! The units at a damping, each times its unknown of this name, summed.
+  ! The units at a damping, each times its field of this name, summed.
   !=====================================================================!
 
   impure function network(name, damping_value) result(response)
@@ -337,26 +337,26 @@ contains
     response = 0.0_dp * instant
 
     units: do item = 1, num_units
-       call response % add(unit_unknown(name, item) * unit(item, damping_value))
+       call response % add(unit_field(name, item) * unit(item, damping_value))
     end do units
 
   end function network
 
   !=====================================================================!
-  ! The unknown of a unit, of the weights or of their multipliers.
+  ! The field of a unit, of the weights or of their multipliers.
   !=====================================================================!
 
-  impure function unit_unknown(name, item) result(unknown)
+  impure function unit_field(name, item) result(quantity)
 
     character(len=*), intent(in)  :: name
     integer         , intent(in)  :: item
-    class(field)    , allocatable :: unknown
+    class(field)    , allocatable :: quantity
     character(len=2)              :: digits
 
     write(digits, '(i0)') item
-    unknown = design % unknown(name // trim(digits))
+    quantity = design % field(name // trim(digits))
 
-  end function unit_unknown
+  end function unit_field
 
   !=====================================================================!
   ! The objective of two oscillators joined by a spring, by the method

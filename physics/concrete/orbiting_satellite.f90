@@ -104,14 +104,14 @@ program orbiting_satellite
 
   allocate(omega % basis, source = polynomial(0.0_dp, final_time, 8, 8, 0))
 
-  ! The unknowns that every flight has, and the turn of the long body
-  x            = omega % unknown('x')
-  y            = omega % unknown('y')
-  height       = omega % unknown('height')
-  turn         = omega % unknown('turn')
-  oblateness   = design % unknown('oblateness')
-  eccentricity = design % unknown('eccentricity')
-  moment       = design % unknown('moment')
+  ! The fields that every flight has, and the turn of the long body
+  x            = omega % field('x')
+  y            = omega % field('y')
+  height       = omega % field('height')
+  turn         = omega % field('turn')
+  oblateness   = design % field('oblateness')
+  eccentricity = design % field('eccentricity')
+  moment       = design % field('moment')
 
   ! The densities of the action, of the orbit and of the turn
   distance      = root(x ** 2 + y ** 2 + height ** 2)
@@ -125,7 +125,7 @@ program orbiting_satellite
   ! speed in the air
   energy    = squared_speed / 2.0_dp - 1.0_dp / distance
   air_speed = root((x % derivative(instant) + planet_rate * y) ** 2 + (y % derivative(instant) - planet_rate * x) ** 2 + height % derivative(instant) ** 2)
-  slowing   = design % unknown('drag') * exponential((1.0_dp - distance) / thinning) * air_speed
+  slowing   = design % field('drag') * exponential((1.0_dp - distance) / thinning) * air_speed
 
   flights: do flight = 1, 5
 
@@ -134,16 +134,16 @@ program orbiting_satellite
      ! The designs, each fixed by a law
      numbers: do item = 1, 4
 
-        amount = design % unknown(trim(design_name(item))) - design_value(item, flight)
+        amount = design % field(trim(design_name(item))) - design_value(item, flight)
 
         first_number: if (item == 1) then
 
-           laws = design % unknown('kappa_' // trim(design_name(item))) * design % residual(amount)
+           laws = design % field('kappa_' // trim(design_name(item))) * design % residual(amount)
            rest = design % residual(amount)
 
         else
 
-           call laws % add(design % unknown('kappa_' // trim(design_name(item))) * design % residual(amount))
+           call laws % add(design % field('kappa_' // trim(design_name(item))) * design % residual(amount))
            call rest % add(design % residual(amount))
 
         end if first_number
@@ -158,17 +158,17 @@ program orbiting_satellite
 
         if (allocated(force)) deallocate(force)
 
-        place = omega % unknown(trim(place_name(item)))
+        place = omega % field(trim(place_name(item)))
         force = density % partial(place)
 
-        if (flight == BURN) call force % add(omega % unknown('push_' // trim(place_name(item))))
+        if (flight == BURN) call force % add(omega % field('push_' // trim(place_name(item))))
         if (flight == AIR) call force % add(-1.0_dp * slowing * place % derivative(instant))
         if (flight == AIR .and. item == 1) call force % add(-1.0_dp * slowing * planet_rate * y)
         if (flight == AIR .and. item == 2) call force % add(slowing * planet_rate * x)
 
-        call laws % add(omega % unknown('lambda_' // trim(place_name(item))) * omega % residual(force) &
-             & + first % unknown('nu_' // trim(place_name(item))) * first % residual(place - start(item)) &
-             & + first % unknown('mu_' // trim(place_name(item))) * first % residual(place % derivative(instant) - rate(item) * root(1.0_dp + eccentricity)))
+        call laws % add(omega % field('lambda_' // trim(place_name(item))) * omega % residual(force) &
+             & + first % field('nu_' // trim(place_name(item))) * first % residual(place - start(item)) &
+             & + first % field('mu_' // trim(place_name(item))) * first % residual(place % derivative(instant) - rate(item) * root(1.0_dp + eccentricity)))
         call rest % add(omega % residual(place - start(item) * cosine(instant) - rate(item) * sine(instant)))
 
      end do places
@@ -176,16 +176,16 @@ program orbiting_satellite
      objectives: select case (flight)
      case (SWING)
 
-        call laws % add(omega % unknown('lambda_turn') * omega % residual(turn_density % partial(turn)) &
-             & + first % unknown('nu_turn') * first % residual(turn) &
-             & + first % unknown('mu_turn') * first % residual(turn % derivative(instant) - 1.5_dp))
+        call laws % add(omega % field('lambda_turn') * omega % residual(turn_density % partial(turn)) &
+             & + first % field('nu_turn') * first % residual(turn) &
+             & + first % field('mu_turn') * first % residual(turn % derivative(instant) - 1.5_dp))
         call rest % add(omega % residual(turn - instant))
         objective = integral((turn - instant) ** 2 / 2.0_dp, omega)
 
      case (BURN)
 
-        call laws % add(last % unknown('price') * last % residual(energy + 0.5_dp))
-        push      = omega % unknown('push_x') ** 2 + omega % unknown('push_y') ** 2 + omega % unknown('push_height') ** 2
+        call laws % add(last % field('price') * last % residual(energy + 0.5_dp))
+        push      = omega % field('push_x') ** 2 + omega % field('push_y') ** 2 + omega % field('push_height') ** 2
         objective = integral(push / 2.0_dp, omega)
 
      case (AIR)
@@ -198,14 +198,14 @@ program orbiting_satellite
      end select objectives
 
      problem  = objective + laws
-     solution = problem % unknowns()
+     solution = problem % fields()
      call problem % minimize(solution, guess = rest)
 
      if (allocated(multiplier)) deallocate(multiplier)
 
      amount               = objective % value(solution)
      stationary_values(1) = sum(amount % values())
-     multiplier           = design % unknown('kappa_' // trim(differentiated(flight)))
+     multiplier           = design % field('kappa_' // trim(differentiated(flight)))
      amount               = multiplier % value(solution)
      stationary_values(2) = -sum(amount % values())
      error      = abs(stationary_values - reference(:, flight))

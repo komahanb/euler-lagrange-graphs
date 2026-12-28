@@ -90,11 +90,11 @@ program airfoil_wake
 
   allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 4, 6, 0))
 
-  shed        = omega % unknown('shed')
-  circulation = duration % unknown('circulation')
-  plunge      = duration % unknown('plunge')
-  velocity    = duration % unknown('velocity')
-  speed       = design % unknown('speed')
+  shed        = omega % field('shed')
+  circulation = duration % field('circulation')
+  plunge      = duration % field('plunge')
+  velocity    = duration % field('velocity')
+  speed       = design % field('speed')
   rest        = design % residual(speed - given_speed)
 
   ! The time and its derivative in the stage, and the place in the wake
@@ -111,28 +111,28 @@ program airfoil_wake
 
      if (allocated(laws)) deallocate(laws, problem, solution, multiplier)
 
-     laws = design % unknown('kappa') * design % residual(speed - given_speed)
+     laws = design % field('kappa') * design % residual(speed - given_speed)
 
      ! The wake, which leaves the edge with the circulation of the
      ! section and has no length at the first instant
-     call laws % add(omega % unknown('lambda_shed') * omega % residual(stage * shed % derivative(stage) + (1.0_dp - ratio) * shed % derivative(ratio)))
-     call laws % add(edge % unknown('edge_shed') * edge % residual(shed - circulation))
-     call laws % add(first % unknown('first_shed') * first % residual(shed % derivative(ratio)))
+     call laws % add(omega % field('lambda_shed') * omega % residual(stage * shed % derivative(stage) + (1.0_dp - ratio) * shed % derivative(ratio)))
+     call laws % add(edge % field('edge_shed') * edge % residual(shed - circulation))
+     call laws % add(first % field('first_shed') * first % residual(shed % derivative(ratio)))
 
      ! The section
-     call laws % add(duration % unknown('lambda_circulation') * omega % residual(circulation - upwash - inflow))
-     call laws % add(duration % unknown('lambda_plunge') * duration % residual(plunge % derivative(stage) - pace * velocity))
-     call laws % add(duration % unknown('lambda_velocity') * duration % residual(velocity % derivative(stage) + pace * mobility(section) * (stiffness * plunge + speed * circulation)))
-     call laws % add(start % unknown('first_plunge') * start % residual(plunge))
-     call laws % add(start % unknown('first_velocity') * start % residual(velocity))
+     call laws % add(duration % field('lambda_circulation') * omega % residual(circulation - upwash - inflow))
+     call laws % add(duration % field('lambda_plunge') * duration % residual(plunge % derivative(stage) - pace * velocity))
+     call laws % add(duration % field('lambda_velocity') * duration % residual(velocity % derivative(stage) + pace * mobility(section) * (stiffness * plunge + speed * circulation)))
+     call laws % add(start % field('first_plunge') * start % residual(plunge))
+     call laws % add(start % field('first_velocity') * start % residual(velocity))
 
      problem  = objective + laws
-     solution = problem % unknowns()
+     solution = problem % fields()
      call problem % minimize(solution, guess = rest)
 
      amount               = objective % value(solution)
      stationary_values(1) = sum(amount % values())
-     multiplier           = design % unknown('kappa')
+     multiplier           = design % field('kappa')
      amount               = multiplier % value(solution)
      stationary_values(2) = -sum(amount % values())
 

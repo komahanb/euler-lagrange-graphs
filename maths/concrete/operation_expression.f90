@@ -1,5 +1,5 @@
 !=====================================================================!
-! Module for the expression of a scalar in coordinates and unknowns.
+! Module for the expression of a scalar in coordinates and fields.
 !
 ! An expression is a list of nodes in plain arrays. A node has an
 ! operation and its operands, which stand before it in the list, so one
@@ -8,18 +8,18 @@
 ! expression is the copy of three arrays and compiles to few
 ! instructions, whatever the expression states.
 !
-!      u * u + 3        1  UNKNOWN   u
+!      u * u + 3        1  FIELD     u
 !                       2  PRODUCT   1  1
 !                       3  CONSTANT  3.0
 !                       4  SUM       2  3        the root.
 !
-! An unknown is known by its name and its arguments, 'u(t,x)', so its
+! A field is known by its name and its arguments, 'u(t,x)', so its
 ! derivative along a coordinate that is not an argument is zero. The
-! derivative of an unknown is a node too, with its coordinates in the
+! derivative of a field is a node too, with its coordinates in the
 ! order of the alphabet, so u_xy and u_yx are one node.
 !
-! The variables of an expression are its coordinates, its unknowns and
-! the derivatives of its unknowns. evaluate returns the value, the
+! The variables of an expression are its coordinates, its fields and
+! the derivatives of its fields. evaluate returns the value, the
 ! gradient and the hessian in them, at many points together. A
 ! coordinate is given at the points, so its entries in the last two are
 ! zero; differentiate gives the derivative along it. Every derivative of
@@ -36,16 +36,16 @@ module operation_expression
 
   private
   public :: expression, NAME_LENGTH
-  public :: CONSTANT, COORDINATE, UNKNOWN, DERIVATIVE, SUM, PRODUCT, QUOTIENT, POWER
+  public :: CONSTANT, COORDINATE, FIELD, DERIVATIVE, SUM, PRODUCT, QUOTIENT, POWER
   public :: SINE, COSINE, EXPONENTIAL, LOGARITHM, TANGENT, ROOT, GREATER, HEAVISIDE, NORMALIZED_COSH
 
-  integer, parameter :: NAME_LENGTH = 64   ! of a coordinate or an unknown
+  integer, parameter :: NAME_LENGTH = 64   ! of a coordinate or a field
 
   ! The operations: first the variables and the constants, then the
   ! operators, then the functions of one operand
   integer, parameter :: CONSTANT        = 1    ! its number
   integer, parameter :: COORDINATE      = 2    ! left is its name
-  integer, parameter :: UNKNOWN         = 3    ! left is its name
+  integer, parameter :: FIELD           = 3    ! left is its name
   integer, parameter :: DERIVATIVE      = 4    ! left is a node, right a name
   integer, parameter :: SUM             = 5    ! left + right
   integer, parameter :: PRODUCT         = 6    ! left * right
@@ -72,14 +72,14 @@ module operation_expression
      integer                                 :: root      = 0   ! the node whose value is that of the expression
      integer                   , allocatable :: node(:,:)       ! operation, left, right
      real(dp)                  , allocatable :: number(:)       ! of a constant or a power
-     character(len=NAME_LENGTH), allocatable :: name(:)         ! of the coordinates and the unknowns
+     character(len=NAME_LENGTH), allocatable :: name(:)         ! of the coordinates and the fields
 
    contains
 
      ! Statement
      procedure :: append          ! a node, unless an equal one is there
      procedure :: append_name     ! a name, unless it is there
-     procedure :: append_leaf     ! a coordinate or an unknown, by its name
+     procedure :: append_leaf     ! a coordinate or a field, by its name
      procedure :: append_number   ! a constant
      procedure :: combine         ! this and other, by an operator
      procedure :: transform       ! this, by any operation
@@ -89,7 +89,7 @@ module operation_expression
      procedure          :: differentiate   ! along a coordinate, or in a variable
      procedure          :: variables       ! the nodes of its variables
      procedure, private :: reads           ! whether the root reads each node
-     procedure          :: unknown_name    ! the unknown of a variable
+     procedure          :: leaf_name       ! of the field of a variable, or of a coordinate
      procedure          :: orders          ! the orders of a variable, along coordinates
      procedure          :: evaluate        ! value, gradient and hessian at points
      procedure, private :: append_slope
@@ -164,7 +164,7 @@ contains
   end subroutine append_name
 
   !=====================================================================!
-  ! Appends a coordinate or an unknown by its name, and makes it the
+  ! Appends a coordinate or a field by its name, and makes it the
   ! root.
   !=====================================================================!
 
@@ -255,7 +255,7 @@ contains
        left  = other % node(2, item)
        right = other % node(3, item)
 
-       names: if (any(other % node(1, item) == [COORDINATE, UNKNOWN])) then
+       names: if (any(other % node(1, item) == [COORDINATE, FIELD])) then
           call this % append_name(other % name(other % node(2, item)), left)
        else if (other % node(1, item) >= DERIVATIVE) then
           left = place(left)
@@ -371,7 +371,7 @@ contains
           cycle nodes
        case (COORDINATE)
           if (this % node(2, item) == along) slope(item) = one
-       case (UNKNOWN, DERIVATIVE)
+       case (FIELD, DERIVATIVE)
           call this % append_slope(item, along, slope(item))
        case default
           call chain_rule(item)
@@ -523,9 +523,9 @@ contains
   end subroutine differentiate
 
   !=====================================================================!
-  ! Appends the derivative of an unknown, or of a derivative of one,
+  ! Appends the derivative of a field, or of a derivative of one,
   ! with the coordinates in the order of the alphabet. The place is zero
-  ! when the unknown does not have the coordinate as an argument.
+  ! when the field does not have the coordinate as an argument.
   !=====================================================================!
 
   recursive pure subroutine append_slope(this, variable, along, place)
@@ -537,7 +537,7 @@ contains
 
     place = 0
 
-    if (.not. has_argument(this % unknown_name(variable), this % name(along))) return
+    if (.not. has_argument(this % leaf_name(variable), this % name(along))) return
 
     order: if (this % node(1, variable) == DERIVATIVE) then
 
@@ -559,7 +559,7 @@ contains
   end subroutine append_slope
 
   !=====================================================================!
-  ! Whether an unknown, named with its arguments, has a coordinate as
+  ! Whether a field, named with its arguments, has a coordinate as
   ! one of them.
   !=====================================================================!
 
@@ -577,7 +577,7 @@ contains
 
   !=====================================================================!
   ! The nodes of the variables that the root reads: the coordinates, the
-  ! unknowns and the derivatives of the unknowns, each once.
+  ! fields and the derivatives of the fields, each once.
   !=====================================================================!
 
   pure function variables(this) result(places)
@@ -619,10 +619,10 @@ contains
   end function reads
 
   !=====================================================================!
-  ! The name of the unknown of a variable, or of a coordinate.
+  ! The name of the field of a variable, or of a coordinate.
   !=====================================================================!
 
-  pure function unknown_name(this, variable) result(name)
+  pure function leaf_name(this, variable) result(name)
 
     class(expression)         , intent(in) :: this
     integer                   , intent(in) :: variable
@@ -637,7 +637,7 @@ contains
 
     name = this % name(this % node(2, item))
 
-  end function unknown_name
+  end function leaf_name
 
   !=====================================================================!
   ! The order of a variable along each coordinate named.
@@ -668,8 +668,8 @@ contains
   ! its hessian in its variables. x has a row for each point and a
   ! column for each variable, in the order of variables(). The gradient
   ! is one pass backward; the hessian is one pass forward and one
-  ! backward for each unknown. The passes leave out the nodes that read
-  ! no unknown, since their derivatives are zero.
+  ! backward for each field. The passes leave out the nodes that read
+  ! no field, since their derivatives are zero.
   !=====================================================================!
 
   pure subroutine evaluate(this, variable_values, value, gradient, hessian)
@@ -726,10 +726,10 @@ contains
 
     if (.not. present(gradient)) return
 
-    ! The nodes that read an unknown, the only ones with a derivative
-    unknowns: do item = 1, this % root
-       is_free(item) = read(item) .and. (any(this % node(1, item) == [UNKNOWN, DERIVATIVE]) .or. any(is_free(this % node(2:1 + num_operands(item), item))))
-    end do unknowns
+    ! The nodes that read a field, the only ones with a derivative
+    fields: do item = 1, this % root
+       is_free(item) = read(item) .and. (any(this % node(1, item) == [FIELD, DERIVATIVE]) .or. any(is_free(this % node(2:1 + num_operands(item), item))))
+    end do fields
 
     adjoint                 = 0.0_dp
     adjoint(:, this % root) = 1.0_dp
@@ -824,7 +824,7 @@ contains
           left  = this % node(2, item)
           right = this % node(3, item)
 
-          ! What arrives goes on to the operands that read an unknown.
+          ! What arrives goes on to the operands that read a field.
           ! A sum and the greater add none of their own, and a product
           ! adds to one operand where the other moves
           sides: do side = 1, num_operands(item)

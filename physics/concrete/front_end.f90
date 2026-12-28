@@ -48,20 +48,20 @@ program front_end
   ! angle u and its multiplier, and the law of the first instant; u,
   ! which the laws fix, is a state
   first  = whole % slice(instant)
-  u      = omega % unknown('u')
-  lambda = omega % unknown('lambda')
-  nu     = first % unknown('nu')
+  u      = omega % field('u')
+  lambda = omega % field('lambda')
+  nu     = first % field('nu')
   motion = omega % residual(u % derivative(instant) + sin(u))
   start  = first % residual(u - 1.0_dp)
   call physics % construct(motion, lambda)
 
   ! The network, written by the operators: its misfit is in the
   ! objective, and its activation is a law with its multiplier. act,
-  ! which the activation fixes, is a state; weight, an unknown of the
+  ! which the activation fixes, is a state; weight, a field of the
   ! manifold design that no law fixes, is the design
-  weight     = design % unknown('weight')
-  act        = omega % unknown('act')
-  mu         = omega % unknown('mu')
+  weight     = design % field('weight')
+  act        = omega % field('act')
+  mu         = omega % field('mu')
   activation = omega % residual(act - tanh(weight * u))
   misfit     = (act - u) ** 2
   network    = integral(misfit, omega) + mu * activation
@@ -69,7 +69,7 @@ program front_end
   ! The points of the last instant satisfy a law, so it has a multiplier
   ! too, which tells what the objective gains when tf moves. A quantity
   ! is read on it by the inner product
-  kappa  = last % unknown('kappa')
+  kappa  = last % field('kappa')
   ending = kappa * last
   amount = last % inner_product(misfit, misfit)
 
@@ -77,7 +77,7 @@ program front_end
   problem = physics + nu * start + network + ending
 
   ! The default minimization, one with a partitioner given, and a study
-  solution = problem % unknowns()
+  solution = problem % fields()
   call problem % minimize(solution)
   call problem % minimize(solution, given_partitioner = minimum_cut())
   call problem % minimize(solution, newton(solver = gmres(inner = inner_solve(inner = gmres(inner = leading_part())))))

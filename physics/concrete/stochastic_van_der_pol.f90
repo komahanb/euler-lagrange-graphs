@@ -67,21 +67,21 @@ program stochastic_van_der_pol
   first         = omega % slice(instant)
   last          = omega % slice(instant - final_time)
 
-  ! The unknowns
-  u       = omega % unknown('u')
-  v       = omega % unknown('v')
-  energy  = omega % unknown('j')
-  mean    = design % unknown('m')
-  root    = design % unknown('s')
-  damping = design % unknown('e')
-  kappa   = design % unknown('kappa')
+  ! The fields
+  u       = omega % field('u')
+  v       = omega % field('v')
+  energy  = omega % field('j')
+  mean    = design % field('m')
+  root    = design % field('s')
+  damping = design % field('e')
+  kappa   = design % field('kappa')
   density = exponential(-(y / scatter) ** 2 / 2.0_dp) / whole
 
   ! The laws of the motion and of its energy
-  laws = omega % unknown('lambda_u') * omega % residual(u % derivative(instant) - v) &
-       & + omega % unknown('lambda_v') * omega % residual(v % derivative(instant) - (damping + y) * (1.0_dp - u ** 2) * v + u) &
-       & + omega % unknown('lambda_j') * omega % residual(energy % derivative(instant) - (u ** 2 + v ** 2) / 2.0_dp) &
-       & + first % unknown('nu_u') * first % residual(u - 2.0_dp) + first % unknown('nu_v') * first % residual(v) + first % unknown('nu_j') * first % residual(energy)
+  laws = omega % field('lambda_u') * omega % residual(u % derivative(instant) - v) &
+       & + omega % field('lambda_v') * omega % residual(v % derivative(instant) - (damping + y) * (1.0_dp - u ** 2) * v + u) &
+       & + omega % field('lambda_j') * omega % residual(energy % derivative(instant) - (u ** 2 + v ** 2) / 2.0_dp) &
+       & + first % field('nu_u') * first % residual(u - 2.0_dp) + first % field('nu_v') * first % residual(v) + first % field('nu_j') * first % residual(energy)
 
   allocate(last % basis, source = polynomial(0.0_dp, 1.0_dp, 2, 5, 0))
 
@@ -92,7 +92,7 @@ program stochastic_van_der_pol
   first_problem   = first_objective + laws + kappa * design % residual(damping - given_damping)
   rest            = omega % residual(u - 2.0_dp) + omega % residual(energy - 1.5_dp * instant) + design % residual(mean - 3.0_dp) &
        & + design % residual(root - 0.25_dp) + design % residual(damping - given_damping)
-  first_solution = first_problem % unknowns()
+  first_solution = first_problem % fields()
   call first_problem % minimize(first_solution, guess = rest)
 
   objective = integral(density * (energy + (energy - mean) ** 2 / root ** 2 + root ** 2), last)
@@ -102,7 +102,7 @@ program stochastic_van_der_pol
      if (item == 1) problem = objective + laws + kappa * design % residual(damping - given_damping)
      if (item == 2) problem = objective + laws
 
-     solution = problem % unknowns()
+     solution = problem % fields()
      call problem % minimize(solution, guess = first_solution)
 
      amount               = mean % value(solution)

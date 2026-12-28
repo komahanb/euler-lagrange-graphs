@@ -1,5 +1,5 @@
 !=====================================================================!
-! The values of the unknowns where the laws of a continuous residual
+! The values of the fields where the laws of a continuous residual
 ! hold.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
@@ -14,9 +14,9 @@ submodule (operation_continuous_field) operation_law_values
 contains
 
   !=====================================================================!
-  ! Gives the unknowns of the solution the values where these laws
+  ! Gives the fields of the solution the values where these laws
   ! hold: where the objective, the integral of half the square of each
-  ! equation, is least. An unknown that no law reads keeps its own.
+  ! equation, is least. A field that no law reads keeps its own.
   !=====================================================================!
 
   recursive module impure subroutine continuous_law_values(this, solution)

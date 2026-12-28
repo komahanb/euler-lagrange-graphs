@@ -90,17 +90,17 @@ program van_der_pol_learner
 
   allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 12, 5, 0))
 
-  teacher      = omega % unknown('teacher')
-  teacher_rate = omega % unknown('teacher_rate')
-  learner      = omega % unknown('learner')
-  learner_rate = omega % unknown('learner_rate')
+  teacher      = omega % field('teacher')
+  teacher_rate = omega % field('teacher_rate')
+  learner      = omega % field('learner')
+  learner_rate = omega % field('learner_rate')
   objective    = integral((learner - teacher) ** 2 / 2.0_dp, omega)
 
   learners: do kind = 1, 3
 
      training: if (kind == 3) then
 
-        call laws % add(design % unknown('mu') * design % inequality(design % unknown('w1') ** 2 + design % unknown('w2') ** 2 - largest_length))
+        call laws % add(design % field('mu') * design % inequality(design % field('w1') ** 2 + design % field('w2') ** 2 - largest_length))
         deallocate(former)
         allocate(former, source = solution)
 
@@ -111,9 +111,9 @@ program van_der_pol_learner
         if (allocated(laws)) deallocate(laws, former, fitted, rest, law_misfit)
 
         ! The two oscillators, which differ in their dissipation alone
-        laws = omega % unknown('lambda_teacher') * omega % residual(teacher % derivative(instant) - teacher_rate)
+        laws = omega % field('lambda_teacher') * omega % residual(teacher % derivative(instant) - teacher_rate)
         rest = omega % residual(teacher - first_position) + omega % residual(learner - first_position)
-        call laws % add(omega % unknown('lambda_learner') * omega % residual(learner % derivative(instant) - learner_rate))
+        call laws % add(omega % field('lambda_learner') * omega % residual(learner % derivative(instant) - learner_rate))
         call add_motion('teacher', teacher, teacher_rate, teacher ** 2 * teacher_rate ** 2 / 2.0_dp)
         call add_motion('learner', learner, learner_rate, dissipation(learner, learner_rate))
 
@@ -123,19 +123,19 @@ program van_der_pol_learner
         pins: do item = 1, num_weights
 
            write(number, '(i1)') item
-           call problem % add(design % unknown('kappa' // number) * design % residual(design % unknown('w' // number) - first_weight(item, kind)))
-           call rest % add(design % residual(design % unknown('w' // number) - first_weight(item, kind)))
+           call problem % add(design % field('kappa' // number) * design % residual(design % field('w' // number) - first_weight(item, kind)))
+           call rest % add(design % residual(design % field('w' // number) - first_weight(item, kind)))
 
         end do pins
 
-        fitted = problem % unknowns()
+        fitted = problem % fields()
         call problem % minimize(fitted, guess = rest)
 
         ! The weights that fit the law to the motion of the teacher
         difference = dissipation(teacher, teacher_rate) - teacher ** 2 * teacher_rate ** 2 / 2.0_dp
         law_misfit = integral(difference % partial(teacher_rate) ** 2 / 2.0_dp, omega)
         problem    = law_misfit + laws
-        former     = problem % unknowns()
+        former     = problem % fields()
         call problem % minimize(former, guess = fitted)
 
      end if training
@@ -144,7 +144,7 @@ program van_der_pol_learner
      if (allocated(solution)) deallocate(solution)
 
      problem  = objective + laws
-     solution = problem % unknowns()
+     solution = problem % fields()
      call problem % minimize(solution, guess = former)
 
      stationary_values    = 0.0_dp
@@ -157,7 +157,7 @@ program van_der_pol_learner
 
      bound: if (kind == 3) then
 
-        bound_multiplier     = design % unknown('mu')
+        bound_multiplier     = design % field('mu')
         amount               = bound_multiplier % value(solution)
         stationary_values(4) = sum(amount % values())
 
@@ -183,10 +183,10 @@ contains
     class(field), allocatable :: loss
 
     model: if (kind == 1) then
-       loss = (design % unknown('w1') + design % unknown('w2') * position ** 2) * rate ** 2 / 2.0_dp + design % unknown('w3') * rate ** 4 / 4.0_dp
+       loss = (design % field('w1') + design % field('w2') * position ** 2) * rate ** 2 / 2.0_dp + design % field('w3') * rate ** 4 / 4.0_dp
     else
-       loss = design % unknown('w1') * rate ** 2 / 4.0_dp &
-            & * (exponential(design % unknown('w2') * position) + exponential(-1.0_dp * design % unknown('w2') * position))
+       loss = design % field('w1') * rate ** 2 / 4.0_dp &
+            & * (exponential(design % field('w2') * position) + exponential(-1.0_dp * design % field('w2') * position))
     end if model
 
   end function dissipation
@@ -201,9 +201,9 @@ contains
     character(len=*), intent(in) :: name
     class(field)    , intent(in) :: position, rate, loss
 
-    call laws % add(omega % unknown('lambda_rate_' // name) * omega % residual(rate % derivative(instant) - rate + loss % partial(rate) + position))
-    call laws % add(first % unknown('nu_' // name) * first % residual(position - first_position))
-    call laws % add(first % unknown('nu_rate_' // name) * first % residual(rate))
+    call laws % add(omega % field('lambda_rate_' // name) * omega % residual(rate % derivative(instant) - rate + loss % partial(rate) + position))
+    call laws % add(first % field('nu_' // name) * first % residual(position - first_position))
+    call laws % add(first % field('nu_rate_' // name) * first % residual(rate))
 
   end subroutine add_motion
 
@@ -211,17 +211,17 @@ contains
   ! The weight of a number in the solution.
   !=====================================================================!
 
-  impure function weight_value(item) result(weight)
+  impure function weight_value(item) result(number_value)
 
     integer     , intent(in)  :: item
-    real(dp)                  :: weight
-    class(field), allocatable :: unknown_weight, value
+    real(dp)                  :: number_value
+    class(field), allocatable :: weight, value
 
     write(number, '(i1)') item
 
-    unknown_weight = design % unknown('w' // number)
-    value          = unknown_weight % value(solution)
-    weight         = sum(value % values())
+    weight       = design % field('w' // number)
+    value        = weight % value(solution)
+    number_value = sum(value % values())
 
   end function weight_value
 

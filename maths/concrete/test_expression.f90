@@ -9,7 +9,7 @@
 program test_expression
 
   use iso_fortran_env     , only : dp => real64
-  use operation_expression, only : expression, UNKNOWN, COORDINATE, PRODUCT, SUM, QUOTIENT, SINE, ROOT, EXPONENTIAL, &
+  use operation_expression, only : expression, FIELD, COORDINATE, PRODUCT, SUM, QUOTIENT, SINE, ROOT, EXPONENTIAL, &
        & GREATER, HEAVISIDE, NORMALIZED_COSH
 
   implicit none
@@ -21,8 +21,8 @@ program test_expression
   integer                       :: item, side
 
   ! (sin(u w) + sqrt(u) / w) exp(-x), along x and then t
-  call state % append_leaf(UNKNOWN, 'u(t,x)')
-  call width % append_leaf(UNKNOWN, 'w(t)')
+  call state % append_leaf(FIELD, 'u(t,x)')
+  call width % append_leaf(FIELD, 'w(t)')
   call place % append_leaf(COORDINATE, 'x')
   formula = state
   call formula % combine(PRODUCT, width)
@@ -47,7 +47,7 @@ program test_expression
   step = 1.0e-5_dp
   error = 0.0_dp
 
-  ! In the unknowns; the place is given
+  ! In the fields; the place is given
   differences: do item = 1, size(variables)
 
      if (formula % node(1, variables(item)) == COORDINATE) cycle differences
@@ -143,8 +143,8 @@ program test_expression
   ! design s, and a sixth in u by the gradient of the fifth
   state = expression()
   width = expression()
-  call state % append_leaf(UNKNOWN, 'u(t)')
-  call width % append_leaf(UNKNOWN, 's()')
+  call state % append_leaf(FIELD, 'u(t)')
+  call width % append_leaf(FIELD, 's()')
   formula = state
   call formula % combine(PRODUCT, width)
   place = formula
@@ -173,11 +173,11 @@ program test_expression
 
   print '(a)', ' PASS : the higher partials of an expression'
 
-  ! Two unknowns whose names differ after 32 letters stay two
+  ! Two fields whose names differ after 32 letters stay two
   state = expression()
   width = expression()
-  call state % append_leaf(UNKNOWN, 'virtual_deflection_of_the_airfoil(azimuth,place)')
-  call width % append_leaf(UNKNOWN, 'virtual_deflection_of_the_airfoil(azimuth,level)')
+  call state % append_leaf(FIELD, 'virtual_deflection_of_the_airfoil(azimuth,place)')
+  call width % append_leaf(FIELD, 'virtual_deflection_of_the_airfoil(azimuth,level)')
   formula = state
   call formula % combine(PRODUCT, width)
 

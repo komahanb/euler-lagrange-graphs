@@ -30,7 +30,7 @@
 !
 ! At a joint a surface meets the skin of its host. There are five: the
 ! wing, the tail and the fin start on the fuselage, and the pylon starts
-! on the engine and ends below the wing. The joint is the unknown
+! on the engine and ends below the wing. The joint is a field, the
 ! distance d at which the line of a and f crosses the skin of the host,
 ! and its law is that of the skin. The volume of the airplane is that of
 ! the bodies and of the part of each surface outside its hosts. A
@@ -46,9 +46,9 @@
 !
 ! The skin is that of the bodies, and of each surface from the edge of
 ! its joint, less the part of each host that a joint covers. The edge is
-! one more unknown distance, at each angle a. An element of the covered
-! skin is the element of the section of the surface, times the gradient
-! of the law of the host over its slope along the span.
+! one more distance, a field too, at each angle a. An element of the
+! covered skin is the element of the section of the surface, times the
+! gradient of the law of the host over its slope along the span.
 !
 ! Two questions are asked of the shape:
 !
@@ -60,7 +60,7 @@
 !          half as deep as the given one, as in the first library.
 !
 ! In the second the volume is an integral of numbers and states, so its
-! multiplier is an unknown of the objective. A shorter and wider
+! multiplier is a field of the objective. A shorter and wider
 ! fuselage has less skin, and what stops it is the rear edge of the
 ! tail, which has to stay inside. From the given airplane Newton left
 ! the shapes that have a joint, so a first stage states this one bound
@@ -195,7 +195,7 @@
 ! own. With the air 5 degrees from port the tip to starboard goes up by
 ! 0.497 m, the other by 0.467 m.
 !
-! After the first only some numbers are unknowns and the others are
+! After the first only some numbers are fields and the others are
 ! given, for the time. Newton takes four steps from the first guess of
 ! each. For the numbers that are free it starts near their answers,
 ! first with the bound as a law: from 18 m in place of 19 m the ninth
@@ -324,8 +324,8 @@ program airplane
   real(dp)         , parameter           :: largest_stress                    = 350.0e6_dp / 3.75_dp                                                                                                                                                                                                                                                                                            ! allowed in the skin of the wing, in N / m ** 2
   real(dp)         , parameter           :: torsion_ratio                     = 64 * (1.0_dp + poisson) / (40 * quarter_turn ** 2)                                                                                                                                                                                                                                                              ! the stiffness that bends over that which twists
   character(len=14)                      :: printed_numbers(6)                = [character(len=14) :: 'wing_front', 'tail_front', 'wing_span', 'tail_span', 'fin_span', 'skin_thickness']                                                                                                                                                                                                       ! of the shape, printed for each flight
-  character(len=8) , parameter           :: balance(6)                        = ['attack  ', 'elevator', 'thrust  ', 'bank    ', 'aileron ', 'rudder  ']                                                                                                                                                                                                                                        ! the unknowns of the balance
-  character(len=13), parameter           :: guess_names(9)                    = [character(len=13) :: 'attack', 'thrust', 'mass', 'mass_aft', 'wing_lift_1', 'skin_area', 'skin_area_aft', 'upward_change', 'wing_change_1']                                                                                                                                                                    ! the unknowns that need a first guess
+  character(len=8) , parameter           :: balance(6)                        = ['attack  ', 'elevator', 'thrust  ', 'bank    ', 'aileron ', 'rudder  ']                                                                                                                                                                                                                                        ! the fields of the balance
+  character(len=13), parameter           :: guess_names(9)                    = [character(len=13) :: 'attack', 'thrust', 'mass', 'mass_aft', 'wing_lift_1', 'skin_area', 'skin_area_aft', 'upward_change', 'wing_change_1']                                                                                                                                                                    ! the fields that need a first guess
   real(dp)         , parameter           :: guess_values(9, 2)                = reshape([0.08_dp, 1.6_dp, 62.0_dp, 1017.0_dp, 1.0_dp, 790.0_dp, 14900.0_dp, 380.0_dp, 12.0_dp, 0.025_dp, 3.0_dp, 79.0_dp, 1480.0_dp, 0.8_dp, 1790.0_dp, 37900.0_dp, 1300.0_dp, 27.0_dp], [9, 2])                                                                                                                ! of the plain airplane and of the blended one
   integer          , parameter           :: num_questions                     = 11                                                                                                                                                                                                                                                                                                              ! of the flight
   logical          , parameter           :: is_symmetric(num_questions)       = [.true., .false., .false., .false., .true., .true., .true., .false., .true., .true., .true.]                                                                                                                                                                                                                    ! about the middle
@@ -339,7 +339,7 @@ program airplane
   class(field)     , allocatable         :: flow_aft, flow_up, weight_aft, weight_side, weight_up, skin_aft, skin_up, skin_area, skin_area_aft, skin_area_up, skin_thickness, skin_laws
   class(field)     , allocatable         :: forward, sideways, upward, rolling, pitching, yawing, forward_slope, upward_slope, pitching_slope, circulation_laws
   class(field)     , allocatable         :: drag, density, stability, mean_chord
-  character(len=5) , parameter           :: halves(2)                         = [character(len=5) :: '', '_port']                                                                                                                                                                                                                                                                               ! of the airplane, at the end of the names of their unknowns
+  character(len=5) , parameter           :: halves(2)                         = [character(len=5) :: '', '_port']                                                                                                                                                                                                                                                                               ! of the airplane, at the end of the names of their fields
   integer                                :: num_early_stages                  = 0                                                                                                                                                                                                                                                                                                               ! of a question, before the last one, with fewer numbers free
   integer                                :: num_fixed(0:2)                    = [(2 - item, item = 0, 2)]                                                                                                                                                                                                                                                                                       ! of the numbers that are free in the end, the first ones, in each stage
   integer                                :: question
@@ -351,7 +351,7 @@ program airplane
   character(len=17)                      :: free_numbers(19)                  = ''                                                                                                                                                                                                                                                                                                              ! the names of the numbers that are free
   real(dp)                               :: start_values(19)                  = 0.0_dp                                                                                                                                                                                                                                                                                                          ! where Newton starts for each
   real(dp)                               :: given_sections(4, num_surfaces)                                                                                                                                                                                                                                                                                                                     ! of the wing where the fin and the pylon start: front, level, chord and height
-  character(len=17)                      :: unknown_numbers(27)               = ''                                                                                                                                                                                                                                                                                                              ! those of the shape that are unknowns, all of them when blank
+  character(len=17)                      :: field_numbers(27)                 = ''                                                                                                                                                                                                                                                                                                              ! those of the shape that are fields, all of them when blank
   real(dp)         , parameter           :: given_thickness                   = 6.0_dp                                                                                                                                                                                                                                                                                                          ! of the skin, in mm
   real(dp)                               :: flight_values(13), flight_reference(13, num_questions), tolerance(13, num_questions), tip_reference(3, 2, 6:num_questions)
 
@@ -374,21 +374,21 @@ program airplane
 
   allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 2, 6, 0))
 
-  ! The unknowns that every flight has, with the mass in t
-  attack          = design % unknown('attack')
-  elevator        = design % unknown('elevator')
-  thrust          = design % unknown('thrust')
-  mass            = design % unknown('mass')
-  mass_aft        = design % unknown('mass_aft')
-  mass_up         = design % unknown('mass_up')
-  forward_change  = design % unknown('forward_change')
-  upward_change   = design % unknown('upward_change')
-  pitching_change = design % unknown('pitching_change')
-  skin_area       = design % unknown('skin_area')
-  skin_area_aft   = design % unknown('skin_area_aft')
-  skin_area_up    = design % unknown('skin_area_up')
-  skin_thickness  = design % unknown('skin_thickness')
-  mean_chord      = design % unknown('mean_chord')
+  ! The fields that every flight has, with the mass in t
+  attack          = design % field('attack')
+  elevator        = design % field('elevator')
+  thrust          = design % field('thrust')
+  mass            = design % field('mass')
+  mass_aft        = design % field('mass_aft')
+  mass_up         = design % field('mass_up')
+  forward_change  = design % field('forward_change')
+  upward_change   = design % field('upward_change')
+  pitching_change = design % field('pitching_change')
+  skin_area       = design % field('skin_area')
+  skin_area_aft   = design % field('skin_area_aft')
+  skin_area_up    = design % field('skin_area_up')
+  skin_thickness  = design % field('skin_thickness')
+  mean_chord      = design % field('mean_chord')
 
   ! The references of the flights: the drag, the balance, and the
   ! derivatives of the drag or the shape
@@ -456,7 +456,7 @@ program airplane
   stages: do stage = 1, 2
 
      deallocate(problem)
-     problem = integral(skin + design % unknown('volume_multiplier') * (volume - whole_volume), square) + laws
+     problem = integral(skin + design % field('volume_multiplier') * (volume - whole_volume), square) + laws
      call fix_numbers()
 
      call bound_depths(2)
@@ -468,8 +468,8 @@ program airplane
   free_numbers = ''
 
   stationary_values(1) = total(integral(skin, square), former)
-  stationary_values(2) = total(design % unknown('fuselage_length'), former)
-  stationary_values(3) = total(design % unknown('fuselage_radius'), former)
+  stationary_values(2) = total(design % field('fuselage_length'), former)
+  stationary_values(3) = total(design % field('fuselage_radius'), former)
   print '(a, 2f15.8, a, 2f14.9)', ' the skin, given and least', given_skin, stationary_values(1), '   length and radius', stationary_values(2:)
 
   if (abs(stationary_values(1) / 792.9277441_dp - 1) > 2.0e-4_dp) error stop ' FAIL : the least skin'
@@ -493,8 +493,8 @@ program airplane
 
   end do flights
 
-  unknown_numbers = ''
-  free_numbers    = ''
+  field_numbers = ''
+  free_numbers  = ''
 
   call check_airplanes()
 
@@ -549,7 +549,7 @@ contains
 
     joints: do part = 1, num_joints
        corners: do edge = 1, 4
-          given_depth(edge, part) = total(design % unknown(depth_name(edge, part)), former)
+          given_depth(edge, part) = total(design % field(depth_name(edge, part)), former)
        end do corners
 
        print '(a, 4f12.6)', ' the depth of the ' // surfaces(joint_surface(part)) // ' in the ' // joint_host(part), given_depth(:, part)
@@ -601,7 +601,7 @@ contains
 
   !=====================================================================!
   ! States the volume, the skin and the laws of the joints, with a guess
-  ! of each unknown.
+  ! of each field.
   !=====================================================================!
 
   impure subroutine state_airplane()
@@ -755,7 +755,7 @@ contains
     class(field)    , allocatable :: angle, relative, sine_square, joint, law, chord, narrowing, thickness, axial, height, slope_aft, slope_sideways, slope_up
 
     label       = trim(surfaces(joint_surface(part))) // '_' // trim(joint_host(part))
-    joint       = square % unknown(label)
+    joint       = square % field(label)
     angle       = half_turn / 2 * x
     sine_square = sine(angle) ** 2
     relative    = (2.0_dp * y - 1.0_dp) * sine(angle) * cosine(angle) ** 3
@@ -765,12 +765,12 @@ contains
     ! A sum of laws starts from its first
     sums: if (part == 1) then
 
-       laws  = square % unknown('lambda_' // label) * square % residual(law)
+       laws  = square % field('lambda_' // label) * square % residual(law)
        guess = square % residual(joint - near_distance(part, given_airplane))
 
     else
 
-       call laws % add(square % unknown('lambda_' // label) * square % residual(law))
+       call laws % add(square % field('lambda_' // label) * square % residual(law))
        call guess % add(square % residual(joint - near_distance(part, given_airplane)))
 
     end if sums
@@ -819,8 +819,8 @@ contains
     relative    = sin(angle) * cos(angle) ** 3 * span ** 0
 
     call state_law(part, distance, sine_square, relative, axial, height, law, slope_aft, slope_sideways, slope_up)
-    call laws % add(design % unknown('nu_' // name) * design % residual(design % unknown(name) + law))
-    call guess % add(design % residual(design % unknown(name) - 1.0_dp))
+    call laws % add(design % field('nu_' // name) * design % residual(design % field(name) + law))
+    call guess % add(design % residual(design % field(name) - 1.0_dp))
 
   end subroutine add_depth
 
@@ -1029,12 +1029,12 @@ contains
 
     label       = trim(surfaces(joint_surface(part))) // '_' // trim(joint_host(part)) // '_edge'
     angle       = half_turn * (x - 0.5_dp)
-    edge        = reach % unknown(label)
+    edge        = reach % field(label)
     sine_square = sine(angle) ** 2
     relative    = sine(angle) * cosine(angle) ** 3
 
     call state_law(part, edge, sine_square, relative, axial, height, law, slope_aft, slope_sideways, slope_up)
-    call laws % add(reach % unknown('lambda_' // label) * reach % residual(law))
+    call laws % add(reach % field('lambda_' // label) * reach % residual(law))
     call guess % add(reach % residual(edge - near_distance(part, given_airplane)))
 
   end subroutine add_edge
@@ -1059,7 +1059,7 @@ contains
     last  = findloc(joint_surface(:num_joints), part, 1, back = .true.)
 
     ! A blended wing has no joint, and starts in the middle
-    if (first > 0) edge = reach % unknown(name // '_' // trim(joint_host(first)) // '_edge')
+    if (first > 0) edge = reach % field(name // '_' // trim(joint_host(first)) // '_edge')
     if (first == 0) edge = 0.0_dp * x
 
     ends: if (first == last) then
@@ -1073,7 +1073,7 @@ contains
 
     else
 
-       outside       = reach % unknown(name // '_' // trim(joint_host(last)) // '_edge') - edge
+       outside       = reach % field(name // '_' // trim(joint_host(last)) // '_edge') - edge
        distance      = edge + outside * y
        stretch       = 1.0_dp * outside
        closing       = y ** 0
@@ -1114,7 +1114,7 @@ contains
     class(field)    , allocatable :: slope_aft, slope_sideways, slope_up, lateral_slope, crossing
 
     name        = trim(surfaces(joint_surface(part)))
-    joint       = square % unknown(name // '_' // trim(joint_host(part)))
+    joint       = square % field(name // '_' // trim(joint_host(part)))
     angle       = half_turn / 2 * x
     sine_square = sine(angle) ** 2
     relative    = (2.0_dp * y - 1.0_dp) * sine(angle) * cosine(angle) ** 3
@@ -1184,18 +1184,18 @@ contains
     real(dp)        , intent(in) :: given
     integer                      :: entry
 
-    if (.not. is_unknown(name)) return
+    if (.not. is_field(name)) return
 
     entry = findloc(free_numbers == name, .true., 1)
 
     ! The guess has the number at its start already
     freedom: if (entry == 0) then
 
-       call guess % add(design % residual(design % unknown(name) - given))
-       call problem % add(design % unknown('kappa_' // name) * design % residual(design % unknown(name) - given))
+       call guess % add(design % residual(design % field(name) - given))
+       call problem % add(design % field('kappa_' // name) * design % residual(design % field(name) - given))
 
     else if (entry <= num_fixed(stage)) then
-       call problem % add(design % unknown('kappa_' // name) * design % residual(design % unknown(name) - start_values(entry)))
+       call problem % add(design % field('kappa_' // name) * design % residual(design % field(name) - start_values(entry)))
     end if freedom
 
   end subroutine fix_number
@@ -1211,8 +1211,8 @@ contains
     class(field)    , intent(in) :: excess
     logical         , intent(in) :: is_active
 
-    if (stage == 1 .and. is_active) call problem % add(design % unknown('bound_' // trim(name)) * design % residual(excess))
-    if (stage == 2) call problem % add(design % unknown('bound_' // trim(name)) * design % inequality(excess))
+    if (stage == 1 .and. is_active) call problem % add(design % field('bound_' // trim(name)) * design % residual(excess))
+    if (stage == 2) call problem % add(design % field('bound_' // trim(name)) * design % inequality(excess))
 
   end subroutine add_bound
 
@@ -1228,7 +1228,7 @@ contains
 
     joints: do part = 1, num_joints
        corners: do edge = 1, 4
-          call add_bound(depth_name(edge, part), 0.5_dp - design % unknown(depth_name(edge, part)) / given_depth(edge, part), part == active_part .and. edge == 2)
+          call add_bound(depth_name(edge, part), 0.5_dp - design % field(depth_name(edge, part)) / given_depth(edge, part), part == active_part .and. edge == 2)
        end do corners
     end do joints
 
@@ -1262,7 +1262,7 @@ contains
 
     class(field), allocatable :: solution
 
-    solution = problem % unknowns()
+    solution = problem % fields()
 
     if (allocated(former)) call problem % minimize(solution, guess = former)
     if (.not. allocated(former)) call problem % minimize(solution, guess = guess)
@@ -1286,13 +1286,13 @@ contains
 
     round_bodies: do part = 1, num_bodies
        body_entries: do entry = 1, 6
-          if (has_body(part)) body_slope(entry, part) = -total(design % unknown('kappa_' // trim(bodies(part)) // '_' // trim(body_numbers(entry))), former)
+          if (has_body(part)) body_slope(entry, part) = -total(design % field('kappa_' // trim(bodies(part)) // '_' // trim(body_numbers(entry))), former)
        end do body_entries
     end do round_bodies
 
     all_surfaces: do part = 1, num_surfaces
        surface_entries: do entry = 1, 9
-          if (has_surface(part)) surface_slope(entry, part) = -total(design % unknown('kappa_' // trim(surfaces(part)) // '_' // trim(surface_numbers(entry))), former)
+          if (has_surface(part)) surface_slope(entry, part) = -total(design % field('kappa_' // trim(surfaces(part)) // '_' // trim(surface_numbers(entry))), former)
        end do surface_entries
     end do all_surfaces
 
@@ -1343,7 +1343,7 @@ contains
        growth       = sum(given_bodies * body_slope) + sum(given_surfaces * surface_slope)
 
        middle: do entry = 1, 4
-          if (is_blended) growth = growth - given_middle(entry) * total(design % unknown('kappa_' // trim(middle_numbers(entry))), former)
+          if (is_blended) growth = growth - given_middle(entry) * total(design % field('kappa_' // trim(middle_numbers(entry))), former)
        end do middle
 
        print '(a, 2f16.7)', ' the volume and its growth, ' // airplanes(given_airplane), whole_volume, growth
@@ -1482,20 +1482,20 @@ contains
   end subroutine set_airplane
 
   !=====================================================================!
-  ! Whether a number of the shape is an unknown, so that a derivative
-  ! by it is found. Only the first flight asks for all of them.
+  ! Whether a number of the shape is a field, so that a derivative
+  ! by it is computed. Only the first flight asks for all of them.
   !=====================================================================!
 
-  pure logical function is_unknown(name)
+  pure logical function is_field(name)
 
     character(len=*), intent(in) :: name
 
-    is_unknown = all(unknown_numbers == '') .or. any(unknown_numbers == name)
+    is_field = all(field_numbers == '') .or. any(field_numbers == name)
 
-  end function is_unknown
+  end function is_field
 
   !=====================================================================!
-  ! A number of the shape: an unknown, or its given value.
+  ! A number of the shape: a field, or its given value.
   !=====================================================================!
 
   impure function shape_number(name) result(number)
@@ -1504,12 +1504,12 @@ contains
     class(field)    , allocatable :: number
     integer                       :: part, entry
 
-    unknowns: if (is_unknown(name)) then
+    fields: if (is_field(name)) then
 
-       number = design % unknown(name)
+       number = design % field(name)
        return
 
-    end if unknowns
+    end if fields
 
     round_bodies: do part = 1, num_bodies
 
@@ -1574,21 +1574,21 @@ contains
     call state_airplane()
 
     ! The area of the skin and its moments, as numbers of the design
-    skin_laws = design % unknown('nu_skin') * (skin_area - skin)
-    call skin_laws % add(design % unknown('nu_skin_aft') * (skin_area_aft - skin_aft))
-    call skin_laws % add(design % unknown('nu_skin_up') * (skin_area_up - skin_up))
+    skin_laws = design % field('nu_skin') * (skin_area - skin)
+    call skin_laws % add(design % field('nu_skin_aft') * (skin_area_aft - skin_aft))
+    call skin_laws % add(design % field('nu_skin_up') * (skin_area_up - skin_up))
 
     ! Only a symmetric flight has the changes with the attack
     numbers: do item = 1, merge(9, 7, is_symmetric(question))
-       call guess % add(design % residual(design % unknown(trim(guess_names(item))) - guess_values(item, merge(2, 1, is_blended))))
+       call guess % add(design % residual(design % field(trim(guess_names(item))) - guess_values(item, merge(2, 1, is_blended))))
     end do numbers
 
     starts: do item = 1, count(free_numbers /= '')
-       call guess % add(design % residual(design % unknown(trim(free_numbers(item))) - start_values(item)))
+       call guess % add(design % residual(design % field(trim(free_numbers(item))) - start_values(item)))
     end do starts
 
     ! The volume, where the shape is free and has to keep it
-    if (question == num_questions) call skin_laws % add(design % unknown('nu_volume') * (design % unknown('volume') - volume))
+    if (question == num_questions) call skin_laws % add(design % field('nu_volume') * (design % field('volume') - volume))
 
   end subroutine state_guess
 
@@ -1667,7 +1667,7 @@ contains
 
     end select questions
 
-    if (question > 1) unknown_numbers = [character(len=17) :: printed_numbers, 'engine_front', 'pylon_front', free_numbers]
+    if (question > 1) field_numbers = [character(len=17) :: printed_numbers, 'engine_front', 'pylon_front', free_numbers]
 
   end subroutine set_question
 
@@ -1679,7 +1679,7 @@ contains
 
     conditions: select case (question)
     case (4)
-       if (stage == 2) call problem % add(design % unknown('rudder_multiplier') * design % residual(design % unknown('rudder') - given_rudder))
+       if (stage == 2) call problem % add(design % field('rudder_multiplier') * design % residual(design % field('rudder') - given_rudder))
     case (5)
 
        ! The engines and the pylons move with the wing
@@ -1688,15 +1688,15 @@ contains
        call add_bound('stability', stability, .true.)
 
     case (9)
-       call add_bound('stress', design % unknown('stress_square') - 1.0_dp, .true.)
+       call add_bound('stress', design % field('stress_square') - 1.0_dp, .true.)
     case (11)
 
        call add_followers()
        call bound_numbers()
        call bound_depths(3)
        call add_bound('stability', stability, .true.)
-       call add_bound('volume', 1.0_dp - design % unknown('volume') / whole_volume, .true.)
-       call add_bound('stress', design % unknown('stress_power') - 1.0_dp, .false.)
+       call add_bound('volume', 1.0_dp - design % field('volume') / whole_volume, .true.)
+       call add_bound('stress', design % field('stress_power') - 1.0_dp, .false.)
        call add_bound('lift', gravity / most_lift * mass / (mean_chord * shape_number('wing_span')) - 1.0_dp, .false.)
 
     end select conditions
@@ -1712,7 +1712,7 @@ contains
     character(len=*), intent(in) :: name
     class(field)    , intent(in) :: equation
 
-    call problem % add(design % unknown('kappa_' // name) * design % residual(shape_number(name) - equation))
+    call problem % add(design % field('kappa_' // name) * design % residual(shape_number(name) - equation))
 
   end subroutine add_follower
 
@@ -1767,8 +1767,8 @@ contains
 
     entries: do entry = 1, num_shape_numbers
 
-       if (least_values(entry) > 0.0_dp) call add_bound('least_' // shape_names(entry), 1.0_dp - design % unknown(trim(shape_names(entry))) / least_values(entry), .not. shape_values(entry) > least_values(entry))
-       if (largest_values(entry) > 0.0_dp) call add_bound('largest_' // shape_names(entry), design % unknown(trim(shape_names(entry))) / largest_values(entry) - 1.0_dp, .not. shape_values(entry) < largest_values(entry))
+       if (least_values(entry) > 0.0_dp) call add_bound('least_' // shape_names(entry), 1.0_dp - design % field(trim(shape_names(entry))) / least_values(entry), .not. shape_values(entry) > least_values(entry))
+       if (largest_values(entry) > 0.0_dp) call add_bound('largest_' // shape_names(entry), design % field(trim(shape_names(entry))) / largest_values(entry) - 1.0_dp, .not. shape_values(entry) < largest_values(entry))
 
     end do entries
 
@@ -1796,7 +1796,7 @@ contains
 
     else
 
-       bank        = design % unknown('bank')
+       bank        = design % field('bank')
        weight_aft  = cosine(bank) * sine(attack) - sin(sideslip(question)) * sine(bank) * cosine(attack)
        weight_side = cos(sideslip(question)) * sine(bank)
        weight_up   = -1.0_dp * cosine(bank) * cosine(attack) - sin(sideslip(question)) * sine(bank) * sine(attack)
@@ -1827,31 +1827,31 @@ contains
     cabin_length  = shape_number(trim(merge('wing_length    ', 'fuselage_length', is_blended)))
     cabin_level   = shape_number(trim(merge('wing_level     ', 'fuselage_height', is_blended)))
 
-    call density % add(design % unknown('nu_mass') * (mass - payload - engines - skin_mass * skin_thickness * skin_area))
-    call density % add(design % unknown('nu_aft') * (mass_aft - payload * (cabin_front + shape_number('payload_place') * cabin_length) &
+    call density % add(design % field('nu_mass') * (mass - payload - engines - skin_mass * skin_thickness * skin_area))
+    call density % add(design % field('nu_aft') * (mass_aft - payload * (cabin_front + shape_number('payload_place') * cabin_length) &
          & - engines * (shape_number('engine_front') + 0.5_dp * shape_number('engine_length')) - skin_mass * skin_thickness * skin_area_aft))
-    call density % add(design % unknown('nu_up') * (mass_up - payload * cabin_level - engines * engine_height - skin_mass * skin_thickness * skin_area_up))
+    call density % add(design % field('nu_up') * (mass_up - payload * cabin_level - engines * engine_height - skin_mass * skin_thickness * skin_area_up))
 
     ! The forces aft and up, and the moment that lifts the nose
-    call density % add(design % unknown('nu_forward') * (forward + friction * skin_area * flow_aft + gravity * mass * weight_aft - thrust))
-    call density % add(design % unknown('nu_upward') * (upward + friction * skin_area * flow_up + gravity * mass * weight_up))
-    call density % add(design % unknown('nu_pitching') * (pitching + friction * (skin_area_up * flow_aft - skin_area_aft * flow_up) &
+    call density % add(design % field('nu_forward') * (forward + friction * skin_area * flow_aft + gravity * mass * weight_aft - thrust))
+    call density % add(design % field('nu_upward') * (upward + friction * skin_area * flow_up + gravity * mass * weight_up))
+    call density % add(design % field('nu_pitching') * (pitching + friction * (skin_area_up * flow_aft - skin_area_aft * flow_up) &
          & + gravity * (mass_up * weight_aft - mass_aft * weight_up) - engine_height * thrust))
 
     changes: if (is_symmetric(question)) then
 
        ! Their change with the angle of attack
-       call density % add(design % unknown('mu_forward') * (forward_change - forward_slope + friction * skin_area * flow_up))
-       call density % add(design % unknown('mu_upward') * (upward_change - upward_slope - friction * skin_area * flow_aft))
-       call density % add(design % unknown('mu_pitching') * (pitching_change - pitching_slope + friction * (skin_area_up * flow_up + skin_area_aft * flow_aft)))
+       call density % add(design % field('mu_forward') * (forward_change - forward_slope + friction * skin_area * flow_up))
+       call density % add(design % field('mu_upward') * (upward_change - upward_slope - friction * skin_area * flow_aft))
+       call density % add(design % field('mu_pitching') * (pitching_change - pitching_slope + friction * (skin_area_up * flow_up + skin_area_aft * flow_aft)))
        deallocate(forward_slope, upward_slope, pitching_slope)
 
     else
 
        ! The force to starboard, and the moments that roll and yaw
-       call density % add(design % unknown('nu_sideways') * (sideways + friction * sin(sideslip(question)) * skin_area + gravity * mass * weight_side))
-       call density % add(design % unknown('nu_rolling') * (rolling - friction * sin(sideslip(question)) * skin_area_up - gravity * mass_up * weight_side))
-       call density % add(design % unknown('nu_yawing') * (yawing + friction * sin(sideslip(question)) * skin_area_aft &
+       call density % add(design % field('nu_sideways') * (sideways + friction * sin(sideslip(question)) * skin_area + gravity * mass * weight_side))
+       call density % add(design % field('nu_rolling') * (rolling - friction * sin(sideslip(question)) * skin_area_up - gravity * mass_up * weight_side))
+       call density % add(design % field('nu_yawing') * (yawing + friction * sin(sideslip(question)) * skin_area_aft &
             & + gravity * mass_aft * weight_side - merge(1.0_dp, 0.0_dp, is_port(question)) * engine_side * thrust))
        deallocate(sideways, rolling, yawing, weight_side)
 
@@ -1928,7 +1928,7 @@ contains
     case (1)
 
        ! Without a tail the outer wing is the elevator too
-       if (.not. is_symmetric(question)) call angle % add(side * design % unknown('aileron') * place ** 2 * (1.5_dp - place))
+       if (.not. is_symmetric(question)) call angle % add(side * design % field('aileron') * place ** 2 * (1.5_dp - place))
        if (.not. has_surface(2)) call angle % add(elevator * place ** 2 * (1.5_dp - place))
        if (is_elastic(question)) call add_beam(trim(halves(merge(1, 2, side > 0))), span, aft, line_aft, normal_side, normal_up, incline, local_chord, thickness, lift, angle)
 
@@ -1940,7 +1940,7 @@ contains
        call downwash % add(series('wing_lift_', 1, wake, largest, step) / (2.0_dp * wing_span))
 
     case (3)
-       if (.not. is_symmetric(question)) call angle % add(0.5_dp * design % unknown('rudder'))
+       if (.not. is_symmetric(question)) call angle % add(0.5_dp * design % field('rudder'))
     end select controls
 
     ! The circulation is that of the angle of the section to the air
@@ -1961,7 +1961,7 @@ contains
     planes: if (is_symmetric(question)) then
 
        ! The mean chord of the wing
-       if (item == 1) call circulation_laws % add(design % unknown('nu_mean_chord') * (mean_chord - quarter_turn * sine_place * local_chord))
+       if (item == 1) call circulation_laws % add(design % field('nu_mean_chord') * (mean_chord - quarter_turn * sine_place * local_chord))
 
        ! The change of the forces with the angle of attack
        lift_change     = sine_place * series(name // '_change_', 0, place, largest, step)
@@ -2030,25 +2030,25 @@ contains
 
     if (.not. is_symmetric(question)) call weight % add(normal_side * weight_side)
 
-    shear  = omega % unknown('shear' // half)
-    moment = omega % unknown('moment' // half)
-    torque = omega % unknown('torque' // half)
-    tilt   = omega % unknown('tilt' // half)
-    twist  = omega % unknown('twist' // half)
+    shear  = omega % field('shear' // half)
+    moment = omega % field('moment' // half)
+    torque = omega % field('torque' // half)
+    tilt   = omega % field('tilt' // half)
+    twist  = omega % field('twist' // half)
 
     ! From the tip, where x is 0: the load, summed
-    call laws % add(omega % unknown('lambda_shear' // half) * omega % residual(shear % derivative(x) - measure * (air + 2 * skin_mass * gravity * skin_thickness * local_chord * weight)) &
-         & + omega % unknown('lambda_moment' // half) * omega % residual(moment % derivative(x) - stretch * shear) &
-         & + omega % unknown('lambda_torque' // half) * omega % residual(torque % derivative(x) - measure * air * (root_aft + aft_run * place - aft) * span / length))
-    call laws % add(tip_section % unknown('tip_shear' // half) * tip_section % residual(shear))
-    call laws % add(tip_section % unknown('tip_moment' // half) * tip_section % residual(moment))
-    call laws % add(tip_section % unknown('tip_torque' // half) * tip_section % residual(torque))
+    call laws % add(omega % field('lambda_shear' // half) * omega % residual(shear % derivative(x) - measure * (air + 2 * skin_mass * gravity * skin_thickness * local_chord * weight)) &
+         & + omega % field('lambda_moment' // half) * omega % residual(moment % derivative(x) - stretch * shear) &
+         & + omega % field('lambda_torque' // half) * omega % residual(torque % derivative(x) - measure * air * (root_aft + aft_run * place - aft) * span / length))
+    call laws % add(tip_section % field('tip_shear' // half) * tip_section % residual(shear))
+    call laws % add(tip_section % field('tip_moment' // half) * tip_section % residual(moment))
+    call laws % add(tip_section % field('tip_torque' // half) * tip_section % residual(torque))
 
     ! From the middle, where x is 1: the angles
-    call laws % add(omega % unknown('lambda_tilt' // half) * omega % residual(tilt % derivative(x) + stretch * moment / bending))
-    call laws % add(omega % unknown('lambda_twist' // half) * omega % residual(twist % derivative(x) + torsion_ratio * stretch * torque / bending))
-    call laws % add(root_section % unknown('root_tilt' // half) * root_section % residual(tilt))
-    call laws % add(root_section % unknown('root_twist' // half) * root_section % residual(twist))
+    call laws % add(omega % field('lambda_tilt' // half) * omega % residual(tilt % derivative(x) + stretch * moment / bending))
+    call laws % add(omega % field('lambda_twist' // half) * omega % residual(twist % derivative(x) + torsion_ratio * stretch * torque / bending))
+    call laws % add(root_section % field('root_tilt' // half) * root_section % residual(tilt))
+    call laws % add(root_section % field('root_twist' // half) * root_section % residual(twist))
 
     ! The square of the stress, over that of the largest allowed: the
     ! bending where a section is highest, and the torsion
@@ -2059,16 +2059,16 @@ contains
     ! wing it is not, and the number is the mean of its fourth power
     places: if (is_blended) then
 
-       call laws % add(omega % unknown('lambda_stress' // half) * omega % residual(omega % unknown('stress' // half) - stress))
-       call collect(circulation_laws, design % unknown('nu_stress_power' // half) * (design % unknown('stress_power' // half) - omega % unknown('stress' // half) ** 4))
+       call laws % add(omega % field('lambda_stress' // half) * omega % residual(omega % field('stress' // half) - stress))
+       call collect(circulation_laws, design % field('nu_stress_power' // half) * (design % field('stress_power' // half) - omega % field('stress' // half) ** 4))
 
     else
-       call laws % add(root_section % unknown('root_stress' // half) * root_section % residual(design % unknown('stress_square' // half) - stress))
+       call laws % add(root_section % field('root_stress' // half) * root_section % residual(design % field('stress_square' // half) - stress))
     end if places
 
     ! How far its tip goes up, and by how much it turns
-    call collect(circulation_laws, design % unknown('nu_tip_rise' // half) * (design % unknown('tip_rise' // half) - stretch * tilt))
-    call collect(circulation_laws, design % unknown('nu_tip_turn' // half) * (design % unknown('tip_turn' // half) - torsion_ratio * stretch * torque / bending))
+    call collect(circulation_laws, design % field('nu_tip_rise' // half) * (design % field('tip_rise' // half) - stretch * tilt))
+    call collect(circulation_laws, design % field('nu_tip_turn' // half) * (design % field('tip_turn' // half) - torsion_ratio * stretch * torque / bending))
 
     ! A wing that runs aft turns down where it bends up
     call angle % add(span / length * twist - aft_run / length * tilt)
@@ -2114,9 +2114,9 @@ contains
 
        if (is_symmetric(question) .and. item > 3 .and. item < 7) cycle values
 
-       if (item < 7) flight_values(item + 1) = total(design % unknown(trim(balance(min(item, 6)))), former)
-       if (item > 6 .and. is_given) flight_values(item + 1) = -total(design % unknown('kappa_' // trim(printed_numbers(max(item, 7) - 6))), former)
-       if (item > 6 .and. .not. is_given) flight_values(item + 1) = total(design % unknown(trim(printed_numbers(max(item, 7) - 6))), former)
+       if (item < 7) flight_values(item + 1) = total(design % field(trim(balance(min(item, 6)))), former)
+       if (item > 6 .and. is_given) flight_values(item + 1) = -total(design % field('kappa_' // trim(printed_numbers(max(item, 7) - 6))), former)
+       if (item > 6 .and. .not. is_given) flight_values(item + 1) = total(design % field(trim(printed_numbers(max(item, 7) - 6))), former)
 
     end do values
 
@@ -2130,11 +2130,11 @@ contains
 
        half = trim(halves(item))
 
-       if (is_blended) stress = omega % unknown('stress' // half)
-       if (.not. is_blended) stress = design % unknown('stress_square' // half)
+       if (is_blended) stress = omega % field('stress' // half)
+       if (.not. is_blended) stress = design % field('stress_square' // half)
 
        amounts = stress % value(former)
-       tip     = [total(design % unknown('tip_rise' // half), former), total(design % unknown('tip_turn' // half), former), sqrt(maxval(amounts % values()))]
+       tip     = [total(design % field('tip_rise' // half), former), total(design % field('tip_turn' // half), former), sqrt(maxval(amounts % values()))]
        print '(a, 3f12.8)', merge('   the tip goes up and turns by, and the stress', '   the same of the port half                   ', item == 1), tip
 
        if (any(abs(tip / tip_reference(:, item, question) - 1) > 1.0e-2_dp)) error stop ' FAIL : the bending of the wing'
@@ -2153,7 +2153,7 @@ contains
     end if margins
 
     shapes: do item = 1, count(free_numbers /= '')
-       if (.not. any(printed_numbers == free_numbers(item))) print '(a, f14.8)', '   ' // free_numbers(item), total(design % unknown(trim(free_numbers(item))), former)
+       if (.not. any(printed_numbers == free_numbers(item))) print '(a, f14.8)', '   ' // free_numbers(item), total(design % field(trim(free_numbers(item))), former)
     end do shapes
 
     if (any(abs(flight_values - flight_reference(:, question)) > tolerance(:, question))) error stop ' FAIL : the balance of the airplane'
@@ -2168,7 +2168,7 @@ contains
 
   impure function series(name, power, given_place, largest, step) result(total)
 
-    character(len=*), intent(in)  :: name      ! of the unknowns, before the number of the mode
+    character(len=*), intent(in)  :: name      ! of the fields, before the number of the mode
     integer         , intent(in)  :: power     ! of m
     class(field)    , intent(in)  :: given_place
     integer         , intent(in)  :: largest   ! m
@@ -2191,7 +2191,7 @@ contains
        modes: do mode = term + 1, largest, 2
 
           write(digits, '(i0)') mode
-          call collect(coefficient, factor(term, mode) * real(mode, dp) ** power * design % unknown(name // trim(digits)))
+          call collect(coefficient, factor(term, mode) * real(mode, dp) ** power * design % field(name // trim(digits)))
 
        end do modes
 

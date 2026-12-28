@@ -22,7 +22,7 @@ module operation_discrete_field
   !=====================================================================!
   ! Type that models a discrete field, the restriction of a field onto
   ! points: its coefficients in a nodal basis. An expression has none
-  ! until its unknowns have values, so the operators act on the
+  ! until its fields have values, so the operators act on the
   ! expression that was restricted. What is not an operation on the
   ! numbers is that of the field prolonged, restricted back.
   !=====================================================================!
@@ -71,7 +71,7 @@ module operation_discrete_field
      procedure :: portion_integral => discrete_integral
      procedure :: projection_error => discrete_projection_error
      procedure :: coordinate       => discrete_coordinate
-     procedure :: unknown          => discrete_unknown
+     procedure :: field            => discrete_manifold_field
      procedure :: normal           => discrete_normal
      procedure :: residual         => discrete_law
      procedure :: bound            => discrete_bound
@@ -182,7 +182,7 @@ contains
 
           if (other % differentiated) error stop 'discrete_transform: some numbers are derivatives, not values at the points'
           if (allocated(this % numbers) .neqv. allocated(other % numbers)) &
-               & error stop 'discrete_transform: that of the numbers of unknowns and an expression is not written yet'
+               & error stop 'discrete_transform: that of the numbers of fields and an expression is not written yet'
 
           call operand % append_leaf(COORDINATE, 'second')
           call formula % transform(operation, other = operand)
@@ -262,7 +262,7 @@ contains
   end function discrete_equals
 
   !=====================================================================!
-  ! The partial derivative of this discrete field in an unknown.
+  ! The partial derivative of this discrete field in another field.
   !=====================================================================!
 
   impure function discrete_partial(this, solution) result(gradient)
@@ -279,7 +279,7 @@ contains
   end function discrete_partial
 
   !=====================================================================!
-  ! This discrete field, where its unknowns have the values of those of
+  ! This discrete field, where its fields have the values of those of
   ! the solution.
   !=====================================================================!
 
@@ -297,7 +297,7 @@ contains
   end function discrete_value
 
   !=====================================================================!
-  ! Gives the unknowns of the solution the values of this discrete
+  ! Gives the fields of the solution the values of this discrete
   ! field: those of the field that it was restricted from.
   !=====================================================================!
 
@@ -315,7 +315,7 @@ contains
   end subroutine discrete_provide_values
 
   !=====================================================================!
-  ! Gives the unknowns of the solution the values where these laws
+  ! Gives the fields of the solution the values where these laws
   ! hold.
   !=====================================================================!
 
@@ -421,20 +421,20 @@ contains
   end function discrete_coordinate
 
   !=====================================================================!
-  ! An unknown of the discrete manifold, by its name.
+  ! A field of the discrete manifold, by its name.
   !=====================================================================!
 
-  impure function discrete_unknown(this, name, num_components) result(unknown)
+  impure function discrete_manifold_field(this, name, num_components) result(quantity)
 
     class(discrete_manifold), intent(in), target   :: this
     character(len=*)        , intent(in)           :: name
     integer                 , intent(in), optional :: num_components
-    class(field)            , allocatable          :: unknown, whole
+    class(field)            , allocatable          :: quantity, whole
 
-    allocate(whole, source = this % origin % unknown(name, num_components))
-    allocate(unknown, source = whole % restriction(this))
+    allocate(whole, source = this % origin % field(name, num_components))
+    allocate(quantity, source = whole % restriction(this))
 
-  end function discrete_unknown
+  end function discrete_manifold_field
 
   !=====================================================================!
   ! The points of the discrete manifold at given coordinates.

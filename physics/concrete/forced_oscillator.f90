@@ -40,13 +40,13 @@ program forced_oscillator
   omega   = time % slice(time % inequality(-instant) + time % inequality(instant - final_time))
   first   = omega % slice(instant)
 
-  ! The unknowns: the motion, the frequency, and the multipliers
-  u         = omega % unknown('u')
-  frequency = design % unknown('w')
-  lambda    = omega % unknown('lambda')
-  nu        = first % unknown('nu')
-  mu        = first % unknown('mu')
-  kappa     = design % unknown('kappa')
+  ! The fields: the motion, the frequency, and the multipliers
+  u         = omega % field('u')
+  frequency = design % field('w')
+  lambda    = omega % field('lambda')
+  nu        = first % field('nu')
+  mu        = first % field('mu')
+  kappa     = design % field('kappa')
 
   print '(a)', ' forced oscillator, the errors of the objective and of its derivative in the frequency'
 
@@ -66,7 +66,7 @@ program forced_oscillator
            if (allocated(omega % basis)) deallocate(omega % basis)
 
            allocate(omega % basis, source = polynomial(0.0_dp, final_time, 4 * 2 ** level, degree, 0))
-           solution = problem % unknowns()
+           solution = problem % fields()
            call problem % minimize(solution)
 
            amount = objective % value(solution)

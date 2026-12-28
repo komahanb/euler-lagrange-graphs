@@ -13,7 +13,7 @@
 ! The stop is a contact: the mass stays at the stop until it is pulled
 ! away. Its velocity jumps there, so the force is an impulse, and no
 ! force that is a function of time states it. The duration d of the
-! approach is an unknown instead, and the law that fixes it is that the
+! approach is a field instead, and the law that fixes it is that the
 ! mass is at the stop at its end. The time is t = d s, with s from 0 to
 ! 1. The impulse is what stops the mass: its velocity x' at the contact.
 ! At rest at the stop the gravity pulls the mass back, so the contact
@@ -56,12 +56,12 @@ program van_der_pol_pendulum
   first   = omega % slice(instant)
   last    = omega % slice(instant - 1.0_dp)
 
-  ! The unknowns, and the rates in time
-  x        = omega % unknown('x')
-  y        = omega % unknown('y')
-  reaction = omega % unknown('m')
-  duration = design % unknown('d')
-  kappa    = last % unknown('kappa')
+  ! The fields, and the rates in time
+  x        = omega % field('x')
+  y        = omega % field('y')
+  reaction = omega % field('m')
+  duration = design % field('d')
+  kappa    = last % field('kappa')
   x_rate   = x % derivative(instant) / duration
   y_rate   = y % derivative(instant) / duration
 
@@ -71,11 +71,11 @@ program van_der_pol_pendulum
   objective = integral(duration * (x_rate ** 2 + y_rate ** 2) / 2.0_dp, omega)
   impulse   = integral(x_rate, last)
 
-  problem = objective + omega % unknown('lambda_x') * omega % residual(x % derivative(instant, instant) / duration ** 2 + reaction * x + damping * y) &
-       & + omega % unknown('lambda_y') * omega % residual(y % derivative(instant, instant) / duration ** 2 + reaction * y + 1.0_dp - damping * x) &
-       & + omega % unknown('lambda_m') * omega % residual(circle % derivative(instant, instant)) &
-       & + first % unknown('nu_x') * first % residual(x - sin(first_angle)) + first % unknown('nu_y') * first % residual(y + cos(first_angle)) &
-       & + first % unknown('mu_x') * first % residual(x % derivative(instant)) + first % unknown('mu_y') * first % residual(y % derivative(instant)) &
+  problem = objective + omega % field('lambda_x') * omega % residual(x % derivative(instant, instant) / duration ** 2 + reaction * x + damping * y) &
+       & + omega % field('lambda_y') * omega % residual(y % derivative(instant, instant) / duration ** 2 + reaction * y + 1.0_dp - damping * x) &
+       & + omega % field('lambda_m') * omega % residual(circle % derivative(instant, instant)) &
+       & + first % field('nu_x') * first % residual(x - sin(first_angle)) + first % field('nu_y') * first % residual(y + cos(first_angle)) &
+       & + first % field('mu_x') * first % residual(x % derivative(instant)) + first % field('mu_y') * first % residual(y % derivative(instant)) &
        & + kappa * last % residual(x - stop_place)
 
   ! The first guess goes from the release to the stop, from rest
@@ -93,7 +93,7 @@ program van_der_pol_pendulum
         if (allocated(omega % basis)) deallocate(omega % basis)
 
         allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 4 * 2 ** level, degree, 0))
-        solution = problem % unknowns()
+        solution = problem % fields()
         call problem % minimize(solution, guess = guess)
 
         amount = objective % value(solution)

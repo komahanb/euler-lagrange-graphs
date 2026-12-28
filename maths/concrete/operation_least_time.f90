@@ -302,18 +302,18 @@ contains
   end subroutine preconditioner_entries
 
   !=====================================================================!
-  ! The extent of block a: the number of side-A members, the unknowns,
+  ! The extent of block a: the number of side-A members, the fields,
   ! that part a of the structure owns. The blocks are the first level
   ! of parts of the structure.
   !=====================================================================!
 
-  pure function extent(structure, row_block) result(num_unknowns)
+  pure function extent(structure, row_block) result(num_members)
 
     class(incidence_graph), intent(in) :: structure
     integer               , intent(in) :: row_block
-    integer(int64)                     :: num_unknowns
+    integer(int64)                     :: num_members
 
-    num_unknowns = size(structure % owned(GRAPH_SIDE_A, int(row_block, int64)), kind = int64)
+    num_members = size(structure % owned(GRAPH_SIDE_A, int(row_block, int64)), kind = int64)
 
   end function extent
 

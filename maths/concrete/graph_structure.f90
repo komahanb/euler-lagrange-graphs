@@ -1,6 +1,6 @@
 !=====================================================================!
 ! Module for the structure of anything that has connected members: the
-! unknowns of a Lagrangian and the entries that couple them, the parts
+! fields of a Lagrangian and the entries that couple them, the parts
 ! of a body and the joints where they meet, or the domains of a space
 ! and their interfaces. These differ in their members alone, so one type
 ! serves all.

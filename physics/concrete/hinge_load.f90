@@ -129,22 +129,22 @@ program hinge_load
   allocate(deck % basis, source = polynomial(0.0_dp, 1.0_dp, 1, 5, 0))
 
   ! The displacements, each named by its body and its direction
-  left_y    = side % unknown('left_y')
-  left_z    = side % unknown('left_z')
-  right_y   = side % unknown('right_y')
-  right_z   = side % unknown('right_z')
-  back_x    = back % unknown('back_x')
-  back_z    = back % unknown('back_z')
-  roof_x    = deck % unknown('roof_x')
-  roof_y    = deck % unknown('roof_y')
-  floor_x   = deck % unknown('floor_x')
-  floor_y   = deck % unknown('floor_y')
-  floor_z   = deck % unknown('floor_z')
-  front_x   = front % unknown('front_x')
-  front_z   = front % unknown('front_z')
-  wide_post = height % unknown('wide_post')
-  thin_post = height % unknown('thin_post')
-  header    = breadth % unknown('header')
+  left_y    = side % field('left_y')
+  left_z    = side % field('left_z')
+  right_y   = side % field('right_y')
+  right_z   = side % field('right_z')
+  back_x    = back % field('back_x')
+  back_z    = back % field('back_z')
+  roof_x    = deck % field('roof_x')
+  roof_y    = deck % field('roof_y')
+  floor_x   = deck % field('floor_x')
+  floor_y   = deck % field('floor_y')
+  floor_z   = deck % field('floor_z')
+  front_x   = front % field('front_x')
+  front_z   = front % field('front_z')
+  wide_post = height % field('wide_post')
+  thin_post = height % field('thin_post')
+  header    = breadth % field('header')
 
   ! The hinge stretches by the way from the edge of the wide post, which
   ! turns, to the edge of the door
@@ -168,7 +168,7 @@ program hinge_load
      call add_supports(low_ground(item))
 
      problem  = energy + laws
-     solution = problem % unknowns()
+     solution = problem % fields()
      call problem % minimize(solution, guess = rest)
 
      pull = 0.0_dp
@@ -185,7 +185,7 @@ program hinge_load
 
         if (allocated(amount)) deallocate(amount, foot_push)
 
-        foot_push   = design % unknown('push_' // foot_name(place))
+        foot_push   = design % field('push_' // foot_name(place))
         amount      = foot_push % value(solution)
         push(place) = sum(amount % values())
 
@@ -443,12 +443,12 @@ contains
     integer                              :: number
 
     corner = foot(1)
-    laws   = corner % unknown('hold_x') * corner % residual(floor_x)
-    call laws % add(corner % unknown('hold_y') * corner % residual(floor_y))
+    laws   = corner % field('hold_x') * corner % residual(floor_x)
+    call laws % add(corner % field('hold_y') * corner % residual(floor_y))
     deallocate(corner)
 
     corner = foot(2)
-    call laws % add(corner % unknown('hold_turn') * corner % residual(floor_x))
+    call laws % add(corner % field('hold_turn') * corner % residual(floor_x))
 
     feet: do number = 1, 4
 
@@ -457,13 +457,13 @@ contains
        if (allocated(foot_height)) deallocate(foot_height, foot_push)
 
        corner      = foot(number)
-       foot_height = design % unknown('height_' // foot_name(number))
-       foot_push   = design % unknown('push_' // foot_name(number))
+       foot_height = design % field('height_' // foot_name(number))
+       foot_push   = design % field('push_' // foot_name(number))
 
        sides: if (number <= 2) then
-          call laws % add(corner % unknown('frame_' // foot_name(number)) * corner % residual(left_z - foot_height))
+          call laws % add(corner % field('frame_' // foot_name(number)) * corner % residual(left_z - foot_height))
        else
-          call laws % add(corner % unknown('frame_' // foot_name(number)) * corner % residual(right_z - foot_height))
+          call laws % add(corner % field('frame_' // foot_name(number)) * corner % residual(right_z - foot_height))
        end if sides
 
        call laws % add(foot_push * design % inequality(-1.0_dp * foot_height - merge(depth, 0.0_dp, number == 1)))

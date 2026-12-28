@@ -180,7 +180,7 @@ module operation_field
 
   !=====================================================================!
   ! Type that models what a minimizer reports about the solution
-  ! besides its values (the unknowns and the multipliers): the
+  ! besides its values (the fields and the multipliers): the
   ! norm of the stationarity, the estimate of the discretization error
   ! in the objective, which is zero until a discretization estimates
   ! it, and the adjoint error that enrich found, zero when it is at
@@ -235,7 +235,7 @@ module operation_field
   ! cd it has one.
   !
   ! A field of a factor is a field of the product, constant along the
-  ! other factors, so an unknown of one coordinate alone is an unknown
+  ! other factors, so a field of one coordinate alone is a field
   ! of the factor that has this coordinate.
   !
   ! A manifold keeps the laws that its points satisfy, and they alone
@@ -291,7 +291,7 @@ module operation_field
 
      ! The fields of the manifold, and the laws stated on it
      procedure(coordinate_interface), deferred :: coordinate                          ! a coordinate, by its name
-     procedure(unknown_interface)   , deferred :: unknown                             ! an unknown, by its name
+     procedure(field_interface)     , deferred :: field                               ! a field, by its name
      procedure(normal_interface)    , deferred :: normal                              ! a component of its unit normal
      procedure(law_interface)       , deferred :: residual                            ! the law that an equation is zero here
      procedure                                 :: inequality => manifold_inequality   ! the law that it is at most zero here
@@ -368,8 +368,8 @@ module operation_field
   ! field. Both operands are on one manifold. Restriction keeps the
   ! operators: the restriction of left + right is the sum of the
   ! restrictions of left and right, and so for the other four. The
-  ! operators copy their operands, and a copy of an unknown is the same
-  ! unknown. A solver updates its fields in place, by add and multiply.
+  ! operators copy their operands, and a copy of a field is the same
+  ! field. A solver updates its fields in place, by add and multiply.
   !
   ! The specific procedures of the operators are private and not
   ! non_overridable: gfortran calls a non_overridable one through an
@@ -395,12 +395,12 @@ module operation_field
      procedure                                       :: equals          => field_equals            ! whether other is the same field
      procedure                                       :: derivative      => field_derivative        ! along one coordinate or several
      procedure(slope_interface)    , deferred        :: slope                                      ! along one coordinate
-     procedure(partial_interface)  , deferred        :: partial                                    ! in an unknown
+     procedure(partial_interface)  , deferred        :: partial                                    ! in a field
      procedure                                       :: dot             => field_dot               ! the products of the components, summed
-     procedure(value_interface)    , deferred        :: value                                      ! this, where the unknowns are those of the solution
+     procedure(value_interface)    , deferred        :: value                                      ! this, where the fields are those of the solution
      procedure                                       :: values          => field_values            ! its numbers, point after point
      procedure                                       :: combine_numbers => field_combine_numbers   ! this = factor * this + other, both of numbers
-     procedure(provide_interface)  , deferred        :: provide_values                             ! to the unknowns of the solution
+     procedure(provide_interface)  , deferred        :: provide_values                             ! to the fields of the solution
      procedure(map_interface)      , deferred        :: restriction                                ! this, restricted onto omega
      procedure(map_interface)      , deferred        :: prolongation                               ! this, prolonged onto omega
      procedure                     , non_overridable :: cost            => field_cost              ! one exchange of a part's halo
@@ -621,21 +621,22 @@ module operation_field
      end function coordinate_interface
 
      !----------------------------------------------------------------!
-     ! Interface for an unknown of the manifold, by its name: a field of
-     ! num_components components, or of one when it is absent, whose
-     ! values a minimization finds. One name is one unknown.
+     ! Interface for a field of the manifold, by its name, of
+     ! num_components components, or of one when it is absent. One name
+     ! is one field. Whether it is fixed or free is told by the laws
+     ! that read it, so by the Lagrangian, and not by the field.
      !----------------------------------------------------------------!
 
-     impure function unknown_interface(this, name, num_components) result(unknown)
+     impure function field_interface(this, name, num_components) result(quantity)
 
        import :: manifold, field
 
        class(manifold) , intent(in), target   :: this
        character(len=*), intent(in)           :: name
        integer         , intent(in), optional :: num_components
-       class(field)    , allocatable          :: unknown
+       class(field)    , allocatable          :: quantity
 
-     end function unknown_interface
+     end function field_interface
 
      !----------------------------------------------------------------!
      ! Interface for the points of this manifold at given coordinates.
@@ -802,12 +803,12 @@ module operation_field
 
      !----------------------------------------------------------------!
      ! Interface for the partial derivative of this field in the
-     ! unknowns, taken at the values that they have in the solution.
-     ! That of a Lagrangian, in the field of all its unknowns, is
-     ! dL/dz, over the three blocks alike. Stationarity is the
+     ! fields that it reads, taken at the values that they have in the
+     ! solution. That of a Lagrangian, in all of its fields, is dL/dz,
+     ! over the three blocks alike. Stationarity is the
      ! condition that it vanishes, which Newton drives to the estimate.
-     ! That of a density, in one unknown, is the law of the unknown
-     ! inside the manifold: a derivative of the unknown is moved by
+     ! That of a density, in one field, is the law of that field
+     ! inside the manifold: a derivative of the field is moved by
      ! parts onto the partial in it, and the terms on the boundary are
      ! left out.
      !----------------------------------------------------------------!
@@ -822,9 +823,9 @@ module operation_field
      end function partial_interface
 
      !----------------------------------------------------------------!
-     ! Interface for this field, where each unknown that it reads has
-     ! the values of that unknown in the solution, or in an estimate of
-     ! one. An unknown reads its own values: u % value(solution).
+     ! Interface for this field, where each field that it reads has the
+     ! values that it has in the solution, or in an estimate of one. A
+     ! field reads its own values: u % value(solution).
      !----------------------------------------------------------------!
 
      impure function value_interface(this, solution) result(value)
@@ -837,11 +838,10 @@ module operation_field
      end function value_interface
 
      !----------------------------------------------------------------!
-     ! Interface for the values that this field gives to the unknowns
+     ! Interface for the values that this field gives to the fields
      ! of the solution: another solution gives its own, laws give those
-     ! where they hold, and a Lagrangian gives those of its minimum. An
-     ! unknown that this field does not have keeps the values it has in
-     ! the solution.
+     ! where they hold, and a Lagrangian gives those of its minimum. A
+     ! field of the solution that is not given keeps its values.
      !----------------------------------------------------------------!
 
      impure subroutine provide_interface(this, solution)
@@ -1512,7 +1512,7 @@ contains
   ! exchange, sending the bytes of the values that the halo reads, one
   ! real(dp) for each side-A member of the halo. This is exact: the
   ! share is the partitioned structure, whose side-A members are the
-  ! unknowns, one scalar each, as extent counts them; a field with
+  ! fields, one scalar each, as extent counts them; a field with
   ! several components at a point has one side-A member for each
   ! component. It depends only on the share, not on whether the field is
   ! continuous or discrete, so it is written once for every field. A
@@ -1725,13 +1725,13 @@ contains
     real(dp)    , intent(in)           :: factor
     class(field), intent(in), optional :: other
 
-    if (.not. allocated(this % numbers)) error stop 'field_combine_numbers: the numbers of unknowns and an expression are not added'
+    if (.not. allocated(this % numbers)) error stop 'field_combine_numbers: the numbers of fields and an expression are not added'
 
     this % numbers = factor * this % numbers
 
     if (.not. present(other)) return
 
-    if (.not. allocated(other % numbers)) error stop 'field_combine_numbers: the numbers of unknowns and an expression are not added'
+    if (.not. allocated(other % numbers)) error stop 'field_combine_numbers: the numbers of fields and an expression are not added'
     if (size(this % numbers) /= size(other % numbers)) error stop 'field_combine_numbers: the two fields are on two bases, or on two sets of points'
 
     this % numbers = this % numbers + other % numbers
@@ -1747,7 +1747,7 @@ contains
     class(field), intent(in)  :: this
     real(dp)    , allocatable :: values(:)
 
-    if (.not. allocated(this % numbers)) error stop 'field_values: an expression has values once its unknowns have'
+    if (.not. allocated(this % numbers)) error stop 'field_values: an expression has values once its fields have'
 
     values = this % numbers
 
@@ -2018,7 +2018,7 @@ contains
   end function residual_slope
 
   !=====================================================================!
-  ! The partial derivative of each equation in an unknown, on its own
+  ! The partial derivative of each equation in a field, on its own
   ! slice.
   !=====================================================================!
 
@@ -2046,7 +2046,7 @@ contains
   end function residual_partial
 
   !=====================================================================!
-  ! The equations, where their unknowns have the values of those of the
+  ! The equations, where their fields have the values of those of the
   ! solution. They are zero where the laws hold.
   !=====================================================================!
 
