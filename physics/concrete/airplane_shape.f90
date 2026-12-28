@@ -59,6 +59,9 @@
 ! side counted twice, and say nothing of an airplane.
 !
 ! The numbers are those of the plain airplane of the first library. The
+! first question is then asked of three others: one with a long wing,
+! one swept far back, and one with a wide fuselage. For these the volume
+! is compared, and its growth when all numbers grow in proportion. The
 ! reference is a separate computation, which finds the joint at each
 ! point and takes differences for the derivatives. The largest
 ! differences are those of the length and the radius of the engine, 7
@@ -82,14 +85,22 @@ program airplane_shape
   real(dp), parameter :: half_turn = acos(-1.0_dp)   ! pi
   integer             :: item
 
+  ! The four airplanes
+  integer         , parameter :: num_airplanes                   = 4                                                                    ! of the first library with a fuselage
+  character(len=5), parameter :: airplanes(num_airplanes)        = [character(len=5) :: 'plain', 'long', 'swept', 'wide']               ! their names
+  real(dp)        , parameter :: volume_reference(num_airplanes) = [412.1280045_dp, 211.3850657_dp, 296.1103107_dp, 727.5683056_dp]     ! in m3, by the separate computation
+  real(dp)        , parameter :: growth_reference(num_airplanes) = [1314.9661676_dp, 708.2770989_dp, 991.3999537_dp, 2294.8616416_dp]   ! of the volume with all numbers in proportion
+  integer                     :: airplane                        = 1                                                                    ! the one that is stated
+
   ! The two round bodies
   integer         , parameter :: num_bodies                    = 2                                                                                                                                ! the fuselage and the engine
   character(len=8), parameter :: bodies(num_bodies)            = [character(len=8) :: 'fuselage', 'engine']                                                                                       ! their names
   character(len=9), parameter :: body_numbers(6)               = [character(len=9) :: 'front', 'side', 'height', 'length', 'radius', 'rise']                                                      ! the names of their numbers
-  integer         , parameter :: nose_power(num_bodies)        = [12, 24]                                                                                                                         ! the power of the profile at the nose
-  integer         , parameter :: end_power(num_bodies)         = [8, 5]                                                                                                                           ! and at the end
+  integer                     :: nose_power(num_bodies)        = [12, 24]                                                                                                                         ! the power of the profile at the nose
+  integer                     :: end_power(num_bodies)         = [8, 5]                                                                                                                           ! and at the end
   real(dp)        , parameter :: body_multiplicity(num_bodies) = [1.0_dp, 2.0_dp]                                                                                                                 ! two, one on each side, or one
-  real(dp)        , parameter :: given_bodies(6, num_bodies)   = reshape([0.0_dp, 0.0_dp, 0.0_dp, 36.0_dp, 2.0_dp, 1.1_dp, 11.2_dp, 5.9_dp, -2.3_dp, 4.8_dp, 1.15_dp, 0.0_dp], [6, num_bodies])   ! in m
+  real(dp)        , parameter :: plain_bodies(6, num_bodies)   = reshape([0.0_dp, 0.0_dp, 0.0_dp, 36.0_dp, 2.0_dp, 1.1_dp, 11.2_dp, 5.9_dp, -2.3_dp, 4.8_dp, 1.15_dp, 0.0_dp], [6, num_bodies])   ! in m
+  real(dp)                    :: given_bodies(6, num_bodies)   = plain_bodies                                                                                                                     ! of the airplane that is stated
 
   ! The four surfaces
   integer         , parameter :: num_surfaces                       = 4                                                                                                                                                                                                                                                                                                                                               ! the wing, the tail, the fin and the pylon
@@ -97,15 +108,16 @@ program airplane_shape
   character(len=9), parameter :: surface_numbers(9)                 = [character(len=9) :: 'front', 'root', 'level', 'span', 'chord', 'taper', 'sweep', 'dihedral', 'thickness']                                                                                                                                                                                                                                      ! the names of their numbers
   logical         , parameter :: is_upright(num_surfaces)           = [.false., .false., .true., .true.]                                                                                                                                                                                                                                                                                                              ! whether the span goes up
   real(dp)        , parameter :: surface_multiplicity(num_surfaces) = [2.0_dp, 2.0_dp, 1.0_dp, 2.0_dp]                                                                                                                                                                                                                                                                                                                ! two, one on each side, or one
-  real(dp)        , parameter :: given_surfaces(9, num_surfaces)    = reshape([11.4_dp, 0.0_dp, -1.0_dp, 17.0_dp, 7.2_dp, 0.24_dp, 0.52_dp, 0.09_dp, 0.2_dp, 30.2_dp, 0.0_dp, 0.8_dp, 6.2_dp, 4.0_dp, 0.35_dp, 0.62_dp, 0.1_dp, 0.17_dp, 27.6_dp, 0.7_dp, 0.0_dp, 7.0_dp, 6.0_dp, 0.35_dp, 0.8_dp, 0.0_dp, 0.17_dp, 11.6_dp, -2.1_dp, 5.9_dp, 1.63_dp, 3.4_dp, 1.0_dp, 2.0_dp, 0.0_dp, 0.13_dp], [9, num_surfaces])   ! in m and radians
+  real(dp)        , parameter :: plain_surfaces(9, num_surfaces)    = reshape([11.4_dp, 0.0_dp, -1.0_dp, 17.0_dp, 7.2_dp, 0.24_dp, 0.52_dp, 0.09_dp, 0.2_dp, 30.2_dp, 0.0_dp, 0.8_dp, 6.2_dp, 4.0_dp, 0.35_dp, 0.62_dp, 0.1_dp, 0.17_dp, 27.6_dp, 0.7_dp, 0.0_dp, 7.0_dp, 6.0_dp, 0.35_dp, 0.8_dp, 0.0_dp, 0.17_dp, 11.6_dp, -2.1_dp, 5.9_dp, 1.63_dp, 3.4_dp, 1.0_dp, 2.0_dp, 0.0_dp, 0.13_dp], [9, num_surfaces])   ! in m and radians
+  real(dp)                    :: given_surfaces(9, num_surfaces)    = plain_surfaces                                                                                                                                                                                                                                                                                                                                  ! of the airplane that is stated
 
   ! The five joints
-  integer         , parameter :: num_joints                = 5                                                                            ! of a surface with a host
-  integer         , parameter :: joint_surface(num_joints) = [(min(item, num_surfaces), item = 1, num_joints)]                            ! the surface of each, the pylon twice
-  character(len=8), parameter :: joint_host(num_joints)    = [character(len=8) :: 'fuselage', 'fuselage', 'fuselage', 'engine', 'wing']   ! and its host
-  logical         , parameter :: is_end(num_joints)        = [.false., .false., .false., .false., .true.]                                 ! whether the surface ends there
-  real(dp)        , parameter :: near_distance(num_joints) = [1.7_dp, 0.6_dp, 0.7_dp, 0.6_dp, 1.45_dp]                                    ! of the joint along the span, in m
-  real(dp)        , parameter :: corner_angles(4)          = [0.0_dp, 0.5_dp, 1.0_dp / 6.0_dp, -1.0_dp / 6.0_dp] * half_turn              ! at the two edges and where it is thickest
+  integer         , parameter :: num_joints                               = 5                                                                                                                                                                                                          ! of a surface with a host
+  integer         , parameter :: joint_surface(num_joints)                = [(min(item, num_surfaces), item = 1, num_joints)]                                                                                                                                                          ! the surface of each, the pylon twice
+  character(len=8), parameter :: joint_host(num_joints)                   = [character(len=8) :: 'fuselage', 'fuselage', 'fuselage', 'engine', 'wing']                                                                                                                                 ! and its host
+  logical         , parameter :: is_end(num_joints)                       = [.false., .false., .false., .false., .true.]                                                                                                                                                               ! whether the surface ends there
+  real(dp)        , parameter :: near_distance(num_joints, num_airplanes) = reshape([1.7_dp, 0.6_dp, 0.7_dp, 0.6_dp, 1.45_dp, 1.2_dp, 0.5_dp, 0.5_dp, 0.5_dp, 1.35_dp, 1.1_dp, 0.5_dp, 0.6_dp, 0.6_dp, 1.0_dp, 1.9_dp, 0.7_dp, 0.7_dp, 0.6_dp, 1.1_dp], [num_joints, num_airplanes])   ! of the joint along the span, in m
+  real(dp)        , parameter :: corner_angles(4)                         = [0.0_dp, 0.5_dp, 1.0_dp / 6.0_dp, -1.0_dp / 6.0_dp] * half_turn                                                                                                                                            ! at the two edges and where it is thickest
 
   ! The derivatives of the volume, by the separate computation
   real(dp)                 , parameter           :: body_reference(6, num_bodies)      = reshape([-0.5268103_dp, -8.7818032_dp, 1.0164700_dp, 8.6671715_dp, 318.5162547_dp, -0.9848718_dp, -0.2185897_dp, 0.0000000_dp, -0.7431169_dp, 5.4210954_dp, 45.8770057_dp, -0.0635340_dp], [6, num_bodies])                                                                                                                                                                                                                                                                                                                                                    ! in the order of body_numbers
@@ -115,6 +127,7 @@ program airplane_shape
   class(field)             , allocatable         :: x, y, volume, skin, solution, former, guess
   class(lagrangian)        , allocatable         :: laws, problem
   integer                                        :: corner, stage
+  real(dp)                                       :: body_slope(6, num_bodies), surface_slope(9, num_surfaces)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           ! the derivatives of the volume
   real(dp)                                       :: whole_volume, given_skin, given_depth(4, num_joints), found(3)
 
   ! The square whose two coordinates cover each part of the airplane
@@ -129,19 +142,14 @@ program airplane_shape
   allocate(square % basis, source = polynomial(0.0_dp, 1.0_dp, 2, 4, 0))
 
   call state_airplane()
-
-  ! The derivatives of the volume, all numbers fixed
-  problem = integral(volume, square) + laws
-  call fix_numbers(.false.)
-
-  former = problem % unknowns()
-  call problem % minimize(former, guess = guess)
+  call state_skin()
+  call find_derivatives()
 
   whole_volume = total(integral(volume, square), former)
   given_skin   = total(integral(skin, square), former)
   print '(a, f16.9)', ' the volume', whole_volume
 
-  if (abs(whole_volume / 412.1280045_dp - 1) > 2.0e-4_dp) error stop ' FAIL : the volume of the airplane'
+  if (abs(whole_volume / volume_reference(1) - 1) > 2.0e-4_dp) error stop ' FAIL : the volume of the airplane'
 
   call check_derivatives()
 
@@ -182,6 +190,8 @@ program airplane_shape
   if (abs(found(1) / 368.2609594_dp - 1) > 2.0e-4_dp) error stop ' FAIL : the least skin of the fuselage'
   if (any(abs(found(2:) / [35.5800808_dp, 2.0114998_dp] - 1) > 1.0e-6_dp)) error stop ' FAIL : the fuselage of the least skin'
 
+  call check_airplanes()
+
   print '(a)', ' PASS : the shape of an airplane by the contract'
 
 contains
@@ -216,8 +226,8 @@ contains
   end function depth_name
 
   !=====================================================================!
-  ! States the volume, the laws of the joints and the skin, with a guess
-  ! of each unknown.
+  ! States the volume and the laws of the joints, with a guess of each
+  ! unknown.
   !=====================================================================!
 
   impure subroutine state_airplane()
@@ -241,8 +251,6 @@ contains
        call add_depths(part)
 
     end do joints
-
-    call state_skin()
 
   end subroutine state_airplane
 
@@ -310,12 +318,12 @@ contains
     sums: if (part == 1) then
 
        laws  = square % unknown('lambda_' // label) * square % residual(law)
-       guess = square % residual(joint - near_distance(part))
+       guess = square % residual(joint - near_distance(part, airplane))
 
     else
 
        call laws % add(square % unknown('lambda_' // label) * square % residual(law))
-       call guess % add(square % residual(joint - near_distance(part)))
+       call guess % add(square % residual(joint - near_distance(part, airplane)))
 
     end if sums
 
@@ -548,38 +556,199 @@ contains
   end subroutine bound_depths
 
   !=====================================================================!
-  ! Prints the derivatives of the volume, and compares them with the
-  ! reference.
+  ! Finds the volume and its derivatives by the numbers, each fixed by a
+  ! law, whose multiplier is minus the derivative.
   !=====================================================================!
 
-  impure subroutine check_derivatives()
+  impure subroutine find_derivatives()
 
-    integer  :: part, entry
-    real(dp) :: body_slope(6, num_bodies), surface_slope(9, num_surfaces)
+    integer :: part, entry
 
-    print '(a)', ' its derivatives by the numbers of each part'
+    problem = integral(volume, square) + laws
+    call fix_numbers(.false.)
+
+    former = problem % unknowns()
+    call problem % minimize(former, guess = guess)
 
     round_bodies: do part = 1, num_bodies
        body_entries: do entry = 1, 6
           body_slope(entry, part) = -total(design % unknown('kappa_' // trim(bodies(part)) // '_' // trim(body_numbers(entry))), former)
        end do body_entries
-
-       print '(a, 9f13.7)', '   ' // bodies(part), body_slope(:, part)
-
     end do round_bodies
 
     all_surfaces: do part = 1, num_surfaces
        surface_entries: do entry = 1, 9
           surface_slope(entry, part) = -total(design % unknown('kappa_' // trim(surfaces(part)) // '_' // trim(surface_numbers(entry))), former)
        end do surface_entries
+    end do all_surfaces
 
+  end subroutine find_derivatives
+
+  !=====================================================================!
+  ! Prints the derivatives of the volume, and compares them with the
+  ! reference.
+  !=====================================================================!
+
+  impure subroutine check_derivatives()
+
+    integer :: part
+
+    print '(a)', ' its derivatives by the numbers of each part'
+
+    round_bodies: do part = 1, num_bodies
+       print '(a, 9f13.7)', '   ' // bodies(part), body_slope(:, part)
+    end do round_bodies
+
+    all_surfaces: do part = 1, num_surfaces
        print '(a, 9f13.7)', '   ' // surfaces(part), surface_slope(:, part)
-
     end do all_surfaces
 
     if (any(abs(body_slope - body_reference) > 1.0e-3_dp * max(1.0_dp, abs(body_reference)))) error stop ' FAIL : the derivatives by the numbers of the bodies'
     if (any(abs(surface_slope - surface_reference) > 2.0e-4_dp * max(1.0_dp, abs(surface_reference)))) error stop ' FAIL : the derivatives by the numbers of the surfaces'
 
   end subroutine check_derivatives
+
+  !=====================================================================!
+  ! Asks the first question of each other airplane. The change of its
+  ! volume when all numbers grow in proportion is the sum of each number
+  ! with its derivative, so one number compares all of them.
+  !=====================================================================!
+
+  impure subroutine check_airplanes()
+
+    real(dp) :: growth
+
+    others: do airplane = 2, num_airplanes
+
+       deallocate(problem, laws, guess, volume, former)
+       call set_airplane()
+       call state_airplane()
+       call find_derivatives()
+
+       whole_volume = total(integral(volume, square), former)
+       growth       = sum(given_bodies * body_slope) + sum(given_surfaces * surface_slope)
+       print '(a, 2f16.7)', ' the volume and its growth, ' // airplanes(airplane), whole_volume, growth
+
+       if (abs(whole_volume / volume_reference(airplane) - 1) > 5.0e-4_dp) error stop ' FAIL : the volume of another airplane'
+       if (abs(growth / growth_reference(airplane) - 1) > 5.0e-4_dp) error stop ' FAIL : the growth of another airplane'
+
+    end do others
+
+  end subroutine check_airplanes
+
+  !=====================================================================!
+  ! Sets the numbers of another airplane: those of the plain one, with
+  ! the changes of the first library.
+  !=====================================================================!
+
+  impure subroutine set_airplane()
+
+    given_bodies   = plain_bodies
+    given_surfaces = plain_surfaces
+
+    changes: if (airplanes(airplane) == 'long') then
+
+       ! A slender fuselage, and a long wing that is not swept
+       call set_number('fuselage_radius', 1.35_dp)
+       call set_number('engine_front', 12.6_dp)
+       call set_number('engine_height', -0.85_dp)
+       call set_number('engine_length', 3.8_dp)
+       call set_number('engine_radius', 0.8_dp)
+
+       call set_number('wing_front', 14.2_dp)
+       call set_number('wing_level', 0.4_dp)
+       call set_number('wing_span', 27.0_dp)
+       call set_number('wing_chord', 4.6_dp)
+       call set_number('wing_taper', 0.35_dp)
+       call set_number('wing_sweep', 0.04_dp)
+       call set_number('wing_dihedral', 0.06_dp)
+
+       call set_number('pylon_front', 13.0_dp)
+       call set_number('pylon_root', -0.75_dp)
+       call set_number('pylon_span', 1.5_dp)
+       call set_number('pylon_chord', 2.6_dp)
+       call set_number('pylon_sweep', 1.2_dp)
+
+    else if (airplanes(airplane) == 'swept') then
+
+       ! A wing of a long chord, swept far back
+       call set_number('fuselage_radius', 1.5_dp)
+       call set_number('engine_front', 19.0_dp)
+       call set_number('engine_side', 5.0_dp)
+       call set_number('engine_height', -1.9_dp)
+       call set_number('engine_length', 6.5_dp)
+       call set_number('engine_radius', 0.95_dp)
+
+       call set_number('wing_front', 9.0_dp)
+       call set_number('wing_level', -0.7_dp)
+       call set_number('wing_span', 11.5_dp)
+       call set_number('wing_chord', 19.0_dp)
+       call set_number('wing_taper', 0.1_dp)
+       call set_number('wing_sweep', 1.35_dp)
+       call set_number('wing_dihedral', 0.02_dp)
+       call set_number('wing_thickness', 0.09_dp)
+
+       call set_number('tail_span', 4.0_dp)
+       call set_number('tail_sweep', 0.9_dp)
+       call set_number('fin_span', 5.5_dp)
+       call set_number('fin_sweep', 1.1_dp)
+
+       call set_number('pylon_front', 20.0_dp)
+       call set_number('pylon_root', -1.8_dp)
+       call set_number('pylon_level', 5.0_dp)
+       call set_number('pylon_span', 1.2_dp)
+       call set_number('pylon_chord', 4.2_dp)
+       call set_number('pylon_sweep', 0.6_dp)
+
+    else
+
+       ! A wide fuselage, a high wing and a tall fin
+       nose_power(1) = 9
+       end_power(1)  = 6
+       call set_number('fuselage_radius', 2.9_dp)
+       call set_number('fuselage_rise', 1.9_dp)
+       call set_number('engine_side', 7.2_dp)
+       call set_number('engine_height', 0.2_dp)
+
+       call set_number('wing_level', 2.1_dp)
+       call set_number('wing_span', 19.0_dp)
+       call set_number('wing_chord', 8.4_dp)
+       call set_number('wing_sweep', 0.36_dp)
+       call set_number('wing_dihedral', -0.05_dp)
+
+       call set_number('tail_level', 1.5_dp)
+       call set_number('tail_span', 7.5_dp)
+       call set_number('fin_root', 1.4_dp)
+       call set_number('fin_span', 8.0_dp)
+
+       call set_number('pylon_front', 11.5_dp)
+       call set_number('pylon_root', 0.4_dp)
+       call set_number('pylon_level', 7.2_dp)
+       call set_number('pylon_span', 1.34_dp)
+       call set_number('pylon_sweep', 2.2_dp)
+
+    end if changes
+
+  end subroutine set_airplane
+
+  !=====================================================================!
+  ! Sets one number of the airplane, by its name.
+  !=====================================================================!
+
+  impure subroutine set_number(name, given)
+
+    character(len=*), intent(in) :: name
+    real(dp)        , intent(in) :: given
+    integer                      :: part
+
+    round_bodies: do part = 1, num_bodies
+       where (trim(bodies(part)) // '_' // body_numbers == name) given_bodies(:, part) = given
+    end do round_bodies
+
+    all_surfaces: do part = 1, num_surfaces
+       where (trim(surfaces(part)) // '_' // surface_numbers == name) given_surfaces(:, part) = given
+    end do all_surfaces
+
+  end subroutine set_number
 
 end program airplane_shape
