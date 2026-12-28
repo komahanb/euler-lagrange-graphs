@@ -5,7 +5,8 @@
 ! that a step makes in the Lagrangian, which is the error of the
 ! iteration in the objective, is below the Lagrangian's estimate of its
 ! discretization error in the objective. Both are errors in the
-! objective, so they compare directly; there is no tolerance.
+! objective, so they compare directly; there is no tolerance. An
+! estimate larger than the objective tells nothing, and is not read.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -44,8 +45,8 @@ contains
     class(newton)    , intent(inout) :: this
     class(lagrangian), intent(in)    :: problem
     class(field)     , intent(inout) :: solution
-    class(field)     , allocatable   :: gradient, increment, trial
-    real(dp)                         :: change, length
+    class(field)     , allocatable   :: gradient, increment, trial, objective
+    real(dp)                         :: change, length, step_size, solution_size, objective_size
 
     allocate(gradient, source = problem % partial(solution))
 
@@ -62,7 +63,9 @@ contains
        increment = this % solver % solve(problem, solution, gradient)
        change    = 0.5_dp * abs(gradient % manifold % inner_product(gradient, increment))
 
-       length = 1.0_dp
+       step_size     = sqrt(increment % manifold % inner_product(increment, increment))
+       solution_size = sqrt(solution % manifold % inner_product(solution, solution))
+       length        = 1.0_dp
 
        halvings: do
 
@@ -75,14 +78,15 @@ contains
           call increment % multiply(0.5_dp)
           length = 0.5_dp * length
 
-          ! No step along the increment makes the partial fall: the
-          ! solution is stationary to rounding, or the second partials
-          ! are singular
+          ! No step along the increment makes the partial fall. The
+          ! error after a step is the square of that before, so the
+          ! solution is stationary to rounding when the whole step is
+          ! below the root of rounding. Otherwise the method fails
           floor: if (length < sqrt(epsilon(1.0_dp))) then
 
-             if (change <= solution % outcome % estimate) return
+             if (step_size <= sqrt(epsilon(1.0_dp)) * solution_size) return
 
-             error stop 'newton: no step makes the partial of L fall'
+             error stop 'newton: no step makes the partial of L fall, and the solution is not stationary'
 
           end if floor
 
@@ -92,8 +96,16 @@ contains
 
        ! Stop when the error of the iteration is below the error of the
        ! discretization. Both are read only where the full step makes
-       ! the partial fall: far from the solution neither is an error
-       if (length == 1.0_dp .and. change <= solution % outcome % estimate) exit steps
+       ! the partial fall: far from the solution neither is an error.
+       ! Nor is an estimate that is larger than the objective
+       if (length < 1.0_dp) cycle steps
+       if (change > solution % outcome % estimate) cycle steps
+
+       allocate(objective, source = problem % objective % value(solution))
+       objective_size = maxval(abs(objective % values()))
+       deallocate(objective)
+
+       if (solution % outcome % estimate <= objective_size) exit steps
 
     end do steps
 
