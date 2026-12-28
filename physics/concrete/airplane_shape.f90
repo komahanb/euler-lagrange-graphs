@@ -21,6 +21,12 @@
 ! The fin and the pylon have their span upward, so there the last two
 ! change places.
 !
+! The wing of a blended airplane contains the body and has no joint of
+! its own. Its section is a part b = exp(-d ** 2 / width ** 2) of the
+! body's and a part 1 - b of the wing's, and the distance d in the sweep
+! and the dihedral is replaced by root(d ** 2 + width ** 2) - width, so
+! the shape is smooth in the middle of the airplane.
+!
 ! At a joint a surface meets the skin of its host. There are five: the
 ! wing, the tail and the fin start on the fuselage, and the pylon starts
 ! on the engine and ends below the wing. The joint is the unknown
@@ -64,10 +70,13 @@
 ! side counted twice, and say nothing of an airplane.
 !
 ! The numbers are those of the plain airplane of the first library. The
-! first question is then asked of three others: one with a long wing,
-! one swept far back, and one with a wide fuselage. For these the volume
-! is compared, its growth when all numbers grow in proportion, and the
-! skin.
+! first question is then asked of four others: one with a long wing, one
+! swept far back, one with a wide fuselage, and the blended one, whose
+! three joints are those of the fin and the pylon with the wing, and of
+! the pylon with the engine. For these the volume is compared, its
+! growth when all numbers grow in proportion, and the skin. The blended
+! one has four cells each way in place of two, since on two its volume
+! is off by 2 parts in 1,000.
 !
 ! The reference is a separate computation. It finds the joint at each
 ! point, cuts the skin into small triangles, and takes differences for
@@ -85,7 +94,7 @@ program airplane_shape
   use iso_fortran_env           , only : dp => real64
   use operation_field           , only : field, manifold
   use operation_continuous_field, only : continuous_manifold
-  use operation_field_functions , only : integral, sine => sin, cosine => cos, root => sqrt
+  use operation_field_functions , only : integral, sine => sin, cosine => cos, exponential => exp, root => sqrt
   use operation_polynomial      , only : polynomial
   use operation_lagrangian      , only : lagrangian, assignment(=)
 
@@ -94,13 +103,18 @@ program airplane_shape
   real(dp), parameter :: half_turn = acos(-1.0_dp)   ! pi
   integer             :: item
 
-  ! The four airplanes
-  integer         , parameter :: num_airplanes                   = 4                                                                    ! of the first library with a fuselage
-  character(len=5), parameter :: airplanes(num_airplanes)        = [character(len=5) :: 'plain', 'long', 'swept', 'wide']               ! their names
-  real(dp)        , parameter :: volume_reference(num_airplanes) = [412.1280045_dp, 211.3850657_dp, 296.1103107_dp, 727.5683056_dp]     ! in m3, by the separate computation
-  real(dp)        , parameter :: skin_reference(num_airplanes)   = [793.8794144_dp, 713.9276523_dp, 788.6149436_dp, 1020.7649756_dp]    ! in m2, outside the joints
-  real(dp)        , parameter :: growth_reference(num_airplanes) = [1314.9661676_dp, 708.2770989_dp, 991.3999537_dp, 2294.8616416_dp]   ! of the volume with all numbers in proportion
-  integer                     :: airplane                        = 1                                                                    ! the one that is stated
+  ! The five airplanes
+  integer         , parameter :: num_airplanes                   = 5                                                                                     ! of the first library
+  character(len=7), parameter :: airplanes(num_airplanes)        = [character(len=7) :: 'plain', 'long', 'swept', 'wide', 'blended']                     ! their names
+  real(dp)        , parameter :: volume_reference(num_airplanes) = [412.1280045_dp, 211.3850657_dp, 296.1103107_dp, 727.5683056_dp, 1356.6988118_dp]     ! in m3, by the separate computation
+  real(dp)        , parameter :: skin_reference(num_airplanes)   = [793.8794144_dp, 713.9276523_dp, 788.6149436_dp, 1020.7649756_dp, 1787.2760112_dp]    ! in m2, outside the joints
+  real(dp)        , parameter :: growth_reference(num_airplanes) = [1314.9661676_dp, 708.2770989_dp, 991.3999537_dp, 2294.8616416_dp, 5471.6639786_dp]   ! of the volume with all numbers in proportion
+  integer                     :: airplane                        = 1                                                                                     ! the one that is stated
+  logical                     :: is_blended                      = .false.                                                                               ! whether its wing contains the body
+
+  ! The body in the middle of a blended wing
+  character(len=11), parameter :: middle_numbers(4) = [character(len=11) :: 'wing_length', 'wing_width', 'wing_depth', 'wing_ahead']   ! the names of its numbers
+  real(dp)         , parameter :: given_middle(4)   = [36.0_dp, 6.0_dp, 0.26_dp, 12.0_dp]                                              ! its chord and width in m, its thickness, and how far it is ahead of the wing in m
 
   ! The two round bodies
   integer         , parameter :: num_bodies                    = 2                                                                                                                                ! the fuselage and the engine
@@ -110,6 +124,7 @@ program airplane_shape
   integer                     :: end_power(num_bodies)         = [8, 5]                                                                                                                           ! and at the end
   real(dp)        , parameter :: body_multiplicity(num_bodies) = [1.0_dp, 2.0_dp]                                                                                                                 ! two, one on each side, or one
   real(dp)        , parameter :: plain_bodies(6, num_bodies)   = reshape([0.0_dp, 0.0_dp, 0.0_dp, 36.0_dp, 2.0_dp, 1.1_dp, 11.2_dp, 5.9_dp, -2.3_dp, 4.8_dp, 1.15_dp, 0.0_dp], [6, num_bodies])   ! in m
+  logical                     :: has_body(num_bodies)          = .true.                                                                                                                           ! whether the airplane has each
   real(dp)                    :: given_bodies(6, num_bodies)   = plain_bodies                                                                                                                     ! of the airplane that is stated
 
   ! The four surfaces
@@ -117,17 +132,19 @@ program airplane_shape
   character(len=8), parameter :: surfaces(num_surfaces)             = [character(len=8) :: 'wing', 'tail', 'fin', 'pylon']                                                                                                                                                                                                                                                                                            ! their names
   character(len=9), parameter :: surface_numbers(9)                 = [character(len=9) :: 'front', 'root', 'level', 'span', 'chord', 'taper', 'sweep', 'dihedral', 'thickness']                                                                                                                                                                                                                                      ! the names of their numbers
   logical         , parameter :: is_upright(num_surfaces)           = [.false., .false., .true., .true.]                                                                                                                                                                                                                                                                                                              ! whether the span goes up
-  real(dp)        , parameter :: surface_multiplicity(num_surfaces) = [2.0_dp, 2.0_dp, 1.0_dp, 2.0_dp]                                                                                                                                                                                                                                                                                                                ! two, one on each side, or one
+  real(dp)                    :: surface_multiplicity(num_surfaces) = [2.0_dp, 2.0_dp, 1.0_dp, 2.0_dp]                                                                                                                                                                                                                                                                                                                ! two, one on each side, or one
   real(dp)        , parameter :: plain_surfaces(9, num_surfaces)    = reshape([11.4_dp, 0.0_dp, -1.0_dp, 17.0_dp, 7.2_dp, 0.24_dp, 0.52_dp, 0.09_dp, 0.2_dp, 30.2_dp, 0.0_dp, 0.8_dp, 6.2_dp, 4.0_dp, 0.35_dp, 0.62_dp, 0.1_dp, 0.17_dp, 27.6_dp, 0.7_dp, 0.0_dp, 7.0_dp, 6.0_dp, 0.35_dp, 0.8_dp, 0.0_dp, 0.17_dp, 11.6_dp, -2.1_dp, 5.9_dp, 1.63_dp, 3.4_dp, 1.0_dp, 2.0_dp, 0.0_dp, 0.13_dp], [9, num_surfaces])   ! in m and radians
+  logical                     :: has_surface(num_surfaces)          = .true.                                                                                                                                                                                                                                                                                                                                          ! whether the airplane has each
   real(dp)                    :: given_surfaces(9, num_surfaces)    = plain_surfaces                                                                                                                                                                                                                                                                                                                                  ! of the airplane that is stated
 
   ! The five joints
-  integer         , parameter :: num_joints                               = 5                                                                                                                                                                                                          ! of a surface with a host
-  integer         , parameter :: joint_surface(num_joints)                = [(min(item, num_surfaces), item = 1, num_joints)]                                                                                                                                                          ! the surface of each, the pylon twice
-  character(len=8), parameter :: joint_host(num_joints)                   = [character(len=8) :: 'fuselage', 'fuselage', 'fuselage', 'engine', 'wing']                                                                                                                                 ! and its host
-  logical         , parameter :: is_end(num_joints)                       = [.false., .false., .false., .false., .true.]                                                                                                                                                               ! whether the surface ends there
-  real(dp)        , parameter :: near_distance(num_joints, num_airplanes) = reshape([1.7_dp, 0.6_dp, 0.7_dp, 0.6_dp, 1.45_dp, 1.2_dp, 0.5_dp, 0.5_dp, 0.5_dp, 1.35_dp, 1.1_dp, 0.5_dp, 0.6_dp, 0.6_dp, 1.0_dp, 1.9_dp, 0.7_dp, 0.7_dp, 0.6_dp, 1.1_dp], [num_joints, num_airplanes])   ! of the joint along the span, in m
-  real(dp)        , parameter :: corner_angles(4)                         = [0.0_dp, 0.5_dp, 1.0_dp / 6.0_dp, -1.0_dp / 6.0_dp] * half_turn                                                                                                                                            ! at the two edges and where it is thickest
+  integer         , parameter :: most_joints                               = 5                                                                                                                                                                                                                                                   ! of a surface with a host
+  integer                     :: num_joints                                = most_joints                                                                                                                                                                                                                                         ! of the airplane that is stated
+  integer                     :: joint_surface(most_joints)                = [(min(item, num_surfaces), item = 1, most_joints)]                                                                                                                                                                                                  ! the surface of each, the pylon twice
+  character(len=8)            :: joint_host(most_joints)                   = [character(len=8) :: 'fuselage', 'fuselage', 'fuselage', 'engine', 'wing']                                                                                                                                                                          ! and its host
+  logical                     :: is_end(most_joints)                       = [.false., .false., .false., .false., .true.]                                                                                                                                                                                                        ! whether the surface ends there
+  real(dp)        , parameter :: near_distance(most_joints, num_airplanes) = reshape([1.7_dp, 0.6_dp, 0.7_dp, 0.6_dp, 1.45_dp, 1.2_dp, 0.5_dp, 0.5_dp, 0.5_dp, 1.35_dp, 1.1_dp, 0.5_dp, 0.6_dp, 0.6_dp, 1.0_dp, 1.9_dp, 0.7_dp, 0.7_dp, 0.6_dp, 1.1_dp, 0.4_dp, 0.5_dp, 1.5_dp, 0.0_dp, 0.0_dp], [most_joints, num_airplanes])   ! of the joint along the span, in m
+  real(dp)        , parameter :: corner_angles(4)                          = [0.0_dp, 0.5_dp, 1.0_dp / 6.0_dp, -1.0_dp / 6.0_dp] * half_turn                                                                                                                                                                                     ! at the two edges and where it is thickest
 
   ! The derivatives of the volume and of the skin, by the separate
   ! computation
@@ -141,7 +158,7 @@ program airplane_shape
   class(lagrangian)        , allocatable         :: laws, problem
   integer                                        :: corner, stage
   real(dp)                                       :: body_slope(6, num_bodies), surface_slope(9, num_surfaces)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  ! the derivatives of the volume
-  real(dp)                                       :: whole_volume, given_skin, given_depth(4, num_joints), found(3)
+  real(dp)                                       :: whole_volume, given_skin, given_depth(4, most_joints), found(3)
 
   ! The square whose two coordinates cover each part of the airplane
   x      = along % coordinate('x')
@@ -262,6 +279,8 @@ contains
 
     round_bodies: do part = 1, num_bodies
 
+       if (.not. has_body(part)) cycle round_bodies
+
        call add_body(part)
        call add_body_skin(part)
 
@@ -269,7 +288,7 @@ contains
 
     ! The pylon has no tip: its volume is between its two joints
     closed_surfaces: do part = 1, num_surfaces - 1
-       call add_surface(part)
+       if (has_surface(part)) call add_surface(part)
     end do closed_surfaces
 
     joints: do part = 1, num_joints
@@ -283,7 +302,7 @@ contains
 
     ! The pylon goes from its first joint to its second
     skins: do part = 1, num_surfaces
-       call add_surface_skin(part)
+       if (has_surface(part)) call add_surface_skin(part)
     end do skins
 
   end subroutine state_airplane
@@ -314,19 +333,75 @@ contains
   impure subroutine add_surface(part)
 
     integer     , intent(in)  :: part
-    class(field), allocatable :: angle, place, closing, span, chord, taper, thickness
+    class(field), allocatable :: angle, place, closing, span, front, level, chord, thickness, front_slope, level_slope, chord_slope, thickness_slope
 
-    span      = design % unknown(trim(surfaces(part)) // '_span')
-    chord     = design % unknown(trim(surfaces(part)) // '_chord')
-    taper     = design % unknown(trim(surfaces(part)) // '_taper')
-    thickness = design % unknown(trim(surfaces(part)) // '_thickness')
-    angle     = half_turn / 2 * x
-    place     = cosine(angle) ** 2
-    closing   = sine(angle) ** 2 * (1.0_dp + place) * (1.0_dp + place ** 2) * (1.0_dp + place ** 4)
+    span    = design % unknown(trim(surfaces(part)) // '_span')
+    angle   = half_turn / 2 * x
+    place   = cosine(angle) ** 2
+    closing = sine(angle) ** 2 * (1.0_dp + place) * (1.0_dp + place ** 2) * (1.0_dp + place ** 4)
 
-    call volume % add(surface_multiplicity(part) * half_turn ** 2 / 8 * sine(angle) * cosine(angle) * chord ** 2 * thickness * span * (1.0_dp - (1.0_dp - taper) * place) ** 2 * root(closing))
+    call state_section(part, span * place, front, level, chord, thickness, front_slope, level_slope, chord_slope, thickness_slope)
+    call volume % add(surface_multiplicity(part) * half_turn ** 2 / 8 * sine(angle) * cosine(angle) * chord ** 2 * thickness * span * root(closing))
 
   end subroutine add_surface
+
+  !=====================================================================!
+  ! The section of a surface at a distance along its span: its front
+  ! edge, its level, its chord and its thickness, and their slopes along
+  ! the span. That of a blended wing is a part of the body and a part of
+  ! the wing, and goes smoothly through the middle of the airplane.
+  !=====================================================================!
+
+  impure subroutine state_section(part, distance, front, level, chord, thickness, front_slope, level_slope, chord_slope, thickness_slope)
+
+    integer         , intent(in)               :: part
+    class(field)    , intent(in)               :: distance
+    class(field)    , allocatable, intent(out) :: front, level, chord, thickness, front_slope, level_slope, chord_slope, thickness_slope
+    character(len=:), allocatable              :: name
+    class(field)    , allocatable              :: sweep, dihedral, narrowing, width, root_distance, smooth_distance, blend, blend_slope, wing_chord
+
+    name     = trim(surfaces(part))
+    sweep    = design % unknown(name // '_sweep')
+    dihedral = design % unknown(name // '_dihedral')
+
+    kinds: if (is_blended .and. name == 'wing') then
+
+       ! A distance that is smooth in the middle, and the body's part
+       width           = design % unknown('wing_width')
+       root_distance   = root(distance ** 2 + width ** 2)
+       smooth_distance = root_distance - width
+       blend           = exponential(-1.0_dp * distance ** 2 / width ** 2)
+       blend_slope     = -2.0_dp * distance / width ** 2 * blend
+       narrowing       = design % unknown('wing_chord') * (1.0_dp - design % unknown('wing_taper')) / (root(design % unknown('wing_span') ** 2 + width ** 2) - width)
+       wing_chord      = design % unknown('wing_chord') - narrowing * smooth_distance
+
+       front     = design % unknown('wing_front') + sweep * smooth_distance + design % unknown('wing_ahead') * (1.0_dp - blend)
+       level     = design % unknown('wing_level') + dihedral * smooth_distance
+       chord     = design % unknown('wing_length') * blend + wing_chord * (1.0_dp - blend)
+       thickness = design % unknown('wing_depth') * blend + design % unknown('wing_thickness') * (1.0_dp - blend)
+
+       front_slope     = sweep * distance / root_distance - design % unknown('wing_ahead') * blend_slope
+       level_slope     = dihedral * distance / root_distance
+       chord_slope     = (design % unknown('wing_length') - wing_chord) * blend_slope - (1.0_dp - blend) * narrowing * distance / root_distance
+       thickness_slope = (design % unknown('wing_depth') - design % unknown('wing_thickness')) * blend_slope
+
+    else
+
+       narrowing = design % unknown(name // '_chord') * (1.0_dp - design % unknown(name // '_taper')) / design % unknown(name // '_span')
+
+       front     = design % unknown(name // '_front') + sweep * distance
+       level     = design % unknown(name // '_level') + dihedral * distance
+       chord     = design % unknown(name // '_chord') - narrowing * distance
+       thickness = design % unknown(name // '_thickness')
+
+       front_slope     = 1.0_dp * sweep
+       level_slope     = 1.0_dp * dihedral
+       chord_slope     = -1.0_dp * narrowing
+       thickness_slope = 0.0_dp * sweep
+
+    end if kinds
+
+  end subroutine state_section
 
   !=====================================================================!
   ! Adds the law of a joint, and takes off the volume of the surface
@@ -439,17 +514,16 @@ contains
 
   impure subroutine state_point(part, distance, sine_square, relative, axial, sideways, height)
 
-    integer         , intent(in)               :: part
-    class(field)    , intent(in)               :: distance, sine_square, relative
-    class(field)    , allocatable, intent(out) :: axial, sideways, height
-    character(len=:), allocatable              :: surface
-    class(field)    , allocatable              :: base, local_chord, lateral
+    integer     , intent(in)               :: part
+    class(field), intent(in)               :: distance, sine_square, relative
+    class(field), allocatable, intent(out) :: axial, sideways, height
+    class(field), allocatable              :: base, lateral, front, level, chord, thickness, front_slope, level_slope, chord_slope, thickness_slope
 
-    surface     = trim(surfaces(joint_surface(part)))
-    base        = design % unknown(surface // '_root')
-    local_chord = design % unknown(surface // '_chord') * (1.0_dp - (1.0_dp - design % unknown(surface // '_taper')) * distance / design % unknown(surface // '_span'))
-    lateral     = design % unknown(surface // '_level') + design % unknown(surface // '_dihedral') * distance + local_chord * design % unknown(surface // '_thickness') * relative
-    axial       = design % unknown(surface // '_front') + design % unknown(surface // '_sweep') * distance + local_chord * sine_square
+    call state_section(joint_surface(part), distance, front, level, chord, thickness, front_slope, level_slope, chord_slope, thickness_slope)
+
+    base    = design % unknown(trim(surfaces(joint_surface(part))) // '_root')
+    axial   = front + chord * sine_square
+    lateral = level + chord * thickness * relative
 
     ! Up and sideways change places for a surface whose span goes up
     directions: if (is_upright(joint_surface(part))) then
@@ -497,15 +571,15 @@ contains
 
     class(field), intent(in)               :: axial, sideways, height
     class(field), allocatable, intent(out) :: law
-    class(field), allocatable              :: span, distance, local_chord, middle, chord_fraction
+    class(field), allocatable              :: distance, chord_fraction, front, level, chord, thickness, front_slope, level_slope, chord_slope, thickness_slope
 
-    span           = design % unknown('wing_span')
-    distance       = sideways - design % unknown('wing_root')
-    local_chord    = design % unknown('wing_chord') * (1.0_dp - (1.0_dp - design % unknown('wing_taper')) * distance / span)
-    middle         = design % unknown('wing_level') + design % unknown('wing_dihedral') * distance
-    chord_fraction = (axial - design % unknown('wing_front') - design % unknown('wing_sweep') * distance) / local_chord
+    distance = sideways - design % unknown('wing_root')
 
-    law = (height - middle) ** 2 - (local_chord * design % unknown('wing_thickness')) ** 2 * (1.0_dp - (distance / span) ** 8) * chord_fraction * (1.0_dp - chord_fraction) ** 3
+    call state_section(1, distance, front, level, chord, thickness, front_slope, level_slope, chord_slope, thickness_slope)
+
+    chord_fraction = (axial - front) / chord
+
+    law = (height - level) ** 2 - (chord * thickness) ** 2 * (1.0_dp - (distance / design % unknown('wing_span')) ** 8) * chord_fraction * (1.0_dp - chord_fraction) ** 3
 
   end subroutine state_wing_law
 
@@ -597,16 +671,20 @@ contains
 
     integer         , intent(in)  :: part
     character(len=:), allocatable :: name
-    class(field)    , allocatable :: angle, edge, span, chord_slope, thickness, local_chord, distance, stretch, closing, closing_slope
-    class(field)    , allocatable :: outside, place, relative, axial_turn, lateral_turn, axial_slope, lateral_slope
+    integer                       :: first, last
+    class(field)    , allocatable :: angle, edge, span, distance, stretch, closing, closing_slope, outside, place, relative, axial_turn, lateral_turn, axial_slope, lateral_slope
+    class(field)    , allocatable :: front, level, chord, thickness, front_slope, level_slope, chord_slope, thickness_slope
 
-    name        = trim(surfaces(part))
-    span        = design % unknown(name // '_span')
-    thickness   = design % unknown(name // '_thickness')
-    chord_slope = design % unknown(name // '_chord') * (design % unknown(name // '_taper') - 1.0_dp) / span
-    edge        = reach % unknown(name // '_' // trim(joint_host(part)) // '_edge')
+    name  = trim(surfaces(part))
+    span  = design % unknown(name // '_span')
+    first = findloc(joint_surface(:num_joints), part, 1)
+    last  = findloc(joint_surface(:num_joints), part, 1, back = .true.)
 
-    ends: if (part < num_surfaces) then
+    ! A blended wing has no joint, and starts in the middle
+    if (first > 0) edge = reach % unknown(name // '_' // trim(joint_host(first)) // '_edge')
+    if (first == 0) edge = 0.0_dp * x
+
+    ends: if (first == last) then
 
        outside       = 1.0_dp - edge / span
        place         = 1.0_dp - 2.0_dp * outside * sine(half_turn / 4 * y) ** 2
@@ -617,7 +695,7 @@ contains
 
     else
 
-       outside       = reach % unknown(name // '_wing_edge') - edge
+       outside       = reach % unknown(name // '_' // trim(joint_host(last)) // '_edge') - edge
        distance      = edge + outside * y
        stretch       = 1.0_dp * outside
        closing       = y ** 0
@@ -626,13 +704,14 @@ contains
     end if ends
 
     ! The skin turns with the angle and moves with the distance
+    call state_section(part, distance, front, level, chord, thickness, front_slope, level_slope, chord_slope, thickness_slope)
+
     angle         = half_turn * (x - 0.5_dp)
     relative      = sine(angle) * cosine(angle) ** 3
-    local_chord   = design % unknown(name // '_chord') + chord_slope * distance
-    axial_turn    = 2.0_dp * local_chord * sine(angle) * cosine(angle)
-    lateral_turn  = local_chord * thickness * closing * (cosine(angle) ** 4 - 3.0_dp * sine(angle) ** 2 * cosine(angle) ** 2)
-    axial_slope   = stretch * (design % unknown(name // '_sweep') + chord_slope * sine(angle) ** 2)
-    lateral_slope = stretch * (design % unknown(name // '_dihedral') + chord_slope * thickness * relative * closing) + local_chord * thickness * relative * closing_slope
+    axial_turn    = 2.0_dp * chord * sine(angle) * cosine(angle)
+    lateral_turn  = chord * thickness * closing * (cosine(angle) ** 4 - 3.0_dp * sine(angle) ** 2 * cosine(angle) ** 2)
+    axial_slope   = stretch * (front_slope + chord_slope * sine(angle) ** 2)
+    lateral_slope = stretch * (level_slope + (chord_slope * thickness + chord * thickness_slope) * relative * closing) + chord * thickness * relative * closing_slope
 
     call skin % add(surface_multiplicity(part) * half_turn * root(stretch ** 2 * (axial_turn ** 2 + lateral_turn ** 2) + (axial_turn * lateral_slope - axial_slope * lateral_turn) ** 2))
 
@@ -649,7 +728,7 @@ contains
     integer         , intent(in)  :: part
     integer                       :: body
     character(len=:), allocatable :: name
-    class(field)    , allocatable :: angle, sine_square, relative, joint, thickness, chord_slope, local_chord, axial, sideways, height
+    class(field)    , allocatable :: angle, sine_square, relative, joint, axial, sideways, height, front, level, chord, thickness, front_slope, level_slope, chord_slope, thickness_slope
     class(field)    , allocatable :: slope_aft, slope_sideways, slope_up, lateral_slope, crossing
 
     name        = trim(surfaces(joint_surface(part)))
@@ -657,10 +736,8 @@ contains
     angle       = half_turn / 2 * x
     sine_square = sine(angle) ** 2
     relative    = (2.0_dp * y - 1.0_dp) * sine(angle) * cosine(angle) ** 3
-    thickness   = design % unknown(name // '_thickness')
-    chord_slope = design % unknown(name // '_chord') * (design % unknown(name // '_taper') - 1.0_dp) / design % unknown(name // '_span')
-    local_chord = design % unknown(name // '_chord') + chord_slope * joint
 
+    call state_section(joint_surface(part), joint, front, level, chord, thickness, front_slope, level_slope, chord_slope, thickness_slope)
     call state_point(part, joint, sine_square, relative, axial, sideways, height)
 
     body = findloc(bodies, joint_host(part), 1)
@@ -669,8 +746,8 @@ contains
     if (body == 0) call state_wing_slopes(axial, sideways, height, slope_aft, slope_sideways, slope_up)
 
     ! The slope of the law along the span, positive on the way out
-    lateral_slope = design % unknown(name // '_dihedral') + chord_slope * thickness * relative
-    crossing      = slope_aft * (design % unknown(name // '_sweep') + chord_slope * sine_square)
+    lateral_slope = level_slope + (chord_slope * thickness + chord * thickness_slope) * relative
+    crossing      = slope_aft * (front_slope + chord_slope * sine_square)
 
     directions: if (is_upright(joint_surface(part))) then
        call crossing % add(slope_sideways * lateral_slope + slope_up)
@@ -678,7 +755,7 @@ contains
        call crossing % add(slope_up * lateral_slope + slope_sideways)
     end if directions
 
-    call skin % add(merge(1.0_dp, -1.0_dp, is_end(part)) * surface_multiplicity(joint_surface(part)) * 2 * half_turn * local_chord ** 2 * thickness * sine_square * cosine(angle) ** 4 &
+    call skin % add(merge(1.0_dp, -1.0_dp, is_end(part)) * surface_multiplicity(joint_surface(part)) * 2 * half_turn * chord ** 2 * thickness * sine_square * cosine(angle) ** 4 &
          & * root(slope_aft ** 2 + slope_sideways ** 2 + slope_up ** 2) / crossing)
 
   end subroutine add_covered_skin
@@ -718,23 +795,23 @@ contains
 
     class(field), intent(in)               :: axial, sideways, height
     class(field), allocatable, intent(out) :: slope_aft, slope_sideways, slope_up
-    class(field), allocatable              :: span, distance, chord_slope, local_chord, dihedral, chord_fraction, closing, section_square, section_slope, thickness
+    class(field), allocatable              :: span, distance, chord_fraction, closing, section_square, section_slope
+    class(field), allocatable              :: front, level, chord, thickness, front_slope, level_slope, chord_slope, thickness_slope
 
-    span           = design % unknown('wing_span')
-    distance       = sideways - design % unknown('wing_root')
-    chord_slope    = design % unknown('wing_chord') * (design % unknown('wing_taper') - 1.0_dp) / span
-    local_chord    = design % unknown('wing_chord') + chord_slope * distance
-    dihedral       = design % unknown('wing_dihedral')
-    thickness      = design % unknown('wing_thickness')
-    chord_fraction = (axial - design % unknown('wing_front') - design % unknown('wing_sweep') * distance) / local_chord
+    span     = design % unknown('wing_span')
+    distance = sideways - design % unknown('wing_root')
+
+    call state_section(1, distance, front, level, chord, thickness, front_slope, level_slope, chord_slope, thickness_slope)
+
+    chord_fraction = (axial - front) / chord
     closing        = 1.0_dp - (distance / span) ** 8
     section_square = chord_fraction * (1.0_dp - chord_fraction) ** 3
     section_slope  = (1.0_dp - chord_fraction) ** 2 * (1.0_dp - 4.0_dp * chord_fraction)
 
-    slope_up  = 2.0_dp * (height - design % unknown('wing_level') - dihedral * distance)
-    slope_aft = -1.0_dp * local_chord * thickness ** 2 * closing * section_slope
-    slope_sideways = -1.0_dp * dihedral * slope_up - slope_aft * (design % unknown('wing_sweep') + chord_slope * chord_fraction) &
-         & - thickness ** 2 * local_chord * section_square * (2.0_dp * chord_slope * closing - 8.0_dp * local_chord / span * (distance / span) ** 7)
+    slope_up  = 2.0_dp * (height - level)
+    slope_aft = -1.0_dp * chord * thickness ** 2 * closing * section_slope
+    slope_sideways = -1.0_dp * level_slope * slope_up - slope_aft * (front_slope + chord_slope * chord_fraction) &
+         & - chord * thickness * section_square * (2.0_dp * (chord_slope * thickness + chord * thickness_slope) * closing - 8.0_dp * chord * thickness / span * (distance / span) ** 7)
 
   end subroutine state_wing_slopes
 
@@ -751,6 +828,7 @@ contains
     round_bodies: do part = 1, num_bodies
        body_entries: do entry = 1, 6
 
+          if (.not. has_body(part)) cycle round_bodies
           if (free_fuselage .and. part == 1 .and. any(entry == [4, 5])) cycle body_entries
 
           call fix_number(trim(bodies(part)) // '_' // trim(body_numbers(entry)), given_bodies(entry, part))
@@ -760,9 +838,19 @@ contains
 
     all_surfaces: do part = 1, num_surfaces
        surface_entries: do entry = 1, 9
+
+          if (.not. has_surface(part)) cycle all_surfaces
+
           call fix_number(trim(surfaces(part)) // '_' // trim(surface_numbers(entry)), given_surfaces(entry, part))
+
        end do surface_entries
     end do all_surfaces
+
+    if (.not. is_blended) return
+
+    middle: do entry = 1, 4
+       call fix_number(trim(middle_numbers(entry)), given_middle(entry))
+    end do middle
 
   end subroutine fix_numbers
 
@@ -821,15 +909,18 @@ contains
     former = solution
     deallocate(solution)
 
+    body_slope    = 0.0_dp
+    surface_slope = 0.0_dp
+
     round_bodies: do part = 1, num_bodies
        body_entries: do entry = 1, 6
-          body_slope(entry, part) = -total(design % unknown('kappa_' // trim(bodies(part)) // '_' // trim(body_numbers(entry))), former)
+          if (has_body(part)) body_slope(entry, part) = -total(design % unknown('kappa_' // trim(bodies(part)) // '_' // trim(body_numbers(entry))), former)
        end do body_entries
     end do round_bodies
 
     all_surfaces: do part = 1, num_surfaces
        surface_entries: do entry = 1, 9
-          surface_slope(entry, part) = -total(design % unknown('kappa_' // trim(surfaces(part)) // '_' // trim(surface_numbers(entry))), former)
+          if (has_surface(part)) surface_slope(entry, part) = -total(design % unknown('kappa_' // trim(surfaces(part)) // '_' // trim(surface_numbers(entry))), former)
        end do surface_entries
     end do all_surfaces
 
@@ -865,6 +956,7 @@ contains
   impure subroutine check_airplanes()
 
     real(dp) :: growth
+    integer  :: entry
 
     others: do airplane = 2, num_airplanes
 
@@ -875,6 +967,11 @@ contains
 
        whole_volume = total(integral(volume, square), former)
        growth       = sum(given_bodies * body_slope) + sum(given_surfaces * surface_slope)
+
+       middle: do entry = 1, 4
+          if (is_blended) growth = growth - given_middle(entry) * total(design % unknown('kappa_' // trim(middle_numbers(entry))), former)
+       end do middle
+
        print '(a, 2f16.7)', ' the volume and its growth, ' // airplanes(airplane), whole_volume, growth
 
        given_skin = total(integral(skin, square), former)
@@ -952,7 +1049,7 @@ contains
        call set_number('pylon_chord', 4.2_dp)
        call set_number('pylon_sweep', 0.6_dp)
 
-    else
+    else if (airplanes(airplane) == 'wide') then
 
        ! A wide fuselage, a high wing and a tall fin
        nose_power(1) = 9
@@ -978,6 +1075,29 @@ contains
        call set_number('pylon_level', 7.2_dp)
        call set_number('pylon_span', 1.34_dp)
        call set_number('pylon_sweep', 2.2_dp)
+
+    else
+
+       ! A wing that contains the body, with two fins, and two engines
+       ! on pylons above it. The fin and the pylon start on the wing,
+       ! and the pylon ends on the engine
+       is_blended           = .true.
+       has_body             = [.false., .true.]
+       has_surface          = [.true., .false., .true., .true.]
+       surface_multiplicity = 2.0_dp
+       num_joints           = 3
+       joint_surface(:3)    = [findloc(surfaces, 'fin', 1), num_surfaces, num_surfaces]
+       joint_host(:3)       = [character(len=8) :: 'wing', 'wing', 'engine']
+       is_end(:3)           = [.false., .false., .true.]
+
+       given_bodies(:, 2)   = [25.5_dp, 2.6_dp, 2.7_dp, 5.4_dp, 1.3_dp, 0.0_dp]
+       given_surfaces(:, 1) = [0.0_dp, 0.0_dp, 0.0_dp, 30.0_dp, 12.0_dp, 0.33_dp, 0.7_dp, 0.05_dp, 0.16_dp]
+       given_surfaces(:, 3) = [22.5_dp, 0.1_dp, 6.0_dp, 5.0_dp, 5.0_dp, 0.4_dp, 0.8_dp, 0.2_dp, 0.16_dp]
+       given_surfaces(:, 4) = [25.6_dp, 0.2_dp, 2.6_dp, 2.2_dp, 4.0_dp, 1.0_dp, 0.3_dp, 0.0_dp, 0.13_dp]
+
+       ! The blend turns fast across the wing, and needs more cells
+       deallocate(square % basis)
+       allocate(square % basis, source = polynomial(0.0_dp, 1.0_dp, 4, 4, 0))
 
     end if changes
 
