@@ -11,7 +11,6 @@ module operation_continuous_field
   use iso_fortran_env              , only : dp => real64
   use graph_incidence              , only : incidence_graph
   use operation_field              , only : manifold, field, residual
-  use operation_assembly_newton    , only : newton
   use operation_lagrangian_assembly, only : lagrangian_assembly, NUM_AXES
   use operation_expression         , only : expression, NAME_LENGTH, ADDITION => SUM, MULTIPLICATION => PRODUCT, &
        & UNKNOWN_NODE => UNKNOWN, COORDINATE_NODE => COORDINATE, STEP => HEAVISIDE
@@ -92,6 +91,17 @@ module operation_continuous_field
        class(manifold)        , intent(in), target :: omega
        class(field)           , allocatable        :: mapped
      end function continuous_restriction
+
+     !----------------------------------------------------------------!
+     ! Interface for the values of the unknowns where these laws hold;
+     ! its body is in operation_law_values, since it
+     ! minimizes a Lagrangian.
+     !----------------------------------------------------------------!
+
+     recursive module impure subroutine continuous_law_values(this, solution)
+       class(continuous_residual), intent(in)    :: this
+       class(field)              , intent(inout) :: solution
+     end subroutine continuous_law_values
 
   end interface
 
@@ -384,7 +394,7 @@ contains
 
           if (allocated(evaluated % assembly % term)) deallocate(evaluated % assembly % term)
 
-          call evaluated % add(this)
+          call evaluated % assembly % add(this % assembly)
           call evaluated % assembly % evaluate(solution % numbers, number)
           evaluated % numbers = [number]
 
@@ -458,46 +468,6 @@ contains
     end select
 
   end subroutine continuous_provide_values
-
-  !=====================================================================!
-  ! Gives the unknowns of the solution the values where these laws
-  ! hold: where the objective, the integral of half the square of each
-  ! equation, is least. An unknown that no law reads keeps its own.
-  !=====================================================================!
-
-  impure subroutine continuous_law_values(this, solution)
-
-    class(continuous_residual), intent(in)    :: this
-    class(field)              , intent(inout) :: solution
-    type(continuous_field)                    :: objective
-    type(newton)                              :: solver
-    integer                                   :: item
-
-    if (any(this % laws % inequality)) error stop 'continuous_law_values: an inequality gives no value'
-
-    select type (solution)
-    class is (continuous_field)
-
-       ! The objective, on the bases of the solution
-       objective % assembly = solution % assembly
-
-       if (allocated(objective % assembly % term)) deallocate(objective % assembly % term)
-
-       laws: do item = 1, size(this % laws)
-          call objective % add(this % laws(item) % slice % portion_integral(this % laws(item) % equation ** 2 / 2.0_dp))
-       end do laws
-
-       call solver % minimize(objective % assembly, solution % numbers)
-
-       if (.not. solver % converged) error stop 'continuous_law_values: the laws do not determine every unknown that they read'
-
-    class default
-
-       error stop 'continuous_law_values: that on points is not written yet'
-
-    end select
-
-  end subroutine continuous_law_values
 
   !=====================================================================!
   ! Prolongs this continuous field onto omega. On the same basis it is

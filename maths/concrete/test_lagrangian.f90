@@ -8,11 +8,13 @@
 
 program test_lagrangian
 
-  use iso_fortran_env              , only : dp => real64
-  use operation_expression         , only : expression, UNKNOWN, COORDINATE, PRODUCT, SUM, EXPONENTIAL, SINE, COSINE
-  use operation_lagrangian_assembly, only : lagrangian_assembly
-  use operation_assembly_newton    , only : newton
-  use operation_polynomial         , only : polynomial
+  use iso_fortran_env                , only : dp => real64
+  use operation_expression           , only : expression, UNKNOWN, COORDINATE, PRODUCT, SUM, EXPONENTIAL, SINE, COSINE
+  use operation_lagrangian_assembly  , only : lagrangian_assembly
+  use operation_continuous_field     , only : continuous_field, continuous_manifold, continuous_residual
+  use operation_continuous_lagrangian, only : continuous_lagrangian
+  use operation_lagrangian           , only : STATES
+  use operation_polynomial           , only : polynomial
 
   implicit none
 
@@ -140,18 +142,32 @@ contains
   end function derivative
 
   !=====================================================================!
-  ! Minimizes, and stops when Newton's method does not converge.
+  ! Minimizes from the numbers given: the terms are the objective of a
+  ! Lagrangian that has no law besides.
   !=====================================================================!
 
   impure subroutine minimize(lagrangian, numbers)
 
-    type(lagrangian_assembly), intent(in)    :: lagrangian
-    real(dp)                 , intent(inout) :: numbers(:)
-    type(newton)                             :: solver
+    type(lagrangian_assembly)  , intent(in)    :: lagrangian
+    real(dp)                   , intent(inout) :: numbers(:)
+    type(continuous_manifold)  , target        :: box
+    type(continuous_lagrangian)                :: problem
+    type(continuous_field)                     :: solution
 
-    call solver % minimize(lagrangian, numbers)
+    box % assembly = lagrangian
+    box % basis    = polynomial(0.0_dp, 1.0_dp, 1, 1, 0)
+    solution % manifold => box
+    solution % assembly = lagrangian
+    solution % numbers  = numbers
+    solution % block    = spread(STATES, 1, size(lagrangian % unknown))
+    problem % manifold => box
+    allocate(problem % objective, source = solution)
+    allocate(continuous_residual :: problem % constraints)
+    allocate(problem % constraints % laws(0))
 
-    if (.not. solver % converged) error stop ' FAIL : the method of Newton does not converge'
+    call problem % minimize(solution)
+
+    numbers = solution % numbers
 
   end subroutine minimize
 

@@ -75,6 +75,19 @@ contains
 
     if (.not. (allocated(this % objective) .and. allocated(this % constraints))) error stop 'unknowns: only an objective with laws is written yet'
 
+    ! An objective that has the bases of its unknowns is on them already
+    select type (objective => this % objective)
+    class is (continuous_field)
+
+       given_bases: if (allocated(objective % assembly % unknown)) then
+
+          allocate(unknowns, source = objective)
+          return
+
+       end if given_bases
+
+    end select
+
     allocate(solution)
     solution % manifold => this % manifold
 
@@ -496,7 +509,7 @@ contains
 
     end select
 
-    entries: do item = 1, whole % num_entries
+    entries: do item = 1, int(whole % num_entries)
 
        associate (row => whole % rows(item) - first(row_block), column => whole % columns(item) - first(column_block))
 

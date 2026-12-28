@@ -292,7 +292,8 @@ contains
 
   !=====================================================================!
   ! Evaluates the Lagrangian at the solution, with its partial, and its
-  ! second partials as entries that are not summed yet.
+  ! second partials as entries that are not summed yet. A number that
+  ! no term reads keeps its value: its row has a one on the diagonal.
   !=====================================================================!
 
   pure subroutine evaluate(this, solution, value, partial, second_partials)
@@ -302,17 +303,25 @@ contains
     real(dp)                  , intent(out)             :: value
     real(dp)                  , intent(out)  , optional :: partial(:)
     type(sparse)              , intent(inout), optional :: second_partials
+    logical                                             :: is_read(this % num_numbers)
     integer                                             :: item
 
-    value = 0.0_dp
+    value   = 0.0_dp
+    is_read = .false.
 
     if (present(partial)) partial = 0.0_dp
 
     if (present(second_partials)) call second_partials % reserve(int(this % num_numbers, int64), int(this % num_numbers, int64), int(this % num_numbers, int64))
 
     terms: do item = 1, size(this % term)
-       call add(this % term(item), value, partial, second_partials)
+       call add(this % term(item), is_read, value, partial, second_partials)
     end do terms
+
+    if (.not. present(second_partials)) return
+
+    unread_numbers: do item = 1, this % num_numbers
+       if (.not. is_read(item)) call second_partials % add(int(item, int64), int(item, int64), 1.0_dp)
+    end do unread_numbers
 
   contains
 
@@ -320,9 +329,10 @@ contains
     ! Adds one term, cell after cell.
     !===================================================================!
 
-    pure subroutine add(term, value, partial, second_partials)
+    pure subroutine add(term, is_read, value, partial, second_partials)
 
       type(lagrangian_term), intent(in)              :: term
+      logical              , intent(inout)           :: is_read(:)
       real(dp)             , intent(inout)           :: value
       real(dp)             , intent(inout), optional :: partial(:)
       type(sparse)         , intent(inout), optional :: second_partials
@@ -369,7 +379,7 @@ contains
 
          end do places
 
-         call add_cell(term, reads, orders, cell, derivatives, value, partial, second_partials)
+         call add_cell(term, reads, orders, cell, derivatives, is_read, value, partial, second_partials)
 
       end do cells
 
@@ -381,11 +391,12 @@ contains
     ! are those of every cell.
     !===================================================================!
 
-    pure subroutine add_cell(term, reads, orders, cell, derivatives, value, partial, second_partials)
+    pure subroutine add_cell(term, reads, orders, cell, derivatives, is_read, value, partial, second_partials)
 
       type(lagrangian_term), intent(in)                 :: term
       integer              , intent(in)                 :: reads(:), orders(:,:), cell(NUM_AXES)
       real(dp)             , intent(inout), allocatable :: derivatives(:,:,:)
+      logical              , intent(inout)              :: is_read(:)
       real(dp)             , intent(inout)              :: value
       real(dp)             , intent(inout), optional    :: partial(:)
       type(sparse)         , intent(inout), optional    :: second_partials
@@ -422,7 +433,8 @@ contains
                call unknown_derivative(this % unknown(reads(row)), points, orders(:, row), places(1:num_local(row), row))
             end if functions
 
-            variable_values(:, row) = matmul(derivatives(:, 1:num_local(row), row), solution(places(1:num_local(row), row)))
+            variable_values(:, row)                = matmul(derivatives(:, 1:num_local(row), row), solution(places(1:num_local(row), row)))
+            is_read(places(1:num_local(row), row)) = .true.
 
          end if source
 

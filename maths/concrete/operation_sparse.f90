@@ -120,7 +120,7 @@ contains
     class(sparse), intent(inout) :: this
     integer                      :: place(this % num_entries), item, num_summed, column
 
-    place = [(item, item = 1, this % num_entries)]
+    place = [(item, item = 1, int(this % num_entries))]
     call sort(this % rows, place)
     call sort(this % columns, place)
 
@@ -195,7 +195,7 @@ contains
 
       move: do item = 1, size(place)
 
-         column                = key(place(item))
+         column                = int(key(place(item)))
          sorted(start(column)) = place(item)
          start(column)         = start(column) + 1
 
@@ -235,7 +235,7 @@ contains
 
     image = 0.0_dp
 
-    entries: do item = 1, this % num_entries
+    entries: do item = 1, int(this % num_entries)
        image(this % rows(item)) = image(this % rows(item)) + this % values(item) * vector(this % columns(item))
     end do entries
 
@@ -255,7 +255,7 @@ contains
 
     image = 0.0_dp
 
-    entries: do item = 1, this % num_entries
+    entries: do item = 1, int(this % num_entries)
        image(this % rows(item)) = image(this % rows(item)) + abs(this % values(item) * vector(this % columns(item)))
     end do entries
 
@@ -307,7 +307,7 @@ contains
                 if (placed(this % rows(entry))) cycle neighbours
 
                 tail                       = tail + 1
-                next(tail)                 = this % rows(entry)
+                next(tail)                 = int(this % rows(entry))
                 placed(this % rows(entry)) = .true.
 
              end do neighbours
@@ -375,7 +375,7 @@ contains
 
     allocate(this % scale(this % num_rows), source = 0.0_dp)
 
-    scales: do entry = 1, this % num_entries
+    scales: do entry = 1, int(this % num_entries)
        this % scale(this % rows(entry)) = max(this % scale(this % rows(entry)), abs(this % values(entry)))
     end do scales
 
@@ -414,7 +414,7 @@ contains
           if (mark(this % rows(entry)) == item) cycle pattern
 
           depth          = 1
-          stack(1)       = this % rows(entry)
+          stack(1)       = int(this % rows(entry))
           mark(stack(1)) = item
           next(1)        = start_of(stack(1))
           last(1)        = finish_of(stack(1))

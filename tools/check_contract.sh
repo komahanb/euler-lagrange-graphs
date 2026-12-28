@@ -54,15 +54,15 @@ compile maths/concrete operation_discrete_field operation_expression
 compile maths/concrete operation_discrete_lagrangian operation_discrete_field
 compile maths/concrete operation_polynomial operation_discrete_field operation_sparse
 compile maths/concrete operation_lagrangian_assembly operation_expression operation_polynomial operation_sparse
-compile maths/concrete operation_assembly_newton operation_lagrangian_assembly operation_sparse
 compile maths/concrete operation_continuous_field operation_expression operation_lagrangian_assembly \
-        operation_sparse operation_assembly_newton
+        operation_sparse
 compile maths/concrete operation_continuous_lagrangian operation_continuous_field operation_expression \
         operation_polynomial operation_sparse operation_lagrangian_assembly graph_structure
 
 # The bodies that make a concretion for an abstraction
 compile maths/concrete operation_discrete_field_prolongation operation_discrete_field operation_continuous_field
 compile maths/concrete operation_continuous_field_restriction operation_continuous_field operation_discrete_field
+compile maths/concrete operation_law_values operation_continuous_field operation_continuous_lagrangian
 compile maths/concrete operation_field_transform operation_expression
 compile maths/concrete operation_field_integral operation_continuous_field
 compile maths/concrete operation_elementary_functions operation_continuous_field operation_expression
