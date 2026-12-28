@@ -435,6 +435,8 @@ contains
 
     end do vectors
 
+    print '(2(a, i0), a, es9.2)', ' linear   gmres, rows ', num_numbers, ', vectors ', num_vectors, ', residual ', abs(left(num_vectors + 1)) / gradient_size
+
     ! The step, the sum of the vectors
     back_substitution: do vector = num_vectors, 1, -1
 
@@ -666,7 +668,7 @@ contains
     class(field)          , allocatable   :: increment
     class(incidence_graph), allocatable   :: structure
     type(sparse_matrix)                   :: whole
-    real(dp)                              :: seconds
+    real(dp)                              :: seconds, remainder
     integer                               :: row_block, column_block, item, first(MULTIPLIERS:DESIGN + 1)
     logical                               :: singular
 
@@ -721,6 +723,9 @@ contains
     allocate(increment, source = solution)
 
     increment % numbers = whole % solve(-gradient % values())
+    remainder           = norm2(whole % product(increment % numbers) + gradient % values()) / max(norm2(gradient % values()), tiny(1.0_dp))
+    print '(3(a, i0), a, es9.2)', ' linear   direct, rows ', whole % num_rows, ', entries ', whole % num_entries, ', entries of the factors ', &
+         & whole % lower_first(whole % num_rows + 1) + whole % upper_first(whole % num_rows + 1) - 2, ', residual ', remainder
 
   end function direct_solve
 

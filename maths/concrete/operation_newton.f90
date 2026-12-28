@@ -8,6 +8,11 @@
 ! objective, so they compare directly; there is no tolerance. An
 ! estimate larger than the objective tells nothing, and is not read.
 !
+! Each step prints a line: the size of the partial of L and the estimate
+! of the error of J, both before the step, the change of L that the step
+! makes, and the length of the step that is taken, of the whole one. The
+! linear solver prints a line of its own before it.
+!
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
 
@@ -47,8 +52,13 @@ contains
     class(field)     , intent(inout) :: solution
     class(field)     , allocatable   :: gradient, increment, trial, objective
     real(dp)                         :: change, length, step_size, solution_size, objective_size
+    integer                          :: num_steps
+    character(len=*) , parameter     :: step_form = '(a, i4, 3es14.5, es15.3)'   ! of the line of a step
 
     allocate(gradient, source = problem % partial(solution))
+
+    num_steps = 0
+    print '(a)', ' newton  step    size of dL    error of J   change of L length of step'
 
     steps: do
 
@@ -62,6 +72,7 @@ contains
        ! iteration in the objective
        increment = this % solver % solve(problem, solution, gradient)
        change    = 0.5_dp * abs(gradient % manifold % inner_product(gradient, increment))
+       num_steps = num_steps + 1
 
        step_size     = sqrt(increment % manifold % inner_product(increment, increment))
        solution_size = sqrt(solution % manifold % inner_product(solution, solution))
@@ -71,6 +82,8 @@ contains
        ! step below the root of rounding the solution is stationary
        stationary: if (step_size <= sqrt(epsilon(1.0_dp)) * solution_size) then
 
+          print step_form, ' newton  ', num_steps, solution % outcome % stationarity, solution % outcome % estimate, change, length
+          print '(a, i0, a)', ' newton   stops at step ', num_steps, ': the solution is stationary to rounding'
           call solution % add(increment)
           gradient                          = problem % partial(solution)
           solution % outcome % stationarity = sqrt(gradient % manifold % inner_product(gradient, gradient))
@@ -94,6 +107,7 @@ contains
 
        end do halvings
 
+       print step_form, ' newton  ', num_steps, solution % outcome % stationarity, solution % outcome % estimate, change, length
        call solution % add(increment)
 
        ! Stop when the error of the iteration is below the error of the
@@ -102,10 +116,7 @@ contains
        ! Nor is an estimate that is larger than the objective. An
        ! inequality has to hold whatever the objective loses by it, so
        ! with one the steps go on until the solution is stationary
-       bounded: if (allocated(problem % constraints)) then
-          if (any(problem % constraints % laws % inequality)) cycle steps
-       end if bounded
-
+       if (any(problem % constraints % laws % inequality)) cycle steps
        if (length < 1.0_dp) cycle steps
        if (change > solution % outcome % estimate) cycle steps
 
@@ -116,6 +127,8 @@ contains
        if (solution % outcome % estimate <= objective_size) exit steps
 
     end do steps
+
+    print '(a, i0, a)', ' newton   stops at step ', num_steps, ': the change of L is below the error of J'
 
   end subroutine newton_minimize
 
