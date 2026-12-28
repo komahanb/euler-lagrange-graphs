@@ -53,7 +53,7 @@ program stochastic_van_der_pol
   class(manifold)          , allocatable, target :: duration, spread_values, omega, first, last
   class(field)             , allocatable         :: instant, y, u, v, energy, mean, root, damping, kappa, density
   class(field)             , allocatable         :: first_objective, objective, first_solution, solution, amount, rest
-  class(lagrangian)        , allocatable         :: laws, first_problem, problem
+  class(lagrangian)        , allocatable         :: oscillator, first_problem, problem
   integer                                        :: item
   real(dp)                                       :: stationary_values(4), error(4, 2)
 
@@ -78,7 +78,7 @@ program stochastic_van_der_pol
   density = exponential(-(y / scatter) ** 2 / 2.0_dp) / whole
 
   ! The laws of the motion and of its energy
-  laws = omega % field('lambda_u') * omega % residual(u % derivative(instant) - v) &
+  oscillator = omega % field('lambda_u') * omega % residual(u % derivative(instant) - v) &
        & + omega % field('lambda_v') * omega % residual(v % derivative(instant) - (damping + y) * (1.0_dp - u ** 2) * v + u) &
        & + omega % field('lambda_j') * omega % residual(energy % derivative(instant) - (u ** 2 + v ** 2) / 2.0_dp) &
        & + first % field('nu_u') * first % residual(u - 2.0_dp) + first % field('nu_v') * first % residual(v) + first % field('nu_j') * first % residual(energy)
@@ -89,7 +89,7 @@ program stochastic_van_der_pol
   ! then the whole objective with e fixed; then with e free. In the
   ! first one the root s is only given a value
   first_objective = integral(density * (energy + ((energy - mean) ** 2 + (root - 0.25_dp) ** 2) / 2.0_dp), last)
-  first_problem   = first_objective + laws + kappa * design % residual(damping - given_damping)
+  first_problem   = first_objective + oscillator + kappa * design % residual(damping - given_damping)
   rest            = omega % residual(u - 2.0_dp) + omega % residual(energy - 1.5_dp * instant) + design % residual(mean - 3.0_dp) &
        & + design % residual(root - 0.25_dp) + design % residual(damping - given_damping)
   first_solution = first_problem % fields()
@@ -99,8 +99,8 @@ program stochastic_van_der_pol
 
   questions: do item = 1, 2
 
-     if (item == 1) problem = objective + laws + kappa * design % residual(damping - given_damping)
-     if (item == 2) problem = objective + laws
+     if (item == 1) problem = objective + oscillator + kappa * design % residual(damping - given_damping)
+     if (item == 2) problem = objective + oscillator
 
      solution = problem % fields()
      call problem % minimize(solution, guess = first_solution)

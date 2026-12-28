@@ -59,7 +59,7 @@ program taylor_green_vortex
   type(continuous_manifold)                      :: time, width, height, design
   class(manifold)          , allocatable, target :: duration, breadth, rise, omega, first, left, right, bottom, top
   class(field)             , allocatable         :: instant, x, y, stream, vorticity, viscosity, start, spin, objective, solution, amount, multiplier, rest
-  class(lagrangian)        , allocatable         :: laws, problem
+  class(lagrangian)        , allocatable         :: problem
   integer                                        :: vortex
   real(dp)                                       :: reference(2, 2), stationary_values(2)
 
@@ -91,38 +91,37 @@ program taylor_green_vortex
 
   vortices: do vortex = 1, 2
 
-     if (allocated(laws)) deallocate(laws, problem, solution, rest, multiplier)
+     if (allocated(problem)) deallocate(problem, solution, rest, multiplier)
 
      start = sine(x) * sine(y) + amplitude(vortex) * sine(2.0_dp * x) * sine(y)
      spin  = -1.0_dp * (start % derivative(x, x) + start % derivative(y, y))
 
      ! The viscosity, the two equations and the first instant
-     laws = design % field('kappa') * design % residual(viscosity - given_viscosity)
-     call laws % add(omega % field('lambda_vorticity') * omega % residual(vorticity % derivative(instant) &
+     problem = objective + design % field('kappa') * design % residual(viscosity - given_viscosity)
+     call problem % add(omega % field('lambda_vorticity') * omega % residual(vorticity % derivative(instant) &
           & + stream % derivative(y) * vorticity % derivative(x) - stream % derivative(x) * vorticity % derivative(y) &
           & - viscosity * (vorticity % derivative(x, x) + vorticity % derivative(y, y))))
-     call laws % add(omega % field('lambda_stream') * omega % residual(stream % derivative(x, x) + stream % derivative(y, y) + vorticity))
-     call laws % add(first % field('nu') * first % residual(vorticity - spin))
+     call problem % add(omega % field('lambda_stream') * omega % residual(stream % derivative(x, x) + stream % derivative(y, y) + vorticity))
+     call problem % add(first % field('nu') * first % residual(vorticity - spin))
 
      ! The mirrors. The corners are in the laws of the bottom and the
      ! top, so those of the left and the right are differentiated in y,
      ! and the first instant is in the law above, so those of the
      ! vorticity are differentiated in time
-     call laws % add(bottom % field('bottom_stream') * bottom % residual(stream))
-     call laws % add(top % field('top_stream') * top % residual(stream))
-     call laws % add(left % field('left_stream') * left % residual(stream % derivative(y, y)))
-     call laws % add(right % field('right_stream') * right % residual(stream % derivative(y, y)))
-     call laws % add(bottom % field('bottom_vorticity') * bottom % residual(vorticity % derivative(instant)))
-     call laws % add(top % field('top_vorticity') * top % residual(vorticity % derivative(instant)))
-     call laws % add(left % field('left_vorticity') * left % residual(vorticity % derivative(instant, y, y)))
-     call laws % add(right % field('right_vorticity') * right % residual(vorticity % derivative(instant, y, y)))
+     call problem % add(bottom % field('bottom_stream') * bottom % residual(stream))
+     call problem % add(top % field('top_stream') * top % residual(stream))
+     call problem % add(left % field('left_stream') * left % residual(stream % derivative(y, y)))
+     call problem % add(right % field('right_stream') * right % residual(stream % derivative(y, y)))
+     call problem % add(bottom % field('bottom_vorticity') * bottom % residual(vorticity % derivative(instant)))
+     call problem % add(top % field('top_vorticity') * top % residual(vorticity % derivative(instant)))
+     call problem % add(left % field('left_vorticity') * left % residual(vorticity % derivative(instant, y, y)))
+     call problem % add(right % field('right_vorticity') * right % residual(vorticity % derivative(instant, y, y)))
 
      ! The first guess is the start, at every instant
      rest = design % residual(viscosity - given_viscosity)
      call rest % add(omega % residual(stream - start))
      call rest % add(omega % residual(vorticity - spin))
 
-     problem  = objective + laws
      solution = problem % fields()
      call problem % minimize(solution, guess = rest)
 

@@ -70,7 +70,7 @@ program airfoil_wake
   class(manifold)          , allocatable, target :: duration, wake, omega, first, edge, start
   class(field)             , allocatable         :: stage, ratio, instant, pace, distance, shed, circulation, plunge, velocity, speed, upwash, inflow
   class(field)             , allocatable         :: objective, solution, amount, multiplier, rest
-  class(lagrangian)        , allocatable         :: laws, problem
+  class(lagrangian)        , allocatable         :: problem
   integer                                        :: section
   real(dp)                                       :: reference(2, 2), stationary_values(2)
 
@@ -109,24 +109,23 @@ program airfoil_wake
 
   sections: do section = 1, 2
 
-     if (allocated(laws)) deallocate(laws, problem, solution, multiplier)
+     if (allocated(problem)) deallocate(problem, solution, multiplier)
 
-     laws = design % field('kappa') * design % residual(speed - given_speed)
+     problem = objective + design % field('kappa') * design % residual(speed - given_speed)
 
      ! The wake, which leaves the edge with the circulation of the
      ! section and has no length at the first instant
-     call laws % add(omega % field('lambda_shed') * omega % residual(stage * shed % derivative(stage) + (1.0_dp - ratio) * shed % derivative(ratio)))
-     call laws % add(edge % field('edge_shed') * edge % residual(shed - circulation))
-     call laws % add(first % field('first_shed') * first % residual(shed % derivative(ratio)))
+     call problem % add(omega % field('lambda_shed') * omega % residual(stage * shed % derivative(stage) + (1.0_dp - ratio) * shed % derivative(ratio)))
+     call problem % add(edge % field('edge_shed') * edge % residual(shed - circulation))
+     call problem % add(first % field('first_shed') * first % residual(shed % derivative(ratio)))
 
      ! The section
-     call laws % add(duration % field('lambda_circulation') * omega % residual(circulation - upwash - inflow))
-     call laws % add(duration % field('lambda_plunge') * duration % residual(plunge % derivative(stage) - pace * velocity))
-     call laws % add(duration % field('lambda_velocity') * duration % residual(velocity % derivative(stage) + pace * mobility(section) * (stiffness * plunge + speed * circulation)))
-     call laws % add(start % field('first_plunge') * start % residual(plunge))
-     call laws % add(start % field('first_velocity') * start % residual(velocity))
+     call problem % add(duration % field('lambda_circulation') * omega % residual(circulation - upwash - inflow))
+     call problem % add(duration % field('lambda_plunge') * duration % residual(plunge % derivative(stage) - pace * velocity))
+     call problem % add(duration % field('lambda_velocity') * duration % residual(velocity % derivative(stage) + pace * mobility(section) * (stiffness * plunge + speed * circulation)))
+     call problem % add(start % field('first_plunge') * start % residual(plunge))
+     call problem % add(start % field('first_velocity') * start % residual(velocity))
 
-     problem  = objective + laws
      solution = problem % fields()
      call problem % minimize(solution, guess = rest)
 

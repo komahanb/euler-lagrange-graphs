@@ -58,7 +58,7 @@ program satellite_attitude
   type(continuous_manifold)                      :: time, design
   class(manifold)          , allocatable, target :: omega, first, last
   class(field)             , allocatable         :: instant, scalar, angle, objective, solution, amount, multiplier, rest
-  class(lagrangian)        , allocatable         :: laws, problem
+  class(lagrangian)        , allocatable         :: problem
   integer                                        :: item
   real(dp)                                       :: stationary_values(4), reference(4)
 
@@ -78,7 +78,7 @@ program satellite_attitude
   scalar    = omega % field('scalar')
   angle     = half_turn / 4 * (instant / final_time) ** 2 * (3.0_dp - 2.0_dp * (instant / final_time))
   objective = integral(dot('motor', 'motor') / 2.0_dp, omega)
-  laws = omega % field('lambda_scalar') * omega % residual(scalar % derivative(instant) + dot('vector', 'rate') / 2.0_dp) &
+  problem = objective + omega % field('lambda_scalar') * omega % residual(scalar % derivative(instant) + dot('vector', 'rate') / 2.0_dp) &
        & + first % field('first_scalar') * first % residual(scalar - 1.0_dp)
   rest = omega % residual(scalar - cosine(angle)) + omega % residual(component('vector', 1) - sine(angle))
 
@@ -86,7 +86,7 @@ program satellite_attitude
 
      ! The moment of inertia is given
      amount = component('inertia', item) - given_inertia(item)
-     call laws % add(design % field(name('kappa', item)) * design % residual(amount))
+     call problem % add(design % field(name('kappa', item)) * design % residual(amount))
      call rest % add(design % residual(amount))
 
      ! The attitude, and the momentum of the satellite with its wheels
@@ -94,13 +94,12 @@ program satellite_attitude
      call add_state('momentum', 3.0_dp * cross('direction', 'pull', item) - cross('rate', 'momentum', item))
 
      ! The satellite starts and ends at rest, turned as it is asked to
-     call laws % add(first % field(name('first_rate', item)) * first % residual(component('rate', item)))
-     call laws % add(last % field(name('last_rate', item)) * last % residual(component('rate', item)))
-     call laws % add(last % field(name('last_vector', item)) * last % residual(component('vector', item) - last_vector(item)))
+     call problem % add(first % field(name('first_rate', item)) * first % residual(component('rate', item)))
+     call problem % add(last % field(name('last_rate', item)) * last % residual(component('rate', item)))
+     call problem % add(last % field(name('last_vector', item)) * last % residual(component('vector', item) - last_vector(item)))
 
   end do axes
 
-  problem  = objective + laws
   solution = problem % fields()
   call problem % minimize(solution, guess = rest)
 
@@ -138,8 +137,8 @@ contains
 
     state = component(vector_name, item)
 
-    call laws % add(omega % field(name('lambda_' // vector_name, item)) * omega % residual(state % derivative(instant) - change))
-    call laws % add(first % field(name('first_' // vector_name, item)) * first % residual(state))
+    call problem % add(omega % field(name('lambda_' // vector_name, item)) * omega % residual(state % derivative(instant) - change))
+    call problem % add(first % field(name('first_' // vector_name, item)) * first % residual(state))
 
   end subroutine add_state
 

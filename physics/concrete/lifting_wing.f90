@@ -109,7 +109,7 @@ program lifting_wing
   class(field)             , allocatable         :: radius, angle, stream, half_span, lift_multiplier, span_multiplier
   class(field)             , allocatable         :: drag, lift, moment, chord, objective, solution, amount, guess
   class(field)             , allocatable         :: shear, bending, weight, skin, skin_weight, area, longest_multiplier, chord_length
-  class(lagrangian)        , allocatable         :: laws, problem
+  class(lagrangian)        , allocatable         :: problem
   integer                                        :: item
   real(dp)                                       :: stationary_values(3), reference(3, 4), airplane_values(5), square, bending_ratio
 
@@ -151,7 +151,7 @@ program lifting_wing
 
   wings: do item = 1, 4
 
-     if (allocated(objective)) deallocate(objective, laws, problem, solution, guess)
+     if (allocated(objective)) deallocate(objective, problem, solution, guess)
 
      ! The drag, and for a given chord the angles of its sections
      objective = drag
@@ -159,15 +159,14 @@ program lifting_wing
      if (item == 4) call objective % add(integral(4 / quarter_turn ** 2 * stream ** 2 * sine(angle) / chord, wing))
 
      ! The lift, less the weight of the wing, is 1 in all
-     laws = lift_multiplier * wing % residual(lift - weight_ratio(item) * moment - 1.0_dp / quarter_turn)
-     call laws % add(mirror % field('mirror_multiplier') * mirror % residual(stream))
+     problem = objective + lift_multiplier * wing % residual(lift - weight_ratio(item) * moment - 1.0_dp / quarter_turn)
+     call problem % add(mirror % field('mirror_multiplier') * mirror % residual(stream))
 
      ! The span, and the moments of the second wing
-     if (item == 1 .or. item == 4) call laws % add(span_multiplier * design % residual(half_span - 1.0_dp))
-     if (item == 2 .or. item == 3) call laws % add(span_multiplier * design % inequality(half_span - largest_half_span))
-     if (item == 2) call laws % add(design % field('moment_multiplier') * wing % residual(moment - 1.0_dp / quarter_turn))
+     if (item == 1 .or. item == 4) call problem % add(span_multiplier * design % residual(half_span - 1.0_dp))
+     if (item == 2 .or. item == 3) call problem % add(span_multiplier * design % inequality(half_span - largest_half_span))
+     if (item == 2) call problem % add(design % field('moment_multiplier') * wing % residual(moment - 1.0_dp / quarter_turn))
 
-     problem  = objective + laws
      guess    = disk % residual(stream - sine(angle)) + design % residual(half_span - 1.0_dp) + design % residual(lift_multiplier + 2.0_dp)
      solution = problem % fields()
      call problem % minimize(solution, guess = guess)
@@ -188,7 +187,7 @@ program lifting_wing
 
   print '(a, f12.9)', ' the angle of the fourth wing', -stationary_values(2) / 4
   ! The wing of the airplane: its chord, and what is summed from the tip
-  deallocate(objective, laws, problem, solution, guess, chord)
+  deallocate(objective, problem, solution, guess, chord)
 
   tip          = wing % slice(angle)
   root         = wing % slice(angle - quarter_turn)
@@ -205,21 +204,20 @@ program lifting_wing
   call objective % add(integral(friction_factor * chord * half_span * sine(angle), wing))
 
   ! The air, and the sums from the tip, each zero there
-  laws = mirror % field('mirror_multiplier') * mirror % residual(stream)
-  call laws % add(wing % field('lambda_shear') * wing % residual(shear % derivative(angle) - lift + weight_factor * skin * chord * half_span * sine(angle)))
-  call laws % add(wing % field('lambda_bending') * wing % residual(bending % derivative(angle) - shear * half_span * sine(angle)))
-  call laws % add(wing % field('lambda_weight') * wing % residual(weight % derivative(angle) - weight_factor * skin * chord * half_span * sine(angle)))
-  call laws % add(tip % field('tip_shear') * tip % residual(shear))
-  call laws % add(tip % field('tip_bending') * tip % residual(bending))
-  call laws % add(tip % field('tip_weight') * tip % residual(weight))
+  problem = objective + mirror % field('mirror_multiplier') * mirror % residual(stream)
+  call problem % add(wing % field('lambda_shear') * wing % residual(shear % derivative(angle) - lift + weight_factor * skin * chord * half_span * sine(angle)))
+  call problem % add(wing % field('lambda_bending') * wing % residual(bending % derivative(angle) - shear * half_span * sine(angle)))
+  call problem % add(wing % field('lambda_weight') * wing % residual(weight % derivative(angle) - weight_factor * skin * chord * half_span * sine(angle)))
+  call problem % add(tip % field('tip_shear') * tip % residual(shear))
+  call problem % add(tip % field('tip_bending') * tip % residual(bending))
+  call problem % add(tip % field('tip_weight') * tip % residual(weight))
 
   ! The airplane carried, the weight of the skin, and the two bounds
-  call laws % add(root % field('root_shear') * root % residual(shear - 1.0_dp))
-  call laws % add(root % field('root_weight') * root % residual(weight - skin_weight))
-  call laws % add(design % field('longest_multiplier') * design % inequality(half_span - longest))
-  call laws % add(design % field('lift_bound') * design % inequality(2 * quarter_turn * unit_potential * (1.0_dp + skin_weight) - largest_lift * area))
+  call problem % add(root % field('root_shear') * root % residual(shear - 1.0_dp))
+  call problem % add(root % field('root_weight') * root % residual(weight - skin_weight))
+  call problem % add(design % field('longest_multiplier') * design % inequality(half_span - longest))
+  call problem % add(design % field('lift_bound') * design % inequality(2 * quarter_turn * unit_potential * (1.0_dp + skin_weight) - largest_lift * area))
 
-  problem = objective + laws
   guess    = disk % residual(stream - 1.1_dp * sine(angle)) + design % residual(half_span - 1.0_dp) + design % residual(chord_length - 0.35_dp) &
        & + wing % residual(bending - 0.42_dp * (1.0_dp - cosine(angle)) ** 2) + wing % residual(shear - angle / quarter_turn)
   solution = problem % fields()

@@ -76,7 +76,7 @@ program rigid_aircraft
   class(manifold)          , allocatable, target :: omega, first
   class(field)             , allocatable         :: instant, speed, pulse, density, power, trim_pitch, trim_elevator, trim_thrust
   class(field)             , allocatable         :: objective, solution, amount, multiplier, rest
-  class(lagrangian)        , allocatable         :: laws, problem
+  class(lagrangian)        , allocatable         :: problem
   real(dp)                                       :: leading(3, 5, 3), trailing(3, 5, 3), reference(2, 3), stationary_values(2)
   integer                                        :: num_stations(3)
   integer                                        :: item, coordinate
@@ -141,18 +141,18 @@ program rigid_aircraft
 
   cases: do item = 1, 3
 
-     if (allocated(laws)) deallocate(laws, rest, objective, problem, solution, power)
+     if (allocated(problem)) deallocate(rest, objective, problem, solution, power)
 
      ! The trim: nothing accelerates at the start
      is_flying = .false.
      power     = virtual_power(0.0_dp * speed, trim_elevator, 0.0_dp * speed)
-     laws      = design % field('kappa_x') * design % residual(power % partial(design % field('kappa_x'))) &
+     problem   = design % field('kappa_x') * design % residual(power % partial(design % field('kappa_x'))) &
           &    + design % field('kappa_height') * design % residual(power % partial(design % field('kappa_height'))) &
           &    + design % field('kappa_pitch') * design % residual(power % partial(design % field('kappa_pitch')))
      rest      = design % residual(speed - merge(30.0_dp, initial_speed, item == 2)) + design % residual(trim_thrust - 1.2_dp) &
           &    + design % residual(design % field('kappa_x') + mass)
 
-     if (item /= 2) call laws % add(design % field('kappa') * design % residual(speed - initial_speed))
+     if (item /= 2) call problem % add(design % field('kappa') * design % residual(speed - initial_speed))
 
      ! The thrust in N, or the flight from the trim
      motion: if (item < 3) then
@@ -172,7 +172,7 @@ program rigid_aircraft
 
      end if motion
 
-     problem  = objective + laws
+     call problem % add(objective)
      solution = problem % fields()
      call problem % minimize(solution, guess = rest)
 
@@ -212,7 +212,7 @@ contains
     start_rate = rate(name, .false.)
     is_flying  = .true.
 
-    call laws % add(omega % field('lambda_' // name) * omega % residual(density % partial(state) + load) &
+    call problem % add(omega % field('lambda_' // name) * omega % residual(density % partial(state) + load) &
          & + first % field('nu_' // name) * first % residual(state - start) &
          & + first % field('mu_' // name) * first % residual(state % derivative(instant) - start_rate))
 

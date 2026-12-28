@@ -95,7 +95,7 @@ program rotor_blade
   class(field)             , allocatable         :: radius, place, tension, deflection, slope, moment, shear, thrust_sum, power_sum, pitch, peak
   class(field)             , allocatable         :: thickness, weight, angle, lift, pulled, bent, extra, upper_reserve, lower_reserve
   class(field)             , allocatable         :: mass, objective, solution, rest, former
-  class(lagrangian)        , allocatable         :: laws, problem
+  class(lagrangian)        , allocatable         :: beam, problem
   character(len=1)                               :: number                                                         ! of the design, in its name
   integer                                        :: item, blade, level
   real(dp)                                       :: stationary_values(5), reference(5)
@@ -128,7 +128,7 @@ program rotor_blade
   ! The given taper, and then the blade of the least mass
   blades: do blade = 1, 2
 
-     if (allocated(laws)) deallocate(laws, mass, thickness)
+     if (allocated(beam)) deallocate(beam, mass, thickness)
 
      if (blade == 1) thickness = design % field('d1') + design % field('d2') * place + design % field('d3') * place ** 2
      if (blade == 2) thickness = least_thickness + exponential(extra)
@@ -143,28 +143,28 @@ program rotor_blade
      mass   = integral(weight, span)
 
      ! The laws, each with the end where its field is known
-     laws = span % field('lambda_tension') * span % residual(tension % derivative(radius) + 1.0e-5_dp * turning ** 2 * weight * radius)
-     call laws % add(span % field('lambda_deflection') * span % residual(deflection % derivative(radius) - slope))
-     call laws % add(span % field('lambda_slope') * span % residual(young_modulus * chord * 1.0e-9_dp / 12 * thickness ** 3 * slope % derivative(radius) - moment))
-     call laws % add(span % field('lambda_moment') * span % residual(moment % derivative(radius) - shear - 100.0_dp * tension * slope))
-     call laws % add(span % field('lambda_shear') * span % residual(shear % derivative(radius) - 1.0e-3_dp * (lift - gravity * weight)))
-     call laws % add(span % field('lambda_thrust') * span % residual(thrust_sum % derivative(radius) - 4 / thrust * lift))
-     call laws % add(tip % field('tip_tension') * tip % residual(tension))
-     call laws % add(hub % field('hub_deflection') * hub % residual(deflection))
-     call laws % add(hub % field('hub_slope') * hub % residual(slope))
-     call laws % add(tip % field('tip_moment') * tip % residual(moment))
-     call laws % add(tip % field('tip_shear') * tip % residual(shear))
-     call laws % add(hub % field('hub_thrust') * hub % residual(thrust_sum))
-     call laws % add(tip % field('tip_thrust') * tip % residual(thrust_sum - 1.0_dp))
+     beam = span % field('lambda_tension') * span % residual(tension % derivative(radius) + 1.0e-5_dp * turning ** 2 * weight * radius)
+     call beam % add(span % field('lambda_deflection') * span % residual(deflection % derivative(radius) - slope))
+     call beam % add(span % field('lambda_slope') * span % residual(young_modulus * chord * 1.0e-9_dp / 12 * thickness ** 3 * slope % derivative(radius) - moment))
+     call beam % add(span % field('lambda_moment') * span % residual(moment % derivative(radius) - shear - 100.0_dp * tension * slope))
+     call beam % add(span % field('lambda_shear') * span % residual(shear % derivative(radius) - 1.0e-3_dp * (lift - gravity * weight)))
+     call beam % add(span % field('lambda_thrust') * span % residual(thrust_sum % derivative(radius) - 4 / thrust * lift))
+     call beam % add(tip % field('tip_tension') * tip % residual(tension))
+     call beam % add(hub % field('hub_deflection') * hub % residual(deflection))
+     call beam % add(hub % field('hub_slope') * hub % residual(slope))
+     call beam % add(tip % field('tip_moment') * tip % residual(moment))
+     call beam % add(tip % field('tip_shear') * tip % residual(shear))
+     call beam % add(hub % field('hub_thrust') * hub % residual(thrust_sum))
+     call beam % add(tip % field('tip_thrust') * tip % residual(thrust_sum - 1.0_dp))
 
      questions: if (blade == 1) then
 
         ! The peak of the taper, whose design is fixed by laws
-        call laws % add(span % field('lambda_power') * span % residual(power_sum % derivative(radius) - (((pulled + bent) / peak) ** 8 + ((pulled - bent) / peak) ** 8) / (2 * length)))
-        call laws % add(hub % field('hub_power') * hub % residual(power_sum))
-        call laws % add(tip % field('tip_power') * tip % residual(power_sum - 1.0_dp))
+        call beam % add(span % field('lambda_power') * span % residual(power_sum % derivative(radius) - (((pulled + bent) / peak) ** 8 + ((pulled - bent) / peak) ** 8) / (2 * length)))
+        call beam % add(hub % field('hub_power') * hub % residual(power_sum))
+        call beam % add(tip % field('tip_power') * tip % residual(power_sum - 1.0_dp))
 
-        problem = integral(peak / length, span) + laws
+        problem = integral(peak / length, span) + beam
         rest    = design % residual(pitch - 0.1_dp) + design % residual(peak - 1.0_dp) + span % residual(tension - 1.4_dp * (1.0_dp - place ** 2))
 
         pins: do item = 1, 3
@@ -194,8 +194,8 @@ program rotor_blade
      else
 
         ! Both faces within the limit, with the margin lowered in steps
-        call laws % add(span % field('lambda_upper_reserve') * span % residual(1.0_dp - pulled - bent - exponential(upper_reserve)))
-        call laws % add(span % field('lambda_lower_reserve') * span % residual(1.0_dp - pulled + bent - exponential(lower_reserve)))
+        call beam % add(span % field('lambda_upper_reserve') * span % residual(1.0_dp - pulled - bent - exponential(upper_reserve)))
+        call beam % add(span % field('lambda_lower_reserve') * span % residual(1.0_dp - pulled + bent - exponential(lower_reserve)))
 
         allocate(former, source = design % residual(pitch - 0.127_dp) + span % residual(tension - 1.4_dp * (1.0_dp - place ** 2)) &
              & + span % residual(extra - 1.0_dp + place) + span % residual(upper_reserve + 1.0_dp) + span % residual(lower_reserve + 0.7_dp))
@@ -207,7 +207,7 @@ program rotor_blade
            deallocate(problem, solution)
 
            objective = integral(weight - margin(level) * (extra + upper_reserve + lower_reserve), span)
-           problem   = objective + laws
+           problem   = objective + beam
            solution  = problem % fields()
            call problem % minimize(solution, guess = former)
            deallocate(former)

@@ -65,7 +65,7 @@ program gas_stream
   class(manifold)          , allocatable, target :: reach, quarter, omega, middle, crest
   class(field)             , allocatable         :: nearness, angle, change, mach, slenderness, radial, circular, stretch, excess, pressure, top_speed
   class(field)             , allocatable         :: objective, solution, amount, multiplier, rest
-  class(lagrangian)        , allocatable         :: laws, problem
+  class(lagrangian)        , allocatable         :: problem
   integer                                        :: flow, item
   real(dp)                                       :: reference(4, 4), stationary_values(4)
 
@@ -114,19 +114,18 @@ program gas_stream
 
   flows: do flow = 1, 4
 
-     if (allocated(laws)) deallocate(laws, problem, solution, rest)
+     if (allocated(problem)) deallocate(problem, solution, rest)
 
-     laws = design % field('kappa_mach') * design % residual(mach - given_mach(flow)) + middle % field('nu') * middle % residual(change)
-     rest = design % residual(mach - given_mach(flow)) + design % residual(slenderness - given_slenderness(flow))
+     problem = objective + design % field('kappa_mach') * design % residual(mach - given_mach(flow)) + middle % field('nu') * middle % residual(change)
+     rest    = design % residual(mach - given_mach(flow)) + design % residual(slenderness - given_slenderness(flow))
 
      ! The section is given, or it is a spring
      section: if (flow < 4) then
-        call laws % add(design % field('kappa_slenderness') * design % residual(slenderness - given_slenderness(flow)))
+        call problem % add(design % field('kappa_slenderness') * design % residual(slenderness - given_slenderness(flow)))
      else
-        call laws % add(integral(slenderness ** 2 * (-stiffness / (2 * quarter_turn)), omega))
+        call problem % add(integral(slenderness ** 2 * (-stiffness / (2 * quarter_turn)), omega))
      end if section
 
-     problem  = objective + laws
      solution = problem % fields()
      call problem % minimize(solution, guess = rest)
 

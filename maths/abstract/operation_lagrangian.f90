@@ -426,9 +426,9 @@ contains
   ! Adds to the Lagrangian. The sum of two Lagrangians is their
   ! assembly: the objectives are added, and the laws of both apply. A
   ! field that both read is one field. Any other field is added to the
-  ! objective. The order of the statement does not matter: a Lagrangian
-  ! has the manifold of its objective, and that of its first law until
-  ! it has one.
+  ! objective. The laws and the objective come in either order: a
+  ! Lagrangian has the manifold of the first integral of its objective,
+  ! and that of its first law until it has an objective.
   !=====================================================================!
 
   impure subroutine lagrangian_add(this, other)

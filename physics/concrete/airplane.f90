@@ -300,7 +300,7 @@ program airplane
   type(continuous_manifold)                      :: x_line, y_line, design
   class(manifold)          , allocatable, target :: reach, turn, square
   class(field)             , allocatable         :: x, y, volume, skin, solution, former, guess
-  class(lagrangian)        , allocatable         :: laws, problem
+  class(lagrangian)        , allocatable         :: aircraft, problem
   integer                                        :: corner
   integer                                        :: stage                                     = 2                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              ! of a question: how many of its first two free numbers are free
   real(dp)                                       :: body_slope(6, num_bodies), surface_slope(9, num_surfaces)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  ! the derivatives of the volume
@@ -456,7 +456,7 @@ program airplane
   stages: do stage = 1, 2
 
      deallocate(problem)
-     problem = integral(skin + design % field('volume_multiplier') * (volume - whole_volume), square) + laws
+     problem = integral(skin + design % field('volume_multiplier') * (volume - whole_volume), square) + aircraft
      call fix_numbers()
 
      call bound_depths(2)
@@ -765,12 +765,12 @@ contains
     ! A sum of laws starts from its first
     sums: if (part == 1) then
 
-       laws  = square % field('lambda_' // label) * square % residual(law)
-       guess = square % residual(joint - near_distance(part, given_airplane))
+       aircraft = square % field('lambda_' // label) * square % residual(law)
+       guess    = square % residual(joint - near_distance(part, given_airplane))
 
     else
 
-       call laws % add(square % field('lambda_' // label) * square % residual(law))
+       call aircraft % add(square % field('lambda_' // label) * square % residual(law))
        call guess % add(square % residual(joint - near_distance(part, given_airplane)))
 
     end if sums
@@ -819,7 +819,7 @@ contains
     relative    = sin(angle) * cos(angle) ** 3 * span ** 0
 
     call state_law(part, distance, sine_square, relative, axial, height, law, slope_aft, slope_sideways, slope_up)
-    call laws % add(design % field('nu_' // name) * design % residual(design % field(name) + law))
+    call aircraft % add(design % field('nu_' // name) * design % residual(design % field(name) + law))
     call guess % add(design % residual(design % field(name) - 1.0_dp))
 
   end subroutine add_depth
@@ -1034,7 +1034,7 @@ contains
     relative    = sine(angle) * cosine(angle) ** 3
 
     call state_law(part, edge, sine_square, relative, axial, height, law, slope_aft, slope_sideways, slope_up)
-    call laws % add(reach % field('lambda_' // label) * reach % residual(law))
+    call aircraft % add(reach % field('lambda_' // label) * reach % residual(law))
     call guess % add(reach % residual(edge - near_distance(part, given_airplane)))
 
   end subroutine add_edge
@@ -1245,7 +1245,7 @@ contains
 
     if (allocated(problem)) deallocate(problem)
 
-    problem = integral(quantity, square) + laws
+    problem = integral(quantity, square) + aircraft
     call fix_numbers()
 
     call find_solution()
@@ -1334,7 +1334,7 @@ contains
 
        if (allocated(problem)) deallocate(problem)
 
-       deallocate(laws, guess, volume, former)
+       deallocate(aircraft, guess, volume, former)
        call set_airplane()
        call state_airplane()
        call find_derivatives(volume)
@@ -1567,7 +1567,7 @@ contains
     if (allocated(problem)) deallocate(problem)
     if (allocated(former)) deallocate(former)
 
-    deallocate(laws, guess, volume)
+    deallocate(aircraft, guess, volume)
 
     if (allocated(skin_laws)) deallocate(skin_laws)
 
@@ -1606,7 +1606,7 @@ contains
 
     approaches: do stage = 2 - num_early_stages, 2
 
-       problem = integral(density, omega) + integral(skin_laws, square) + laws
+       problem = integral(density, omega) + integral(skin_laws, square) + aircraft
        call fix_numbers()
        call fix_number('skin_thickness', given_thickness)
        call fix_number('payload_place', given_place)
@@ -2037,18 +2037,18 @@ contains
     twist  = omega % field('twist' // half)
 
     ! From the tip, where x is 0: the load, summed
-    call laws % add(omega % field('lambda_shear' // half) * omega % residual(shear % derivative(x) - measure * (air + 2 * skin_mass * gravity * skin_thickness * local_chord * weight)) &
+    call aircraft % add(omega % field('lambda_shear' // half) * omega % residual(shear % derivative(x) - measure * (air + 2 * skin_mass * gravity * skin_thickness * local_chord * weight)) &
          & + omega % field('lambda_moment' // half) * omega % residual(moment % derivative(x) - stretch * shear) &
          & + omega % field('lambda_torque' // half) * omega % residual(torque % derivative(x) - measure * air * (root_aft + aft_run * place - aft) * span / length))
-    call laws % add(tip_section % field('tip_shear' // half) * tip_section % residual(shear))
-    call laws % add(tip_section % field('tip_moment' // half) * tip_section % residual(moment))
-    call laws % add(tip_section % field('tip_torque' // half) * tip_section % residual(torque))
+    call aircraft % add(tip_section % field('tip_shear' // half) * tip_section % residual(shear))
+    call aircraft % add(tip_section % field('tip_moment' // half) * tip_section % residual(moment))
+    call aircraft % add(tip_section % field('tip_torque' // half) * tip_section % residual(torque))
 
     ! From the middle, where x is 1: the angles
-    call laws % add(omega % field('lambda_tilt' // half) * omega % residual(tilt % derivative(x) + stretch * moment / bending))
-    call laws % add(omega % field('lambda_twist' // half) * omega % residual(twist % derivative(x) + torsion_ratio * stretch * torque / bending))
-    call laws % add(root_section % field('root_tilt' // half) * root_section % residual(tilt))
-    call laws % add(root_section % field('root_twist' // half) * root_section % residual(twist))
+    call aircraft % add(omega % field('lambda_tilt' // half) * omega % residual(tilt % derivative(x) + stretch * moment / bending))
+    call aircraft % add(omega % field('lambda_twist' // half) * omega % residual(twist % derivative(x) + torsion_ratio * stretch * torque / bending))
+    call aircraft % add(root_section % field('root_tilt' // half) * root_section % residual(tilt))
+    call aircraft % add(root_section % field('root_twist' // half) * root_section % residual(twist))
 
     ! The square of the stress, over that of the largest allowed: the
     ! bending where a section is highest, and the torsion
@@ -2059,11 +2059,11 @@ contains
     ! wing it is not, and the number is the mean of its fourth power
     places: if (is_blended) then
 
-       call laws % add(omega % field('lambda_stress' // half) * omega % residual(omega % field('stress' // half) - stress))
+       call aircraft % add(omega % field('lambda_stress' // half) * omega % residual(omega % field('stress' // half) - stress))
        call collect(circulation_laws, design % field('nu_stress_power' // half) * (design % field('stress_power' // half) - omega % field('stress' // half) ** 4))
 
     else
-       call laws % add(root_section % field('root_stress' // half) * root_section % residual(design % field('stress_square' // half) - stress))
+       call aircraft % add(root_section % field('root_stress' // half) * root_section % residual(design % field('stress_square' // half) - stress))
     end if places
 
     ! How far its tip goes up, and by how much it turns

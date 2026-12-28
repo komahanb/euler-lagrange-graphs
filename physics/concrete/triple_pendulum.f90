@@ -57,7 +57,7 @@ program triple_pendulum
   class(manifold)          , allocatable, target :: omega, first
   class(field)             , allocatable         :: instant, angle, gravity, mass_factor, lift_factor, density, objective
   class(field)             , allocatable         :: axial, lateral, normal, joint, centre, solution, previous, amount, rest, kappa
-  class(lagrangian)        , allocatable         :: laws, problem
+  class(lagrangian)        , allocatable         :: pendulum, problem
   integer                                        :: direction, bar, item, load
   real(dp)                                       :: stationary_values(3), error(3)
 
@@ -109,12 +109,12 @@ program triple_pendulum
   objective = integral(centre ** 2, omega)
 
   ! The law of each angle, with its two values at the first instant
-  laws = design % field('kappa1') * design % residual(mass_factor - 1.0_dp) + design % field('kappa2') * design % residual(lift_factor - 1.0_dp)
+  pendulum = design % field('kappa1') * design % residual(mass_factor - 1.0_dp) + design % field('kappa2') * design % residual(lift_factor - 1.0_dp)
 
   angles: do item = 1, 5
 
      angle = omega % field(trim(angle_name(item)))
-     call laws % add(omega % field('lambda_' // trim(angle_name(item))) * omega % residual(density % partial(angle)) &
+     call pendulum % add(omega % field('lambda_' // trim(angle_name(item))) * omega % residual(density % partial(angle)) &
           & + first % field('nu_' // trim(angle_name(item))) * first % residual(angle) &
           & + first % field('mu_' // trim(angle_name(item))) * first % residual(angle % derivative(instant) - first_rate(item)))
 
@@ -127,7 +127,7 @@ program triple_pendulum
 
   loads: do load = 0, num_loads
 
-     problem  = objective + laws + design % field('kappa_g') * design % residual(gravity - load * full_gravity / num_loads)
+     problem  = objective + pendulum + design % field('kappa_g') * design % residual(gravity - load * full_gravity / num_loads)
      solution = problem % fields()
 
      if (load == 0) call problem % minimize(solution, guess = rest)

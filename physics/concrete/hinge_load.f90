@@ -24,7 +24,9 @@
 ! fastenings are not published, so they are assumed. With each of ten
 ! stiffnesses ten times more or less, the vertical load of the hinge
 ! stays between 776 and 1144 N in the second case, and the largest load
-! of a fastening between 120 and 462 N.
+! of a fastening between 120 and 462 N. Where the latches slip, that
+! load is between 179 and 1278 N, the most where the wide post bends ten
+! times more easily.
 !
 ! On level ground the door leans on the hinge with half of its weight,
 ! and no fastening carries more than 23 N. With 20 mm less ground below
@@ -96,7 +98,7 @@ program hinge_load
   class(field)             , allocatable         :: left_y, left_z, right_y, right_z, back_x, back_z, roof_x, roof_y
   class(field)             , allocatable         :: floor_x, floor_y, floor_z, front_x, front_z, wide_post, thin_post, header
   class(field)             , allocatable         :: hinge_pull, hinge_lift, energy, solution, amount, foot_push, rest
-  class(lagrangian)        , allocatable         :: laws, problem
+  class(lagrangian)        , allocatable         :: problem
   integer                                        :: item, place, lowest
   real(dp)                                       :: pull(num_fastenings), lift(num_fastenings), push(4)
   real(dp)                                       :: stationary_values(5), reference(5, num_cases)
@@ -153,7 +155,7 @@ program hinge_load
 
   cases: do item = 1, num_cases
 
-     if (allocated(laws)) deallocate(laws, problem, solution, rest)
+     if (allocated(problem)) deallocate(problem, solution, rest)
 
      ! The first fastening that is on
      lowest = merge(num_fastenings / 2 + 1, 1, item == 4)
@@ -167,7 +169,7 @@ program hinge_load
      call add_front(lowest, latch_grip(item))
      call add_supports(low_ground(item))
 
-     problem  = energy + laws
+     call problem % add(energy)
      solution = problem % fields()
      call problem % minimize(solution, guess = rest)
 
@@ -442,13 +444,13 @@ contains
     class(field)   , allocatable         :: foot_height
     integer                              :: number
 
-    corner = foot(1)
-    laws   = corner % field('hold_x') * corner % residual(floor_x)
-    call laws % add(corner % field('hold_y') * corner % residual(floor_y))
+    corner  = foot(1)
+    problem = corner % field('hold_x') * corner % residual(floor_x)
+    call problem % add(corner % field('hold_y') * corner % residual(floor_y))
     deallocate(corner)
 
     corner = foot(2)
-    call laws % add(corner % field('hold_turn') * corner % residual(floor_x))
+    call problem % add(corner % field('hold_turn') * corner % residual(floor_x))
 
     feet: do number = 1, 4
 
@@ -461,12 +463,12 @@ contains
        foot_push   = design % field('push_' // foot_name(number))
 
        sides: if (number <= 2) then
-          call laws % add(corner % field('frame_' // foot_name(number)) * corner % residual(left_z - foot_height))
+          call problem % add(corner % field('frame_' // foot_name(number)) * corner % residual(left_z - foot_height))
        else
-          call laws % add(corner % field('frame_' // foot_name(number)) * corner % residual(right_z - foot_height))
+          call problem % add(corner % field('frame_' // foot_name(number)) * corner % residual(right_z - foot_height))
        end if sides
 
-       call laws % add(foot_push * design % inequality(-1.0_dp * foot_height - merge(depth, 0.0_dp, number == 1)))
+       call problem % add(foot_push * design % inequality(-1.0_dp * foot_height - merge(depth, 0.0_dp, number == 1)))
 
        ! The guess is that every foot stands, but that the last one,
        ! across from the low ground, is lifted by the depth

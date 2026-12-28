@@ -110,7 +110,7 @@ program rotor_flight
   class(field)             , allocatable         :: azimuth, place, advance, inflow, collective, twist, arm_pitch, section_pitch, control_pitch
   class(field)             , allocatable         :: level_speed, axial_speed, total_speed, downwash, tangential, normal, slope, incidence, lift, torque
   class(field)             , allocatable         :: movement, tip_twist, objective, solution, amount, quantity, rest
-  class(lagrangian)        , allocatable         :: laws, problem
+  class(lagrangian)        , allocatable         :: problem
   integer                                        :: question, item
   real(dp)                                       :: reference(7, 2), stationary_values(7)
 
@@ -162,25 +162,24 @@ program rotor_flight
   objective = integral(power_unit * air_factor / (2 * half_turn) * torque, omega)
   tip_twist = integral(90 / half_turn ** 2 * rotation(2, ''), tip)
 
-  ! The flight, the inflow, the pitch of the arm, and the motion that
-  ! repeats after a turn
-  laws = design % field('kappa_advance') * design % residual(advance - given_advance) &
-       & + design % field('kappa_inflow') * design % residual(inflow * total_speed - thrust * mass_unit / (2 * half_turn * air_density * radius ** 2)) &
-       & + start % field('lambda_arm') * start % residual(section_pitch - arm_pitch)
-
-  motions: do item = 1, size(motion_name)
-
-     call add_period(trim(motion_name(item)))
-     call add_period('virtual_' // trim(motion_name(item)))
-
-  end do motions
-
   questions: do question = 1, 2
 
      if (allocated(problem)) deallocate(problem, solution, rest)
 
-     problem = objective + laws
-     rest    = design % residual(advance - given_advance) + design % residual(inflow - 0.015_dp) + design % residual(arm_pitch - 0.07_dp) + blade % residual(section_pitch - 0.07_dp)
+     ! The flight, the inflow, the pitch of the arm, and the motion that
+     ! repeats after a turn
+     problem = objective + design % field('kappa_advance') * design % residual(advance - given_advance) &
+          & + design % field('kappa_inflow') * design % residual(inflow * total_speed - thrust * mass_unit / (2 * half_turn * air_density * radius ** 2)) &
+          & + start % field('lambda_arm') * start % residual(section_pitch - arm_pitch)
+
+     motions: do item = 1, size(motion_name)
+
+        call add_period(trim(motion_name(item)))
+        call add_period('virtual_' // trim(motion_name(item)))
+
+     end do motions
+
+     rest = design % residual(advance - given_advance) + design % residual(inflow - 0.015_dp) + design % residual(arm_pitch - 0.07_dp) + blade % residual(section_pitch - 0.07_dp)
 
      ! The work of the two pieces and of the control in a virtual motion
      call problem % add(integral(virtual_work(1) + virtual_work(2), omega))
@@ -259,9 +258,9 @@ contains
     state = motion(name)
 
     parts: if (index(name, 'blade') > 0) then
-       call laws % add(blade % field('period_' // name) * omega % residual(state % derivative(azimuth)))
+       call problem % add(blade % field('period_' // name) * omega % residual(state % derivative(azimuth)))
     else
-       call laws % add(design % field('period_' // name) * turn % residual(state % derivative(azimuth)))
+       call problem % add(design % field('period_' // name) * turn % residual(state % derivative(azimuth)))
     end if parts
 
   end subroutine add_period

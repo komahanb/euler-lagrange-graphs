@@ -70,7 +70,7 @@ program elastic_beams
   class(manifold)          , allocatable, target :: duration, span, section, plane, material, first, left, right, hub_start
   class(field)             , allocatable         :: instant, x, y, deflection, velocity, turn, spin, angle, rate, variable, shape, density, work, normal_velocity
   class(field)             , allocatable         :: objective, solution, amount, multiplier, rest
-  class(lagrangian)        , allocatable         :: laws, problem
+  class(lagrangian)        , allocatable         :: problem
   integer                                        :: beam
   real(dp)                                       :: reference(2, 3), stationary_values(2)
 
@@ -107,10 +107,10 @@ program elastic_beams
 
   beams: do beam = 1, 3
 
-     if (allocated(laws)) deallocate(laws, problem, solution, rest, density, objective, variable, multiplier)
+     if (allocated(problem)) deallocate(problem, solution, rest, density, objective, variable, multiplier)
 
      variable = design % field(trim(design_name(beam)))
-     laws     = design % field('kappa') * design % residual(variable - design_value(beam))
+     problem  = design % field('kappa') * design % residual(variable - design_value(beam))
      rest     = design % residual(variable - design_value(beam))
 
      statement: select case (beam)
@@ -175,7 +175,7 @@ program elastic_beams
         objective = integral(deflection ** 2 / 2.0_dp, plane)
      end if supports
 
-     problem  = objective + laws
+     call problem % add(objective)
      solution = problem % fields()
      call problem % minimize(solution, guess = rest)
 
@@ -206,7 +206,7 @@ contains
     class(manifold) , intent(in) :: region
     class(field)    , intent(in) :: equation, start
 
-    call laws % add(plane % field('lambda_' // name) * region % residual(equation) + first % field('nu_' // name) * first % residual(plane % field(name) - start))
+    call problem % add(plane % field('lambda_' // name) * region % residual(equation) + first % field('nu_' // name) * first % residual(plane % field(name) - start))
 
   end subroutine add_state
 
@@ -220,7 +220,7 @@ contains
     character(len=*), intent(in) :: name
     class(field)    , intent(in) :: equation
 
-    call laws % add(duration % field('lambda_' // name) * plane % residual(equation) + hub_start % field('nu_' // name) * hub_start % residual(duration % field(name)))
+    call problem % add(duration % field('lambda_' // name) * plane % residual(equation) + hub_start % field('nu_' // name) * hub_start % residual(duration % field(name)))
 
   end subroutine add_hub_state
 
@@ -234,7 +234,7 @@ contains
     class(manifold) , intent(in), target :: edge
     class(field)    , intent(in)         :: amount
 
-    call laws % add(edge % field(name) * edge % residual(amount % derivative(instant)))
+    call problem % add(edge % field(name) * edge % residual(amount % derivative(instant)))
 
   end subroutine add_end
 

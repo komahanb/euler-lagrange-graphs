@@ -60,7 +60,7 @@ program cantilever_sheet
   class(manifold)          , allocatable, target :: span, rise, plane, fixed_end, middle
   class(field)             , allocatable         :: x, y, u, v, free, thickness, strain_energy, load_work, distances
   class(field)             , allocatable         :: objective, solution, amount, former, volume_multiplier
-  class(lagrangian)        , allocatable         :: laws, problem
+  class(lagrangian)        , allocatable         :: problem
   integer                                        :: level
   real(dp)                                       :: stationary_values(2), reference(2, 3)
 
@@ -95,14 +95,6 @@ program cantilever_sheet
        & + (1.0_dp - ratio) / 2 * (u % derivative(y) + v % derivative(x)) ** 2)
   load_work = 7.5_dp * load / length * (1.0_dp - (y / half_depth) ** 2) * (x / length) ** 4 * v
 
-  ! The volume, the fixed end, and the middle, which does not stretch.
-  ! The corner is in the law of the fixed end, so that of the middle is
-  ! differentiated in x
-  laws = volume_multiplier * plane % residual(thickness - volume_fraction)
-  call laws % add(fixed_end % field('fixed_u') * fixed_end % residual(u))
-  call laws % add(fixed_end % field('fixed_v') * fixed_end % residual(v))
-  call laws % add(middle % field('middle_u') * middle % residual(u % derivative(x)))
-
   ! The first guess is a sheet of the thickness 1 / 2, at rest
   former = plane % residual(free)
 
@@ -111,8 +103,16 @@ program cantilever_sheet
      if (allocated(objective)) deallocate(objective, problem, solution)
 
      objective = integral(2.0_dp * load_work - strain_energy - margin(level) * distances, plane)
-     problem   = objective + laws
-     solution  = problem % fields()
+
+     ! The volume, the fixed end, and the middle, which does not
+     ! stretch. The corner is in the law of the fixed end, so that of
+     ! the middle is differentiated in x
+     problem = objective + volume_multiplier * plane % residual(thickness - volume_fraction)
+     call problem % add(fixed_end % field('fixed_u') * fixed_end % residual(u))
+     call problem % add(fixed_end % field('fixed_v') * fixed_end % residual(v))
+     call problem % add(middle % field('middle_u') * middle % residual(u % derivative(x)))
+
+     solution = problem % fields()
      call problem % minimize(solution, guess = former)
 
      deallocate(former, objective)

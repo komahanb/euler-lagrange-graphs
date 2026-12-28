@@ -68,7 +68,7 @@ program van_der_pol_learner
   class(manifold)          , allocatable, target :: omega, first
   class(field)             , allocatable         :: instant, teacher, teacher_rate, learner, learner_rate, difference
   class(field)             , allocatable         :: objective, law_misfit, fitted, former, solution, amount, rest, bound_multiplier
-  class(lagrangian)        , allocatable         :: laws, problem
+  class(lagrangian)        , allocatable         :: oscillators, problem
   integer                                        :: kind, num_weights, item
   character(len=1)                               :: number                                                                        ! of the weight, in its name
   real(dp)                                       :: first_weight(3, 2), reference(4, 3), stationary_values(4)
@@ -100,7 +100,7 @@ program van_der_pol_learner
 
      training: if (kind == 3) then
 
-        call laws % add(design % field('mu') * design % inequality(design % field('w1') ** 2 + design % field('w2') ** 2 - largest_length))
+        call oscillators % add(design % field('mu') * design % inequality(design % field('w1') ** 2 + design % field('w2') ** 2 - largest_length))
         deallocate(former)
         allocate(former, source = solution)
 
@@ -108,17 +108,17 @@ program van_der_pol_learner
 
         num_weights = merge(3, 2, kind == 1)
 
-        if (allocated(laws)) deallocate(laws, former, fitted, rest, law_misfit)
+        if (allocated(oscillators)) deallocate(oscillators, former, fitted, rest, law_misfit)
 
         ! The two oscillators, which differ in their dissipation alone
-        laws = omega % field('lambda_teacher') * omega % residual(teacher % derivative(instant) - teacher_rate)
-        rest = omega % residual(teacher - first_position) + omega % residual(learner - first_position)
-        call laws % add(omega % field('lambda_learner') * omega % residual(learner % derivative(instant) - learner_rate))
+        oscillators = omega % field('lambda_teacher') * omega % residual(teacher % derivative(instant) - teacher_rate)
+        rest        = omega % residual(teacher - first_position) + omega % residual(learner - first_position)
+        call oscillators % add(omega % field('lambda_learner') * omega % residual(learner % derivative(instant) - learner_rate))
         call add_motion('teacher', teacher, teacher_rate, teacher ** 2 * teacher_rate ** 2 / 2.0_dp)
         call add_motion('learner', learner, learner_rate, dissipation(learner, learner_rate))
 
         ! The motions, with the weights fixed
-        problem = objective + laws
+        problem = objective + oscillators
 
         pins: do item = 1, num_weights
 
@@ -134,7 +134,7 @@ program van_der_pol_learner
         ! The weights that fit the law to the motion of the teacher
         difference = dissipation(teacher, teacher_rate) - teacher ** 2 * teacher_rate ** 2 / 2.0_dp
         law_misfit = integral(difference % partial(teacher_rate) ** 2 / 2.0_dp, omega)
-        problem    = law_misfit + laws
+        problem    = law_misfit + oscillators
         former     = problem % fields()
         call problem % minimize(former, guess = fitted)
 
@@ -143,7 +143,7 @@ program van_der_pol_learner
      ! The weights of least misfit
      if (allocated(solution)) deallocate(solution)
 
-     problem  = objective + laws
+     problem  = objective + oscillators
      solution = problem % fields()
      call problem % minimize(solution, guess = former)
 
@@ -201,9 +201,9 @@ contains
     character(len=*), intent(in) :: name
     class(field)    , intent(in) :: position, rate, loss
 
-    call laws % add(omega % field('lambda_rate_' // name) * omega % residual(rate % derivative(instant) - rate + loss % partial(rate) + position))
-    call laws % add(first % field('nu_' // name) * first % residual(position - first_position))
-    call laws % add(first % field('nu_rate_' // name) * first % residual(rate))
+    call oscillators % add(omega % field('lambda_rate_' // name) * omega % residual(rate % derivative(instant) - rate + loss % partial(rate) + position))
+    call oscillators % add(first % field('nu_' // name) * first % residual(position - first_position))
+    call oscillators % add(first % field('nu_rate_' // name) * first % residual(rate))
 
   end subroutine add_motion
 
