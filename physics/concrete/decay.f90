@@ -16,7 +16,7 @@ program decay
   use iso_fortran_env           , only : dp => real64
   use operation_field           , only : field, manifold
   use operation_continuous_field, only : continuous_manifold
-  use operation_field_functions , only : integral, sine => sin
+  use operation_field_functions , only : integral, sine => sin, larger => max
   use operation_polynomial      , only : polynomial
   use operation_lagrangian      , only : lagrangian, assignment(=)
   use operation_newton          , only : newton
@@ -26,8 +26,8 @@ program decay
 
   type(continuous_manifold), target              :: time, design, space
   class(manifold)          , allocatable, target :: positive, omega, first, points, half, breadth, plate, factor, last, ends, empty, start
-  class(field)             , allocatable         :: instant, u, decay_rate, lambda, nu, kappa, objective, solution, amount, action, guess, length, one
-  class(lagrangian)        , allocatable         :: problem, nodal_problem
+  class(field)             , allocatable         :: instant, u, decay_rate, lambda, nu, kappa, objective, solution, amount, action, guess, length, one, height, support, area
+  class(lagrangian)        , allocatable         :: problem, nodal_problem, bounded_problem
   type(newton)                                   :: solver
   integer                                        :: degree, level
   real(dp)                                       :: error(3), slope_error(3), estimate(3), exact, slope, order(2), values(1), total, measure(3)
@@ -242,6 +242,36 @@ program decay
   measure(2) = start % inner_product(action, action)
 
   if (maxval(abs(measure(:2) - [7.0_dp, -37.0_dp / 3])) > 1.0e-13_dp) error stop ' FAIL : the boundary and the opposite of the points'
+
+  ! The decay from -1 below an upper bound: a force k holds u at -1/2,
+  ! and is zero below it. So k is the larger of 0 and k + u + 1/2, and
+  ! u reaches the bound at log(2)
+  half    = positive % slice(positive % inequality(instant - 2.0_dp))
+  start   = half % slice(instant)
+  height  = half % unknown('u')
+  support = half % unknown('k')
+  area    = integral(height, half)
+  bounded_problem = area + half % unknown('lambda') * half % residual(height % derivative(instant) + height + support) &
+       & + half % unknown('lambda_k') * half % residual(support - larger(0.0_dp, support + height + 0.5_dp)) &
+       & + start % unknown('nu') * start % residual(height + 1.0_dp)
+  guess = half % residual(height + 1.0_dp) + half % residual(support - 0.1_dp)
+
+  bound_levels: do level = 1, 3
+
+     if (allocated(half % basis)) deallocate(half % basis)
+
+     allocate(half % basis, source = polynomial(0.0_dp, 2.0_dp, 4 * 2 ** level, 2, 0))
+     solution = bounded_problem % unknowns()
+     call bounded_problem % minimize(solution, guess = guess)
+     amount         = area % value(solution)
+     values         = amount % values()
+     measure(level) = abs(values(1) + 1.5_dp - 0.5_dp * log(2.0_dp))
+
+  end do bound_levels
+
+  print '(a, 3es10.2, a, es10.2)', ' the decay below an upper bound, the errors of J', measure, ' and the last estimate', solution % outcome % estimate
+
+  if (measure(3) > 2.0e-5_dp .or. measure(3) > 2 * solution % outcome % estimate) error stop ' FAIL : the decay below an upper bound'
 
   print '(a)', ' PASS : decay by the contract'
 

@@ -13,7 +13,7 @@ module operation_continuous_lagrangian
   use operation_lagrangian         , only : lagrangian, MULTIPLIERS, STATES, DESIGN
   use graph_incidence              , only : incidence_graph
   use graph_structure              , only : structure
-  use operation_expression         , only : expression, NAME_LENGTH, UNKNOWN, COORDINATE, PRODUCT
+  use operation_expression         , only : expression, NAME_LENGTH, UNKNOWN, COORDINATE, PRODUCT, CONSTANT, GREATER, ADDITION => SUM
   use operation_polynomial         , only : polynomial, quadrature
   use operation_sparse_matrix      , only : sparse_matrix
   use operation_lagrangian_assembly, only : lagrangian_assembly, NUM_AXES
@@ -586,12 +586,29 @@ contains
     integer(int64)              , allocatable :: part(:), row(:), column(:), entry(:)
     logical                     , allocatable :: coupling(:)
     real(dp)                                  :: value
-    integer                                   :: item
+    integer                                   :: item, place
 
     allocate(solution, source = this % unknowns())
 
     select type (solution)
     class is (continuous_field)
+
+       ! The larger of two operands reads one of them at a number, and
+       ! their sum has the places of both. The constants too are without
+       ! a relation, so that no two parts of a term cancel
+       terms: do item = 1, size(solution % assembly % term)
+
+          associate (integrand => solution % assembly % term(item) % integrand)
+
+            where (integrand % node(1, :integrand % num_nodes) == GREATER) integrand % node(1, :integrand % num_nodes) = ADDITION
+
+            where (integrand % node(1, :integrand % num_nodes) == CONSTANT)
+               integrand % number(:integrand % num_nodes) = integrand % number(:integrand % num_nodes) * (1.0_dp + 0.01_dp * sin([(real(place, dp), place = 1, integrand % num_nodes)]))
+            end where
+
+          end associate
+
+       end do terms
 
        solution % numbers = [(2.0_dp + sin(real(item, dp)), item = 1, size(solution % numbers))]
        allocate(partial(size(solution % numbers)))
