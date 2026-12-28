@@ -29,7 +29,7 @@ module operation_least_time
   use operation_dense        , only : dense
   use operation_sparse       , only : sparse
   use operation_machine      , only : machine
-  use operation_lagrangian   , only : lagrangian, assignment(=), MULTIPLIERS, DESIGN, entries_interface
+  use operation_lagrangian   , only : lagrangian, assignment(=), MULTIPLIERS, FREE, entries_interface
   use operation_linear_solver, only : linear_solver
 
   implicit none
@@ -164,7 +164,7 @@ contains
     type(matrix_block)  , allocatable   :: fastest(:,:)
     integer             , allocatable   :: rows(:), columns(:)
     logical             , allocatable   :: full(:)   ! whether the entries fill the block
-    integer(int64)                      :: num_entries(MULTIPLIERS:DESIGN, MULTIPLIERS:DESIGN)
+    integer(int64)                      :: num_entries(MULTIPLIERS:FREE, MULTIPLIERS:FREE)
     real(dp)                            :: time
     integer                             :: set, block, row, column
 
@@ -178,7 +178,7 @@ contains
 
     allocate(rows(0), columns(0), full(0))
 
-    scan_columns: do column = MULTIPLIERS, DESIGN
+    scan_columns: do column = MULTIPLIERS, FREE
        scan_rows: do row = MULTIPLIERS, column
 
           if (num_entries(row, column) == 0) cycle scan_rows
@@ -199,7 +199,7 @@ contains
        ! bit is clear
        if (allocated(solver % matrix)) deallocate(solver % matrix)
 
-       allocate(solver % matrix(MULTIPLIERS:DESIGN, MULTIPLIERS:DESIGN))
+       allocate(solver % matrix(MULTIPLIERS:FREE, MULTIPLIERS:FREE))
 
        blocks: do block = 1, size(rows)
 
@@ -248,13 +248,13 @@ contains
     type(matrix_block)          , intent(inout) :: matrix(MULTIPLIERS:, MULTIPLIERS:)
     class(incidence_graph)      , intent(in)    :: structure
     procedure(entries_interface)                :: entries
-    integer(int64)                              :: num_entries(MULTIPLIERS:DESIGN, MULTIPLIERS:DESIGN)
+    integer(int64)                              :: num_entries(MULTIPLIERS:FREE, MULTIPLIERS:FREE)
     integer                                     :: row_block, column_block
 
     num_entries = nonzeros(structure)
 
-    fill_columns: do column_block = MULTIPLIERS, DESIGN
-       fill_rows: do row_block = MULTIPLIERS, DESIGN
+    fill_columns: do column_block = MULTIPLIERS, FREE
+       fill_rows: do row_block = MULTIPLIERS, FREE
 
           if (.not. allocated(matrix(row_block, column_block) % matrix)) cycle
 
@@ -328,7 +328,7 @@ contains
   pure function nonzeros(structure) result(num_entries)
 
     class(incidence_graph), intent(in)  :: structure
-    integer(int64)                      :: num_entries(MULTIPLIERS:DESIGN, MULTIPLIERS:DESIGN)
+    integer(int64)                      :: num_entries(MULTIPLIERS:FREE, MULTIPLIERS:FREE)
     integer(int64)        , allocatable :: members(:)
     integer(int64)                      :: entry, member, row, column, row_block, column_block
 
@@ -668,7 +668,7 @@ contains
     class(field)     , allocatable   :: increment
     type(sparse)                     :: whole
     real(dp)                         :: seconds, remainder
-    integer                          :: row_block, column_block, item, column, first(MULTIPLIERS:DESIGN + 1)
+    integer                          :: row_block, column_block, item, column, first(MULTIPLIERS:FREE + 1)
     logical                          :: singular
 
     ! Its forms, when not yet chosen
@@ -688,14 +688,14 @@ contains
     ! The numbers before each block
     first = 0
 
-    extents: do row_block = MULTIPLIERS, DESIGN
+    extents: do row_block = MULTIPLIERS, FREE
        first(row_block + 1) = first(row_block) + int(extent(this % structure, row_block))
     end do extents
 
-    call whole % reserve(int(first(DESIGN + 1), int64), int(first(DESIGN + 1), int64), int(first(DESIGN + 1), int64))
+    call whole % reserve(int(first(FREE + 1), int64), int(first(FREE + 1), int64), int(first(FREE + 1), int64))
 
-    join_columns: do column_block = MULTIPLIERS, DESIGN
-       join_rows: do row_block = MULTIPLIERS, DESIGN
+    join_columns: do column_block = MULTIPLIERS, FREE
+       join_rows: do row_block = MULTIPLIERS, FREE
 
           if (.not. allocated(this % matrix(row_block, column_block) % matrix)) cycle join_rows
 
@@ -763,7 +763,7 @@ contains
     class(lagrangian), intent(in)    :: problem
     class(field)     , intent(in)    :: solution
     type(memory)                     :: demand, block
-    integer(int64)                   :: num_entries(MULTIPLIERS:DESIGN, MULTIPLIERS:DESIGN)
+    integer(int64)                   :: num_entries(MULTIPLIERS:FREE, MULTIPLIERS:FREE)
     integer                          :: row_block, column_block
 
     if (.not. allocated(this % structure)) allocate(this % structure, source = problem % structure())
@@ -776,8 +776,8 @@ contains
 
     num_entries = nonzeros(this % structure)
 
-    block_columns: do column_block = MULTIPLIERS, DESIGN
-       block_rows: do row_block = MULTIPLIERS, DESIGN
+    block_columns: do column_block = MULTIPLIERS, FREE
+       block_rows: do row_block = MULTIPLIERS, FREE
 
           if (num_entries(row_block, column_block) == 0) cycle block_rows
 

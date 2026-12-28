@@ -1,65 +1,117 @@
 !=====================================================================!
-! The unknowns of a solution, deduced from a statement: an objective,
-! its laws and their multipliers.
+! The unknowns of the continuous Lagrangian: the fields that its
+! statement reads, each on its bases. Which of them are fixed and which
+! are free is read from the structure of the laws.
 !
-! An unknown that is differentiated k times along a coordinate joins
+! A field that is differentiated k times along a coordinate joins
 ! k - 1 derivatives from cell to cell, since the k-th would otherwise
 ! have a jump that no law reads; its degree is that of the family, or
 ! 2 k - 1 when that is higher. The multiplier of a law takes the basis
-! of the derivative that the law has of the unknown it fixes: its
-! degree and its continuity are lower by the order. So a law has as
-! many numbers as the state it fixes, less those that its boundary
-! fixes. With the basis of the state itself it would have more, and no
+! of the derivative that the law has of the field it fixes: its degree
+! and its continuity are lower by the order. So a law has as many
+! numbers as the field it fixes, less those that its boundary fixes.
+! With the basis of the field itself it would have more, and no
 ! solution.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
 
-submodule (operation_continuous_field) operation_continuous_unknowns
+submodule (operation_continuous_lagrangian) operation_continuous_unknowns
 
-  use operation_lagrangian, only : MULTIPLIERS, STATES, DESIGN
+  use operation_continuous_field, only : continuous_manifold, NUM_AXES
+  use operation_expression      , only : expression, NAME_LENGTH, UNKNOWN, COORDINATE
+  use operation_lagrangian      , only : FIXED
+  use graph_incidence           , only : GRAPH_SIDE_B
 
   implicit none
 
 contains
 
   !=====================================================================!
-  ! Adds the unknowns of a statement to a solution without any: the
-  ! multipliers, one a law in the order of the laws, then the states,
-  ! then the design, each with its bases. Every number is zero.
+  ! The unknowns of the continuous Lagrangian, a solution whose every
+  ! number is zero: the multipliers, one a law in the order of the laws,
+  ! then the fields that the laws fix, then those that are free. A
+  ! statement without a law has the bases of its fields already, on the
+  ! portions that are cancelled.
   !=====================================================================!
 
-  module impure subroutine continuous_add_unknowns(this, objective, constraints, lambda)
+  module impure function continuous_unknowns(this) result(unknowns)
 
-    class(continuous_field)   , intent(inout) :: this
-    class(field)              , intent(in)    :: objective, lambda
-    class(residual)           , intent(in)    :: constraints
+    class(continuous_lagrangian), intent(in)  :: this
+    class(field)                , allocatable :: unknowns
+    type(continuous_field)      , allocatable :: solution
+    type(continuous_manifold)                 :: box   ! every coordinate, with its cells
     type(polynomial)                          :: family
-    type(expression)                          :: multiplier
-    type(expression)          , allocatable   :: formula(:)
-    character(len=NAME_LENGTH), allocatable   :: names(:), fixed(:)
-    integer                   , allocatable   :: highest(:,:), law_order(:,:), degree(:,:), continuity(:,:)
-    logical                   , allocatable   :: whole(:)
-    integer                                   :: num_laws, num_axes
+    class(incidence_graph)      , allocatable :: graph
+    type(expression)            , allocatable :: formula(:)
+    character(len=NAME_LENGTH)  , allocatable :: names(:)
+    integer                     , allocatable :: highest(:,:), law_order(:,:), degree(:,:), continuity(:,:), fixed_field(:)
+    integer                                   :: num_laws, num_axes, range(2)
 
-    call read_statement()
-    call read_unknowns()
+    if (.not. (allocated(this % objective) .and. allocated(this % constraints))) error stop 'unknowns: only an objective with laws is written yet'
 
-    ! The degree and the continuity of every unknown but the multipliers
-    degree     = max(family % degree, 2 * highest - 1)
-    continuity = max(highest - 1, 0)
+    allocate(solution)
+    solution % manifold => this % manifold
+    num_laws = size(this % constraints % laws)
 
-    call pair_laws()
-    call pair_remaining_laws()
-    call join_bases()
-    call add_multipliers()
-    call add_block(STATES)
-    call add_block(DESIGN)
+    statement: if (num_laws == 0) then
+       call read_bases()
+    else
 
-    this % num_points = max(family % degree, 2 * maxval([highest, 0]) - 1) + 1
-    allocate(this % numbers(this % last_number(size(this % last_number))), source = 0.0_dp)
+       call read_statement()
+       call read_names()
+       call read_structure()
+
+       ! The degree and the continuity of every field but the
+       ! multipliers
+       degree     = max(family % degree, 2 * highest - 1)
+       continuity = max(highest - 1, 0)
+
+       call lower_reactions()
+       call join_bases()
+       call set_multipliers()
+
+       call add_block(MULTIPLIERS)
+       call add_block(FIXED)
+       call add_block(FREE)
+
+       solution % num_points = max(family % degree, 2 * maxval([highest, 0]) - 1) + 1
+
+    end if statement
+
+    range = solution % number_range(size(solution % integrand))
+    allocate(solution % numbers(range(2)), source = 0.0_dp)
+    call move_alloc(solution, unknowns)
 
   contains
+
+    !===================================================================!
+    ! Reads the fields of a statement without a law from the portions of
+    ! its objective that are cancelled, which have their bases.
+    !===================================================================!
+
+    impure subroutine read_bases()
+
+      type(continuous_field) :: member
+      integer                :: item
+
+      select type (objective => this % objective)
+      class is (continuous_field)
+
+         solution % num_points = objective % num_points
+
+         portions: do item = 1, size(objective % integrand)
+
+            if (objective % portion(item) % orientation /= 0) cycle portions
+
+            member % formula = objective % integrand(item)
+            call solution % add(objective % portion(item) % portion_integral(member))
+
+         end do portions
+
+      end select
+
+    end subroutine read_bases
 
     !===================================================================!
     ! Reads the formulas, those of the laws and then those of the
@@ -70,9 +122,7 @@ contains
 
       integer :: item
 
-      num_laws = size(constraints % laws)
-      allocate(fixed(num_laws), whole(num_laws), this % box % axis(0))
-      whole = .false.
+      allocate(box % axis(0))
 
       select type (basis => this % manifold % basis)
       class is (polynomial)
@@ -83,14 +133,7 @@ contains
 
       end select
 
-      select type (lambda)
-      class is (continuous_field)
-         multiplier = lambda % formula
-      end select
-
-      if (size(multiplier % variables()) /= num_laws) error stop 'unknowns: each law has a multiplier of its own'
-
-      select type (objective)
+      select type (objective => this % objective)
       class is (continuous_field)
 
          if (objective % formula % root /= 0 .or. .not. allocated(objective % integrand)) &
@@ -99,7 +142,17 @@ contains
          allocate(formula(num_laws + size(objective % integrand)))
 
          laws: do item = 1, num_laws
-            call read_law(item)
+
+            select type (equation => this % constraints % laws(item) % equation)
+            class is (continuous_field)
+               formula(item) = equation % formula
+            end select
+
+            select type (slice => this % constraints % laws(item) % slice)
+            class is (continuous_manifold)
+               if (allocated(slice % axis)) call add_axes(slice)
+            end select
+
          end do laws
 
          integrands: do item = 1, size(objective % integrand)
@@ -111,39 +164,9 @@ contains
 
       end select
 
-      num_axes = size(this % box % axis)
+      num_axes = size(box % axis)
 
     end subroutine read_statement
-
-    !===================================================================!
-    ! Reads the formula of a law, the coordinates of its slice, and
-    ! whether no coordinate of the slice is at a point.
-    !===================================================================!
-
-    impure subroutine read_law(item)
-
-      integer, intent(in) :: item
-
-      select type (equation => constraints % laws(item) % equation)
-      class is (continuous_field)
-         formula(item) = equation % formula
-      end select
-
-      select type (slice => constraints % laws(item) % slice)
-      class is (continuous_manifold)
-
-         ! A slice without a coordinate is one point
-         if (.not. allocated(slice % axis)) return
-
-         associate (line => slice % line(:size(slice % axis)))
-           whole(item) = all(line % first < line % last)
-         end associate
-
-         call add_axes(slice)
-
-      end select
-
-    end subroutine read_law
 
     !===================================================================!
     ! Adds the coordinates of a portion that the box does not have, on
@@ -160,9 +183,9 @@ contains
          associate (line => portion % line(direction))
 
            if (line % first == line % last) cycle axes
-           if (any(this % box % axis == portion % axis(direction))) cycle axes
+           if (any(box % axis == portion % axis(direction))) cycle axes
 
-           call this % box % add_coordinate(portion % axis(direction), line % first, line % last, family % num_cells)
+           call box % add_coordinate(portion % axis(direction), line % first, line % last, family % num_cells)
 
          end associate
 
@@ -180,7 +203,7 @@ contains
       integer, allocatable :: variable(:)
 
       variable = formula(item) % variables()
-      variable = pack(variable, formula(item) % node(1, variable) /= COORDINATE_NODE)
+      variable = pack(variable, formula(item) % node(1, variable) /= COORDINATE)
 
     end function unknown_variables
 
@@ -194,34 +217,49 @@ contains
       integer, intent(in) :: item, variable
       integer             :: order(num_axes)
 
-      order = formula(item) % orders(variable, this % box % axis)
+      order = formula(item) % orders(variable, box % axis)
 
     end function variable_orders
 
     !===================================================================!
-    ! The index among the names of the unknown that a variable reads.
+    ! The index among the names of the field that a variable reads.
     !===================================================================!
 
-    pure integer function unknown_index(item, variable)
+    pure integer function name_index(item, variable)
 
       integer, intent(in) :: item, variable
 
-      unknown_index = findloc(names == formula(item) % unknown_name(variable), .true., dim = 1)
+      name_index = findloc(names == formula(item) % unknown_name(variable), .true., dim = 1)
 
-    end function unknown_index
+    end function name_index
 
     !===================================================================!
-    ! Lists every unknown but the multipliers, with the highest order of
-    ! its derivatives along each coordinate.
+    ! Lists the multipliers, and then every other field, with the
+    ! highest order of its derivatives along each coordinate.
     !===================================================================!
 
-    impure subroutine read_unknowns()
+    impure subroutine read_names()
 
+      type(expression)                        :: multiplier
       integer                   , allocatable :: variable(:)
       character(len=NAME_LENGTH)              :: name
       integer                                 :: item, place, serial
 
-      allocate(names(0), highest(num_axes, 0))
+      select type (lambda => this % lambda)
+      class is (continuous_field)
+         multiplier = lambda % formula
+      end select
+
+      variable = multiplier % variables()
+
+      if (size(variable) /= num_laws) error stop 'unknowns: each law has a multiplier of its own'
+
+      allocate(names(num_laws), highest(num_axes, num_laws))
+      highest = 0
+
+      multiplier_names: do item = 1, num_laws
+         names(item) = multiplier % unknown_name(variable(item))
+      end do multiplier_names
 
       formulas: do item = 1, size(formula)
 
@@ -229,7 +267,7 @@ contains
 
          variables: do place = 1, size(variable)
 
-            serial = unknown_index(item, variable(place))
+            serial = name_index(item, variable(place))
 
             names_entry: if (serial == 0) then
 
@@ -245,119 +283,52 @@ contains
          end do variables
       end do formulas
 
-    end subroutine read_unknowns
+    end subroutine read_names
 
     !===================================================================!
-    ! Pairs each law with the unknown it fixes, the one that it
-    ! differentiates most. The laws of the highest order are the first
-    ! to take their own. An inequality fixes no unknown.
+    ! Reads the field that each law fixes, zero for an inequality, from
+    ! the structure of the laws, and the orders of its derivative in the
+    ! law.
     !===================================================================!
 
-    impure subroutine pair_laws()
+    impure subroutine read_structure()
 
-      integer, allocatable :: variable(:)
-      integer              :: item, level, place
+      integer(int64), allocatable :: members(:)
+      integer       , allocatable :: variable(:)
+      integer                     :: item, place, order(num_axes)
 
-      allocate(law_order(num_axes, num_laws), source = 0)
-      fixed = ''
+      select type (laws => this % constraints)
+      class is (continuous_residual)
+         allocate(graph, source = laws % structure(names))
+      end select
 
-      levels: do level = maxval([sum(highest, dim = 1), 0]), 0, -1
-         laws: do item = 1, num_laws
-
-            if (constraints % laws(item) % inequality) cycle laws
-
-            variable = unknown_variables(item)
-
-            if (maxval([(sum(variable_orders(item, variable(place))), place = 1, size(variable))]) == level) call pair_law(item, variable)
-
-         end do laws
-      end do levels
-
-    end subroutine pair_laws
-
-    !===================================================================!
-    ! Pairs a law with the unknown that it differentiates most, and of
-    ! equal orders with the one of most coordinates. A law over the
-    ! whole manifold fixes no number, and no unknown that another such
-    ! law has.
-    !===================================================================!
-
-    impure subroutine pair_law(item, variable)
-
-      integer                   , intent(in) :: item, variable(:)
-      character(len=NAME_LENGTH)             :: name
-      logical                                :: others(num_laws)
-      integer                                :: order(num_axes), place, extent, widest
-
-      widest       = -1
-      others       = whole
-      others(item) = .false.
-
-      variables: do place = 1, size(variable)
-
-         name   = formula(item) % unknown_name(variable(place))
-         order  = variable_orders(item, variable(place))
-         extent = num_arguments(name)
-
-         if (whole(item) .and. (extent == 0 .or. any(others .and. fixed == name))) cycle variables
-         if (sum(order) < sum(law_order(:, item))) cycle variables
-         if (sum(order) == sum(law_order(:, item)) .and. extent <= widest) cycle variables
-
-         law_order(:, item) = order
-         widest             = extent
-         fixed(item)        = name
-
-      end do variables
-
-    end subroutine pair_law
-
-    !===================================================================!
-    ! The number of coordinates that an unknown depends on.
-    !===================================================================!
-
-    pure integer function num_arguments(name)
-
-      character(len=*), intent(in) :: name
-      integer                      :: direction
-
-      num_arguments = count([(index(name(index(name, '('):), trim(this % box % axis(direction))) > 0, direction = 1, num_axes)])
-
-    end function num_arguments
-
-    !===================================================================!
-    ! A law whose unknowns are all fixed by others fixes one that no law
-    ! does, as a constraint fixes its reaction. That one takes the basis
-    ! of the highest derivative in the laws that read it.
-    !===================================================================!
-
-    impure subroutine pair_remaining_laws()
-
-      integer :: item, place, serial, order(num_axes)
+      allocate(fixed_field(num_laws), law_order(num_axes, num_laws))
+      fixed_field = 0
+      law_order   = 0
 
       laws: do item = 1, num_laws
 
-         if (fixed(item) /= '' .or. constraints % laws(item) % inequality) cycle laws
+         members = graph % incident(GRAPH_SIDE_B, int(item, int64))
 
-         serial = findloc([(all(fixed /= names(place)) .and. index(names(place), '()') == 0, place = 1, size(names))], .true., dim = 1)
+         incidences: do place = 1, size(members)
+            if (graph % incidence_role(GRAPH_SIDE_B, int(item, int64), members(place)) == 1) fixed_field(item) = int(members(place))
+         end do incidences
 
-         if (serial == 0) error stop 'unknowns: a law has no unknown to fix'
+         variable = unknown_variables(item)
 
-         fixed(item) = names(serial)
-         order       = 0
+         variables: do place = 1, size(variable)
 
-         readers: do place = 1, num_laws
-            if (reads(place, serial)) order = max(order, law_order(:, place))
-         end do readers
+            order = variable_orders(item, variable(place))
 
-         degree(:, serial)     = degree(:, serial) - order
-         continuity(:, serial) = max(order - 1, 0) - order
+            if (name_index(item, variable(place)) == fixed_field(item) .and. sum(order) > sum(law_order(:, item))) law_order(:, item) = order
 
+         end do variables
       end do laws
 
-    end subroutine pair_remaining_laws
+    end subroutine read_structure
 
     !===================================================================!
-    ! Whether a formula reads the unknown of an index among the names.
+    ! Whether a formula reads the field of an index among the names.
     !===================================================================!
 
     pure logical function reads(item, serial)
@@ -367,12 +338,40 @@ contains
       integer              :: place
 
       variable = unknown_variables(item)
-      reads    = any([(unknown_index(item, variable(place)) == serial, place = 1, size(variable))])
+      reads    = any([(name_index(item, variable(place)) == serial, place = 1, size(variable))])
 
     end function reads
 
     !===================================================================!
-    ! A law that gives an unknown as the derivative of another, as a
+    ! A field that a law fixes without reading it is a reaction. It
+    ! takes the basis of the highest derivative in the laws that read
+    ! it.
+    !===================================================================!
+
+    impure subroutine lower_reactions()
+
+      integer :: item, place, order(num_axes)
+
+      laws: do item = 1, num_laws
+
+         if (fixed_field(item) == 0) cycle laws
+         if (reads(item, fixed_field(item))) cycle laws
+
+         order = 0
+
+         readers: do place = 1, num_laws
+            if (reads(place, fixed_field(item))) order = max(order, law_order(:, place))
+         end do readers
+
+         degree(:, fixed_field(item))     = degree(:, fixed_field(item)) - order
+         continuity(:, fixed_field(item)) = max(order - 1, 0) - order
+
+      end do laws
+
+    end subroutine lower_reactions
+
+    !===================================================================!
+    ! A law that gives a field as the derivative of another, as a
     ! velocity, joins their bases along the other coordinates. A chain
     ! of such laws is as long as their number at most.
     !===================================================================!
@@ -385,10 +384,10 @@ contains
       chains: do level = 1, num_laws
          laws: do item = 1, num_laws
 
-            if (constraints % laws(item) % inequality .or. .not. whole(item)) cycle laws
+            if (this % constraints % laws(item) % inequality) cycle laws
 
             variable = unknown_variables(item)
-            serials  = [(unknown_index(item, variable(place)), place = 1, size(variable))]
+            serials  = [(name_index(item, variable(place)), place = 1, size(variable))]
             orders   = reshape([(variable_orders(item, variable(place)), place = 1, size(variable))], [num_axes, size(variable)])
 
             if (all(orders == 0)) cycle laws
@@ -407,90 +406,66 @@ contains
     end subroutine join_bases
 
     !===================================================================!
-    ! Adds the multiplier of each law, in the order of the laws.
+    ! Sets the basis of the multiplier of each law. Along each
+    ! coordinate it is that of the highest derivative that the law has
+    ! there, of the field it fixes, or of another that has a higher one.
+    ! The multiplier of an inequality is a number.
     !===================================================================!
 
-    impure subroutine add_multipliers()
+    impure subroutine set_multipliers()
 
-      integer                   , allocatable :: variable(:)
-      character(len=NAME_LENGTH)              :: name
-      integer                                 :: item
-
-      variable = multiplier % variables()
-      allocate(this % block(0))
+      integer, allocatable :: variable(:)
+      integer              :: order(num_axes), given(num_axes), source(num_axes), item, place, direction
 
       laws: do item = 1, num_laws
 
-         name = multiplier % unknown_name(variable(item))
+         if (this % constraints % laws(item) % inequality) call check_inequality(item)
+         if (this % constraints % laws(item) % inequality) cycle laws
 
-         law_kind: if (constraints % laws(item) % inequality) then
+         order    = law_order(:, item)
+         source   = fixed_field(item)
+         variable = unknown_variables(item)
 
-            call check_inequality(item, name)
-            call this % add_unknown(name, spread(0, 1, num_axes), spread(0, 1, num_axes))
+         variables: do place = 1, size(variable)
 
-         else
-            call add_multiplier(item, name)
-         end if law_kind
+            given  = variable_orders(item, variable(place))
+            source = merge(name_index(item, variable(place)), source, given > order)
+            order  = max(order, given)
 
-         this % block = [this % block, MULTIPLIERS]
+         end do variables
 
+         axes: do direction = 1, num_axes
+
+            degree(direction, item)     = degree(direction, source(direction)) - order(direction)
+            continuity(direction, item) = continuity(direction, source(direction)) - order(direction)
+
+         end do axes
       end do laws
 
-    end subroutine add_multipliers
+    end subroutine set_multipliers
 
     !===================================================================!
-    ! An inequality is a condition on the design alone, and its
-    ! multiplier is a number, whose degree nothing reads.
+    ! An inequality is a condition on numbers that are free, and its
+    ! multiplier is a number.
     !===================================================================!
 
-    impure subroutine check_inequality(item, name)
+    impure subroutine check_inequality(item)
 
-      integer         , intent(in)  :: item
-      character(len=*), intent(in)  :: name
-      integer         , allocatable :: variable(:)
-      integer                       :: place
+      integer, intent(in)  :: item
+      integer, allocatable :: variable(:)
+      integer              :: place
 
       variable = formula(item) % variables()
 
       if (any([(index(formula(item) % unknown_name(variable(place)), '()') == 0, place = 1, size(variable))])) &
-           & error stop 'unknowns: an inequality that reads a state or a coordinate is not written yet'
-      if (index(name, '()') == 0) error stop 'unknowns: the multiplier of an inequality is a number'
+           & error stop 'unknowns: an inequality that reads a coordinate, or a field of one, is not written yet'
+      if (index(names(item), '()') == 0) error stop 'unknowns: the multiplier of an inequality is a number'
 
     end subroutine check_inequality
 
     !===================================================================!
-    ! Adds the multiplier of an equation. Along each coordinate it has
-    ! the basis of the highest derivative that the law has there, of the
-    ! unknown it fixes, or of another that has a higher one.
-    !===================================================================!
-
-    impure subroutine add_multiplier(item, name)
-
-      integer         , intent(in)  :: item
-      character(len=*), intent(in)  :: name
-      integer         , allocatable :: variable(:)
-      integer                       :: order(num_axes), given(num_axes), source(num_axes), place, direction
-
-      order    = law_order(:, item)
-      source   = findloc(names == fixed(item), .true., dim = 1)
-      variable = unknown_variables(item)
-
-      variables: do place = 1, size(variable)
-
-         given  = variable_orders(item, variable(place))
-         source = merge(unknown_index(item, variable(place)), source, given > order)
-         order  = max(order, given)
-
-      end do variables
-
-      call this % add_unknown(name, [(degree(direction, source(direction)) - order(direction), direction = 1, num_axes)], &
-           &                        [(continuity(direction, source(direction)) - order(direction), direction = 1, num_axes)])
-
-    end subroutine add_multiplier
-
-    !===================================================================!
-    ! Adds the states, which the laws fix, or the design, which none
-    ! does.
+    ! Adds the fields of a block to the solution, each on the portion of
+    ! its own coordinates, whose lines are its bases.
     !===================================================================!
 
     impure subroutine add_block(part)
@@ -498,17 +473,48 @@ contains
       integer, intent(in) :: part
       integer             :: item
 
-      unknowns: do item = 1, size(names)
-
-         if (any(fixed == names(item)) .neqv. part == STATES) cycle unknowns
-
-         call this % add_unknown(names(item), degree(:, item), continuity(:, item))
-         this % block = [this % block, part]
-
-      end do unknowns
+      fields: do item = 1, size(names)
+         if (graph % owner_part(GRAPH_SIDE_A, int(item, int64)) == part) call add_field(item)
+      end do fields
 
     end subroutine add_block
 
-  end subroutine continuous_add_unknowns
+    !===================================================================!
+    ! Adds a field to the solution.
+    !===================================================================!
+
+    impure subroutine add_field(item)
+
+      integer                  , intent(in)  :: item
+      type(continuous_manifold), target      :: portion
+      type(continuous_field)                 :: member
+      character(len=:)         , allocatable :: arguments
+      integer                                :: direction, last
+
+      arguments = ',' // names(item)(index(names(item), '(') + 1:index(names(item), ')') - 1) // ','
+      last      = 0
+      allocate(portion % axis(0))
+
+      axes: do direction = 1, num_axes
+
+         if (index(arguments, ',' // trim(box % axis(direction)) // ',') == 0) cycle axes
+
+         last = last + 1
+
+         associate (line => box % line(direction))
+           call portion % add_coordinate(box % axis(direction), line % first, line % last, line % num_cells)
+         end associate
+
+         portion % line(last) % degree     = degree(direction, item)
+         portion % line(last) % continuity = continuity(direction, item)
+
+      end do axes
+
+      call member % formula % append_leaf(UNKNOWN, names(item))
+      call solution % add(portion % portion_integral(member))
+
+    end subroutine add_field
+
+  end function continuous_unknowns
 
 end submodule operation_continuous_unknowns

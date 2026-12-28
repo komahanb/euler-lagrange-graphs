@@ -11,11 +11,10 @@
 !
 ! The terms are the only statement; the blocks are deduced, and nothing
 ! is flagged. The law of a term fixes one field. The multiplier is
-! identified by its term, a state is a field that the law of a term
-! fixes, and the design is every other unknown that the objective or a
-! law reads. An inequality, a law at most zero with its multiplier at
-! least zero, fixes no field, and is a condition on the deduced design
-! block alone, as on master.
+! identified by its term, a field is fixed when the law of a term fixes
+! it, and every other one that the objective or a law reads is free. An
+! inequality, a law at most zero with its multiplier at least zero,
+! fixes no field, and is a condition on the free block alone.
 !
 ! The Lagrangian states facts: its partial over all three blocks alike,
 ! the action of its second partials, their entries into a
@@ -45,13 +44,13 @@ module operation_lagrangian
   implicit none
 
   private
-  public :: lagrangian, minimizer, partitioner, MULTIPLIERS, STATES, DESIGN, entries_interface
+  public :: lagrangian, minimizer, partitioner, MULTIPLIERS, FIXED, FREE, entries_interface
   public :: assignment(=)
 
   ! The three blocks of the unknowns, treated alike
   integer, parameter :: MULTIPLIERS = 1   ! the multipliers lambda, one a law
-  integer, parameter :: STATES      = 2   ! the fields that the laws fix
-  integer, parameter :: DESIGN      = 3   ! every other unknown
+  integer, parameter :: FIXED       = 2   ! the fields that the laws fix
+  integer, parameter :: FREE        = 3   ! every other unknown
 
   !=====================================================================!
   ! Type that models a Lagrangian. Its operators are those of a field.
@@ -149,11 +148,11 @@ module operation_lagrangian
 
      !----------------------------------------------------------------!
      ! Interface for the unknowns, deduced from the statement: the
-     ! multipliers lambda in MULTIPLIERS, the field that the law of
-     ! each term fixes in STATES, and every other field that the
-     ! objective or the constraints read in DESIGN. A field read twice
-     ! is one unknown. An inequality that reads a state is refused,
-     ! since an inequality is a condition on the design block alone.
+     ! multipliers lambda in MULTIPLIERS, the field that the law of each
+     ! term fixes in FIXED, and every other field that the objective or
+     ! the constraints read in FREE. A field read twice is one unknown.
+     ! An inequality that reads a fixed field is refused, since an
+     ! inequality is a condition on the free block alone.
      !----------------------------------------------------------------!
 
      impure function unknowns_interface(this) result(solution)
@@ -216,11 +215,11 @@ module operation_lagrangian
      !----------------------------------------------------------------!
      ! Interface for the structure of the second partials, without their
      ! values: the unknowns in the global numbering (side A), and the
-     ! entries of every block, the design block included (side B), each
+     ! entries of every block, the free one included (side B), each
      ! entry incident on its row and its column. Each unknown field has
      ! as many side-A members as number_of_basis_functions of the basis
      ! of its own manifold, read through its own manifold pointer, so a
-     ! design on its own manifold is counted by its own basis. It is
+     ! field on another manifold is counted by its own basis. It is
      ! read afresh from the fields' manifolds at every call and kept by
      ! no one across an enrichment, so its side-A members are the values
      ! of the fields on the current basis, and extent, nonzeros and
@@ -232,7 +231,7 @@ module operation_lagrangian
      ! column.
      !
      ! The structure marks the blocks itself. Its first level of parts
-     ! is the three blocks, MULTIPLIERS, STATES and DESIGN: part a owns
+     ! is the three blocks, MULTIPLIERS, FIXED and FREE: part a owns
      ! the unknowns of block a. The extent of block a is the number of
      ! side-A members that part row_block owns. The nonzeros of block
      ! (row_block, column_block) are the entries whose row part a owns
@@ -253,7 +252,7 @@ module operation_lagrangian
      !----------------------------------------------------------------!
      ! Interface for the stationary point of the Lagrangian, starting
      ! from the solution. On return it has the values at that point, in
-     ! STATES, DESIGN and MULTIPLIERS, and its outcome is the
+     ! FIXED, FREE and MULTIPLIERS, and its outcome is the
      ! stationarity, the estimate and the adjoint error left; nothing
      ! else is returned.
      !----------------------------------------------------------------!
@@ -373,9 +372,8 @@ contains
   ! multiplier is lambda, and what this Lagrangian had before is gone.
   ! A residual of several laws is refused, since each law has a
   ! multiplier of its own. The multiplier is an unknown on the slice
-  ! where the law applies. The law fixes one field, a state, unless it
-  ! is an inequality, which fixes no field and reads only the design
-  ! block.
+  ! where the law applies. The law fixes one field, unless it is an
+  ! inequality, which fixes no field and reads only the free block.
   !=====================================================================!
 
   impure subroutine construct(this, law, multiplier)

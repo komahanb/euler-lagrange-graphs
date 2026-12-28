@@ -32,9 +32,11 @@ contains
     select type (solution)
     class is (continuous_field)
 
-       ! The objective, on the bases of the solution
+       ! The objective has the portions of the solution, for their bases
+       ! alone: they are cancelled, and add nothing to it
        allocate(objective, source = solution)
        deallocate(objective % numbers)
+       objective % portion % orientation = 0
 
        laws: do item = 1, size(this % laws)
           call objective % add(this % laws(item) % slice % portion_integral(this % laws(item) % equation ** 2 / 2.0_dp))

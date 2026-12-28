@@ -10,13 +10,13 @@ module operation_continuous_lagrangian
   use iso_fortran_env           , only : dp => real64, int64
   use operation_field           , only : manifold, field
   use operation_matrix          , only : matrix
-  use operation_lagrangian      , only : lagrangian, MULTIPLIERS, DESIGN
-  use graph_incidence           , only : incidence_graph
+  use operation_lagrangian      , only : lagrangian, MULTIPLIERS, FREE
+  use graph_incidence           , only : incidence_graph, GRAPH_SIDE_A
   use graph_structure           , only : structure
-  use operation_expression      , only : expression, UNKNOWN, PRODUCT, CONSTANT, GREATER, ROOT, LOGARITHM, SINE, ADDITION => SUM
+  use operation_expression      , only : CONSTANT, GREATER, ROOT, LOGARITHM, SINE, ADDITION => SUM
   use operation_polynomial      , only : polynomial, quadrature
   use operation_sparse          , only : sparse
-  use operation_continuous_field, only : continuous_field, NUM_AXES
+  use operation_continuous_field, only : continuous_field, continuous_residual
 
   implicit none
 
@@ -25,118 +25,30 @@ module operation_continuous_lagrangian
 
   type, extends(lagrangian) :: continuous_lagrangian
    contains
-     procedure          :: unknowns               => continuous_unknowns
-     procedure          :: partial                => continuous_partial
-     procedure          :: second_partial         => continuous_second_partial
-     procedure          :: block_entries          => continuous_block_entries
-     procedure          :: preconditioner_entries => continuous_preconditioner_entries
-     procedure          :: estimate               => continuous_estimate
-     procedure          :: structure              => continuous_structure
-     procedure, private :: integral               => continuous_integral   ! the objective, and each law with its multiplier
+     procedure :: unknowns               => continuous_unknowns
+     procedure :: partial                => continuous_partial
+     procedure :: second_partial         => continuous_second_partial
+     procedure :: block_entries          => continuous_block_entries
+     procedure :: preconditioner_entries => continuous_preconditioner_entries
+     procedure :: estimate               => continuous_estimate
+     procedure :: structure              => continuous_structure
   end type continuous_lagrangian
 
+  interface
+
+     !----------------------------------------------------------------!
+     ! Interface for the unknowns of the continuous Lagrangian; its
+     ! body is in operation_continuous_unknowns.
+     !----------------------------------------------------------------!
+
+     module impure function continuous_unknowns(this) result(unknowns)
+       class(continuous_lagrangian), intent(in)  :: this
+       class(field)                , allocatable :: unknowns
+     end function continuous_unknowns
+
+  end interface
+
 contains
-
-  !=====================================================================!
-  ! The unknowns of the continuous Lagrangian, a solution whose every
-  ! number is zero. The field deduces them from the statement; an
-  ! objective that has the bases of its unknowns is on them already.
-  !=====================================================================!
-
-  impure function continuous_unknowns(this) result(unknowns)
-
-    class(continuous_lagrangian), intent(in)  :: this
-    class(field)                , allocatable :: unknowns
-    type(continuous_field)      , allocatable :: solution
-
-    if (.not. (allocated(this % objective) .and. allocated(this % constraints))) error stop 'unknowns: only an objective with laws is written yet'
-
-    select type (objective => this % objective)
-    class is (continuous_field)
-
-       given_bases: if (allocated(objective % unknown_name)) then
-
-          allocate(solution, source = objective)
-          deallocate(solution % integrand, solution % portion)
-          allocate(solution % numbers(solution % last_number(size(solution % last_number))), source = 0.0_dp)
-
-       else
-
-          allocate(solution)
-          solution % manifold => this % manifold
-          call solution % add_unknowns(objective, this % constraints, this % lambda)
-
-       end if given_bases
-
-    end select
-
-    call move_alloc(solution, unknowns)
-
-  end function continuous_unknowns
-
-  !=====================================================================!
-  ! The Lagrangian as one integral: that of the objective, and those of
-  ! each law times its multiplier, over the slice of the law.
-  !
-  ! The term of an inequality g <= 0 is half of max(0, mu + g) ** 2 -
-  ! mu ** 2. It is stationary in mu where the larger of 0 and mu + g is
-  ! mu: mu is at least zero, g at most zero, and one of the two is zero.
-  ! In the design its partial is that of mu g.
-  !=====================================================================!
-
-  impure function continuous_integral(this) result(total)
-
-    class(continuous_lagrangian), intent(in)  :: this
-    type(continuous_field)                    :: total, term
-    type(expression)                          :: multiplier, squared
-    integer                     , allocatable :: variable(:)
-    integer                                   :: item
-
-    call total % add(this % objective)
-
-    if (.not. allocated(this % lambda)) return
-
-    select type (lambda => this % lambda)
-    class is (continuous_field)
-       multiplier = lambda % formula
-    end select
-
-    variable = multiplier % variables()
-
-    laws: do item = 1, size(this % constraints % laws)
-
-       associate (law => this % constraints % laws(item))
-
-         term % formula = expression()
-         call term % formula % append_leaf(UNKNOWN, multiplier % unknown_name(variable(item)))
-         squared = term % formula
-
-         select type (equation => law % equation)
-         class is (continuous_field)
-
-            law_term: if (law % inequality) then
-
-               call term % formula % combine(ADDITION, equation % formula)
-               call term % formula % transform(GREATER, number = 0.0_dp)
-               call term % formula % raise(2.0_dp)
-               call squared % raise(2.0_dp)
-               call squared % transform(PRODUCT, number = -1.0_dp)
-               call term % formula % combine(ADDITION, squared)
-               call term % formula % transform(PRODUCT, number = 0.5_dp)
-
-            else
-               call term % formula % combine(PRODUCT, equation % formula)
-            end if law_term
-
-         end select
-
-         call total % add(law % slice % portion_integral(term))
-
-       end associate
-
-    end do laws
-
-  end function continuous_integral
 
   !=====================================================================!
   ! The partial of the continuous Lagrangian at the solution, dL/dz.
@@ -146,22 +58,10 @@ contains
 
     class(continuous_lagrangian), intent(in)  :: this
     class(field)                , intent(in)  :: solution
-    class(field)                , allocatable :: gradient
-    type(continuous_field)      , allocatable :: slope
-    type(continuous_field)                    :: whole
-    real(dp)                                  :: value
+    class(field)                , allocatable :: gradient, total
 
-    select type (solution)
-    class is (continuous_field)
-
-       allocate(slope, source = solution)
-       whole = this % integral()
-       call whole % evaluate(solution, value, slope % numbers)
-       slope % integrated = .true.
-
-    end select
-
-    call move_alloc(slope, gradient)
+    allocate(total, source = this % manifold % portion_integral(this))
+    allocate(gradient, source = total % partial(solution))
 
   end function continuous_partial
 
@@ -184,7 +84,7 @@ contains
     class is (continuous_field)
 
        ! The second partials are made with the first
-       whole = this % integral()
+       call whole % add(this % manifold % portion_integral(this))
        allocate(product, source = solution)
        allocate(partial(size(solution % numbers)))
        call whole % evaluate(solution, value, partial, matrix)
@@ -210,24 +110,34 @@ contains
     class(matrix)               , intent(inout) :: block
     type(continuous_field)                      :: whole
     type(sparse)                                :: second_partials
+    class(incidence_graph)      , allocatable   :: graph
     real(dp)                    , allocatable   :: partial(:)
     real(dp)                                    :: value
-    integer                                     :: item, first(MULTIPLIERS:DESIGN + 1)
+    integer                                     :: item, range(2), first(MULTIPLIERS:FREE + 1)
 
     select type (solution)
     class is (continuous_field)
 
-       whole = this % integral()
+       call whole % add(this % manifold % portion_integral(this))
        allocate(partial(size(solution % numbers)))
        call whole % evaluate(solution, value, partial, second_partials)
        call second_partials % complete()
 
-       ! The numbers before each block, and before the end
+       ! The numbers before each block, and before the end. The block of
+       ! a field is told by the laws that fix it
+       select type (laws => this % constraints)
+       class is (continuous_residual)
+          allocate(graph, source = laws % structure(solution % names()))
+       end select
+
        first = size(solution % numbers)
 
-       unknowns: do item = size(solution % block), 1, -1
-          first(:solution % block(item)) = solution % last_number(item)
-       end do unknowns
+       fields: do item = size(solution % integrand), 1, -1
+
+          range                                                      = solution % number_range(item)
+          first(:graph % owner_part(GRAPH_SIDE_A, int(item, int64))) = range(1) - 1
+
+       end do fields
 
     end select
 
@@ -283,7 +193,8 @@ contains
     class(continuous_lagrangian), intent(in)  :: this
     class(field)                , intent(in)  :: solution
     real(dp)                                  :: estimate
-    type(continuous_field)                    :: whole, finer
+    type(continuous_field)                    :: whole
+    type(continuous_field)      , allocatable :: finer
     type(polynomial)                          :: coarse, fine
     type(sparse)                              :: matrix, values
     real(dp)                    , allocatable :: partial(:), place(:), weight(:), transfer(:,:)
@@ -298,34 +209,33 @@ contains
     select type (solution)
     class is (continuous_field)
 
-       whole              = this % integral()
-       finer % box % axis = solution % box % axis
-       finer % box % line = solution % box % line
+       call whole % add(this % manifold % portion_integral(this))
 
        bases: do raised = 0, 1
 
-          if (allocated(finer % unknown_name)) deallocate(finer % unknown_name, finer % degree, finer % continuity, finer % last_number)
+          if (allocated(finer)) deallocate(finer)
 
+          allocate(finer, source = solution)
           finer % num_points = solution % num_points + raised
           finer % numbers    = [real(dp) ::]
 
-          unknowns: do item = 1, size(solution % unknown_name)
-
-             call finer % add_unknown(solution % unknown_name(item), solution % degree(:, item) + raised, solution % continuity(:, item))
+          fields: do item = 1, size(solution % portion)
 
              ! Along each coordinate in turn, the numbers of the
              ! finer basis that have the same values. All cells are
              ! equal, so those of the first cell tell the others
-             range           = solution % number_range(solution % unknown_name(item))
+             range           = solution % number_range(item)
              unknown_numbers = solution % numbers(range(1):range(2))
              stride          = 1
 
-             axes: do direction = 1, NUM_AXES
+             axes: do direction = 1, size(solution % portion(item) % axis)
 
-                if (solution % degree(direction, item) < 0) cycle axes
+                coarse        = solution % portion(item) % line(direction)
+                fine          = coarse
+                fine % degree = coarse % degree + raised
 
-                coarse = solution % unknown_line(item, direction)
-                fine   = finer % unknown_line(item, direction)
+                finer % portion(item) % line(direction) = fine
+
                 place  = [(0.0_dp, point = 0, fine % degree)]
                 weight = place
                 call quadrature(place, weight)
@@ -369,7 +279,7 @@ contains
 
              finer % numbers = [finer % numbers, unknown_numbers]
 
-          end do unknowns
+          end do fields
 
           if (allocated(partial)) deallocate(partial)
 
@@ -408,13 +318,14 @@ contains
     class(incidence_graph)      , allocatable :: graph
     type(structure)             , allocatable :: places
     class(field)                , allocatable :: solution
+    class(incidence_graph)      , allocatable :: blocks
     type(continuous_field)                    :: whole
     type(sparse)                              :: second_partials
     real(dp)                    , allocatable :: partial(:)
     integer(int64)              , allocatable :: part(:), row(:), column(:), entry(:)
     logical                     , allocatable :: coupling(:)
     real(dp)                                  :: value
-    integer                                   :: item, place
+    integer                                   :: item, place, range(2)
 
     allocate(solution, source = this % unknowns())
 
@@ -424,7 +335,7 @@ contains
        ! The larger of two operands reads one of them at a number, and
        ! their sum has the places of both. The constants too are without
        ! a relation, so that no two parts of a term cancel
-       whole = this % integral()
+       call whole % add(this % manifold % portion_integral(this))
 
        portions: do item = 1, size(whole % integrand)
 
@@ -450,7 +361,21 @@ contains
        call whole % evaluate(solution, value, partial, second_partials)
        call second_partials % complete()
 
-       part = [(spread(int(solution % block(item), int64), 1, solution % last_number(item + 1) - solution % last_number(item)), item = 1, size(solution % block))]
+       ! The block of a field is told by the laws that fix it, and each
+       ! of its numbers is in that block
+       select type (laws => this % constraints)
+       class is (continuous_residual)
+          allocate(blocks, source = laws % structure(solution % names()))
+       end select
+
+       allocate(part(size(solution % numbers)))
+
+       fields: do item = 1, size(solution % integrand)
+
+          range                   = solution % number_range(item)
+          part(range(1):range(2)) = blocks % owner_part(GRAPH_SIDE_A, int(item, int64))
+
+       end do fields
 
     end select
 
@@ -463,7 +388,7 @@ contains
     allocate(places)
 
     call places % construct([row, pack(column, coupling)], [entry, pack(entry, coupling)], &
-         & [spread(1, 1, size(row)), spread(-1, 1, count(coupling))], part, part(row), int(DESIGN, int64))
+         & [spread(1, 1, size(row)), spread(-1, 1, count(coupling))], part, part(row), int(FREE, int64))
 
     call move_alloc(places, graph)
 

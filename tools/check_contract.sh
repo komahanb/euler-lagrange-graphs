@@ -56,9 +56,12 @@ compile maths/concrete operation_polynomial operation_discrete_field operation_s
 compile maths/concrete operation_continuous_field operation_expression operation_polynomial operation_sparse
 compile maths/concrete operation_continuous_evaluation operation_continuous_field operation_expression \
         operation_polynomial operation_sparse
-compile maths/concrete operation_continuous_unknowns operation_continuous_field operation_expression operation_polynomial
+compile maths/concrete operation_continuous_integral operation_continuous_field operation_expression
+compile maths/concrete operation_law_structure operation_continuous_field operation_expression graph_structure
 compile maths/concrete operation_continuous_lagrangian operation_continuous_field operation_expression \
         operation_polynomial operation_sparse graph_structure
+compile maths/concrete operation_continuous_unknowns operation_continuous_lagrangian operation_continuous_field \
+        operation_expression operation_polynomial
 
 # The bodies that make a concretion for an abstraction
 compile maths/concrete operation_discrete_field_prolongation operation_discrete_field operation_continuous_field

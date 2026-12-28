@@ -51,23 +51,18 @@ module operation_continuous_field
   !=====================================================================!
   ! Type that models a continuous field: the formula that the operators
   ! make of coordinates and unknowns; or an integral, which has a
-  ! formula on each of its portions; or a solution, which has the names
-  ! of its unknowns, their bases and their numbers.
+  ! formula on each of its portions; or a solution, which has the
+  ! numbers of several fields, each the formula of one portion, whose
+  ! lines are the bases of that field.
   !=====================================================================!
 
   type, extends(field) :: continuous_field
 
-     type(expression)                        :: formula                ! of the coordinates and the unknowns
-     type(expression)          , allocatable :: integrand(:)           ! of an integral: its formula on each portion
-     type(continuous_manifold) , allocatable :: portion(:)             ! of an integral: the coordinates and the line of each
-     type(continuous_manifold)               :: box                    ! of a solution: the coordinates, and the cells on them
-     character(len=NAME_LENGTH), allocatable :: unknown_name(:)        ! of a solution: each unknown with its arguments, 'u(t,x)'
-     integer                   , allocatable :: degree(:,:)            ! of each unknown along each coordinate, -1 where that is no argument
-     integer                   , allocatable :: continuity(:,:)        ! of each unknown along each coordinate, -1 where that is no argument
-     integer                   , allocatable :: last_number(:)         ! a zero, and then the last number of each unknown
-     integer                   , allocatable :: block(:)               ! of each unknown of the solution: multipliers, states or design
-     integer                                 :: num_points = 2         ! of the quadrature, along a cell
-     logical                                 :: integrated = .false.   ! the numbers are those of a partial, dL/dz
+     type(expression)                       :: formula                ! of the coordinates and the unknowns
+     type(expression)         , allocatable :: integrand(:)           ! of an integral or a solution: the formula on each portion
+     type(continuous_manifold), allocatable :: portion(:)             ! of each integrand: its coordinates, and the line of each
+     integer                                :: num_points = 2         ! of the quadrature, along a cell
+     logical                                :: integrated = .false.   ! the numbers are those of a partial, dL/dz
 
    contains
      procedure :: add            => continuous_add
@@ -81,10 +76,8 @@ module operation_continuous_field
      procedure :: restriction    => continuous_restriction
      procedure :: prolongation   => continuous_prolongation
      procedure :: evaluate       => continuous_evaluate       ! an integral at a solution, with its partials
-     procedure :: add_unknown    => continuous_add_unknown    ! its name, its degrees and its continuities
-     procedure :: add_unknowns   => continuous_add_unknowns   ! those that a statement reads, with their bases
-     procedure :: unknown_line   => continuous_unknown_line   ! the basis of an unknown along a coordinate
-     procedure :: number_range   => continuous_number_range   ! the first and the last number of an unknown
+     procedure :: names          => continuous_names          ! of the fields of a solution, with their arguments, as u(t,x)
+     procedure :: number_range   => continuous_number_range   ! the first and the last number of a field of a solution
   end type continuous_field
 
   !=====================================================================!
@@ -95,6 +88,7 @@ module operation_continuous_field
   type, extends(residual) :: continuous_residual
    contains
      procedure :: provide_values => continuous_law_values
+     procedure :: structure      => continuous_law_structure   ! which law fixes and which reads each field
   end type continuous_residual
 
   interface
@@ -125,16 +119,28 @@ module operation_continuous_field
      end subroutine continuous_evaluate
 
      !----------------------------------------------------------------!
-     ! Interface for the unknowns of a solution, deduced from an
-     ! objective, its laws and the sum of their multipliers; its body
-     ! is in operation_continuous_unknowns.
+     ! Interface for the integral of integrand over one portion of the
+     ! continuous manifold; its body is in
+     ! operation_continuous_integral, since it reads a Lagrangian.
      !----------------------------------------------------------------!
 
-     module impure subroutine continuous_add_unknowns(this, objective, constraints, lambda)
-       class(continuous_field), intent(inout) :: this
-       class(field)           , intent(in)    :: objective, lambda
-       class(residual)        , intent(in)    :: constraints
-     end subroutine continuous_add_unknowns
+     module impure function continuous_integral(this, integrand) result(total)
+       class(continuous_manifold), intent(in), target :: this
+       class(field)              , intent(in)         :: integrand
+       class(field)              , allocatable        :: total
+     end function continuous_integral
+
+     !----------------------------------------------------------------!
+     ! Interface for the structure of these laws and the fields of the
+     ! given names, those of the multipliers first; its body is in
+     ! operation_law_structure.
+     !----------------------------------------------------------------!
+
+     module impure function continuous_law_structure(this, names) result(graph)
+       class(continuous_residual), intent(in)  :: this
+       character(len=*)          , intent(in)  :: names(:)
+       class(incidence_graph)    , allocatable :: graph
+     end function continuous_law_structure
 
      !----------------------------------------------------------------!
      ! Interface for the values of the unknowns where these laws hold;
@@ -152,88 +158,49 @@ module operation_continuous_field
 contains
 
   !=====================================================================!
-  ! Adds an unknown to a solution, with its degree and its continuity
-  ! along each coordinate of the box. Those along a coordinate that is
-  ! no argument of it are not read.
+  ! The names of the fields of a solution, in the order of their
+  ! numbers.
   !=====================================================================!
 
-  pure subroutine continuous_add_unknown(this, name, degree, continuity)
+  pure function continuous_names(this) result(names)
 
-    class(continuous_field)   , intent(inout) :: this
-    character(len=*)          , intent(in)    :: name
-    integer                   , intent(in)    :: degree(:), continuity(:)
-    character(len=NAME_LENGTH)                :: added
-    character(len=:)          , allocatable   :: arguments
-    type(polynomial)                          :: basis
-    integer                                   :: added_degree(NUM_AXES), added_continuity(NUM_AXES)
-    integer                                   :: direction, num_unknowns, num_functions
+    class(continuous_field)   , intent(in)  :: this
+    character(len=NAME_LENGTH), allocatable :: names(:)
+    integer                                 :: item
 
-    first_unknown: if (.not. allocated(this % unknown_name)) then
+    allocate(names(size(this % integrand)))
 
-       allocate(this % unknown_name(0), this % degree(NUM_AXES, 0), this % continuity(NUM_AXES, 0))
-       this % last_number = [0]
+    fields: do item = 1, size(names)
+       names(item) = this % integrand(item) % unknown_name(this % integrand(item) % root)
+    end do fields
 
-    end if first_unknown
-
-    added            = name
-    arguments        = ',' // name(index(name, '(') + 1:index(name, ')') - 1) // ','
-    added_degree     = -1
-    added_continuity = -1
-    num_functions    = 1
-
-    axes: do direction = 1, size(this % box % axis)
-
-       if (index(arguments, ',' // trim(this % box % axis(direction)) // ',') == 0) cycle axes
-
-       added_degree(direction)     = degree(direction)
-       added_continuity(direction) = continuity(direction)
-       basis                       = this % box % line(direction)
-       basis % degree              = degree(direction)
-       basis % continuity          = continuity(direction)
-       num_functions               = num_functions * int(basis % number_of_basis_functions())
-
-    end do axes
-
-    num_unknowns        = size(this % unknown_name) + 1
-    this % unknown_name = [this % unknown_name, added]
-    this % degree       = reshape([this % degree, added_degree], [NUM_AXES, num_unknowns])
-    this % continuity   = reshape([this % continuity, added_continuity], [NUM_AXES, num_unknowns])
-    this % last_number  = [this % last_number, this % last_number(num_unknowns) + num_functions]
-
-  end subroutine continuous_add_unknown
+  end function continuous_names
 
   !=====================================================================!
-  ! The basis of an unknown of the solution along a coordinate.
+  ! The first and the last number of a field of the solution. Each
+  ! field has as many as the functions of its bases, counted here.
   !=====================================================================!
 
-  pure function continuous_unknown_line(this, item, direction) result(basis)
+  pure function continuous_number_range(this, item) result(range)
 
     class(continuous_field), intent(in) :: this
-    integer                , intent(in) :: item, direction
-    type(polynomial)                    :: basis
-
-    basis              = this % box % line(direction)
-    basis % degree     = this % degree(direction, item)
-    basis % continuity = this % continuity(direction, item)
-
-  end function continuous_unknown_line
-
-  !=====================================================================!
-  ! The first and the last number of an unknown in the solution.
-  !=====================================================================!
-
-  pure function continuous_number_range(this, name) result(range)
-
-    class(continuous_field), intent(in) :: this
-    character(len=*)       , intent(in) :: name
+    integer                , intent(in) :: item
     integer                             :: range(2)
-    integer                             :: item
+    integer                             :: member, direction, num_functions
 
-    item = findloc(this % unknown_name == name, .true., dim = 1)
+    range = 0
 
-    if (item == 0) error stop 'continuous_number_range: the solution does not have this unknown'
+    members: do member = 1, item
 
-    range = [this % last_number(item) + 1, this % last_number(item + 1)]
+       num_functions = 1
+
+       axes: do direction = 1, size(this % portion(member) % axis)
+          num_functions = num_functions * int(this % portion(member) % line(direction) % number_of_basis_functions())
+       end do axes
+
+       range = [range(2) + 1, range(2) + num_functions]
+
+    end do members
 
   end function continuous_number_range
 
@@ -319,9 +286,10 @@ contains
 
       present_portions: do item = 1, num_present
 
-         integrands(item)      = total % integrand(item)
-         portions(item) % axis = total % portion(item) % axis
-         portions(item) % line = total % portion(item) % line
+         integrands(item)             = total % integrand(item)
+         portions(item) % axis        = total % portion(item) % axis
+         portions(item) % line        = total % portion(item) % line
+         portions(item) % orientation = total % portion(item) % orientation
 
       end do present_portions
 
@@ -330,6 +298,7 @@ contains
          integrands(num_present + item)      = added % integrand(item)
          portions(num_present + item) % axis = added % portion(item) % axis
          portions(num_present + item) % line = added % portion(item) % line
+         portions(num_present + item) % orientation = added % portion(item) % orientation
 
       end do added_portions
 
@@ -373,7 +342,7 @@ contains
   ! Transforms this continuous field by an operation at each point: its
   ! formula is the operand of a node that is added to it.
   ! The slope of a step is not read by a quadrature, so the step of an
-  ! unknown, a design among them, is refused.
+  ! unknown is refused.
   !=====================================================================!
 
   pure subroutine continuous_transform(this, operation, number, other)
@@ -492,6 +461,9 @@ contains
   !
   ! It is the law of the unknown inside the manifold. The terms that
   ! this leaves on the boundary are not in it.
+  !
+  ! The partial of an integral at a solution is that in each number of
+  ! the solution.
   !=====================================================================!
 
   impure function continuous_partial(this, solution) result(gradient)
@@ -504,9 +476,25 @@ contains
     character(len=NAME_LENGTH)              :: name
     integer                   , allocatable :: variable(:), order(:)
     integer                                 :: place, direction, repeat
+    real(dp)                                :: value
 
-    if (this % formula % root == 0)   error stop 'continuous_partial: only that of a formula is written yet'
-    if (allocated(this % integrand)) error stop 'continuous_partial: that of an integral is not written yet'
+    integrals: if (allocated(this % integrand)) then
+
+       select type (solution)
+       class is (continuous_field)
+
+          if (.not. allocated(solution % numbers)) error stop 'continuous_partial: that of an integral is taken at a solution'
+
+          allocate(partial, source = solution)
+          call this % evaluate(solution, value, partial % numbers)
+          partial % integrated = .true.
+
+       end select
+
+       call move_alloc(partial, gradient)
+       return
+
+    end if integrals
 
     allocate(partial, source = this)
     call partial % formula % transform(MULTIPLICATION, number = 0.0_dp)
@@ -570,7 +558,7 @@ contains
     class(field)           , allocatable :: value
     type(continuous_field) , allocatable :: evaluated
     real(dp)                             :: number
-    integer                              :: range(2)
+    integer                              :: range(2), item
 
     allocate(evaluated)
     evaluated % manifold => this % manifold
@@ -590,7 +578,11 @@ contains
           if (this % formula % node(1, this % formula % root) /= UNKNOWN_NODE) &
                & error stop 'continuous_value: that of a formula is not written yet; an unknown and an integral have one'
 
-          range               = solution % number_range(this % formula % unknown_name(this % formula % root))
+          item = findloc(solution % names() == this % formula % unknown_name(this % formula % root), .true., dim = 1)
+
+          if (item == 0) error stop 'continuous_value: the solution does not have this unknown'
+
+          range               = solution % number_range(item)
           evaluated % numbers = solution % numbers(range(1):range(2))
 
        end if field_kind
@@ -613,34 +605,42 @@ contains
 
   impure subroutine continuous_provide_values(this, solution)
 
-    class(continuous_field), intent(in)    :: this
-    class(field)           , intent(inout) :: solution
-    integer                                :: item, place, range(2), solution_range(2)
-    logical                                :: same_basis(NUM_AXES)
+    class(continuous_field)   , intent(in)    :: this
+    class(field)              , intent(inout) :: solution
+    character(len=NAME_LENGTH), allocatable   :: names(:)
+    integer                                   :: item, place, num_coordinates, range(2), solution_range(2)
+    logical                                   :: is_same_basis
 
     select type (solution)
     class is (continuous_field)
 
-       unknowns: do item = 1, size(this % unknown_name)
+       names = this % names()
 
-          place = findloc(solution % unknown_name == this % unknown_name(item), .true., dim = 1)
+       fields: do item = 1, size(names)
 
-          if (place == 0) cycle unknowns
+          place = findloc(solution % names() == names(item), .true., dim = 1)
+
+          if (place == 0) cycle fields
+
+          num_coordinates = size(this % portion(item) % axis)
 
           ! The two bases are compared along each coordinate
-          same_basis = this % box % line % num_cells == solution % box % line % num_cells   ! as many cells
-          same_basis = same_basis .and. this % degree(:, item) == solution % degree(:, place)   ! the same degree
-          same_basis = same_basis .and. this % continuity(:, item) == solution % continuity(:, place)   ! as many derivatives joined
-          same_basis = same_basis .or. (this % degree(:, item) < 0 .and. solution % degree(:, place) < 0)   ! no argument of either
+          associate (own => this % portion(item) % line(:num_coordinates), other => solution % portion(place) % line(:num_coordinates))
 
-          if (.not. all(same_basis)) error stop 'continuous_provide_values: a solution on another basis is not written yet'
+            is_same_basis = all(own % num_cells == other % num_cells)   ! as many cells
+            is_same_basis = is_same_basis .and. all(own % degree == other % degree)   ! the same degree
+            is_same_basis = is_same_basis .and. all(own % continuity == other % continuity)   ! as many derivatives joined
 
-          range          = this % number_range(this % unknown_name(item))
-          solution_range = solution % number_range(this % unknown_name(item))
+          end associate
+
+          if (.not. is_same_basis) error stop 'continuous_provide_values: a solution on another basis is not written yet'
+
+          range          = this % number_range(item)
+          solution_range = solution % number_range(place)
 
           solution % numbers(solution_range(1):solution_range(2)) = this % numbers(range(1):range(2))
 
-       end do unknowns
+       end do fields
 
     class default
 
@@ -686,7 +686,6 @@ contains
     class(continuous_manifold), intent(in)  :: this
     class(field)              , intent(in)  :: left, right
     real(dp)                                :: product
-    type(continuous_manifold) , target      :: portion
     type(continuous_field)                  :: total, integrand, solution
     type(expression)                        :: half
     real(dp)                  , allocatable :: partial(:)
@@ -708,7 +707,7 @@ contains
              ! A formula of coordinates alone, read at a solution that
              ! has no unknown
              call total % add(this % integral(left * right))
-             allocate(solution % box % axis(0), solution % unknown_name(0), solution % degree(NUM_AXES, 0), solution % numbers(0))
+             allocate(solution % integrand(0), solution % portion(0), solution % numbers(0))
              call total % evaluate(solution, product)
 
              refinements: do
@@ -728,24 +727,16 @@ contains
 
              ! The integral of left * right is the partial, along right,
              ! of the integral of left ** 2 / 2
-             portion % axis = left % box % axis
-                   call half % append_number(0.5_dp)
+             call half % append_number(0.5_dp)
 
-             unknowns: do item = 1, size(left % unknown_name)
+             fields: do item = 1, size(left % integrand)
 
-                ! The portion where the coordinates that are not
-                ! arguments of the unknown are at their first points
-                portion % line = left % box % line
-
-                where (left % degree(:, item) < 0) portion % line % last = portion % line % first
-
-                integrand % formula = expression()
-                call integrand % formula % append_leaf(UNKNOWN_NODE, left % unknown_name(item))
+                integrand % formula = left % integrand(item)
                 call integrand % formula % raise(2.0_dp)
                 call integrand % formula % combine(MULTIPLICATION, half)
-                call total % add(portion % integral(integrand))
+                call total % add(left % portion(item) % portion_integral(integrand))
 
-             end do unknowns
+             end do fields
 
              allocate(partial(size(left % numbers)))
              call total % evaluate(left, product, partial)
@@ -762,46 +753,6 @@ contains
     end select
 
   end function continuous_inner_product
-
-  !=====================================================================!
-  ! The integral of integrand over one portion of the continuous
-  ! manifold. It keeps the
-  ! integrand and the lines that it is integrated on.
-  !=====================================================================!
-
-  impure function continuous_integral(this, integrand) result(total)
-
-    class(continuous_manifold), intent(in), target :: this
-    class(field)              , intent(in)         :: integrand
-    class(field)              , allocatable        :: total
-    type(continuous_field)    , allocatable        :: functional
-
-    allocate(functional)
-    functional % manifold => this
-    allocate(functional % integrand(1), functional % portion(1))
-
-    ! A manifold without a coordinate is one point
-    if (allocated(this % axis))       functional % portion(1) % axis = this % axis
-    if (.not. allocated(this % axis)) allocate(functional % portion(1) % axis(0))
-
-    functional % portion(1) % line = this % line
-
-    select type (integrand)
-    class is (continuous_field)
-
-       if (integrand % formula % root == 0) error stop 'integral: only that of a formula is written yet'
-
-       functional % integrand(1) = integrand % formula
-
-    class default
-
-       error stop 'integral: over a continuous manifold, only that of a continuous field is written yet'
-
-    end select
-
-    call move_alloc(functional, total)
-
-  end function continuous_integral
 
   !=====================================================================!
   ! A coordinate of the continuous manifold, by its name.

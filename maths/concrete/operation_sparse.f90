@@ -265,8 +265,8 @@ contains
   ! Orders the columns: from a column of least neighbours, each one's
   ! neighbours follow it, those of least neighbours first, and the whole
   ! is then reversed. A column that couples with far more than others,
-  ! as that of a design with every instant, joins all of them, so it is
-  ! left to the end. The pattern of the matrix is symmetric.
+  ! as that of a number that every law reads, joins all of them, so it
+  ! is left to the end. The pattern of the matrix is symmetric.
   !=====================================================================!
 
   pure subroutine sparse_order_columns(this)

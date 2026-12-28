@@ -235,8 +235,8 @@ module operation_field
   ! cd it has one.
   !
   ! A field of a factor is a field of the product, constant along the
-  ! other factors, so an unknown of time alone is an unknown of the
-  ! factor whose coordinate is time.
+  ! other factors, so an unknown of one coordinate alone is an unknown
+  ! of the factor that has this coordinate.
   !
   ! A manifold keeps the laws that its points satisfy, and they alone
   ! determine its region. So a slice joins a law, a product joins the
@@ -328,13 +328,13 @@ module operation_field
   !=====================================================================!
   ! Type that models the basis of a manifold: its family (polynomial,
   ! spline, Fourier), and its unisolvent points, where restriction is
-  ! the identity. The time families, the finite elements, the finite
-  ! volumes and the splines of the library are all kinds of basis. The
-  ! unisolvent points are the discrete manifold. A nodal basis is the
-  ! basis of the discrete manifold: one function per point, equal to one
-  ! at its own point and zero at the others, so its unisolvent points
-  ! are the discrete manifold that contains it. The enrich of the
-  ! manifold calls the enrich of the basis.
+  ! the identity. The families that march, the finite elements, the
+  ! finite volumes and the splines of the library are all kinds of
+  ! basis. The unisolvent points are the discrete manifold. A nodal
+  ! basis is the basis of the discrete manifold: one function per point,
+  ! equal to one at its own point and zero at the others, so its
+  ! unisolvent points are the discrete manifold that contains it. The
+  ! enrich of the manifold calls the enrich of the basis.
   !=====================================================================!
 
   type, abstract :: basis
@@ -589,7 +589,10 @@ module operation_field
 
      !----------------------------------------------------------------!
      ! Interface for the integral of a field over the manifold: a field
-     ! without a coordinate, which is an objective.
+     ! without a coordinate, which is an objective. A Lagrangian is a
+     ! field too: its integral is its objective and, for each law, the
+     ! integral of the law times its multiplier over the slice of the
+     ! law.
      !----------------------------------------------------------------!
 
      impure function integral_interface(this, integrand) result(total)
@@ -1097,9 +1100,10 @@ contains
   ! one): for any other whole_field on a curved skin the theorem has a
   ! term in the curvature.
   !
-  ! The sum must be zero for every design, so its derivative by a design
-  ! variable must be zero too. Check both where components are joined: a
-  ! gap that falls with the mesh can still move with the design.
+  ! The sum must be zero for every shape, so its derivative by a number
+  ! of the shape must be zero too. Check both where components are
+  ! joined: a gap that falls with the mesh can still move with the
+  ! shape.
   !=====================================================================!
 
   impure function closure_error(this, whole_field, coordinate) result(gap)

@@ -2,7 +2,7 @@
 ! Module for the functions of a field, and for its integral. A function
 ! acts on the value of the field at each point. The integral of a field
 ! over a manifold is the inner product of the field with one, and it is
-! a field itself, of the design alone: an objective.
+! a field itself, without a coordinate: an objective.
 !
 ! They are plain functions, so that they take an expression, sin(x - y),
 ! which a type-bound function does not. They have the names of

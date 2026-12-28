@@ -4,8 +4,8 @@
 ! polynomial of one degree. The functions of continuity k join k
 ! derivatives from cell to cell: k = -1 joins nothing, k = 0 the values,
 ! and k = 1 the slopes too. So one type has the bases of the finite
-! elements, of the finite volumes (degree zero), and of the time schemes
-! that are equal to them.
+! elements, of the finite volumes (degree zero), and of the schemes that
+! march and are equal to them.
 !
 !      continuity  0, degree 2, two cells     1--2--3--4--5
 !      continuity -1, degree 1, two cells     1-----2 3-----4.
@@ -19,8 +19,8 @@
 ! degree of at least 2 k + 1.
 !
 ! A basis states one thing alone: at a point of a cell, the values of
-! the functions of that cell, or of a derivative of them. Every law, in
-! time and in space, is assembled from these.
+! the functions of that cell, or of a derivative of them. Every law,
+! along any coordinate, is assembled from these.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!

@@ -4,7 +4,8 @@
 !
 ! An integral is a sum of formulas, each over its own portion: a box of
 ! coordinates, where one that has a single point is fixed there, as at
-! the first instant, at a wall or at a corner.
+! an end or at a corner. A portion of orientation zero is cancelled, and
+! adds nothing.
 !
 ! Each unknown has a basis along each of its arguments. At the points of
 ! a quadrature the functions T of the bases turn numbers into values,
@@ -14,8 +15,8 @@
 !      dL/dz    = sum of T' w (dl/dv)
 !      d2L/dz2  = sum of T' w (d2l/dv2) T.
 !
-! So a time scheme, a finite element and a design variable differ in
-! their functions, and share this one loop.
+! So a scheme that marches, a finite element and a single number differ
+! in their functions, and share this one loop.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -36,22 +37,28 @@ contains
 
   module pure subroutine continuous_evaluate(this, solution, value, partial, second_partials)
 
-    class(continuous_field), intent(in)              :: this, solution
-    real(dp)               , intent(out)             :: value
-    real(dp)               , intent(out)  , optional :: partial(:)
-    type(sparse)           , intent(inout), optional :: second_partials
-    logical                                          :: is_read(size(solution % numbers))
-    integer                                          :: item
+    class(continuous_field)   , intent(in)              :: this, solution
+    real(dp)                  , intent(out)             :: value
+    real(dp)                  , intent(out)  , optional :: partial(:)
+    type(sparse)              , intent(inout), optional :: second_partials
+    character(len=NAME_LENGTH)                          :: names(size(solution % integrand))
+    logical                                             :: is_read(size(solution % numbers))
+    integer                                             :: ranges(2, size(solution % integrand)), item
 
     value   = 0.0_dp
     is_read = .false.
+    names   = solution % names()
+
+    fields: do item = 1, size(names)
+       ranges(:, item) = solution % number_range(item)
+    end do fields
 
     if (present(partial)) partial = 0.0_dp
 
     if (present(second_partials)) call second_partials % reserve(size(is_read, kind = int64), size(is_read, kind = int64), size(is_read, kind = int64))
 
     portions: do item = 1, size(this % integrand)
-       call add(this % integrand(item), this % portion(item), is_read, value, partial, second_partials)
+       if (this % portion(item) % orientation /= 0) call add(this % integrand(item), this % portion(item), is_read, value, partial, second_partials)
     end do portions
 
     if (.not. present(second_partials)) return
@@ -64,7 +71,8 @@ contains
 
     !===================================================================!
     ! Adds the integral of one formula over its portion, cell after
-    ! cell. The cells along a coordinate are those of the solution.
+    ! cell. The cells along a coordinate are as many as those of the
+    ! basis that the solution is on.
     !===================================================================!
 
     pure subroutine add(integrand, portion, is_read, value, partial, second_partials)
@@ -78,33 +86,24 @@ contains
       type(polynomial)                                   :: line(size(portion % axis))
       integer                  , allocatable             :: variable(:), orders(:,:), reads(:)
       real(dp)                 , allocatable             :: derivatives(:,:,:)
-      integer                                            :: cell(size(portion % axis)), count(size(portion % axis)), place(NUM_AXES)
+      integer                  , allocatable             :: place(:,:)
+      integer                                            :: cell(size(portion % axis)), count(size(portion % axis))
       integer                                            :: direction, row, serial
 
-      line  = portion % line(:size(line))
-      place = 0
+      line = portion % line(:size(line))
 
-      axes: do direction = 1, size(solution % box % axis)
+      family: if (associated(solution % manifold)) then
 
-         place(direction) = findloc(portion % axis == solution % box % axis(direction), .true., dim = 1)
+         select type (basis => solution % manifold % basis)
+         class is (polynomial)
+            line % num_cells = basis % num_cells
+         end select
 
-         if (place(direction) == 0) cycle axes
-
-         associate (own => line(place(direction)), whole => solution % box % line(direction))
-
-           if (own % first == own % last) cycle axes
-
-           if (own % first /= whole % first .or. own % last /= whole % last) &
-                & error stop 'continuous_evaluate: two integrals over one coordinate with different ends are not written yet'
-
-           own = whole
-
-         end associate
-
-      end do axes
+      end if family
 
       variable = integrand % variables()
-      allocate(orders(size(line), size(variable)), reads(size(variable)))
+      allocate(orders(size(line), size(variable)), reads(size(variable)), place(NUM_AXES, size(variable)))
+      place = 0
 
       variables: do row = 1, size(variable)
 
@@ -118,12 +117,28 @@ contains
 
            else
 
-              reads(row) = findloc(solution % unknown_name == name, .true., dim = 1)
+              reads(row) = findloc(names == name, .true., dim = 1)
 
               if (reads(row) == 0) error stop 'continuous_evaluate: a formula reads an unknown that the solution does not have'
 
-              if (any(solution % degree(:, reads(row)) >= 0 .and. place == 0)) &
-                   & error stop 'continuous_evaluate: a formula reads an unknown where one of its arguments has no value'
+              associate (own => solution % portion(reads(row)))
+
+                arguments: do direction = 1, size(own % axis)
+
+                   place(direction, row) = findloc(portion % axis == own % axis(direction), .true., dim = 1)
+
+                   if (place(direction, row) == 0) error stop 'continuous_evaluate: a formula reads an unknown where one of its arguments has no value'
+
+                   associate (whole => own % line(direction), along => line(place(direction, row)))
+
+                     if (along % first == along % last) cycle arguments
+                     if (along % first /= whole % first .or. along % last /= whole % last .or. along % num_cells /= whole % num_cells) &
+                          & error stop 'continuous_evaluate: an unknown read on a part of its line is not written yet'
+
+                   end associate
+
+                end do arguments
+              end associate
 
            end if variable_kind
 
@@ -162,7 +177,7 @@ contains
 
       type(expression), intent(in)                 :: integrand
       type(polynomial), intent(in)                 :: line(:)
-      integer         , intent(in)                 :: place(:), reads(:), orders(:,:), cell(:)
+      integer         , intent(in)                 :: place(:,:), reads(:), orders(:,:), cell(:)
       real(dp)        , intent(inout), allocatable :: derivatives(:,:,:)
       logical         , intent(inout)              :: is_read(:)
       real(dp)        , intent(inout)              :: value
@@ -179,7 +194,13 @@ contains
       allocate(num_local(size(reads)), source = 0)
 
       widths: do row = 1, size(reads)
-         if (reads(row) > 0) num_local(row) = product(max(solution % degree(:, reads(row)) + 1, 1))
+
+         if (reads(row) < 0) cycle widths
+
+         associate (own => solution % portion(reads(row)))
+           num_local(row) = product(own % line(:size(own % axis)) % degree + 1)
+         end associate
+
       end do widths
 
       allocate(places(maxval([num_local, 1]), size(reads)))
@@ -194,9 +215,9 @@ contains
          else
 
             functions: if (first_cell) then
-               call unknown_derivative(reads(row), place, points, orders(:, row), places(1:num_local(row), row), derivatives(:, 1:num_local(row), row))
+               call unknown_derivative(reads(row), place(:, row), points, orders(:, row), places(1:num_local(row), row), derivatives(:, 1:num_local(row), row))
             else
-               call unknown_derivative(reads(row), place, points, orders(:, row), places(1:num_local(row), row))
+               call unknown_derivative(reads(row), place(:, row), points, orders(:, row), places(1:num_local(row), row))
             end if functions
 
             variable_values(:, row)                = matmul(derivatives(:, 1:num_local(row), row), solution % numbers(places(1:num_local(row), row)))
@@ -300,8 +321,8 @@ contains
     !===================================================================!
     ! The places in the solution of the numbers of an unknown in a
     ! cell, and, when asked, its functions, or a derivative of them, at
-    ! the points of the cell. place has the axis of the portion for each
-    ! one of the solution.
+    ! the points of the cell. place has, for each coordinate of the
+    ! unknown, its index among those of the points.
     !===================================================================!
 
     pure subroutine unknown_derivative(item, place, points, orders, places, derivative)
@@ -318,15 +339,13 @@ contains
 
       if (present(derivative)) derivative = 1.0_dp
 
-      places = solution % last_number(item) + 1
+      places = ranges(1, item)
       repeat = 1
       stride = 1
 
-      axes: do direction = 1, NUM_AXES
+      axes: do direction = 1, size(solution % portion(item) % axis)
 
-         if (solution % degree(direction, item) < 0) cycle axes
-
-         basis = solution % unknown_line(item, direction)
+         basis = solution % portion(item) % line(direction)
          cell  = basis % cell(points(1, place(direction)))
 
          if (present(derivative)) along = basis % derivative(cell, points(:, place(direction)), orders(place(direction)))

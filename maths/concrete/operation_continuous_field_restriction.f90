@@ -27,6 +27,7 @@ contains
     class(manifold)        , intent(in), target :: omega
     class(field)           , allocatable        :: mapped
     type(discrete_field)   , allocatable        :: nodal_field
+    integer                                     :: item
 
     select type (omega)
     class is (discrete_manifold)
@@ -42,7 +43,12 @@ contains
 
           nodal_field % numbers = this % numbers
 
-          if (allocated(this % unknown_name)) nodal_field % differentiated = any(this % degree >= 0 .and. this % continuity > 0)
+          if (.not. allocated(this % portion)) exit numbers
+
+          ! A smoother basis has derivatives among its numbers
+          fields: do item = 1, size(this % portion)
+             if (any(this % portion(item) % line % continuity > 0)) nodal_field % differentiated = .true.
+          end do fields
 
        end if numbers
 
