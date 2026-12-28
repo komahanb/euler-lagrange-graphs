@@ -802,6 +802,10 @@ module operation_field
      ! That of a Lagrangian, in the field of all its unknowns, is
      ! dL/dz, over the three blocks alike. Stationarity is the
      ! condition that it vanishes, which Newton drives to the estimate.
+     ! That of a density, in one unknown, is the law of the unknown
+     ! inside the manifold: a derivative of the unknown is moved by
+     ! parts onto the partial in it, and the terms on the boundary are
+     ! left out.
      !----------------------------------------------------------------!
 
      impure function partial_interface(this, solution) result(gradient)

@@ -4,6 +4,10 @@
 !      u'''' + (a^2 + b^2) u'' + a^2 b^2 u = 0,
 !      u(0) = 1,   u'(0) = u''(0) = u'''(0) = 0.
 !
+! The law is the partial in u of the density of the action:
+!
+!      (u''^2 - (a^2 + b^2) u'^2 + a^2 b^2 u^2) / 2.
+!
 ! The line of time is from 0 to 2 pi, the frequencies are a = 1 and
 ! b = 3, and the objective is the integral of u ** 2 / 2. The
 ! multipliers of the laws of a and b are the derivatives of the
@@ -31,7 +35,7 @@ program pais_uhlenbeck
   real(dp)                 , parameter           :: increment    = 1.0e-3_dp           ! of the difference in a and in b
   type(continuous_manifold)                      :: time, design
   class(manifold)          , allocatable, target :: positive, omega, first
-  class(field)             , allocatable         :: instant, u, slow_frequency, fast_frequency, lambda, nu_value, nu_slope, nu_curvature, nu_third, kappa_slow, kappa_fast, objective, solution, amount
+  class(field)             , allocatable         :: instant, u, slow_frequency, fast_frequency, lambda, nu_value, nu_slope, nu_curvature, nu_third, kappa_slow, kappa_fast, density, objective, solution, amount
   class(lagrangian)        , allocatable         :: problem
   integer                                        :: degree, level, item
   real(dp)                                       :: error(3), slope_error(2, 3), slope(2), perturbation(2), values(1)
@@ -54,10 +58,10 @@ program pais_uhlenbeck
   kappa_slow     = design % unknown('kappa_slow')
   kappa_fast     = design % unknown('kappa_fast')
 
+  density   = (u % derivative(instant, instant) ** 2 - (slow_frequency ** 2 + fast_frequency ** 2) * u % derivative(instant) ** 2 + slow_frequency ** 2 * fast_frequency ** 2 * u ** 2) / 2.0_dp
   objective = integral(u ** 2 / 2.0_dp, omega)
 
-  problem = objective + lambda * omega % residual(u % derivative(instant, instant, instant, instant) &
-       & + (slow_frequency ** 2 + fast_frequency ** 2) * u % derivative(instant, instant) + slow_frequency ** 2 * fast_frequency ** 2 * u) &
+  problem = objective + lambda * omega % residual(density % partial(u)) &
        & + nu_value * first % residual(u - 1.0_dp) + nu_slope * first % residual(u % derivative(instant)) &
        & + nu_curvature * first % residual(u % derivative(instant, instant)) + nu_third * first % residual(u % derivative(instant, instant, instant)) &
        & + kappa_slow * design % residual(slow_frequency - frequency(1)) + kappa_fast * design % residual(fast_frequency - frequency(2))

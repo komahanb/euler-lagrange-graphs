@@ -281,16 +281,77 @@ contains
   end function continuous_equals
 
   !=====================================================================!
-  ! The partial derivative of this continuous field in an unknown.
+  ! The partial derivative of this continuous field in an unknown. This
+  ! field is a density, to be integrated, so a derivative of the unknown
+  ! is moved by parts from its variation onto the partial in it:
+  !
+  !      dl/du - (dl/du_t)_t + (dl/du_tt)_tt - ....
+  !
+  ! It is the law of the unknown inside the manifold. The terms that
+  ! this leaves on the boundary are not in it.
   !=====================================================================!
 
   impure function continuous_partial(this, solution) result(gradient)
 
-    class(continuous_field), intent(in)  :: this
-    class(field)           , intent(in)  :: solution
-    class(field)           , allocatable :: gradient
+    class(continuous_field)   , intent(in)  :: this
+    class(field)              , intent(in)  :: solution
+    class(field)              , allocatable :: gradient
+    type(continuous_field)    , allocatable :: partial, term
+    character(len=NAME_LENGTH), allocatable :: coordinate(:)
+    character(len=NAME_LENGTH)              :: name
+    integer                   , allocatable :: variable(:), order(:)
+    integer                                 :: place, direction, repeat
 
-    error stop 'continuous_partial: its body is not written yet; the interface states only its contract'
+    if (this % formula % root == 0)        error stop 'continuous_partial: only that of a formula is written yet'
+    if (allocated(this % assembly % term)) error stop 'continuous_partial: that of an integral is not written yet'
+
+    allocate(partial, source = this)
+    call partial % formula % transform(MULTIPLICATION, number = 0.0_dp)
+
+    select type (solution)
+    class is (continuous_field)
+
+       if (solution % formula % root == 0) error stop 'continuous_partial: that at the values of a solution is not written yet'
+       if (solution % formula % node(1, solution % formula % root) /= UNKNOWN_NODE) error stop 'continuous_partial: a partial is taken in one unknown'
+
+       name     = solution % formula % unknown_name(solution % formula % root)
+       variable = this % formula % variables()
+
+       ! The names of the coordinates are among those of the formula
+       coordinate = this % formula % name
+
+       variables: do place = 1, size(variable)
+
+          if (this % formula % unknown_name(variable(place)) /= name) cycle variables
+
+          if (allocated(term)) deallocate(term)
+
+          allocate(term, source = this)
+          call term % formula % differentiate(variable = variable(place))
+          order = this % formula % orders(variable(place), coordinate)
+
+          ! A derivative moves onto the partial in it, with its sign
+          ! changed
+          directions: do direction = 1, size(order)
+             derivatives: do repeat = 1, order(direction)
+
+                call term % formula % differentiate(coordinate(direction))
+                call term % formula % transform(MULTIPLICATION, number = -1.0_dp)
+
+             end do derivatives
+          end do directions
+
+          call partial % formula % combine(ADDITION, term % formula)
+
+       end do variables
+
+    class default
+
+       error stop 'continuous_partial: the unknown is a continuous field'
+
+    end select
+
+    call move_alloc(partial, gradient)
 
   end function continuous_partial
 

@@ -84,7 +84,7 @@ module operation_expression
      procedure :: raise           ! this, to a number
 
      ! Calculus
-     procedure          :: differentiate   ! along a coordinate
+     procedure          :: differentiate   ! along a coordinate, or in a variable
      procedure          :: variables       ! the nodes of its variables
      procedure, private :: reads           ! whether the root reads each node
      procedure          :: unknown_name    ! the unknown of a variable
@@ -314,23 +314,39 @@ contains
   end subroutine raise
 
   !=====================================================================!
-  ! Differentiates this expression along a coordinate, by the chain
-  ! rule. The slope of a node is a node after it; a slope of zero is not
-  ! added.
+  ! Differentiates this expression by the chain rule: along a
+  ! coordinate, by its name, or in one of its variables, by the node of
+  ! that variable, with the other variables kept. The slope of a node is
+  ! a node after it; a slope of zero is not added.
   !=====================================================================!
 
-  impure subroutine differentiate(this, name)
+  impure subroutine differentiate(this, name, variable)
 
-    class(expression), intent(inout) :: this
-    character(len=*) , intent(in)    :: name
-    integer                          :: slope(this % num_nodes)
-    integer                          :: item, along, one
+    class(expression), intent(inout)        :: this
+    character(len=*) , intent(in), optional :: name
+    integer          , intent(in), optional :: variable
+    integer                                 :: slope(this % num_nodes)
+    integer                                 :: item, along, one
 
-    call this % append_name(name, along)
+    if (present(name) .eqv. present(variable)) error stop 'differentiate: along a coordinate, or in a variable'
+
+    along = 0
+
+    if (present(name)) call this % append_name(name, along)
+
     call this % append(CONSTANT, 0, 0, 1.0_dp, one)
     slope = 0
 
     nodes: do item = 1, size(slope)
+
+       ! In a variable, the other variables are constants
+       one_variable: if (present(variable) .and. this % node(1, item) <= DERIVATIVE) then
+
+          if (item == variable) slope(item) = one
+
+          cycle nodes
+
+       end if one_variable
 
        select case (this % node(1, item))
        case (CONSTANT)
