@@ -92,7 +92,6 @@ module operation_lagrangian
      procedure, non_overridable :: raise          => lagrangian_raise            ! the objective raised, the laws as they are
      procedure, non_overridable :: transform      => lagrangian_transform        ! a function of the objective, the laws as they are
      procedure, non_overridable :: derivative     => lagrangian_derivative       ! the derivative of the objective and of each law
-     procedure, non_overridable :: dot            => lagrangian_dot              ! the product: a Lagrangian has one component
      procedure, non_overridable :: value          => lagrangian_value            ! the objective and each term, at the values of the solution
      procedure, non_overridable :: values         => lagrangian_values           ! the number of the objective
      procedure, non_overridable :: provide_values => lagrangian_provide_values   ! those of its minimum
@@ -611,16 +610,17 @@ contains
   ! are.
   !=====================================================================!
 
-  pure subroutine lagrangian_transform(this, operation, bound)
+  pure subroutine lagrangian_transform(this, operation, number, other)
 
     class(lagrangian), intent(inout)        :: this
     integer          , intent(in)           :: operation
-    real(dp)         , intent(in), optional :: bound
+    real(dp)         , intent(in), optional :: number
+    class(field)     , intent(in), optional :: other
 
     if (.not. allocated(this % objective)) &
          & error stop 'lagrangian: a function of a Lagrangian is that of its objective, and there is none'
 
-    call this % objective % transform(operation, bound)
+    call this % objective % transform(operation, number, other)
 
   end subroutine lagrangian_transform
 
@@ -639,22 +639,6 @@ contains
     error stop 'lagrangian_derivative: its body is not written yet; the interface states only its contract'
 
   end function lagrangian_derivative
-
-  !=====================================================================!
-  ! The dot product with other. A Lagrangian has one component, so this
-  ! is the product.
-  !=====================================================================!
-
-  impure function lagrangian_dot(this, other) result(product)
-
-    class(lagrangian), intent(in)  :: this
-    class(field)     , intent(in)  :: other
-    class(field)     , allocatable :: product
-
-    allocate(product, source = this)
-    call product % multiply_field(other)
-
-  end function lagrangian_dot
 
   !=====================================================================!
   ! The Lagrangian, where its unknowns have the values of those of the

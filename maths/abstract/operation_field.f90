@@ -280,11 +280,11 @@ module operation_field
      procedure(integral_interface)             , deferred :: integral   ! of a field over it, a field without a coordinate
 
      ! The fields of the manifold, and the laws stated on it
-     procedure(coordinate_interface), deferred :: coordinate   ! a coordinate, by its name
-     procedure(unknown_interface)   , deferred :: unknown      ! an unknown, by its name
-     procedure(normal_interface)    , deferred :: normal       ! a component of its unit normal
-     procedure(law_interface)       , deferred :: residual     ! the law that an equation is zero here
-     procedure(law_interface)       , deferred :: inequality   ! the law that it is at most zero here
+     procedure(coordinate_interface), deferred :: coordinate                          ! a coordinate, by its name
+     procedure(unknown_interface)   , deferred :: unknown                             ! an unknown, by its name
+     procedure(normal_interface)    , deferred :: normal                              ! a component of its unit normal
+     procedure(law_interface)       , deferred :: residual                            ! the law that an equation is zero here
+     procedure                                 :: inequality => manifold_inequality   ! the law that it is at most zero here
 
      ! The portions of the manifold, and its factors
      procedure(slice_interface)          , deferred :: slice             ! the points that satisfy an equation
@@ -377,22 +377,22 @@ module operation_field
 
    contains
 
-     procedure(add_interface)         , deferred        :: add                  ! this = this + other
-     procedure(multiply_interface)    , deferred        :: multiply             ! this = factor * this
-     procedure(add_constant_interface), deferred        :: add_constant         ! this = this + value
-     procedure(field_interface)       , deferred        :: multiply_field       ! this = this * other
-     procedure(field_interface)       , deferred        :: divide_field         ! this = this / other
-     procedure(raise_interface)       , deferred        :: raise                ! this = this ** exponent
-     procedure(transform_interface)   , deferred        :: transform            ! this = a function of this
-     procedure(derivative_interface)  , deferred        :: derivative           ! along one coordinate or several
-     procedure(partial_interface)     , deferred        :: partial              ! in an unknown
-     procedure(dot_interface)         , deferred        :: dot                  ! the products of the components, summed
-     procedure(value_interface)       , deferred        :: value                ! this, where the unknowns are those of the solution
-     procedure(values_interface)      , deferred        :: values               ! its numbers, point after point
-     procedure(provide_interface)     , deferred        :: provide_values       ! to the unknowns of the solution
-     procedure(map_interface)         , deferred        :: restriction          ! this, restricted onto omega
-     procedure(map_interface)         , deferred        :: prolongation         ! this, prolonged onto omega
-     procedure                        , non_overridable :: cost => field_cost   ! one exchange of a part's halo
+     procedure(add_interface)       , deferred        :: add                                      ! this = this + other
+     procedure(multiply_interface)  , deferred        :: multiply                                 ! this = factor * this
+     procedure                                        :: add_constant   => field_add_constant     ! this = this + value
+     procedure                                        :: multiply_field => field_multiply_field   ! this = this * other
+     procedure                                        :: divide_field   => field_divide_field     ! this = this / other
+     procedure                                        :: raise          => field_raise            ! this = this ** exponent
+     procedure(transform_interface) , deferred        :: transform                                ! this = a function of this
+     procedure(derivative_interface), deferred        :: derivative                               ! along one coordinate or several
+     procedure(partial_interface)   , deferred        :: partial                                  ! in an unknown
+     procedure                                        :: dot            => field_dot              ! the products of the components, summed
+     procedure(value_interface)     , deferred        :: value                                    ! this, where the unknowns are those of the solution
+     procedure(values_interface)    , deferred        :: values                                   ! its numbers, point after point
+     procedure(provide_interface)   , deferred        :: provide_values                           ! to the unknowns of the solution
+     procedure(map_interface)       , deferred        :: restriction                              ! this, restricted onto omega
+     procedure(map_interface)       , deferred        :: prolongation                             ! this, prolonged onto omega
+     procedure                      , non_overridable :: cost           => field_cost             ! one exchange of a part's halo
 
      ! The operators, for two fields, a field and a real, and a real
      ! and a field
@@ -464,6 +464,7 @@ module operation_field
 
    contains
 
+     procedure, non_overridable :: construct      => residual_construct        ! the law of an equation on a slice
      procedure, non_overridable :: add            => residual_add              ! the laws of other, joined
      procedure, non_overridable :: multiply       => residual_multiply         ! the equations, scaled
      procedure, non_overridable :: add_constant   => residual_add_constant     ! refused: only a law joins a law
@@ -757,8 +758,7 @@ module operation_field
      end function normal_interface
 
      !----------------------------------------------------------------!
-     ! Interface for the law that an equation is zero on this manifold,
-     ! or at most zero on it.
+     ! Interface for the law that an equation is zero on this manifold.
      !----------------------------------------------------------------!
 
      impure function law_interface(this, equation) result(law)
@@ -832,65 +832,22 @@ module operation_field
      end subroutine multiply_interface
 
      !----------------------------------------------------------------!
-     ! Interface for adding a constant to this field: this = this +
-     ! value. Added to an empty field, which is zero, value makes the
-     ! constant field.
+     ! Interface for an operation on this field at each point: this =
+     ! operation(this), or this = operation(this, number), or this =
+     ! operation(this, other). operation is that of a node of an
+     ! expression, as SINE, POWER or PRODUCT. A child states this one
+     ! alone: the sum with a constant, the power, the product, the
+     ! quotient and the functions of a field are made of it.
      !----------------------------------------------------------------!
 
-     pure subroutine add_constant_interface(this, value)
-
-       import :: field, dp
-
-       class(field), intent(inout) :: this
-       real(dp)    , intent(in)    :: value
-
-     end subroutine add_constant_interface
-
-     !----------------------------------------------------------------!
-     ! Interface for the product or the quotient with another field at
-     ! each point: this = this * other, or this = this / other. other is
-     ! on the manifold of this. A Lagrangian joins the laws of other, so
-     ! the interface is impure, as that of add.
-     !----------------------------------------------------------------!
-
-     impure subroutine field_interface(this, other)
-
-       import :: field
-
-       class(field), intent(inout) :: this
-       class(field), intent(in)    :: other
-
-     end subroutine field_interface
-
-     !----------------------------------------------------------------!
-     ! Interface for the power of this field at each point: this = this
-     ! ** exponent. An exponent that is a whole number multiplies, so
-     ! the values may be negative.
-     !----------------------------------------------------------------!
-
-     pure subroutine raise_interface(this, exponent)
-
-       import :: field, dp
-
-       class(field), intent(inout) :: this
-       real(dp)    , intent(in)    :: exponent
-
-     end subroutine raise_interface
-
-     !----------------------------------------------------------------!
-     ! Interface for a function of this field at each point: this =
-     ! operation(this), where operation is that of a node of an
-     ! expression, as SINE. bound is the second operand of GREATER, the
-     ! larger of this field and a number.
-     !----------------------------------------------------------------!
-
-     pure subroutine transform_interface(this, operation, bound)
+     pure subroutine transform_interface(this, operation, number, other)
 
        import :: field, dp
 
        class(field), intent(inout)        :: this
        integer     , intent(in)           :: operation
-       real(dp)    , intent(in), optional :: bound
+       real(dp)    , intent(in), optional :: number
+       class(field), intent(in), optional :: other
 
      end subroutine transform_interface
 
@@ -927,20 +884,6 @@ module operation_field
        class(field), allocatable :: gradient
 
      end function partial_interface
-
-     !----------------------------------------------------------------!
-     ! Interface for the dot product with another field at each point:
-     ! the products of their components, summed. It has one component.
-     !----------------------------------------------------------------!
-
-     impure function dot_interface(this, other) result(product)
-
-       import :: field
-
-       class(field), intent(in)  :: this, other
-       class(field), allocatable :: product
-
-     end function dot_interface
 
      !----------------------------------------------------------------!
      ! Interface for this field, where each unknown that it reads has
@@ -1040,6 +983,51 @@ module operation_field
        class(field), intent(in)  :: left, right
        class(field), allocatable :: difference
      end function field_difference
+
+     !----------------------------------------------------------------!
+     ! Interface for the sum of this field and a constant: this = this +
+     ! value. Added to an empty field, which is zero, value makes the
+     ! constant field. The bodies of this and of the three after it are
+     ! in operation_field_transform, since they name the operations of
+     ! an expression.
+     !----------------------------------------------------------------!
+
+     module pure subroutine field_add_constant(this, value)
+       class(field), intent(inout) :: this
+       real(dp)    , intent(in)    :: value
+     end subroutine field_add_constant
+
+     !----------------------------------------------------------------!
+     ! Interface for the product with another field at each point: this
+     ! = this * other, where other is on the manifold of this. A
+     ! Lagrangian joins the laws of other, so it is impure.
+     !----------------------------------------------------------------!
+
+     module impure subroutine field_multiply_field(this, other)
+       class(field), intent(inout) :: this
+       class(field), intent(in)    :: other
+     end subroutine field_multiply_field
+
+     !----------------------------------------------------------------!
+     ! Interface for the quotient with another field at each point: this
+     ! = this / other.
+     !----------------------------------------------------------------!
+
+     module impure subroutine field_divide_field(this, other)
+       class(field), intent(inout) :: this
+       class(field), intent(in)    :: other
+     end subroutine field_divide_field
+
+     !----------------------------------------------------------------!
+     ! Interface for the power of this field at each point: this = this
+     ! ** exponent. An exponent that is a whole number multiplies, so
+     ! the values may be negative.
+     !----------------------------------------------------------------!
+
+     module pure subroutine field_raise(this, exponent)
+       class(field), intent(inout) :: this
+       real(dp)    , intent(in)    :: exponent
+     end subroutine field_raise
 
      !----------------------------------------------------------------!
      ! Interface for left * right; its body is in
@@ -1547,6 +1535,54 @@ contains
   end subroutine assign_residual
 
   !=====================================================================!
+  ! The dot product of two fields at each point. Each has one component,
+  ! so it is their product.
+  !=====================================================================!
+
+  impure function field_dot(this, other) result(product)
+
+    class(field), intent(in)  :: this, other
+    class(field), allocatable :: product
+
+    allocate(product, source = this)
+    call product % multiply_field(other)
+
+  end function field_dot
+
+  !=====================================================================!
+  ! The law that equation is at most zero on this manifold.
+  !=====================================================================!
+
+  impure function manifold_inequality(this, equation) result(law)
+
+    class(manifold), intent(in)  :: this
+    class(field)   , intent(in)  :: equation
+    class(residual), allocatable :: law
+
+    allocate(law, source = this % residual(equation))
+    law % laws(1) % inequality = .true.
+
+  end function manifold_inequality
+
+  !=====================================================================!
+  ! Makes this residual the one law that equation is zero on slice.
+  !=====================================================================!
+
+  impure subroutine residual_construct(this, equation, slice)
+
+    class(residual), intent(inout) :: this
+    class(field)   , intent(in)    :: equation
+    class(manifold), intent(in)    :: slice
+
+    if (allocated(this % laws)) deallocate(this % laws)
+
+    allocate(this % laws(1))
+    allocate(this % laws(1) % equation, source = equation)
+    allocate(this % laws(1) % slice, source = slice)
+
+  end subroutine residual_construct
+
+  !=====================================================================!
   ! Joins the laws of other after these, so that all of them apply. A
   ! law that both have, the same equation on the same slice, enters
   ! once; that is not written yet, so such a law enters twice. Only a
@@ -1706,17 +1742,18 @@ contains
   ! Transforms each equation by a function of it.
   !=====================================================================!
 
-  pure subroutine residual_transform(this, operation, bound)
+  pure subroutine residual_transform(this, operation, number, other)
 
     class(residual), intent(inout)        :: this
     integer        , intent(in)           :: operation
-    real(dp)       , intent(in), optional :: bound
-    integer                               :: number
+    real(dp)       , intent(in), optional :: number
+    class(field)   , intent(in), optional :: other
+    integer                               :: item
 
     call this % refuse_inequality()
 
-    equations: do number = 1, size(this % laws)
-       call this % laws(number) % equation % transform(operation, bound)
+    equations: do item = 1, size(this % laws)
+       call this % laws(item) % equation % transform(operation, number, other)
     end do equations
 
   end subroutine residual_transform

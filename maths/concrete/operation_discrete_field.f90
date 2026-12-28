@@ -31,14 +31,9 @@ module operation_discrete_field
    contains
      procedure :: add            => discrete_add
      procedure :: multiply       => discrete_multiply
-     procedure :: add_constant   => discrete_add_constant
-     procedure :: multiply_field => discrete_multiply_field
-     procedure :: divide_field   => discrete_divide_field
-     procedure :: raise          => discrete_raise
      procedure :: transform      => discrete_transform
      procedure :: derivative     => discrete_derivative
      procedure :: partial        => discrete_partial
-     procedure :: dot            => discrete_dot
      procedure :: value          => discrete_value
      procedure :: values         => discrete_values
      procedure :: provide_values => discrete_provide_values
@@ -73,7 +68,6 @@ module operation_discrete_field
      procedure :: unknown               => discrete_unknown
      procedure :: normal                => discrete_normal
      procedure :: residual              => discrete_law
-     procedure :: inequality            => discrete_inequality
      procedure :: slice                 => discrete_slice
      procedure :: parametrization       => discrete_parametrization
      procedure :: boundary              => discrete_boundary
@@ -156,66 +150,15 @@ contains
   end subroutine discrete_multiply
 
   !=====================================================================!
-  ! Adds a constant to this discrete field.
-  !=====================================================================!
-
-  pure subroutine discrete_add_constant(this, value)
-
-    class(discrete_field), intent(inout) :: this
-    real(dp)             , intent(in)    :: value
-
-    error stop 'discrete_add_constant: its body is not written yet; the interface states only its contract'
-
-  end subroutine discrete_add_constant
-
-  !=====================================================================!
-  ! Multiplies this discrete field by other at each point.
-  !=====================================================================!
-
-  pure subroutine discrete_multiply_field(this, other)
-
-    class(discrete_field), intent(inout) :: this
-    class(field)         , intent(in)    :: other
-
-    error stop 'discrete_multiply_field: its body is not written yet; the interface states only its contract'
-
-  end subroutine discrete_multiply_field
-
-  !=====================================================================!
-  ! Divides this discrete field by other at each point.
-  !=====================================================================!
-
-  pure subroutine discrete_divide_field(this, other)
-
-    class(discrete_field), intent(inout) :: this
-    class(field)         , intent(in)    :: other
-
-    error stop 'discrete_divide_field: its body is not written yet; the interface states only its contract'
-
-  end subroutine discrete_divide_field
-
-  !=====================================================================!
-  ! Raises this discrete field to exponent at each point.
-  !=====================================================================!
-
-  pure subroutine discrete_raise(this, exponent)
-
-    class(discrete_field), intent(inout) :: this
-    real(dp)             , intent(in)    :: exponent
-
-    error stop 'discrete_raise: its body is not written yet; the interface states only its contract'
-
-  end subroutine discrete_raise
-
-  !=====================================================================!
   ! Transforms this discrete field by a function of it at each point.
   !=====================================================================!
 
-  pure subroutine discrete_transform(this, operation, bound)
+  pure subroutine discrete_transform(this, operation, number, other)
 
     class(discrete_field), intent(inout)        :: this
     integer              , intent(in)           :: operation
-    real(dp)             , intent(in), optional :: bound
+    real(dp)             , intent(in), optional :: number
+    class(field)         , intent(in), optional :: other
 
     error stop 'discrete_transform: its body is not written yet; the interface states only its contract'
 
@@ -250,20 +193,6 @@ contains
     error stop 'discrete_partial: its body is not written yet; the interface states only its contract'
 
   end function discrete_partial
-
-  !=====================================================================!
-  ! The dot product of this discrete field with other at each point.
-  !=====================================================================!
-
-  impure function discrete_dot(this, other) result(product)
-
-    class(discrete_field), intent(in)  :: this
-    class(field)         , intent(in)  :: other
-    class(field)         , allocatable :: product
-
-    error stop 'discrete_dot: its body is not written yet; the interface states only its contract'
-
-  end function discrete_dot
 
   !=====================================================================!
   ! This discrete field, where its unknowns have the values of those of
@@ -546,24 +475,10 @@ contains
     class(field)            , intent(in)  :: equation
     class(residual)         , allocatable :: law
 
-    error stop 'discrete_law: its body is not written yet; the interface states only its contract'
+    allocate(discrete_residual :: law)
+    call law % construct(equation, this)
 
   end function discrete_law
-
-  !=====================================================================!
-  ! The law that an equation is at most zero on the discrete
-  ! manifold.
-  !=====================================================================!
-
-  impure function discrete_inequality(this, equation) result(law)
-
-    class(discrete_manifold), intent(in)  :: this
-    class(field)            , intent(in)  :: equation
-    class(residual)         , allocatable :: law
-
-    error stop 'discrete_inequality: its body is not written yet; the interface states only its contract'
-
-  end function discrete_inequality
 
   !=====================================================================!
   ! The points and the cells of two discrete manifolds, each once. Cells

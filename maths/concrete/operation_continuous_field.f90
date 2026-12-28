@@ -13,8 +13,8 @@ module operation_continuous_field
   use operation_field              , only : manifold, field, residual
   use operation_assembly_newton    , only : newton
   use operation_lagrangian_assembly, only : lagrangian_assembly, NUM_AXES
-  use operation_expression         , only : expression, NAME_LENGTH, ADDITION => SUM, MULTIPLICATION => PRODUCT, DIVISION => QUOTIENT, &
-       & UNKNOWN_NODE => UNKNOWN, COORDINATE_NODE => COORDINATE, STEP => HEAVISIDE
+  use operation_expression         , only : expression, NAME_LENGTH, ADDITION => SUM, MULTIPLICATION => PRODUCT, &
+       & UNKNOWN_NODE => UNKNOWN, COORDINATE_NODE => COORDINATE, STEP => HEAVISIDE, EXPONENTIATION => POWER
 
   implicit none
 
@@ -37,14 +37,9 @@ module operation_continuous_field
    contains
      procedure :: add            => continuous_add
      procedure :: multiply       => continuous_multiply
-     procedure :: add_constant   => continuous_add_constant
-     procedure :: multiply_field => continuous_multiply_field
-     procedure :: divide_field   => continuous_divide_field
-     procedure :: raise          => continuous_raise
      procedure :: transform      => continuous_transform
      procedure :: derivative     => continuous_derivative
      procedure :: partial        => continuous_partial
-     procedure :: dot            => continuous_dot
      procedure :: value          => continuous_value
      procedure :: values         => continuous_values
      procedure :: provide_values => continuous_provide_values
@@ -80,7 +75,6 @@ module operation_continuous_field
      procedure :: unknown               => continuous_unknown
      procedure :: normal                => continuous_normal
      procedure :: residual              => continuous_law
-     procedure :: inequality            => continuous_inequality
      procedure :: slice                 => continuous_slice
      procedure :: parametrization       => continuous_parametrization
      procedure :: boundary              => continuous_boundary
@@ -183,111 +177,48 @@ contains
   end subroutine continuous_multiply
 
   !=====================================================================!
-  ! Adds a constant to this continuous field.
-  !=====================================================================!
-
-  pure subroutine continuous_add_constant(this, value)
-
-    class(continuous_field), intent(inout) :: this
-    real(dp)               , intent(in)    :: value
-    type(expression)                       :: constant
-
-    if (allocated(this % numbers)) error stop 'continuous_add_constant: a constant is added to an expression'
-
-    call constant % append_number(value)
-
-    call this % formula % combine(ADDITION, constant)
-
-  end subroutine continuous_add_constant
-
-  !=====================================================================!
-  ! Multiplies this continuous field by other at each point.
-  !=====================================================================!
-
-  pure subroutine continuous_multiply_field(this, other)
-
-    class(continuous_field), intent(inout) :: this
-    class(field)           , intent(in)    :: other
-
-    select type (other)
-    class is (continuous_field)
-
-       if (this % formula % root == 0 .or. other % formula % root == 0) &
-            & error stop 'continuous_multiply_field: only the product of two formulas is written yet'
-
-       call this % formula % combine(MULTIPLICATION, other % formula)
-
-    class default
-
-       error stop 'continuous_multiply_field: a continuous field is multiplied by one'
-
-    end select
-
-  end subroutine continuous_multiply_field
-
-  !=====================================================================!
-  ! Divides this continuous field by other at each point.
-  !=====================================================================!
-
-  pure subroutine continuous_divide_field(this, other)
-
-    class(continuous_field), intent(inout) :: this
-    class(field)           , intent(in)    :: other
-
-    select type (other)
-    class is (continuous_field)
-
-       if (this % formula % root == 0 .or. other % formula % root == 0) &
-            & error stop 'continuous_divide_field: only the quotient of two formulas is written yet'
-
-       call this % formula % combine(DIVISION, other % formula)
-
-    class default
-
-       error stop 'continuous_divide_field: a continuous field is divided by one'
-
-    end select
-
-  end subroutine continuous_divide_field
-
-  !=====================================================================!
-  ! Raises this continuous field to exponent at each point.
-  !=====================================================================!
-
-  pure subroutine continuous_raise(this, exponent)
-
-    class(continuous_field), intent(inout) :: this
-    real(dp)               , intent(in)    :: exponent
-
-    if (this % formula % root == 0) error stop 'continuous_raise: only the power of a formula is written yet'
-
-    call this % formula % raise(exponent)
-
-  end subroutine continuous_raise
-
-  !=====================================================================!
-  ! Transforms this continuous field by a function of it at each point.
+  ! Transforms this continuous field by an operation at each point: its
+  ! formula is the operand of a node that is added to it.
   ! The slope of a step is not read by a quadrature, so the step of an
   ! unknown, a design among them, is refused.
   !=====================================================================!
 
-  pure subroutine continuous_transform(this, operation, bound)
+  pure subroutine continuous_transform(this, operation, number, other)
 
     class(continuous_field), intent(inout)        :: this
     integer                , intent(in)           :: operation
-    real(dp)               , intent(in), optional :: bound
+    real(dp)               , intent(in), optional :: number
+    class(field)           , intent(in), optional :: other
     type(expression)                              :: constant
 
-    if (this % formula % root == 0) error stop 'continuous_transform: only a function of a formula is written yet'
+    if (allocated(this % numbers)) error stop 'continuous_transform: only that of a formula is written yet'
+    if (this % formula % root == 0 .and. operation /= ADDITION) error stop 'continuous_transform: that of an integral is not written yet'
 
     steps: if (operation == STEP) then
        if (any(this % formula % node(1, this % formula % variables()) /= COORDINATE_NODE)) &
             & error stop 'heaviside: the step of an unknown has no slope that a quadrature reads'
     end if steps
 
-    operands: if (present(bound)) then
+    operands: if (present(other)) then
 
-       call constant % append_number(bound)
+       select type (other)
+       class is (continuous_field)
+
+          if (other % formula % root == 0) error stop 'continuous_transform: only that by a formula is written yet'
+
+          call this % formula % combine(operation, other % formula)
+
+       class default
+
+          error stop 'continuous_transform: the other operand is a continuous field'
+
+       end select
+
+    else if (operation == EXPONENTIATION) then
+       call this % formula % raise(number)
+    else if (present(number)) then
+
+       call constant % append_number(number)
        call this % formula % combine(operation, constant)
 
     else
@@ -348,22 +279,6 @@ contains
     error stop 'continuous_partial: its body is not written yet; the interface states only its contract'
 
   end function continuous_partial
-
-  !=====================================================================!
-  ! The dot product of this continuous field with other at each point.
-  ! Each has one component, so it is their product.
-  !=====================================================================!
-
-  impure function continuous_dot(this, other) result(product)
-
-    class(continuous_field), intent(in)  :: this
-    class(field)           , intent(in)  :: other
-    class(field)           , allocatable :: product
-
-    allocate(product, source = this)
-    call product % multiply_field(other)
-
-  end function continuous_dot
 
   !=====================================================================!
   ! This continuous field, where its unknowns have the values of the
@@ -968,26 +883,9 @@ contains
     class(residual)           , allocatable :: law
 
     allocate(continuous_residual :: law)
-    allocate(law % laws(1))
-    allocate(law % laws(1) % equation, source = equation)
-    allocate(law % laws(1) % slice, source = this)
+    call law % construct(equation, this)
 
   end function continuous_law
-
-  !=====================================================================!
-  ! The law that equation is at most zero on the continuous manifold.
-  !=====================================================================!
-
-  impure function continuous_inequality(this, equation) result(law)
-
-    class(continuous_manifold), intent(in)  :: this
-    class(field)              , intent(in)  :: equation
-    class(residual)           , allocatable :: law
-
-    allocate(law, source = this % residual(equation))
-    law % laws(1) % inequality = .true.
-
-  end function continuous_inequality
 
   !=====================================================================!
   ! Two continuous manifolds joined along the points they share. A part
