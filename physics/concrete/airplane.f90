@@ -164,7 +164,7 @@
 ! and the drag changes little by them: at 28.5 m and a sweep of 0.8 it
 ! is 0.1 per cent more. The largest stress is 0.98 of the one allowed.
 !
-! Nine questions are asked of the flight:
+! Ten questions are asked of the flight:
 !
 !      1  the drag, and its derivatives by the 48 numbers of the shape
 !         and by the thickness of the skin;
@@ -177,17 +177,24 @@
 !         span of the tail of the least drag, with a stability of at
 !         least 0.2;
 !      6  the first, with the wing that bends;
-!      7  the span of such a wing and the thickness of the skin of the
+!      7  the same in a steady turn, where the lift is 2.5 times the
+!         weight and the airplane is banked by arccos(1 / 2.5);
+!      8  the span of such a wing and the thickness of the skin of the
 !         least drag, with at most the stress allowed;
-!      8  the drag of the blended airplane with a wing that bends, and
+!      9  the drag of the blended airplane with a wing that bends, and
 !         its derivatives by six numbers;
-!      9  the shape of this airplane with the least drag.
+!     10  the shape of this airplane with the least drag.
+!
+! In the turn the airplane is alike on both sides, so it is computed as
+! a straight flight with a larger weight; the curve of its path is left
+! out. The drag is 2.6 times that of the sixth flight. The stress is 3
+! times the one allowed: the skin of 6 mm is too thin for this turn.
 !
 ! After the first only some numbers are unknowns and the others are
 ! given, for the time. Newton takes four steps from the first guess of
 ! each. For the numbers that are free it starts near their answers,
-! first with the bound as a law: from 18 m in place of 19 m the seventh
-! took 44 steps. The ninth first has all ten numbers fixed, then the
+! first with the bound as a law: from 18 m in place of 19 m the eighth
+! took 44 steps. The tenth first has all ten numbers fixed, then the
 ! span and the sweep, with the eight bounds as laws, and then none. From
 ! 28.5 m and a sweep of 0.8 it ends at the same shape, after 23 steps in
 ! place of 4.
@@ -211,10 +218,10 @@
 ! law holds at as many places, and for the wing that bends the load on
 ! 8000 parts of the span. With the few sines here the drag, the attack,
 ! the thrust and the shapes are within 0.2 per cent of it, the other
-! angles within 6e-4 radians, and each derivative within 1 per cent of
-! the largest one of its part. It searches the ninth shape by itself,
-! by quadratic programs from the given airplane, and ends within 1 mm of
-! the span here and within 1 N of the drag.
+! angles within 6e-4 radians times the load factor, and each derivative
+! within 1 per cent of the largest one of its part. It searches the
+! tenth shape by itself, by quadratic programs from the given airplane,
+! and ends within 1 mm of the span here and within 1 N of the drag.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -297,7 +304,7 @@ program airplane
   ! square of the speed
   real(dp)         , parameter           :: quarter_turn                      = half_turn / 2                                                                                                                                                                                                                                                                                                   ! pi / 2
   real(dp)         , parameter           :: pressure                          = 0.9_dp * 150.0_dp ** 2                                                                                                                                                                                                                                                                                          ! the density of the air times the square of the speed, in N / m ** 2
-  real(dp)         , parameter           :: gravity                           = 9.81e3_dp / pressure                                                                                                                                                                                                                                                                                            ! the weight of a tonne, over the pressure
+  real(dp)                               :: gravity                           = 0.0_dp                                                                                                                                                                                                                                                                                                          ! the weight of a tonne over the pressure, times the load factor
   real(dp)         , parameter           :: friction                          = 0.003_dp / 2                                                                                                                                                                                                                                                                                                    ! the coefficient of the skin, over the pressure
   real(dp)         , parameter           :: skin_mass                         = 2.7e-3_dp                                                                                                                                                                                                                                                                                                       ! of the unit of area, in t / m ** 2, for each mm of its thickness
   real(dp)         , parameter           :: payload                           = 45.0_dp                                                                                                                                                                                                                                                                                                         ! its mass in t
@@ -314,12 +321,13 @@ program airplane
   character(len=8) , parameter           :: balance(6)                        = ['attack  ', 'elevator', 'thrust  ', 'bank    ', 'aileron ', 'rudder  ']                                                                                                                                                                                                                                        ! the unknowns of the balance
   character(len=13), parameter           :: guess_names(9)                    = [character(len=13) :: 'attack', 'thrust', 'mass', 'mass_aft', 'wing_lift_1', 'skin_area', 'skin_area_aft', 'upward_change', 'wing_change_1']                                                                                                                                                                    ! the unknowns that need a first guess
   real(dp)         , parameter           :: guess_values(9, 2)                = reshape([0.08_dp, 1.6_dp, 62.0_dp, 1017.0_dp, 1.0_dp, 790.0_dp, 14900.0_dp, 380.0_dp, 12.0_dp, 0.025_dp, 3.0_dp, 79.0_dp, 1480.0_dp, 0.8_dp, 1790.0_dp, 37900.0_dp, 1300.0_dp, 27.0_dp], [9, 2])                                                                                                                ! of the plain airplane and of the blended one
-  integer          , parameter           :: num_questions                     = 9                                                                                                                                                                                                                                                                                                               ! of the flight
-  logical          , parameter           :: is_symmetric(num_questions)       = [.true., .false., .false., .false., .true., .true., .true., .true., .true.]                                                                                                                                                                                                                                     ! about the middle
-  integer          , parameter           :: flown_airplane(num_questions)     = [(merge(1, num_airplanes, item < 8), item = 1, num_questions)]                                                                                                                                                                                                                                                  ! of the first library, in each question
-  logical          , parameter           :: is_port(num_questions)            = [.false., .false., .true., .true., .false., .false., .false., .false., .false.]                                                                                                                                                                                                                                 ! whether the port engine runs alone
-  logical          , parameter           :: is_elastic(num_questions)         = [.false., .false., .false., .false., .false., .true., .true., .true., .true.]                                                                                                                                                                                                                                   ! the wing
-  real(dp)         , parameter           :: sideslip(num_questions)           = [0.0_dp, quarter_turn / 18, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp]                                                                                                                                                                                                                             ! in radians
+  integer          , parameter           :: num_questions                     = 10                                                                                                                                                                                                                                                                                                              ! of the flight
+  logical          , parameter           :: is_symmetric(num_questions)       = [.true., .false., .false., .false., .true., .true., .true., .true., .true., .true.]                                                                                                                                                                                                                             ! about the middle
+  integer          , parameter           :: flown_airplane(num_questions)     = [(merge(1, num_airplanes, item < 9), item = 1, num_questions)]                                                                                                                                                                                                                                                  ! of the first library, in each question
+  logical          , parameter           :: is_port(num_questions)            = [.false., .false., .true., .true., .false., .false., .false., .false., .false., .false.]                                                                                                                                                                                                                        ! whether the port engine runs alone
+  logical          , parameter           :: is_elastic(num_questions)         = [.false., .false., .false., .false., .false., .true., .true., .true., .true., .true.]                                                                                                                                                                                                                           ! the wing
+  real(dp)         , parameter           :: sideslip(num_questions)           = [0.0_dp, quarter_turn / 18, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp]                                                                                                                                                                                                                     ! in radians
+  real(dp)         , parameter           :: load_factor(num_questions)        = [(merge(2.5_dp, 1.0_dp, item == 7), item = 1, num_questions)]                                                                                                                                                                                                                                                   ! the lift over the weight
   class(manifold)  , allocatable, target :: omega, root_section, tip_section
   class(field)     , allocatable         :: place, sine_place, attack, elevator, thrust, mass, mass_aft, mass_up, forward_change, upward_change, pitching_change
   class(field)     , allocatable         :: flow_aft, flow_up, weight_aft, weight_side, weight_up, skin_aft, skin_up, skin_area, skin_area_aft, skin_area_up, skin_thickness, skin_laws
@@ -378,30 +386,33 @@ program airplane
 
   ! The references of the flights: the drag, the balance, and the
   ! derivatives of the drag or the shape
-  flight_reference(:, 1) = [34.72093042_dp, 0.08543936_dp, -0.03247858_dp, 1.72089118_dp, 0.0_dp, 0.0_dp, 0.0_dp, -0.44407283_dp, 0.10672451_dp, -0.65711172_dp, 0.37767258_dp, 0.31579049_dp, 0.75877174_dp]
-  flight_reference(:, 2) = [34.87324889_dp, 0.08611367_dp, -0.03260575_dp, 1.73514359_dp, -0.00597535_dp, 0.04012188_dp, -0.17079953_dp, -0.45668692_dp, 0.10687112_dp, -0.6627062_dp, 0.38528136_dp, 0.31648952_dp, 0.76501495_dp]
-  flight_reference(:, 3) = [34.78827878_dp, 0.08541514_dp, -0.03241744_dp, 1.72422563_dp, -0.02219947_dp, 0.00441678_dp, 0.02971466_dp, -0.44529524_dp, 0.10732155_dp, -0.65999283_dp, 0.37939694_dp, 0.29483208_dp, 0.76266765_dp]
-  flight_reference(:, 4) = [34.18944487_dp, 0.08549202_dp, -0.0349045_dp, 1.69455654_dp, -0.02313941_dp, 0.00348886_dp, 0.05_dp, 11.4_dp, 30.2_dp, 17.0_dp, 6.2_dp, 4.81225302_dp, 6.0_dp]
-  flight_reference(:, 5) = [33.23757356_dp, 0.08888419_dp, -0.07576402_dp, 1.64786678_dp, 0.0_dp, 0.0_dp, 0.0_dp, 12.10815059_dp, 30.2_dp, 17.0_dp, 2.66061336_dp, 7.0_dp, 6.0_dp]
-  flight_reference(:, 6) = [34.93415025_dp, 0.09172414_dp, -0.03365636_dp, 1.73242584_dp, 0.0_dp, 0.0_dp, 0.0_dp, -0.56841775_dp, 0.10521394_dp, -0.63339113_dp, 0.36176775_dp, 0.32255505_dp, 0.74035004_dp]
-  flight_reference(:, 7) = [35.91561372_dp, 0.09040694_dp, -0.0385731_dp, 1.78088355_dp, 0.0_dp, 0.0_dp, 0.0_dp, 11.4_dp, 30.2_dp, 18.99111816_dp, 6.2_dp, 7.0_dp, 8.88934829_dp]
-  flight_reference(:, 8) = [59.79283774_dp, 0.02533575_dp, 0.03823047_dp, 2.95368066_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.81708557_dp, 2.06461608_dp, 0.64090765_dp, 2.68657342_dp, 14.19303496_dp, 0.60640683_dp]
-  flight_reference(:, 9) = [52.3041531_dp, 0.03380513_dp, -0.002146_dp, 2.58439771_dp, 0.0_dp, 0.0_dp, 0.0_dp, 26.843853_dp, 6.0_dp, 35.619623_dp, 7.638626_dp, 0.26_dp, 2.0_dp]
-  tip_reference(:, 6)    = [0.48315572_dp, 0.00406389_dp, 1.22349903_dp]
-  tip_reference(:, 7)    = [0.49657572_dp, 0.00344989_dp, 1.0_dp]
-  tip_reference(:, 8)    = [0.3565513_dp, 0.0024618_dp, 0.5114900_dp]
-  tip_reference(:, 9)    = [0.7575612_dp, 0.0143562_dp, 0.9823122_dp]
+  flight_reference(:, 1)  = [34.72093042_dp, 0.08543936_dp, -0.03247858_dp, 1.72089118_dp, 0.0_dp, 0.0_dp, 0.0_dp, -0.44407283_dp, 0.10672451_dp, -0.65711172_dp, 0.37767258_dp, 0.31579049_dp, 0.75877174_dp]
+  flight_reference(:, 2)  = [34.87324889_dp, 0.08611367_dp, -0.03260575_dp, 1.73514359_dp, -0.00597535_dp, 0.04012188_dp, -0.17079953_dp, -0.45668692_dp, 0.10687112_dp, -0.6627062_dp, 0.38528136_dp, 0.31648952_dp, 0.76501495_dp]
+  flight_reference(:, 3)  = [34.78827878_dp, 0.08541514_dp, -0.03241744_dp, 1.72422563_dp, -0.02219947_dp, 0.00441678_dp, 0.02971466_dp, -0.44529524_dp, 0.10732155_dp, -0.65999283_dp, 0.37939694_dp, 0.29483208_dp, 0.76266765_dp]
+  flight_reference(:, 4)  = [34.18944487_dp, 0.08549202_dp, -0.0349045_dp, 1.69455654_dp, -0.02313941_dp, 0.00348886_dp, 0.05_dp, 11.4_dp, 30.2_dp, 17.0_dp, 6.2_dp, 4.81225302_dp, 6.0_dp]
+  flight_reference(:, 5)  = [33.23757356_dp, 0.08888419_dp, -0.07576402_dp, 1.64786678_dp, 0.0_dp, 0.0_dp, 0.0_dp, 12.10815059_dp, 30.2_dp, 17.0_dp, 2.66061336_dp, 7.0_dp, 6.0_dp]
+  flight_reference(:, 6)  = [34.93415025_dp, 0.09172414_dp, -0.03365636_dp, 1.73242584_dp, 0.0_dp, 0.0_dp, 0.0_dp, -0.56841775_dp, 0.10521394_dp, -0.63339113_dp, 0.36176775_dp, 0.32255505_dp, 0.74035004_dp]
+  flight_reference(:, 7)  = [90.0358674_dp, 0.23049304_dp, -0.08232632_dp, 4.566995_dp, 0.0_dp, 0.0_dp, 0.0_dp, -3.7931839_dp, 0.17682168_dp, -6.59866266_dp, 0.47562646_dp, 0.69624766_dp, 4.48299326_dp]
+  flight_reference(:, 8)  = [35.91561372_dp, 0.09040694_dp, -0.0385731_dp, 1.78088355_dp, 0.0_dp, 0.0_dp, 0.0_dp, 11.4_dp, 30.2_dp, 18.99111816_dp, 6.2_dp, 7.0_dp, 8.88934829_dp]
+  flight_reference(:, 9)  = [59.79283774_dp, 0.02533575_dp, 0.03823047_dp, 2.95368066_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.81708557_dp, 2.06461608_dp, 0.64090765_dp, 2.68657342_dp, 14.19303496_dp, 0.60640683_dp]
+  flight_reference(:, 10) = [52.3041531_dp, 0.03380513_dp, -0.002146_dp, 2.58439771_dp, 0.0_dp, 0.0_dp, 0.0_dp, 26.843853_dp, 6.0_dp, 35.619623_dp, 7.638626_dp, 0.26_dp, 2.0_dp]
+  tip_reference(:, 6)     = [0.48315572_dp, 0.00406389_dp, 1.22349903_dp]
+  tip_reference(:, 7)     = [1.1744449_dp, 0.0098808_dp, 2.9679668_dp]
+  tip_reference(:, 8)     = [0.49657572_dp, 0.00344989_dp, 1.0_dp]
+  tip_reference(:, 9)     = [0.3565513_dp, 0.0024618_dp, 0.5114900_dp]
+  tip_reference(:, 10)    = [0.7575612_dp, 0.0143562_dp, 0.9823122_dp]
 
   ! What is allowed of each: of the drag, the attack, the thrust and the
   ! shape a part, of the other angles and of the derivatives a value,
   ! and so of all in the last flight
   tolerance         = 2.0e-3_dp * abs(flight_reference)
-  tolerance(3, :)   = 6.0e-4_dp
+  tolerance(3, :)   = 6.0e-4_dp * load_factor
   tolerance(5:7, :) = 6.0e-4_dp
   tolerance(8:, :3) = 1.0e-2_dp
   tolerance(8:, 6)  = 1.0e-2_dp
-  tolerance(8:, 8)  = 1.0e-2_dp * maxval(abs(flight_reference(8:, 8)))
-  tolerance(:, 9)   = [2.0e-3_dp, 1.0e-4_dp, 1.0e-4_dp, 1.0e-3_dp, 0.0_dp, 0.0_dp, 0.0_dp, 1.0e-2_dp, 1.0e-6_dp, 1.0e-2_dp, 1.0e-2_dp, 1.0e-6_dp, 1.0e-6_dp]
+  tolerance(8:, 7)  = 1.0e-2_dp * maxval(abs(flight_reference(8:, 7)))
+  tolerance(8:, 9)  = 1.0e-2_dp * maxval(abs(flight_reference(8:, 9)))
+  tolerance(:, 10)  = [2.0e-3_dp, 1.0e-4_dp, 1.0e-4_dp, 1.0e-3_dp, 0.0_dp, 0.0_dp, 0.0_dp, 1.0e-2_dp, 1.0e-6_dp, 1.0e-2_dp, 1.0e-2_dp, 1.0e-6_dp, 1.0e-6_dp]
 
   call state_airplane()
   call find_derivatives(volume)
@@ -1608,6 +1619,7 @@ contains
   impure subroutine set_question()
 
     given_airplane   = flown_airplane(question)
+    gravity          = load_factor(question) * 9.81e3_dp / pressure
     free_numbers     = ''
     num_early_stages = 0
     num_fixed        = [2, 1, 0]
@@ -1630,13 +1642,13 @@ contains
        start_values(:4) = [2.7_dp, 12.0_dp, 11.8_dp, 12.2_dp]
        num_early_stages = 1
 
-    case (7)
+    case (8)
 
        free_numbers(:2) = [character(len=17) :: 'wing_span', 'skin_thickness']
        start_values(:2) = [19.0_dp, 8.9_dp]
        num_early_stages = 2
 
-    case (9)
+    case (10)
 
        free_numbers     = shape_names
        start_values     = shape_values
@@ -1667,9 +1679,9 @@ contains
        call add_follower('pylon_front', shape_number('wing_front') + plain_surfaces(1, 4) - plain_surfaces(1, 1))
        call add_bound('stability', stability, .true.)
 
-    case (7)
+    case (8)
        call add_bound('stress', design % unknown('stress_square') - 1.0_dp, .true.)
-    case (9)
+    case (10)
 
        call add_followers()
        call bound_numbers()
