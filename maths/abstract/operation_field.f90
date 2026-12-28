@@ -250,7 +250,7 @@ module operation_field
   ! boundary is where the manifold ends. A manifold is made of pieces:
   ! those that its laws bound, or the cells of a discrete manifold. Its
   ! wireframe is where the pieces end and meet, one dimension less, and
-  ! incidence tells which pieces meet at which part of it. So a surface
+  ! structure tells which pieces meet at which part of it. So a surface
   ! has a wireframe of lines, a volume one of surfaces, and a line one
   ! of points. The lines that are drawn for a volume are the wireframe
   ! of its boundary. The boundary is the parts of the wireframe that
@@ -290,7 +290,7 @@ module operation_field
      procedure(parametrization_interface), deferred :: parametrization   ! the points at given coordinates
      procedure(portion_interface)        , deferred :: boundary          ! where the manifold ends
      procedure(portion_interface)        , deferred :: wireframe         ! where its pieces end and meet
-     procedure(incidence_interface)      , deferred :: incidence         ! which pieces meet where
+     procedure(structure_interface)      , deferred :: structure         ! which pieces meet where
      procedure(factor_interface)         , deferred :: time              ! the factor of the instants
      procedure(factor_interface)         , deferred :: space             ! the factor of the places
      procedure(factor_interface)         , deferred :: design            ! the factor of the design variables
@@ -671,7 +671,7 @@ module operation_field
      end function portion_interface
 
      !----------------------------------------------------------------!
-     ! Interface for the incidence of the pieces of the manifold, side
+     ! Interface for the structure of the pieces of the manifold, side
      ! A, and the parts of its wireframe, side B: the faces of cells, or
      ! the edges of surfaces. Two pieces that meet at a face have
      ! opposite roles there, so what leaves one enters the other: the
@@ -682,14 +682,14 @@ module operation_field
      ! incidence graph.
      !----------------------------------------------------------------!
 
-     impure function incidence_interface(this) result(incidence)
+     impure function structure_interface(this) result(structure)
 
        import :: manifold, incidence_graph
 
        class(manifold)       , intent(in)  :: this
-       class(incidence_graph), allocatable :: incidence
+       class(incidence_graph), allocatable :: structure
 
-     end function incidence_interface
+     end function structure_interface
 
      !----------------------------------------------------------------!
      ! Interface for a factor of the manifold: time, whose points are

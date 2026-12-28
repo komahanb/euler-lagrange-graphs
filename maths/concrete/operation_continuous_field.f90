@@ -11,6 +11,7 @@ module operation_continuous_field
   use iso_fortran_env              , only : dp => real64
   use graph_incidence              , only : incidence_graph
   use operation_field              , only : manifold, field, residual
+  use operation_discrete_field     , only : discrete_manifold, discrete_field
   use operation_lagrangian_assembly, only : lagrangian_assembly
   use operation_expression         , only : expression, NAME_LENGTH, ADDITION => SUM, MULTIPLICATION => PRODUCT, DIVISION => QUOTIENT, &
        & UNKNOWN_NODE => UNKNOWN, COORDINATE_NODE => COORDINATE
@@ -29,6 +30,7 @@ module operation_continuous_field
 
      type(expression)                       :: formula                ! of the coordinates and the unknowns
      type(lagrangian_assembly)              :: assembly               ! its integrals; of z, the bases and the terms of L
+     integer                  , allocatable :: block(:)               ! of each unknown of z: multipliers, states or design
      real(dp)                 , allocatable :: numbers(:)             ! of the unknowns, one unknown after another
      logical                                :: integrated = .false.   ! the numbers are those of a partial, dL/dz
 
@@ -79,7 +81,7 @@ module operation_continuous_field
      procedure :: parametrization       => continuous_parametrization
      procedure :: boundary              => continuous_boundary
      procedure :: wireframe             => continuous_wireframe
-     procedure :: incidence             => continuous_incidence
+     procedure :: structure             => continuous_structure
      procedure :: time                  => continuous_time
      procedure :: space                 => continuous_space
      procedure :: design                => continuous_design
@@ -422,8 +424,10 @@ contains
   end function continuous_values
 
   !=====================================================================!
-  ! Restricts this continuous field onto omega: its values at the
-  ! unisolvent points.
+  ! Restricts this continuous field onto omega: the value of each
+  ! unknown at its own points of omega. A function of the polynomial
+  ! family is one at its own point, so on its own points the values are
+  ! the numbers.
   !=====================================================================!
 
   impure function continuous_restriction(this, omega) result(mapped)
@@ -432,7 +436,30 @@ contains
     class(manifold)        , intent(in), target :: omega
     class(field)           , allocatable        :: mapped
 
-    error stop 'continuous_restriction: its body is not written yet; the interface states only its contract'
+    if (.not. allocated(this % numbers)) error stop 'continuous_restriction: that of an expression is not written yet'
+
+    select type (omega)
+    class is (discrete_manifold)
+
+       if (omega % family % number_of_basis_functions() /= this % manifold % basis % number_of_basis_functions()) &
+            & error stop 'continuous_restriction: that onto the points of another basis is not written yet'
+
+       allocate(discrete_field :: mapped)
+       mapped % manifold => omega
+
+       select type (mapped)
+       class is (discrete_field)
+
+          allocate(mapped % origin, source = this)
+          mapped % numbers = this % numbers
+
+       end select
+
+    class default
+
+       error stop 'continuous_restriction: that onto a continuous manifold is not written yet'
+
+    end select
 
   end function continuous_restriction
 
@@ -451,18 +478,25 @@ contains
   end function continuous_prolongation
 
   !=====================================================================!
-  ! The inner product of the continuous manifold. A partial dL/dz is
-  ! integrated already, number by number, so its product with a field of
-  ! unknowns is the sum of the products of their numbers.
+  ! The inner product of the continuous manifold. That of two fields of
+  ! unknowns is the integral of their product, each unknown over its own
+  ! coordinates, summed. A partial dL/dz is integrated already, number
+  ! by number, so its product with a field is the sum of the products of
+  ! their numbers.
   !=====================================================================!
 
   pure function continuous_inner_product(this, left, right) result(product)
 
-    class(continuous_manifold), intent(in) :: this
-    class(field)              , intent(in) :: left, right
-    real(dp)                               :: product
+    class(continuous_manifold), intent(in)  :: this
+    class(field)              , intent(in)  :: left, right
+    real(dp)                                :: product
+    type(lagrangian_assembly)               :: assembly
+    type(expression)                        :: square, half
+    real(dp)                  , allocatable :: partial(:)
+    integer                                 :: item, num_axes
 
     product = 0.0_dp
+    call half % append_number(0.5_dp)
 
     select type (left)
     class is (continuous_field)
@@ -470,10 +504,38 @@ contains
        select type (right)
        class is (continuous_field)
 
-          if (.not. (left % integrated .or. right % integrated)) &
-               & error stop 'continuous_inner_product: only that with a partial of L is written yet'
+          integrated: if (left % integrated .or. right % integrated) then
 
-          product = dot_product(left % numbers, right % numbers)
+             product = dot_product(left % numbers, right % numbers)
+             return
+
+          end if integrated
+
+          ! The integral of u v is the partial, along v, of the integral
+          ! of u ** 2 / 2
+          assembly = left % assembly
+          num_axes = size(assembly % coordinate)
+
+          if (allocated(assembly % term)) deallocate(assembly % term)
+
+          unknowns: do item = 1, size(assembly % unknown)
+
+             associate (unknown => assembly % unknown(item))
+
+               square = expression()
+               call square % append_leaf(UNKNOWN_NODE, unknown % name)
+               call square % raise(2.0_dp)
+               call square % combine(MULTIPLICATION, half)
+               call assembly % add_term(square, pack(assembly % coordinate, .not. unknown % argument(:num_axes)), &
+                    & pack(assembly % line(:num_axes) % first, .not. unknown % argument(:num_axes)))
+
+             end associate
+
+          end do unknowns
+
+          allocate(partial(assembly % num_numbers))
+          call assembly % evaluate(left % numbers, product, partial)
+          product = dot_product(partial, right % numbers)
 
        end select
 
@@ -747,14 +809,14 @@ contains
   ! wireframe.
   !=====================================================================!
 
-  impure function continuous_incidence(this) result(incidence)
+  impure function continuous_structure(this) result(structure)
 
     class(continuous_manifold), intent(in)  :: this
-    class(incidence_graph)    , allocatable :: incidence
+    class(incidence_graph)    , allocatable :: structure
 
-    error stop 'continuous_incidence: its body is not written yet; the interface states only its contract'
+    error stop 'continuous_structure: its body is not written yet; the interface states only its contract'
 
-  end function continuous_incidence
+  end function continuous_structure
 
   !=====================================================================!
   ! A component of the unit normal of the continuous manifold.

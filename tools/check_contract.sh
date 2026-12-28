@@ -43,22 +43,28 @@ compile physics/abstract material_body
 echo " PASS : physics/abstract reads the abstractions of mathematics alone"
 
 # The concretions of mathematics that name no other
-for file in operation_discrete_field operation_discrete_lagrangian operation_dense operation_sparse \
-            operation_machine operation_newton operation_minimum_cut operation_polynomial \
+for file in graph_structure operation_discrete_field operation_discrete_lagrangian operation_dense \
+            operation_sparse operation_machine operation_newton operation_minimum_cut \
             operation_expression operation_sparse_matrix; do
     compile maths/concrete $file
 done
 
 # The kernels, and the fields and the Lagrangian that are bound to them
+compile maths/concrete operation_polynomial operation_discrete_field
 compile maths/concrete operation_lagrangian_assembly operation_expression operation_polynomial operation_sparse_matrix
 compile maths/concrete operation_assembly_newton operation_lagrangian_assembly operation_sparse_matrix
-compile maths/concrete operation_continuous_field operation_expression operation_lagrangian_assembly
+compile maths/concrete operation_continuous_field operation_discrete_field operation_expression operation_lagrangian_assembly
 compile maths/concrete operation_continuous_lagrangian operation_continuous_field operation_expression \
-        operation_polynomial operation_sparse_matrix operation_lagrangian_assembly
+        operation_polynomial operation_sparse_matrix operation_lagrangian_assembly graph_structure
+
+# The bodies that make a concretion for an abstraction
+compile maths/concrete operation_discrete_field_prolongation operation_discrete_field operation_continuous_field
 compile maths/concrete operation_field_integral operation_continuous_field
+compile maths/concrete operation_lagrangian_partition graph_structure
 
 # The default choices, the one place that names what it chooses among
-compile maths/concrete operation_least_time operation_dense operation_sparse operation_machine
+compile maths/concrete operation_least_time operation_dense operation_sparse operation_machine \
+        operation_sparse_matrix operation_continuous_field
 compile maths/concrete operation_lagrangian_minimization operation_machine operation_least_time \
         operation_newton operation_minimum_cut
 echo " PASS : a concretion names no other, except those listed here"
@@ -75,7 +81,7 @@ echo " PASS : the front end links"
 program physics/concrete decay
 "$build/programs/decay"
 
-for test in test_expression test_kernels test_lagrangian; do
+for test in test_structure test_expression test_kernels test_lagrangian; do
     program maths/concrete $test
     "$build/programs/$test"
 done

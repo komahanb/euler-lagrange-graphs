@@ -10,7 +10,7 @@ module operation_machine
   use iso_fortran_env   , only : dp => real64, int64
   use graph_incidence   , only : incidence_graph
   use operation_cost    , only : cost
-  use operation_hardware, only : hardware
+  use operation_hardware, only : hardware, PROCESSORS
 
   implicit none
 
@@ -24,6 +24,10 @@ module operation_machine
   !=====================================================================!
 
   type, extends(hardware) :: machine
+
+     real(dp) :: rate  = 1.0e9_dp   ! operations a second of one processor; assumed, not measured
+     real(dp) :: bytes = 1.0e9_dp   ! that one processor can hold; assumed, not measured
+
    contains
      procedure :: count          => machine_count
      procedure :: incident       => machine_incident
@@ -41,7 +45,8 @@ contains
 
   !=====================================================================!
   ! The number of members on one side of the machine: processors on
-  ! side A, links on side B.
+  ! side A, links on side B. One processor is written; several images,
+  ! and the links among them, are not yet.
   !=====================================================================!
 
   pure function machine_count(this, side) result(num_members)
@@ -50,14 +55,13 @@ contains
     integer       , intent(in) :: side
     integer(int64)             :: num_members
 
-    num_members = 0
-
-    error stop 'machine_count: its body is not written yet; the interface states only its contract'
+    num_members = merge(1, 0, side == PROCESSORS)
 
   end function machine_count
 
   !=====================================================================!
-  ! The members of the other side that are incident on one member.
+  ! The members of the other side that are incident on one member: one
+  ! processor has no link.
   !=====================================================================!
 
   pure function machine_incident(this, side, member) result(members)
@@ -68,8 +72,6 @@ contains
     integer(int64), allocatable :: members(:)
 
     allocate(members(0))
-
-    error stop 'machine_incident: its body is not written yet; the interface states only its contract'
 
   end function machine_incident
 
@@ -92,7 +94,7 @@ contains
   end function machine_incidence_role
 
   !=====================================================================!
-  ! The number of parts: one for each processor.
+  ! The number of parts of the machine, one for each processor.
   !=====================================================================!
 
   pure function machine_num_parts(this) result(num_parts)
@@ -100,14 +102,12 @@ contains
     class(machine), intent(in) :: this
     integer(int64)             :: num_parts
 
-    num_parts = 0
-
-    error stop 'machine_num_parts: its body is not written yet; the interface states only its contract'
+    num_parts = this % count(PROCESSORS)
 
   end function machine_num_parts
 
   !=====================================================================!
-  ! The part that owns one member.
+  ! The part that owns one member: each processor is its own part.
   !=====================================================================!
 
   pure function machine_owner_part(this, side, member) result(part)
@@ -117,14 +117,12 @@ contains
     integer(int64), intent(in) :: member
     integer(int64)             :: part
 
-    part = 0
-
-    error stop 'machine_owner_part: its body is not written yet; the interface states only its contract'
+    part = member
 
   end function machine_owner_part
 
   !=====================================================================!
-  ! The members that one part owns.
+  ! The members that one part owns: its processor.
   !=====================================================================!
 
   pure function machine_owned(this, side, part) result(members)
@@ -136,12 +134,13 @@ contains
 
     allocate(members(0))
 
-    error stop 'machine_owned: its body is not written yet; the interface states only its contract'
+    if (side == PROCESSORS .and. part <= this % count(PROCESSORS)) members = [part]
 
   end function machine_owned
 
   !=====================================================================!
-  ! The halo of one part: the members it reads that another part owns.
+  ! The members that one part reads and another owns: none, on one
+  ! processor.
   !=====================================================================!
 
   pure function machine_halo(this, side, part) result(members)
@@ -152,8 +151,6 @@ contains
     integer(int64), allocatable :: members(:)
 
     allocate(members(0))
-
-    error stop 'machine_halo: its body is not written yet; the interface states only its contract'
 
   end function machine_halo
 
@@ -172,7 +169,10 @@ contains
   end function machine_inner
 
   !=====================================================================!
-  ! The seconds that one member takes for a cost, expense.
+  ! The seconds that one member takes for a cost. The rate of the
+  ! processor is not measured yet: it is the one the machine is declared
+  ! with. On one processor the rate multiplies every time alike, so it
+  ! does not change which solver takes the least.
   !=====================================================================!
 
   pure function machine_time(this, side, member, expense) result(seconds)
@@ -183,14 +183,15 @@ contains
     type(cost)    , intent(in) :: expense
     real(dp)                   :: seconds
 
-    seconds = 0.0_dp
+    if (side /= PROCESSORS) error stop 'machine_time: the time of a link is not written yet'
 
-    error stop 'machine_time: its body is not written yet; the interface states only its contract'
+    seconds = expense % num_operations / this % rate
 
   end function machine_time
 
   !=====================================================================!
-  ! The bytes that one processor, member, can hold.
+  ! The bytes that one processor can hold. They are not measured yet:
+  ! this is the capacity that the machine is declared with.
   !=====================================================================!
 
   pure function machine_capacity(this, member) result(bytes)
@@ -199,9 +200,7 @@ contains
     integer(int64), intent(in) :: member
     real(dp)                   :: bytes
 
-    bytes = 0.0_dp
-
-    error stop 'machine_capacity: its body is not written yet; the interface states only its contract'
+    bytes = this % bytes
 
   end function machine_capacity
 

@@ -10,7 +10,7 @@
 module operation_minimum_cut
 
   use iso_fortran_env     , only : int64
-  use graph_incidence     , only : incidence_graph
+  use graph_incidence     , only : incidence_graph, GRAPH_SIDE_A
   use operation_hardware  , only : hardware
   use operation_lagrangian, only : partitioner
 
@@ -28,7 +28,7 @@ contains
 
   !=====================================================================!
   ! The owners at one level: the minimum cut of the problem's structure
-  ! onto the parts of the machine.
+  ! onto the parts of the machine. On one part nothing is cut.
   !=====================================================================!
 
   pure subroutine minimum_cut_owners(this, problem, machine, owner)
@@ -38,7 +38,9 @@ contains
     class(hardware)       , intent(in)               :: machine
     integer(int64)        , allocatable, intent(out) :: owner(:)
 
-    error stop 'minimum_cut_owners: its body is not written yet; the interface states only its contract'
+    if (machine % num_parts() /= 1) error stop 'minimum_cut_owners: the cut onto several parts is not written yet'
+
+    allocate(owner(problem % count(GRAPH_SIDE_A)), source = 1_int64)
 
   end subroutine minimum_cut_owners
 

@@ -19,17 +19,19 @@
 
 module operation_least_time
 
-  use iso_fortran_env        , only : dp => real64, int64
-  use graph_incidence        , only : incidence_graph, GRAPH_SIDE_A, GRAPH_SIDE_B
-  use operation_cost         , only : cost
-  use operation_memory       , only : memory
-  use operation_field        , only : field, manifold
-  use operation_matrix       , only : matrix_block, matrix
-  use operation_dense        , only : dense
-  use operation_sparse       , only : sparse
-  use operation_machine      , only : machine
-  use operation_lagrangian   , only : lagrangian, MULTIPLIERS, DESIGN, entries_interface
-  use operation_linear_solver, only : linear_solver
+  use iso_fortran_env           , only : dp => real64, int64
+  use graph_incidence           , only : incidence_graph, GRAPH_SIDE_A, GRAPH_SIDE_B
+  use operation_cost            , only : cost
+  use operation_memory          , only : memory
+  use operation_field           , only : field, manifold
+  use operation_matrix          , only : matrix_block, matrix
+  use operation_dense           , only : dense
+  use operation_sparse          , only : sparse
+  use operation_sparse_matrix   , only : sparse_matrix
+  use operation_continuous_field, only : continuous_field
+  use operation_machine         , only : machine
+  use operation_lagrangian      , only : lagrangian, MULTIPLIERS, DESIGN, entries_interface
+  use operation_linear_solver   , only : linear_solver
 
   implicit none
 
@@ -436,32 +438,45 @@ contains
   end function gmres_solve
 
   !=====================================================================!
-  ! The cost of GMRES.
+  ! The cost of GMRES when it needs a vector for each number: the action
+  ! of the second partials on each, and two passes over those before it.
   !=====================================================================!
 
   impure function gmres_cost(this, L, z) result(expense)
 
-    class(gmres)     , intent(inout) :: this
-    class(lagrangian), intent(in)    :: L
-    class(field)     , intent(in)    :: z
-    type(cost)                       :: expense
+    class(gmres)          , intent(inout) :: this
+    class(lagrangian)     , intent(in)    :: L
+    class(field)          , intent(in)    :: z
+    type(cost)                            :: expense
+    class(incidence_graph), allocatable   :: structure
 
-    error stop 'gmres_cost: its body is not written yet; the interface states only its contract'
+    allocate(structure, source = L % structure())
+
+    associate (num_numbers => real(structure % count(GRAPH_SIDE_A), dp), num_entries => real(structure % count(GRAPH_SIDE_B), dp))
+      expense % num_operations = num_numbers * 2.0_dp * num_entries + 4.0_dp * num_numbers ** 3
+    end associate
 
   end function gmres_cost
 
   !=====================================================================!
-  ! The peak memory of GMRES.
+  ! The peak memory of GMRES when it needs a vector for each number: the
+  ! vectors, one more, the action on one, and the triangle.
   !=====================================================================!
 
   impure function gmres_demand(this, L, z) result(demand)
 
-    class(gmres)     , intent(inout) :: this
-    class(lagrangian), intent(in)    :: L
-    class(field)     , intent(in)    :: z
-    type(memory)                     :: demand
+    class(gmres)          , intent(inout) :: this
+    class(lagrangian)     , intent(in)    :: L
+    class(field)          , intent(in)    :: z
+    type(memory)                          :: demand
+    class(incidence_graph), allocatable   :: structure
 
-    error stop 'gmres_demand: its body is not written yet; the interface states only its contract'
+    allocate(structure, source = L % structure())
+    demand % num_fields = structure % count(GRAPH_SIDE_A) + 2
+    demand % bytes      = real(structure % count(GRAPH_SIDE_A), dp) ** 2 * storage_size(1.0_dp) / 8
+
+    ! With a preconditioner it is not written yet
+    if (allocated(this % inner)) demand % bytes = huge(1.0_dp)
 
   end function gmres_demand
 
@@ -524,7 +539,8 @@ contains
     class(field)      , intent(in)    :: z
     type(memory)                      :: demand
 
-    error stop 'inner_solve_demand: its body is not written yet; the interface states only its contract'
+    ! Its solve is not written yet, so no memory admits it
+    demand % bytes = huge(1.0_dp)
 
   end function inner_solve_demand
 
@@ -582,7 +598,8 @@ contains
     class(field)       , intent(in)    :: z
     type(memory)                       :: demand
 
-    error stop 'leading_part_demand: its body is not written yet; the interface states only its contract'
+    ! Its solve is not written yet, so no memory admits it
+    demand % bytes = huge(1.0_dp)
 
   end function leading_part_demand
 
@@ -627,21 +644,27 @@ contains
     class(field)      , intent(in)    :: z
     type(memory)                      :: demand
 
-    error stop 'elimination_demand: its body is not written yet; the interface states only its contract'
+    ! Its solve is not written yet, so no memory admits it
+    demand % bytes = huge(1.0_dp)
 
   end function elimination_demand
 
   !=====================================================================!
-  ! The step dz of the direct solve.
+  ! The step dz of the direct solve, H dz = -g: the blocks joined in one
+  ! matrix, factored, and solved.
   !=====================================================================!
 
   impure function direct_solve(this, L, z, g) result(dz)
 
-    class(direct)    , intent(inout) :: this
-    class(lagrangian), intent(in)    :: L
-    class(field)     , intent(in)    :: z, g
-    class(field)     , allocatable   :: dz
-    real(dp)                         :: seconds
+    class(direct)         , intent(inout) :: this
+    class(lagrangian)     , intent(in)    :: L
+    class(field)          , intent(in)    :: z, g
+    class(field)          , allocatable   :: dz
+    class(incidence_graph), allocatable   :: structure
+    type(sparse_matrix)                   :: whole
+    real(dp)                              :: seconds
+    integer                               :: a, b, item, first(MULTIPLIERS:DESIGN + 1)
+    logical                               :: singular
 
     ! Its forms, when not yet chosen
     form_blocks: if (.not. allocated(this % matrix)) then
@@ -655,37 +678,117 @@ contains
     ! Every block in its form
     call fill(L, z, this % matrix, block_entries)
 
-    error stop 'direct_solve: its body is not written yet; the interface states only its contract'
+    ! The numbers before each block
+    allocate(structure, source = L % structure())
+    first = 0
+
+    extents: do a = MULTIPLIERS, DESIGN
+       first(a + 1) = first(a) + int(extent(structure, a))
+    end do extents
+
+    whole % num_rows = first(DESIGN + 1)
+
+    join_columns: do b = MULTIPLIERS, DESIGN
+       join_rows: do a = MULTIPLIERS, DESIGN
+
+          if (.not. allocated(this % matrix(a, b) % matrix)) cycle join_rows
+
+          select type (block => this % matrix(a, b) % matrix)
+          type is (sparse)
+
+             entries: do item = 1, size(block % values)
+                call whole % add([first(a) + int(block % rows(item))], [first(b) + int(block % columns(item))], &
+                     &           reshape(block % values(item:item), [1, 1]))
+             end do entries
+
+          type is (dense)
+             call whole % add([(first(a) + item, item = 1, size(block % values, 1))], &
+                  &           [(first(b) + item, item = 1, size(block % values, 2))], block % values)
+          end select
+
+       end do join_rows
+    end do join_columns
+
+    call whole % complete()
+    call whole % factor(singular)
+
+    if (singular) error stop 'direct: the second partials of L are singular'
+
+    allocate(dz, source = z)
+
+    select type (dz)
+    class is (continuous_field)
+       dz % numbers = whole % solve(-g % values())
+    class default
+
+       error stop 'direct: the step of a discrete field is not written yet'
+
+    end select
 
   end function direct_solve
 
   !=====================================================================!
-  ! The cost of the direct solve.
+  ! The cost of the direct solve: the factorization of a matrix without
+  ! a zero, the most that it can take.
   !=====================================================================!
 
   impure function direct_cost(this, L, z) result(expense)
 
-    class(direct)    , intent(inout) :: this
-    class(lagrangian), intent(in)    :: L
-    class(field)     , intent(in)    :: z
-    type(cost)                       :: expense
+    class(direct)         , intent(inout) :: this
+    class(lagrangian)     , intent(in)    :: L
+    class(field)          , intent(in)    :: z
+    type(cost)                            :: expense
+    class(incidence_graph), allocatable   :: structure
 
-    error stop 'direct_cost: its body is not written yet; the interface states only its contract'
+    allocate(structure, source = L % structure())
+    expense % num_operations = 2.0_dp * real(structure % count(GRAPH_SIDE_A), dp) ** 3 / 3.0_dp
 
   end function direct_cost
 
   !=====================================================================!
-  ! The peak memory of the direct solve.
+  ! The peak memory of the direct solve: its blocks, and factors without
+  ! a zero, a value and a row for each entry, the most that they can
+  ! hold.
   !=====================================================================!
 
   impure function direct_demand(this, L, z) result(demand)
 
-    class(direct)    , intent(inout) :: this
-    class(lagrangian), intent(in)    :: L
-    class(field)     , intent(in)    :: z
-    type(memory)                     :: demand
+    class(direct)         , intent(inout) :: this
+    class(lagrangian)     , intent(in)    :: L
+    class(field)          , intent(in)    :: z
+    type(memory)                          :: demand, block
+    class(incidence_graph), allocatable   :: structure
+    integer(int64)                        :: num_entries
+    integer                               :: a, b
 
-    error stop 'direct_demand: its body is not written yet; the interface states only its contract'
+    allocate(structure, source = L % structure())
+    demand % bytes = real(structure % count(GRAPH_SIDE_A), dp) ** 2 * (storage_size(1.0_dp) + storage_size(1)) / 8
+
+    ! It takes no inner
+    if (allocated(this % inner) .or. .not. allocated(this % matrix)) demand % bytes = huge(1.0_dp)
+    if (allocated(this % inner) .or. .not. allocated(this % matrix)) return
+
+    block_columns: do b = MULTIPLIERS, DESIGN
+       block_rows: do a = MULTIPLIERS, DESIGN
+
+          num_entries = nonzeros(structure, a, b)
+
+          if (num_entries == 0) cycle block_rows
+
+          filled: if (allocated(this % matrix(a, b) % matrix)) then
+
+             block          = this % matrix(a, b) % matrix % demand(extent(structure, a), extent(structure, b), num_entries)
+             demand % bytes = demand % bytes + block % bytes
+
+          else
+
+             demand % bytes = huge(1.0_dp)
+             return
+
+          end if filled
+
+       end do block_rows
+    end do block_columns
 
   end function direct_demand
 
@@ -730,7 +833,8 @@ contains
     class(field)       , intent(in)    :: z
     type(memory)                       :: demand
 
-    error stop 'gauss_seidel_demand: its body is not written yet; the interface states only its contract'
+    ! Its solve is not written yet, so no memory admits it
+    demand % bytes = huge(1.0_dp)
 
   end function gauss_seidel_demand
 
@@ -775,7 +879,8 @@ contains
     class(field)     , intent(in)    :: z
     type(memory)                     :: demand
 
-    error stop 'multigrid_demand: its body is not written yet; the interface states only its contract'
+    ! Its solve is not written yet, so no memory admits it
+    demand % bytes = huge(1.0_dp)
 
   end function multigrid_demand
 
@@ -849,7 +954,7 @@ contains
     type(leading_part)                :: leading
     type(elimination)                 :: eliminated
     type(multigrid)                   :: hierarchy
-    type(inner_solve)                 :: inner
+    class(linear_solver), allocatable :: inner
     real(dp)                          :: least, previous
 
     ! Each kind alone; a kind that needs an inner is refused without
@@ -861,6 +966,9 @@ contains
     call consider(leading)
     call consider(eliminated)
     call consider(hierarchy)
+    ! Polymorphic, since gfortran crashes when it releases a variable of
+    ! type(inner_solve) whose inner is a least_time
+    allocate(inner_solve :: inner)
     allocate(inner % inner, source = this)
     call consider(inner)
 
@@ -892,15 +1000,12 @@ contains
 
     impure subroutine nest(candidate)
 
-      class(linear_solver), intent(inout) :: candidate
-      class(linear_solver), allocatable   :: inner
+      class(linear_solver), intent(in)  :: candidate
+      class(linear_solver), allocatable :: nested
 
-      allocate(inner, source = chosen)
-
-      if (allocated(candidate % inner)) deallocate(candidate % inner)
-
-      call move_alloc(inner, candidate % inner)
-      call consider(candidate)
+      allocate(nested, source = candidate)
+      allocate(nested % inner, source = chosen)
+      call consider(nested)
 
     end subroutine nest
 

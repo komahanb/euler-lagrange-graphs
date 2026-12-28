@@ -336,6 +336,18 @@ module operation_lagrangian
        class(partitioner), intent(in), optional  :: P
      end subroutine minimize
 
+     !----------------------------------------------------------------!
+     ! Interface for the problem with its part relation; its body is in
+     ! operation_lagrangian_partition, since it makes a structure.
+     !----------------------------------------------------------------!
+
+     module impure function partition(this, problem, machine) result(parted)
+       class(partitioner)    , intent(in)  :: this
+       class(incidence_graph), intent(in)  :: problem
+       class(hardware)       , intent(in)  :: machine
+       class(incidence_graph), allocatable :: parted
+     end function partition
+
   end interface
 
 contains
@@ -638,32 +650,5 @@ contains
     values = this % J % values()
 
   end function lagrangian_values
-
-  !=====================================================================!
-  ! The problem with its part relation. The first level of parts of the
-  ! problem is the three blocks, which the structure marks itself, and
-  ! the processor partition nests inside each block: the owners of the
-  ! graph of the block, problem % inner(block), on the parts of the
-  ! machine, then the graph of each part partitioned in the same way
-  ! onto the graph of its processor, machine % inner(part), down to the
-  ! leaves.
-  !=====================================================================!
-
-  recursive impure function partition(this, problem, machine) result(parted)
-
-    class(partitioner)    , intent(in)  :: this
-    class(incidence_graph), intent(in)  :: problem
-    class(hardware)       , intent(in)  :: machine
-    class(incidence_graph), allocatable :: parted
-    integer(int64)        , allocatable :: owner(:)
-    integer(int64)                      :: block
-
-    blocks: do block = 1, problem % num_parts()
-       call this % owners(problem % inner(block), machine, owner)
-    end do blocks
-
-    error stop 'partition: its body is not written yet; the interface states only its contract'
-
-  end function partition
 
 end module operation_lagrangian

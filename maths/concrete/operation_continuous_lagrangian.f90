@@ -10,8 +10,9 @@ module operation_continuous_lagrangian
   use iso_fortran_env              , only : dp => real64, int64
   use operation_field              , only : manifold, field
   use operation_matrix             , only : matrix
-  use operation_lagrangian         , only : lagrangian
+  use operation_lagrangian         , only : lagrangian, MULTIPLIERS, STATES, DESIGN
   use graph_incidence              , only : incidence_graph
+  use graph_structure              , only : structure
   use operation_expression         , only : expression, NAME_LENGTH, UNKNOWN, COORDINATE, PRODUCT
   use operation_polynomial         , only : polynomial
   use operation_sparse_matrix      , only : sparse_matrix
@@ -87,9 +88,10 @@ contains
     type(expression)                          :: multiplier, multiplied
     type(lagrangian_assembly)                 :: region
     character(len=NAME_LENGTH)                :: name
+    character(len=NAME_LENGTH)  , allocatable :: fixed(:)
     integer                     , allocatable :: variable(:)
     logical                     , allocatable :: point(:)
-    integer                                   :: item, place, direction, order, num_laws, num_terms
+    integer                                   :: item, place, direction, part, order, highest, extent, widest, num_laws, num_terms
 
     if (.not. (allocated(this % J) .and. allocated(this % r))) error stop 'unknowns: only an objective with laws is written yet'
 
@@ -110,7 +112,7 @@ contains
 
              num_laws  = size(this % r % laws)
              num_terms = size(J % assembly % term)
-             allocate(formula(num_laws + num_terms))
+             allocate(formula(num_laws + num_terms), fixed(num_laws))
 
              ! The coordinates of the integrals and of the slices, and
              ! what each term reads: the laws, then the integrands
@@ -165,13 +167,29 @@ contains
 
              if (size(multiplier % variables()) /= num_laws) error stop 'unknowns: each law has a multiplier of its own'
 
-             multipliers: do item = 1, num_laws
+             pairs: do item = 1, num_laws
 
                 variable = formula(item) % variables()
                 order    = 0
+                extent   = -1
 
+                ! The law fixes the unknown that it differentiates most,
+                ! or the one of most coordinates among equals
                 derivatives: do place = 1, size(variable)
-                   order = max(order, sum(formula(item) % orders(variable(place), z % assembly % coordinate)))
+
+                   if (formula(item) % node(1, variable(place)) == COORDINATE) cycle derivatives
+
+                   name    = formula(item) % unknown_name(variable(place))
+                   highest = sum(formula(item) % orders(variable(place), z % assembly % coordinate))
+                   widest  = count([(index(name(index(name, '('):), trim(z % assembly % coordinate(direction))) > 0, &
+                        &            direction = 1, size(z % assembly % coordinate))])
+
+                   if (highest < order .or. (highest == order .and. widest <= extent)) cycle derivatives
+
+                   order       = highest
+                   extent      = widest
+                   fixed(item) = name
+
                 end do derivatives
 
                 if (order > family % degree) error stop 'unknowns: the degree of the basis is below the order of a law'
@@ -179,25 +197,31 @@ contains
                 variable = multiplier % variables()
                 call z % assembly % add_unknown(multiplier % unknown_name(variable(item)), family % degree - order, order == 0)
 
-             end do multipliers
+             end do pairs
 
-             ! The states and the design
-             readers: do item = 1, size(formula)
+             allocate(z % block(num_laws), source = MULTIPLIERS)
 
-                variable = formula(item) % variables()
+             ! The states, which the laws fix, and then the design
+             blocks: do part = STATES, DESIGN
+                readers: do item = 1, size(formula)
 
-                reads: do place = 1, size(variable)
+                   variable = formula(item) % variables()
 
-                   if (formula(item) % node(1, variable(place)) == COORDINATE) cycle reads
+                   reads: do place = 1, size(variable)
 
-                   name = formula(item) % unknown_name(variable(place))
+                      if (formula(item) % node(1, variable(place)) == COORDINATE) cycle reads
 
-                   if (any(z % assembly % unknown % name == name)) cycle reads
+                      name = formula(item) % unknown_name(variable(place))
 
-                   call z % assembly % add_unknown(name, family % degree, .true.)
+                      if (any(z % assembly % unknown % name == name)) cycle reads
+                      if (any(fixed == name) .neqv. part == STATES)   cycle reads
 
-                end do reads
-             end do readers
+                      call z % assembly % add_unknown(name, family % degree, .true.)
+                      z % block = [z % block, part]
+
+                   end do reads
+                end do readers
+             end do blocks
 
              ! The terms: the integrals, and each law with its
              ! multiplier on its slice, a coordinate at a point fixed
@@ -314,7 +338,8 @@ contains
   end function continuous_second_partial
 
   !=====================================================================!
-  ! The entries of block (a, b) at z, added into block.
+  ! The entries of block (a, b) at z, added into block, each at its row
+  ! and its column within the block.
   !=====================================================================!
 
   pure subroutine continuous_block_entries(this, z, a, b, block)
@@ -323,8 +348,39 @@ contains
     class(field)                , intent(in)    :: z
     integer                     , intent(in)    :: a, b
     class(matrix)               , intent(inout) :: block
+    type(sparse_matrix)                         :: whole
+    real(dp)                    , allocatable   :: partial(:)
+    real(dp)                                    :: value
+    integer                                     :: item, first(MULTIPLIERS:DESIGN + 1)
 
-    error stop 'continuous_block_entries: its body is not written yet; the interface states only its contract'
+    select type (z)
+    class is (continuous_field)
+
+       allocate(partial(z % assembly % num_numbers))
+       call z % assembly % evaluate(z % numbers, value, partial, whole)
+       call whole % complete()
+
+       ! The numbers before each block, and before the end
+       first = z % assembly % num_numbers
+
+       unknowns: do item = size(z % block), 1, -1
+          first(:z % block(item)) = z % assembly % unknown(item) % first
+       end do unknowns
+
+    end select
+
+    entries: do item = 1, whole % num_entries
+
+       associate (row => whole % row(item) - first(a), column => whole % column(item) - first(b))
+
+         if (row    < 1 .or. row    > first(a + 1) - first(a)) cycle entries
+         if (column < 1 .or. column > first(b + 1) - first(b)) cycle entries
+
+         call block % add(int(row, int64), int(column, int64), whole % weight(item))
+
+       end associate
+
+    end do entries
 
   end subroutine continuous_block_entries
 
@@ -442,15 +498,52 @@ contains
 
   !=====================================================================!
   ! The structure of the second partials of the continuous Lagrangian,
-  ! without values.
+  ! without values. The unknowns are side A, in their blocks, and the
+  ! entries side B, row after row. An entry joins its row, with the role
+  ! +1, and its column, with the role -1; one on the diagonal joins its
+  ! row alone. The places are read at numbers without a relation among
+  ! them, where no entry vanishes but those that vanish everywhere.
   !=====================================================================!
 
-  impure function continuous_structure(this) result(structure)
+  impure function continuous_structure(this) result(graph)
 
     class(continuous_lagrangian), intent(in)  :: this
-    class(incidence_graph)      , allocatable :: structure
+    class(incidence_graph)      , allocatable :: graph
+    class(field)                , allocatable :: z
+    type(sparse_matrix)                       :: whole
+    real(dp)                    , allocatable :: partial(:)
+    integer(int64)              , allocatable :: part(:), row(:), column(:), entry(:)
+    logical                     , allocatable :: coupling(:)
+    real(dp)                                  :: value
+    integer                                   :: item
 
-    error stop 'continuous_structure: its body is not written yet; the interface states only its contract'
+    allocate(z, source = this % unknowns())
+
+    select type (z)
+    class is (continuous_field)
+
+       z % numbers = [(2.0_dp + sin(real(item, dp)), item = 1, size(z % numbers))]
+       allocate(partial(size(z % numbers)))
+       call z % assembly % evaluate(z % numbers, value, partial, whole)
+       call whole % complete()
+
+       part = [(spread(int(z % block(item), int64), 1, z % assembly % unknown(item) % num_functions()), item = 1, size(z % block))]
+
+    end select
+
+    ! complete puts the entries column after column. The matrix is
+    ! symmetric, so its columns are read as its rows
+    row      = whole % column
+    column   = whole % row
+    entry    = [(int(item, int64), item = 1, size(row))]
+    coupling = row /= column
+    allocate(structure :: graph)
+
+    select type (graph)
+    class is (structure)
+       call graph % construct([row, pack(column, coupling)], [entry, pack(entry, coupling)], &
+            & [spread(1, 1, size(row)), spread(-1, 1, count(coupling))], part, part(row), int(DESIGN, int64))
+    end select
 
   end function continuous_structure
 

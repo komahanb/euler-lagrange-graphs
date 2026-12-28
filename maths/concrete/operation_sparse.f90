@@ -22,9 +22,10 @@ module operation_sparse
   !=====================================================================!
 
   type, extends(matrix) :: sparse
-     integer(int64), allocatable :: rows(:)      ! the row of each entry
-     integer(int64), allocatable :: columns(:)   ! the column of each entry
-     real(dp)      , allocatable :: values(:)    ! the value of each entry
+     integer(int64), allocatable :: rows(:)           ! the row of each entry
+     integer(int64), allocatable :: columns(:)        ! the column of each entry
+     real(dp)      , allocatable :: values(:)         ! the value of each entry
+     integer(int64)              :: num_entries = 0   ! added since the last reserve
    contains
      procedure :: reserve  => sparse_reserve
      procedure :: add      => sparse_add
@@ -47,6 +48,7 @@ contains
     if (allocated(this % values)) deallocate(this % rows, this % columns, this % values)
 
     allocate(this % rows(num_entries), this % columns(num_entries), this % values(num_entries))
+    this % num_entries = 0
 
   end subroutine sparse_reserve
 
@@ -60,19 +62,27 @@ contains
     integer(int64), intent(in)    :: row, column
     real(dp)      , intent(in)    :: value
 
-    error stop 'sparse_add: its body is not written yet; the interface states only its contract'
+    if (this % num_entries == size(this % values)) error stop 'sparse_add: more entries are added than the structure has'
+
+    this % num_entries                 = this % num_entries + 1
+    this % rows(this % num_entries)    = row
+    this % columns(this % num_entries) = column
+    this % values(this % num_entries)  = value
 
   end subroutine sparse_add
 
   !=====================================================================!
-  ! Completes the sparse matrix after the last add.
+  ! Completes the sparse matrix after the last add: only the entries
+  ! that were added stay.
   !=====================================================================!
 
   pure subroutine sparse_complete(this)
 
     class(sparse), intent(inout) :: this
 
-    error stop 'sparse_complete: its body is not written yet; the interface states only its contract'
+    this % rows    = this % rows(1:this % num_entries)
+    this % columns = this % columns(1:this % num_entries)
+    this % values  = this % values(1:this % num_entries)
 
   end subroutine sparse_complete
 

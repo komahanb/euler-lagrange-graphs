@@ -24,6 +24,10 @@ module operation_discrete_field
   !=====================================================================!
 
   type, extends(field) :: discrete_field
+
+     real(dp)    , allocatable :: numbers(:)   ! the values at the points
+     class(field), allocatable :: origin       ! the field that was restricted onto the points
+
    contains
      procedure :: add            => discrete_add
      procedure :: multiply       => discrete_multiply
@@ -54,6 +58,9 @@ module operation_discrete_field
   !=====================================================================!
 
   type, extends(manifold) :: discrete_manifold
+
+     class(basis), allocatable :: family   ! whose unisolvent points these are
+
    contains
      procedure :: inner_product         => discrete_inner_product
      procedure :: add_quadrature_points => discrete_add_quadrature_points
@@ -66,7 +73,7 @@ module operation_discrete_field
      procedure :: parametrization       => discrete_parametrization
      procedure :: boundary              => discrete_boundary
      procedure :: wireframe             => discrete_wireframe
-     procedure :: incidence             => discrete_incidence
+     procedure :: structure             => discrete_structure
      procedure :: time                  => discrete_time
      procedure :: space                 => discrete_space
      procedure :: design                => discrete_design
@@ -88,6 +95,22 @@ module operation_discrete_field
      procedure :: unisolvent_points         => nodal_unisolvent_points
      procedure :: number_of_basis_functions => nodal_number_of_basis_functions
   end type nodal
+
+  interface
+
+     !----------------------------------------------------------------!
+     ! Interface for the prolongation of a discrete field onto omega;
+     ! its body is in operation_discrete_field_prolongation, since it
+     ! makes a continuous field.
+     !----------------------------------------------------------------!
+
+     module impure function discrete_prolongation(this, omega) result(mapped)
+       class(discrete_field), intent(in)         :: this
+       class(manifold)      , intent(in), target :: omega
+       class(field)         , allocatable        :: mapped
+     end function discrete_prolongation
+
+  end interface
 
 contains
 
@@ -258,21 +281,6 @@ contains
   end function discrete_restriction
 
   !=====================================================================!
-  ! Prolongs this discrete field onto omega: each value times its nodal
-  ! function, summed.
-  !=====================================================================!
-
-  impure function discrete_prolongation(this, omega) result(mapped)
-
-    class(discrete_field), intent(in)         :: this
-    class(manifold)      , intent(in), target :: omega
-    class(field)         , allocatable        :: mapped
-
-    error stop 'discrete_prolongation: its body is not written yet; the interface states only its contract'
-
-  end function discrete_prolongation
-
-  !=====================================================================!
   ! The discrete inner product M_h: a sum over the points of the
   ! discrete manifold.
   !=====================================================================!
@@ -432,14 +440,14 @@ contains
   ! wireframe.
   !=====================================================================!
 
-  impure function discrete_incidence(this) result(incidence)
+  impure function discrete_structure(this) result(structure)
 
     class(discrete_manifold), intent(in)  :: this
-    class(incidence_graph)  , allocatable :: incidence
+    class(incidence_graph)  , allocatable :: structure
 
-    error stop 'discrete_incidence: its body is not written yet; the interface states only its contract'
+    error stop 'discrete_structure: its body is not written yet; the interface states only its contract'
 
-  end function discrete_incidence
+  end function discrete_structure
 
   !=====================================================================!
   ! A component of the unit normal of the discrete manifold.

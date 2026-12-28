@@ -89,6 +89,17 @@ program decay
 
   end do degrees
 
+  ! The same, with nothing chosen but the basis it starts on
+  deallocate(omega % basis)
+  allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 16, 3, .true.))
+  z = L % unknowns()
+  call L % minimize(z)
+  amount = objective % value(z)
+  values = amount % values()
+  print '(a, 2es10.2)', ' by L % minimize(z), the error of J and its estimate', abs(values(1) - exact), z % outcome % estimate
+
+  if (abs(values(1) - exact) > 1.1_dp * error(3)) error stop ' FAIL : the default minimization of decay'
+
   print '(a)', ' PASS : decay by the contract'
 
 end program decay

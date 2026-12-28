@@ -22,8 +22,9 @@
 
 module operation_polynomial
 
-  use iso_fortran_env, only : dp => real64, int64
-  use operation_field, only : basis, manifold, field
+  use iso_fortran_env         , only : dp => real64, int64
+  use operation_field         , only : basis, manifold, field
+  use operation_discrete_field, only : discrete_manifold, nodal
 
   implicit none
 
@@ -291,7 +292,8 @@ contains
   end function polynomial_enrich
 
   !=====================================================================!
-  ! The unisolvent points of the polynomial family at its current order.
+  ! The unisolvent points of the polynomial family at its current order:
+  ! the discrete manifold of its nodes.
   !=====================================================================!
 
   impure function polynomial_unisolvent_points(this) result(unisolvent_points)
@@ -299,7 +301,13 @@ contains
     class(polynomial), intent(in)  :: this
     class(manifold)  , allocatable :: unisolvent_points
 
-    error stop 'polynomial_unisolvent_points: its body is not written yet; the interface states only its contract'
+    allocate(discrete_manifold :: unisolvent_points)
+    allocate(nodal :: unisolvent_points % basis)
+
+    select type (unisolvent_points)
+    class is (discrete_manifold)
+       allocate(unisolvent_points % family, source = this)
+    end select
 
   end function polynomial_unisolvent_points
 
