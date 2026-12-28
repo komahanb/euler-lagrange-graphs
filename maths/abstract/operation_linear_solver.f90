@@ -15,6 +15,7 @@
 
 module operation_linear_solver
 
+  use graph_incidence     , only : incidence_graph
   use operation_cost      , only : cost
   use operation_memory    , only : memory
   use operation_field     , only : field
@@ -32,8 +33,9 @@ module operation_linear_solver
 
   type, abstract :: linear_solver
 
-     class(linear_solver), allocatable :: inner         ! the solver of a part; unallocated at a leaf
-     type(matrix_block)  , allocatable :: matrix(:,:)   ! its blocks, each in its form
+     class(linear_solver)  , allocatable :: inner         ! the solver of a part; unallocated at a leaf
+     type(matrix_block)    , allocatable :: matrix(:,:)   ! its blocks, each in its form
+     class(incidence_graph), allocatable :: structure     ! of the problem, read once: a solver lives for one basis
 
    contains
 

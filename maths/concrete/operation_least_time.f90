@@ -156,29 +156,34 @@ contains
 
   impure subroutine forms(solver, problem, solution, seconds)
 
-    class(linear_solver)  , intent(inout) :: solver
-    class(lagrangian)     , intent(in)    :: problem
-    class(field)          , intent(in)    :: solution
-    real(dp)              , intent(out)   :: seconds
-    type(machine)                         :: hardware
-    type(matrix_block)    , allocatable   :: fastest(:,:)
-    class(incidence_graph), allocatable   :: structure
-    integer               , allocatable   :: rows(:), columns(:)
-    real(dp)                              :: time
-    integer                               :: set, block, row, column
+    class(linear_solver), intent(inout) :: solver
+    class(lagrangian)   , intent(in)    :: problem
+    class(field)        , intent(in)    :: solution
+    real(dp)            , intent(out)   :: seconds
+    type(machine)                       :: hardware
+    type(matrix_block)  , allocatable   :: fastest(:,:)
+    integer             , allocatable   :: rows(:), columns(:)
+    logical             , allocatable   :: full(:)   ! whether the entries fill the block
+    integer(int64)                      :: num_entries
+    real(dp)                            :: time
+    integer                             :: set, block, row, column
 
     ! The blocks with entries, read from the structure; a block with
     ! none is zero in every set
-    structure = problem % structure()
-    allocate(rows(0), columns(0))
+    if (.not. allocated(solver % structure)) allocate(solver % structure, source = problem % structure())
+
+    allocate(rows(0), columns(0), full(0))
 
     scan_columns: do column = MULTIPLIERS, DESIGN
        scan_rows: do row = MULTIPLIERS, DESIGN
 
-          if (nonzeros(structure, row, column) == 0) cycle
+          num_entries = nonzeros(solver % structure, row, column)
+
+          if (num_entries == 0) cycle scan_rows
 
           rows    = [rows, row]
           columns = [columns, column]
+          full    = [full, num_entries == extent(solver % structure, row) * extent(solver % structure, column)]
 
        end do scan_rows
     end do scan_columns
@@ -198,7 +203,7 @@ contains
 
           if (.not. btest(set, block - 1)) cycle
 
-          choose_form: if (nonzeros(structure, rows(block), columns(block)) == extent(structure, rows(block)) * extent(structure, columns(block))) then
+          choose_form: if (full(block)) then
              allocate(dense :: solver % matrix(rows(block), columns(block)) % matrix)
           else
              allocate(sparse :: solver % matrix(rows(block), columns(block)) % matrix)
@@ -448,15 +453,14 @@ contains
 
   impure function gmres_cost(this, problem, solution) result(expense)
 
-    class(gmres)          , intent(inout) :: this
-    class(lagrangian)     , intent(in)    :: problem
-    class(field)          , intent(in)    :: solution
-    type(cost)                            :: expense
-    class(incidence_graph), allocatable   :: structure
+    class(gmres)     , intent(inout) :: this
+    class(lagrangian), intent(in)    :: problem
+    class(field)     , intent(in)    :: solution
+    type(cost)                       :: expense
 
-    allocate(structure, source = problem % structure())
+    if (.not. allocated(this % structure)) allocate(this % structure, source = problem % structure())
 
-    associate (num_numbers => real(structure % count(GRAPH_SIDE_A), dp), num_entries => real(structure % count(GRAPH_SIDE_B), dp))
+    associate (num_numbers => real(this % structure % count(GRAPH_SIDE_A), dp), num_entries => real(this % structure % count(GRAPH_SIDE_B), dp))
       expense % num_operations = num_numbers * 2.0_dp * num_entries + 4.0_dp * num_numbers ** 3
     end associate
 
@@ -469,15 +473,15 @@ contains
 
   impure function gmres_demand(this, problem, solution) result(demand)
 
-    class(gmres)          , intent(inout) :: this
-    class(lagrangian)     , intent(in)    :: problem
-    class(field)          , intent(in)    :: solution
-    type(memory)                          :: demand
-    class(incidence_graph), allocatable   :: structure
+    class(gmres)     , intent(inout) :: this
+    class(lagrangian), intent(in)    :: problem
+    class(field)     , intent(in)    :: solution
+    type(memory)                     :: demand
 
-    allocate(structure, source = problem % structure())
-    demand % num_fields = structure % count(GRAPH_SIDE_A) + 2
-    demand % bytes      = real(structure % count(GRAPH_SIDE_A), dp) ** 2 * storage_size(1.0_dp) / 8
+    if (.not. allocated(this % structure)) allocate(this % structure, source = problem % structure())
+
+    demand % num_fields = this % structure % count(GRAPH_SIDE_A) + 2
+    demand % bytes      = real(this % structure % count(GRAPH_SIDE_A), dp) ** 2 * storage_size(1.0_dp) / 8
 
     ! With a preconditioner it is not written yet
     if (allocated(this % inner)) demand % bytes = huge(1.0_dp)
@@ -727,14 +731,14 @@ contains
 
   impure function direct_cost(this, problem, solution) result(expense)
 
-    class(direct)         , intent(inout) :: this
-    class(lagrangian)     , intent(in)    :: problem
-    class(field)          , intent(in)    :: solution
-    type(cost)                            :: expense
-    class(incidence_graph), allocatable   :: structure
+    class(direct)    , intent(inout) :: this
+    class(lagrangian), intent(in)    :: problem
+    class(field)     , intent(in)    :: solution
+    type(cost)                       :: expense
 
-    allocate(structure, source = problem % structure())
-    expense % num_operations = 2.0_dp * real(structure % count(GRAPH_SIDE_A), dp) ** 3 / 3.0_dp
+    if (.not. allocated(this % structure)) allocate(this % structure, source = problem % structure())
+
+    expense % num_operations = 2.0_dp * real(this % structure % count(GRAPH_SIDE_A), dp) ** 3 / 3.0_dp
 
   end function direct_cost
 
@@ -746,16 +750,16 @@ contains
 
   impure function direct_demand(this, problem, solution) result(demand)
 
-    class(direct)         , intent(inout) :: this
-    class(lagrangian)     , intent(in)    :: problem
-    class(field)          , intent(in)    :: solution
-    type(memory)                          :: demand, block
-    class(incidence_graph), allocatable   :: structure
-    integer(int64)                        :: num_entries
-    integer                               :: row_block, column_block
+    class(direct)    , intent(inout) :: this
+    class(lagrangian), intent(in)    :: problem
+    class(field)     , intent(in)    :: solution
+    type(memory)                     :: demand, block
+    integer(int64)                   :: num_entries
+    integer                          :: row_block, column_block
 
-    allocate(structure, source = problem % structure())
-    demand % bytes = real(structure % count(GRAPH_SIDE_A), dp) ** 2 * (storage_size(1.0_dp) + storage_size(1)) / 8
+    if (.not. allocated(this % structure)) allocate(this % structure, source = problem % structure())
+
+    demand % bytes = real(this % structure % count(GRAPH_SIDE_A), dp) ** 2 * (storage_size(1.0_dp) + storage_size(1)) / 8
 
     ! It takes no inner
     if (allocated(this % inner) .or. .not. allocated(this % matrix)) demand % bytes = huge(1.0_dp)
@@ -764,13 +768,13 @@ contains
     block_columns: do column_block = MULTIPLIERS, DESIGN
        block_rows: do row_block = MULTIPLIERS, DESIGN
 
-          num_entries = nonzeros(structure, row_block, column_block)
+          num_entries = nonzeros(this % structure, row_block, column_block)
 
           if (num_entries == 0) cycle block_rows
 
           matrix_demand: if (allocated(this % matrix(row_block, column_block) % matrix)) then
 
-             block          = this % matrix(row_block, column_block) % matrix % demand(extent(structure, row_block), extent(structure, column_block), num_entries)
+             block          = this % matrix(row_block, column_block) % matrix % demand(extent(this % structure, row_block), extent(this % structure, column_block), num_entries)
              demand % bytes = demand % bytes + block % bytes
 
           else
