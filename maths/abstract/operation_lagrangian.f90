@@ -89,7 +89,6 @@ module operation_lagrangian
      procedure, non_overridable :: add_constant   => lagrangian_add_constant     ! a constant added to the objective
      procedure, non_overridable :: multiply_field => lagrangian_multiply_field   ! the objective multiplied, the laws of both
      procedure, non_overridable :: divide_field   => lagrangian_divide_field     ! the objective divided, the laws of both
-     procedure, non_overridable :: raise          => lagrangian_raise            ! the objective raised, the laws as they are
      procedure, non_overridable :: transform      => lagrangian_transform        ! a function of the objective, the laws as they are
      procedure, non_overridable :: slope          => lagrangian_slope            ! the slope of the objective and of each law
      procedure, non_overridable :: restriction    => lagrangian_restriction      ! the objective, the laws and the multipliers, on omega
@@ -590,22 +589,6 @@ contains
     end select
 
   end subroutine lagrangian_divide_field
-
-  !=====================================================================!
-  ! Raises the objective to exponent; the laws apply as they are.
-  !=====================================================================!
-
-  pure subroutine lagrangian_raise(this, exponent)
-
-    class(lagrangian), intent(inout) :: this
-    real(dp)         , intent(in)    :: exponent
-
-    if (.not. allocated(this % objective)) &
-         & error stop 'lagrangian: the power of a Lagrangian is that of its objective, and there is none'
-
-    call this % objective % raise(exponent)
-
-  end subroutine lagrangian_raise
 
   !=====================================================================!
   ! Transforms the objective by a function of it; the laws apply as they

@@ -474,23 +474,18 @@ module operation_field
 
    contains
 
-     procedure, non_overridable :: construct      => residual_construct        ! the law of an equation on a slice
-     procedure, non_overridable :: add            => residual_add              ! the laws of other, joined
-     procedure, non_overridable :: multiply       => residual_multiply         ! the equations, scaled
-     procedure, non_overridable :: add_constant   => residual_add_constant     ! refused: only a law joins a law
-     procedure, non_overridable :: multiply_field => residual_multiply_field   ! the equations, one by one
-     procedure, non_overridable :: divide_field   => residual_divide_field     ! the equations, one by one
-     procedure, non_overridable :: raise          => residual_raise            ! the equations, one by one
-     procedure, non_overridable :: transform      => residual_transform        ! the equations, one by one
-     procedure, non_overridable :: equals         => residual_equals           ! the equations, one by one
-     procedure, non_overridable :: slope          => residual_slope            ! the equations, one by one
-     procedure, non_overridable :: partial        => residual_partial          ! the equations, one by one
-     procedure, non_overridable :: dot            => residual_dot              ! the equations, one by one
-     procedure, non_overridable :: value          => residual_value            ! the equations, one by one
-     procedure, non_overridable :: values         => residual_values           ! the equations, one after another
-     procedure, non_overridable :: restriction    => residual_restriction      ! each law, on omega
-     procedure, non_overridable :: prolongation   => residual_prolongation     ! each law, on omega
-     procedure, private         :: refuse_inequality
+     procedure, non_overridable :: construct    => residual_construct      ! the law of an equation on a slice
+     procedure, non_overridable :: add          => residual_add            ! the laws of other, joined
+     procedure, non_overridable :: multiply     => residual_multiply       ! the equations, scaled
+     procedure, non_overridable :: add_constant => residual_add_constant   ! refused: only a law joins a law
+     procedure, non_overridable :: transform    => residual_transform      ! the equations, one by one
+     procedure, non_overridable :: equals       => residual_equals         ! the equations, one by one
+     procedure, non_overridable :: slope        => residual_slope          ! the equations, one by one
+     procedure, non_overridable :: partial      => residual_partial        ! the equations, one by one
+     procedure, non_overridable :: value        => residual_value          ! the equations, one by one
+     procedure, non_overridable :: values       => residual_values         ! the equations, one after another
+     procedure, non_overridable :: restriction  => residual_restriction    ! each law, on omega
+     procedure, non_overridable :: prolongation => residual_prolongation   ! each law, on omega
 
   end type residual
 
@@ -1793,89 +1788,9 @@ contains
   end subroutine residual_add_constant
 
   !=====================================================================!
-  ! Multiplies each equation by other. Another residual has as many
-  ! laws, and its equations multiply those of this one by one.
-  !=====================================================================!
-
-  impure subroutine residual_multiply_field(this, other)
-
-    class(residual), intent(inout) :: this
-    class(field)   , intent(in)    :: other
-    integer                        :: number
-
-    call this % refuse_inequality()
-
-    select type (other)
-    class is (residual)
-
-       if (size(this % laws) /= size(other % laws)) error stop 'residual: the laws are as many on both sides'
-
-       equation_pairs: do number = 1, size(this % laws)
-          call this % laws(number) % equation % multiply_field(other % laws(number) % equation)
-       end do equation_pairs
-
-    class default
-
-       equations: do number = 1, size(this % laws)
-          call this % laws(number) % equation % multiply_field(other)
-       end do equations
-
-    end select
-
-  end subroutine residual_multiply_field
-
-  !=====================================================================!
-  ! Divides each equation by other. Another residual has as many laws,
-  ! and its equations divide those of this one by one.
-  !=====================================================================!
-
-  impure subroutine residual_divide_field(this, other)
-
-    class(residual), intent(inout) :: this
-    class(field)   , intent(in)    :: other
-    integer                        :: number
-
-    call this % refuse_inequality()
-
-    select type (other)
-    class is (residual)
-
-       if (size(this % laws) /= size(other % laws)) error stop 'residual: the laws are as many on both sides'
-
-       equation_pairs: do number = 1, size(this % laws)
-          call this % laws(number) % equation % divide_field(other % laws(number) % equation)
-       end do equation_pairs
-
-    class default
-
-       equations: do number = 1, size(this % laws)
-          call this % laws(number) % equation % divide_field(other)
-       end do equations
-
-    end select
-
-  end subroutine residual_divide_field
-
-  !=====================================================================!
-  ! Raises each equation to exponent.
-  !=====================================================================!
-
-  pure subroutine residual_raise(this, exponent)
-
-    class(residual), intent(inout) :: this
-    real(dp)       , intent(in)    :: exponent
-    integer                        :: number
-
-    call this % refuse_inequality()
-
-    power: do number = 1, size(this % laws)
-       call this % laws(number) % equation % raise(exponent)
-    end do power
-
-  end subroutine residual_raise
-
-  !=====================================================================!
-  ! Transforms each equation by a function of it.
+  ! Transforms each equation by a function of it, and of other. Its
+  ! products, its quotients and its powers are made of this one. An
+  ! inequality is refused, since only a positive number keeps its sense.
   !=====================================================================!
 
   pure subroutine residual_transform(this, operation, number, other)
@@ -1886,27 +1801,31 @@ contains
     class(field)   , intent(in), optional :: other
     integer                               :: item
 
-    call this % refuse_inequality()
+    if (any(this % laws % inequality)) error stop 'residual: an inequality is scaled by a positive number alone'
+
+    operands: if (present(other)) then
+
+       ! Another residual has as many laws, taken one by one
+       select type (other)
+       class is (residual)
+
+          if (size(this % laws) /= size(other % laws)) error stop 'residual: the laws are as many on both sides'
+
+          equation_pairs: do item = 1, size(this % laws)
+             call this % laws(item) % equation % transform(operation, number, other % laws(item) % equation)
+          end do equation_pairs
+
+          return
+
+       end select
+
+    end if operands
 
     equations: do item = 1, size(this % laws)
        call this % laws(item) % equation % transform(operation, number, other)
     end do equations
 
   end subroutine residual_transform
-
-  !=====================================================================!
-  ! Refuses an inequality: only a positive number keeps its sense, so
-  ! its equation is neither multiplied by a field, nor divided by one,
-  ! nor raised.
-  !=====================================================================!
-
-  pure subroutine refuse_inequality(this)
-
-    class(residual), intent(in) :: this
-
-    if (any(this % laws % inequality)) error stop 'residual: an inequality is scaled by a positive number alone'
-
-  end subroutine refuse_inequality
 
   !=====================================================================!
   ! Whether other states the same laws, in the same order.
@@ -1984,50 +1903,6 @@ contains
     call move_alloc(partials, gradient)
 
   end function residual_partial
-
-  !=====================================================================!
-  ! The dot product of each equation with other. Another residual has as
-  ! many laws, and its equations are taken one by one.
-  !=====================================================================!
-
-  impure function residual_dot(this, other) result(product)
-
-    class(residual), intent(in)  :: this
-    class(field)   , intent(in)  :: other
-    class(field)   , allocatable :: product
-    class(residual), allocatable :: products
-    integer                      :: number
-
-    call this % refuse_inequality()
-
-    allocate(products, source = this)
-
-    select type (other)
-    class is (residual)
-
-       if (size(this % laws) /= size(other % laws)) error stop 'residual: the laws are as many on both sides'
-
-       equation_pairs: do number = 1, size(this % laws)
-
-          deallocate(products % laws(number) % equation)
-          allocate(products % laws(number) % equation, source = this % laws(number) % equation % dot(other % laws(number) % equation))
-
-       end do equation_pairs
-
-    class default
-
-       equations: do number = 1, size(this % laws)
-
-          deallocate(products % laws(number) % equation)
-          allocate(products % laws(number) % equation, source = this % laws(number) % equation % dot(other))
-
-       end do equations
-
-    end select
-
-    call move_alloc(products, product)
-
-  end function residual_dot
 
   !=====================================================================!
   ! The equations, where their unknowns have the values of those of the
