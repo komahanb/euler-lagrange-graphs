@@ -102,15 +102,8 @@ contains
           call increment % multiply(0.5_dp)
           length = 0.5_dp * length
 
-          if (length >= sqrt(epsilon(1.0_dp))) cycle halvings
-
-          ! No step along this direction makes the partial fall: it is
-          ! at the rounding of its terms, or the method fails
-          if (change > solution % outcome % estimate) &
+          if (length < sqrt(epsilon(1.0_dp))) &
                & error stop 'newton: no step makes the partial of L fall, and the solution is not stationary'
-
-          print '(a, i0, a)', ' newton   stops at step ', num_steps, ': the partial of L is at its rounding'
-          return
 
        end do halvings
 
