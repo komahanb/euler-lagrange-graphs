@@ -34,8 +34,14 @@
 !
 ! The second finds the polynomial's weights to rounding, and the third
 ! takes at most 5 steps. The network with the bound starts from the one
-! without. The weights of the network enter by a cosh, and a first guess
-! far from them, as (1, 0.5), is refused by the second solution.
+! without.
+!
+! The first guess of the weights still has to be near enough. The
+! polynomial is found from (0.5, 0.5, 0) and (0.1, 0.8, 0.05), and the
+! second solution fails from (1, 0, 0). The network is found from
+! (0.3, 1.6) and (0.3, 1). From (1, 0.5) it ends at the weights
+! (1.27, 0), where the misfit is 1.2, and from (0.5, 1) the cosh grows
+! beyond the numbers of the machine.
 !
 ! The references of the network are a separate computation, by a method
 ! of Runge and Kutta for the motion and one of least squares for the
