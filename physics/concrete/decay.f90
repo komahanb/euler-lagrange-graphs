@@ -1,0 +1,94 @@
+!=====================================================================!
+! Decay, stated in the language of the contract: u' + s u = 0 from
+! u(0) = 1 on the line of time from 0 to 1, with s = 2. The objective is
+! the integral of u ** 2, and the multiplier of the law of s is the
+! derivative of the objective in s, with its sign changed.
+!
+! The method of Newton is run with GMRES on a basis that does not
+! change, to be compared with the exact numbers. The errors must fall
+! with the length of a cell to the power of twice the degree.
+!
+! Author: Komahan Boopathy (komahan@gatech.edu)
+!=====================================================================!
+
+program decay
+
+  use iso_fortran_env                , only : dp => real64
+  use operation_field                , only : field, manifold
+  use operation_continuous_field     , only : continuous_manifold
+  use operation_field_functions      , only : integral
+  use operation_polynomial           , only : polynomial
+  use operation_lagrangian           , only : lagrangian, assignment(=)
+  use operation_continuous_lagrangian, only : continuous_lagrangian
+  use operation_newton               , only : newton
+  use operation_least_time           , only : gmres
+
+  implicit none
+
+  type(continuous_manifold)                        :: time, design
+  type(continuous_lagrangian)                      :: motion, start, rate
+  class(manifold)            , allocatable, target :: positive, omega, first
+  class(field)               , allocatable         :: instant, u, decay_rate, lambda, nu, kappa, objective, z, amount
+  class(lagrangian)          , allocatable         :: L
+  type(newton)                                     :: solver
+  integer                                          :: degree, level
+  real(dp)                                         :: error(3), slope_error(3), estimate(3), exact, slope, order(2), values(1)
+
+  exact = (1 - exp(-4.0_dp)) / 4
+  slope = exp(-4.0_dp) / 2 - (1 - exp(-4.0_dp)) / 8
+  allocate(gmres :: solver % solver)
+
+  ! The line of time from 0 to 1, and its first instant
+  instant  = time % coordinate('t')
+  positive = time % slice(time % inequality(-instant))
+  omega    = positive % slice(positive % inequality(instant - 1.0_dp))
+  first    = omega % slice(instant)
+
+  ! The unknowns: the state, the design, and a multiplier for each law
+  u          = omega % unknown('u')
+  decay_rate = design % unknown('s')
+  lambda     = omega % unknown('lambda')
+  nu         = first % unknown('nu')
+  kappa      = design % unknown('kappa')
+
+  ! The Lagrangian: the objective, and each law with its multiplier
+  objective = integral(u ** 2, omega)
+  call motion % construct(omega % residual(u % derivative(instant) + decay_rate * u), lambda)
+  call start % construct(first % residual(u - 1.0_dp), nu)
+  call rate % construct(design % residual(decay_rate - 2.0_dp), kappa)
+  L = objective + motion + start + rate
+
+  print '(a)', ' decay by the contract, the errors of J and of dJ/ds, and the estimate of the error of J'
+
+  degrees: do degree = 1, 3
+     levels: do level = 1, 3
+
+        if (allocated(omega % basis)) deallocate(omega % basis)
+
+        allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 2 ** (level + 1), degree, .true.))
+
+        z = L % unknowns()
+        call solver % minimize(L, z)
+
+        amount = objective % value(z)
+        values = amount % values()
+        error(level)       = abs(values(1) - exact)
+        amount             = kappa % value(z)
+        values             = amount % values()
+        slope_error(level) = abs(-values(1) - slope)
+        estimate(level)    = z % outcome % estimate
+
+     end do levels
+
+     order(1) = log(error(2) / error(3)) / log(2.0_dp)
+     order(2) = log(slope_error(2) / slope_error(3)) / log(2.0_dp)
+     print '(a, i2, 3es10.2, a, f5.2, a, 3es10.2, a, f5.2, a, 3es10.2)', '  degree', degree, error, ' order', order(1), &
+          & '  |', slope_error, ' order', order(2), '  |', estimate
+
+     if (any(order < 2 * degree - 0.2_dp)) error stop ' FAIL : the order of decay'
+
+  end do degrees
+
+  print '(a)', ' PASS : decay by the contract'
+
+end program decay
