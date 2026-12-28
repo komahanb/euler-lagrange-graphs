@@ -90,6 +90,7 @@ module operation_lagrangian
      procedure, non_overridable :: multiply_field => lagrangian_multiply_field   ! the objective multiplied, the laws of both
      procedure, non_overridable :: divide_field   => lagrangian_divide_field     ! the objective divided, the laws of both
      procedure, non_overridable :: raise          => lagrangian_raise            ! the objective raised, the laws as they are
+     procedure, non_overridable :: transform      => lagrangian_transform        ! a function of the objective, the laws as they are
      procedure, non_overridable :: derivative     => lagrangian_derivative       ! the derivative of the objective and of each law
      procedure, non_overridable :: dot            => lagrangian_dot              ! the product: a Lagrangian has one component
      procedure, non_overridable :: value          => lagrangian_value            ! the objective and each term, at the values of the solution
@@ -604,6 +605,24 @@ contains
     call this % objective % raise(exponent)
 
   end subroutine lagrangian_raise
+
+  !=====================================================================!
+  ! Transforms the objective by a function of it; the laws apply as they
+  ! are.
+  !=====================================================================!
+
+  pure subroutine lagrangian_transform(this, operation, bound)
+
+    class(lagrangian), intent(inout)        :: this
+    integer          , intent(in)           :: operation
+    real(dp)         , intent(in), optional :: bound
+
+    if (.not. allocated(this % objective)) &
+         & error stop 'lagrangian: a function of a Lagrangian is that of its objective, and there is none'
+
+    call this % objective % transform(operation, bound)
+
+  end subroutine lagrangian_transform
 
   !=====================================================================!
   ! The derivative along a coordinate, or along several: that of the

@@ -344,16 +344,14 @@ contains
 
   impure function polynomial_unisolvent_points(this) result(unisolvent_points)
 
-    class(polynomial), intent(in)  :: this
-    class(manifold)  , allocatable :: unisolvent_points
+    class(polynomial)      , intent(in)  :: this
+    class(manifold)        , allocatable :: unisolvent_points
+    type(discrete_manifold), allocatable :: points
 
-    allocate(discrete_manifold :: unisolvent_points)
-    allocate(nodal :: unisolvent_points % basis)
-
-    select type (unisolvent_points)
-    class is (discrete_manifold)
-       allocate(unisolvent_points % family, source = this)
-    end select
+    allocate(points)
+    allocate(nodal :: points % basis)
+    allocate(points % family, source = this)
+    call move_alloc(points, unisolvent_points)
 
   end function polynomial_unisolvent_points
 

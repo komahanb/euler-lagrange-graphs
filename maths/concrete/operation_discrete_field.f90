@@ -35,6 +35,7 @@ module operation_discrete_field
      procedure :: multiply_field => discrete_multiply_field
      procedure :: divide_field   => discrete_divide_field
      procedure :: raise          => discrete_raise
+     procedure :: transform      => discrete_transform
      procedure :: derivative     => discrete_derivative
      procedure :: partial        => discrete_partial
      procedure :: dot            => discrete_dot
@@ -67,6 +68,7 @@ module operation_discrete_field
    contains
      procedure :: inner_product         => discrete_inner_product
      procedure :: add_quadrature_points => discrete_add_quadrature_points
+     procedure :: integral              => discrete_integral
      procedure :: coordinate            => discrete_coordinate
      procedure :: unknown               => discrete_unknown
      procedure :: normal                => discrete_normal
@@ -204,6 +206,20 @@ contains
     error stop 'discrete_raise: its body is not written yet; the interface states only its contract'
 
   end subroutine discrete_raise
+
+  !=====================================================================!
+  ! Transforms this discrete field by a function of it at each point.
+  !=====================================================================!
+
+  pure subroutine discrete_transform(this, operation, bound)
+
+    class(discrete_field), intent(inout)        :: this
+    integer              , intent(in)           :: operation
+    real(dp)             , intent(in), optional :: bound
+
+    error stop 'discrete_transform: its body is not written yet; the interface states only its contract'
+
+  end subroutine discrete_transform
 
   !=====================================================================!
   ! The derivative of a discrete field along a coordinate, or along
@@ -350,6 +366,20 @@ contains
     class(discrete_manifold), intent(inout) :: this
 
   end subroutine discrete_add_quadrature_points
+
+  !=====================================================================!
+  ! The integral of integrand over the discrete manifold.
+  !=====================================================================!
+
+  impure function discrete_integral(this, integrand) result(total)
+
+    class(discrete_manifold), intent(in), target :: this
+    class(field)            , intent(in)         :: integrand
+    class(field)            , allocatable        :: total
+
+    error stop 'discrete_integral: its body is not written yet; the interface states only its contract'
+
+  end function discrete_integral
 
   !=====================================================================!
   ! A coordinate of the discrete manifold, by its name.

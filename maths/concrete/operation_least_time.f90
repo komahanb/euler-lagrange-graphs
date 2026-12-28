@@ -31,7 +31,7 @@ module operation_least_time
   use operation_sparse_matrix   , only : sparse_matrix
   use operation_continuous_field, only : continuous_field
   use operation_machine         , only : machine
-  use operation_lagrangian      , only : lagrangian, MULTIPLIERS, DESIGN, entries_interface
+  use operation_lagrangian      , only : lagrangian, assignment(=), MULTIPLIERS, DESIGN, entries_interface
   use operation_linear_solver   , only : linear_solver
 
   implicit none
@@ -496,7 +496,8 @@ contains
     class(field)      , intent(in)          :: solution, gradient
     class(field)      , allocatable         :: increment
     class(manifold)   , allocatable, target :: unisolvent_points
-    class(field)      , allocatable         :: nodal_solution, nodal_gradient, nodal_increment, nodal_problem
+    class(field)      , allocatable         :: nodal_solution, nodal_gradient, nodal_increment
+    class(lagrangian) , allocatable         :: nodal_problem
 
     unisolvent_points = problem % manifold % basis % unisolvent_points()
 
@@ -510,10 +511,7 @@ contains
     nodal_problem  = problem % restriction(unisolvent_points)
 
     ! Solved there by inner, and prolonged back
-    select type (nodal_problem)
-    class is (lagrangian)
-       nodal_increment = this % inner % solve(nodal_problem, nodal_solution, nodal_gradient)
-    end select
+    nodal_increment = this % inner % solve(nodal_problem, nodal_solution, nodal_gradient)
 
     increment = nodal_increment % prolongation(problem % manifold)
 

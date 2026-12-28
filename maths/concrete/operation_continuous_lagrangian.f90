@@ -85,10 +85,11 @@ contains
   ! solution.
   !=====================================================================!
 
-  impure function continuous_unknowns(this) result(solution)
+  impure function continuous_unknowns(this) result(unknowns)
 
     class(continuous_lagrangian), intent(in)  :: this
-    class(field)                , allocatable :: solution
+    class(field)                , allocatable :: unknowns
+    type(continuous_field)      , allocatable :: solution
     type(expression)            , allocatable :: formula(:)
     type(expression)                          :: multiplier, multiplied
     type(lagrangian_assembly)                 :: region
@@ -103,253 +104,250 @@ contains
 
     if (.not. (allocated(this % objective) .and. allocated(this % constraints))) error stop 'unknowns: only an objective with laws is written yet'
 
-    allocate(continuous_field :: solution)
+    allocate(solution)
     solution % manifold => this % manifold
 
-    select type (solution)
+    select type (objective => this % objective)
     class is (continuous_field)
 
-       select type (objective => this % objective)
-       class is (continuous_field)
+       if (objective % formula % root /= 0 .or. .not. allocated(objective % assembly % term)) &
+            & error stop 'unknowns: an objective that is not an integral is not written yet'
 
-          if (objective % formula % root /= 0 .or. .not. allocated(objective % assembly % term)) &
-               & error stop 'unknowns: an objective that is not an integral is not written yet'
+       select type (family => this % manifold % basis)
+       class is (polynomial)
 
-          select type (family => this % manifold % basis)
-          class is (polynomial)
+          num_laws  = size(this % constraints % laws)
+          num_terms = size(objective % assembly % term)
+          allocate(formula(num_laws + num_terms), fixed(num_laws), whole(num_laws))
+          whole = .false.
 
-             num_laws  = size(this % constraints % laws)
-             num_terms = size(objective % assembly % term)
-             allocate(formula(num_laws + num_terms), fixed(num_laws), whole(num_laws))
-             whole = .false.
+          ! The coordinates of the integrals and of the slices, and
+          ! what each term reads: the laws, then the integrands
+          regions: do item = 1, num_laws + 1
 
-             ! The coordinates of the integrals and of the slices, and
-             ! what each term reads: the laws, then the integrands
-             regions: do item = 1, num_laws + 1
+             region = objective % assembly
 
-                region = objective % assembly
+             law_region: if (item <= num_laws) then
 
-                law_region: if (item <= num_laws) then
-
-                   if (this % constraints % laws(item) % inequality) error stop 'unknowns: an inequality is not written yet'
-
-                   select type (slice => this % constraints % laws(item) % slice)
-                   class is (continuous_manifold)
-                      region = slice % assembly
-                   end select
-
-                   select type (equation => this % constraints % laws(item) % equation)
-                   class is (continuous_field)
-                      formula(item) = equation % formula
-                   end select
-
-                end if law_region
-
-                if (.not. allocated(region % coordinate)) cycle regions
-                if (item <= num_laws)                    whole(item) = all(region % line(:size(region % coordinate)) % first < region % line(:size(region % coordinate)) % last)
-
-                axes: do direction = 1, size(region % coordinate)
-
-                   associate (line => region % line(direction))
-
-                     if (line % first == line % last) cycle axes
-
-                     coordinates: if (allocated(solution % assembly % coordinate)) then
-                        if (any(solution % assembly % coordinate == region % coordinate(direction))) cycle axes
-                     end if coordinates
-
-                     call solution % assembly % add_coordinate(region % coordinate(direction), line % first, line % last, family % num_cells)
-
-                   end associate
-
-                end do axes
-             end do regions
-
-             integrands: do item = 1, num_terms
-                formula(num_laws + item) = objective % assembly % term(item) % integrand
-             end do integrands
-
-             ! The multipliers
-             select type (lambda => this % lambda)
-             class is (continuous_field)
-                multiplier = lambda % formula
-             end select
-
-             if (size(multiplier % variables()) /= num_laws) error stop 'unknowns: each law has a multiplier of its own'
-
-             if (.not. allocated(solution % assembly % coordinate)) allocate(solution % assembly % coordinate(0))
-
-             num_axes = size(solution % assembly % coordinate)
-             allocate(reads(0), highest(num_axes, 0), order(num_axes), law_order(num_axes, num_laws))
-
-             ! Every unknown but the multipliers, and the highest
-             ! order of its derivatives along each coordinate
-             readers: do item = 1, size(formula)
-
-                variable = formula(item) % variables()
-
-                variables: do place = 1, size(variable)
-
-                   if (formula(item) % node(1, variable(place)) == COORDINATE) cycle variables
-
-                   name   = formula(item) % unknown_name(variable(place))
-                   order  = formula(item) % orders(variable(place), solution % assembly % coordinate)
-                   serial = findloc(reads == name, .true., dim = 1)
-
-                   unknown_entry: if (serial == 0) then
-
-                      reads   = [reads, name]
-                      serial  = size(reads)
-                      highest = reshape([highest, order], [num_axes, serial])
-
-                   end if unknown_entry
-
-                   highest(:, serial) = max(highest(:, serial), order)
-
-                end do variables
-             end do readers
-
-             ! Each law fixes the unknown that it differentiates
-             ! most, or the one of most coordinates among equals. Two
-             ! laws over the whole manifold fix two unknowns, and the
-             ! law of the higher order is the first to take its own
-             fixed     = ''
-             law_order = 0
-
-             levels: do level = maxval([sum(highest, dim = 1), 0]), 0, -1
-                pairs: do item = 1, num_laws
-
-                   variable = formula(item) % variables()
-                   variable = pack(variable, formula(item) % node(1, variable) /= COORDINATE)
-
-                   if (maxval([(sum(formula(item) % orders(variable(place), solution % assembly % coordinate)), place = 1, size(variable))]) /= level) cycle pairs
-
-                   extent = -1
-
-                   derivatives: do place = 1, size(variable)
-
-                      name   = formula(item) % unknown_name(variable(place))
-                      order  = formula(item) % orders(variable(place), solution % assembly % coordinate)
-                      widest = count([(index(name(index(name, '('):), trim(solution % assembly % coordinate(direction))) > 0, direction = 1, num_axes)])
-
-                      if (whole(item) .and. (widest == 0 .or. any(whole .and. fixed == name .and. [(serial /= item, serial = 1, num_laws)]))) cycle derivatives
-                      if (sum(order) < sum(law_order(:, item)) .or. (sum(order) == sum(law_order(:, item)) .and. widest <= extent)) cycle derivatives
-
-                      law_order(:, item) = order
-                      extent             = widest
-                      fixed(item)        = name
-
-                   end do derivatives
-                end do pairs
-             end do levels
-
-             ! The degree and the continuity of every unknown
-             unknown_degree     = max(family % degree, 2 * highest - 1)
-             unknown_continuity = max(highest - 1, 0)
-
-             ! A law whose unknowns are all fixed by others fixes one
-             ! that no law does, as a constraint fixes its reaction.
-             ! That one takes the basis of the highest derivative in
-             ! the laws that read it
-             remaining_laws: do item = 1, num_laws
-
-                if (fixed(item) /= '') cycle remaining_laws
-
-                serial = findloc([(all(fixed /= reads(place)) .and. index(reads(place), '()') == 0, place = 1, size(reads))], .true., dim = 1)
-
-                if (serial == 0) error stop 'unknowns: a law has no unknown to fix'
-
-                fixed(item) = reads(serial)
-                order       = 0
-
-                reading_laws: do place = 1, num_laws
-
-                   variable = formula(place) % variables()
-
-                   if (any([(formula(place) % unknown_name(variable(direction)) == reads(serial), direction = 1, size(variable))])) &
-                        & order = max(order, law_order(:, place))
-
-                end do reading_laws
-
-                unknown_degree(:, serial)     = unknown_degree(:, serial) - order
-                unknown_continuity(:, serial) = max(order - 1, 0) - order
-
-             end do remaining_laws
-
-             variable = multiplier % variables()
-
-             multiplier_bases: do item = 1, num_laws
-
-                serial = findloc(reads == fixed(item), .true., dim = 1)
-                call solution % assembly % add_unknown(multiplier % unknown_name(variable(item)), &
-                     & unknown_degree(:, serial) - law_order(:, item), unknown_continuity(:, serial) - law_order(:, item))
-
-             end do multiplier_bases
-
-             allocate(solution % block(num_laws), source = MULTIPLIERS)
-
-             ! The states, which the laws fix, and then the design
-             blocks: do part = STATES, DESIGN
-                unknowns: do item = 1, size(reads)
-
-                   if (any(fixed == reads(item)) .neqv. part == STATES) cycle unknowns
-
-                   call solution % assembly % add_unknown(reads(item), unknown_degree(:, item), unknown_continuity(:, item))
-                   solution % block = [solution % block, part]
-
-                end do unknowns
-             end do blocks
-
-             ! The terms: the integrals, and each law with its
-             ! multiplier on its slice, a coordinate at a point fixed
-             integrals: do item = 1, num_terms
-
-                associate (term => objective % assembly % term(item), axes_of_term => size(objective % assembly % coordinate))
-                  call solution % assembly % add_term(term % integrand, pack(objective % assembly % coordinate, term % fixed(:axes_of_term)), &
-                       & pack(term % at(:axes_of_term), term % fixed(:axes_of_term)))
-                end associate
-
-             end do integrals
-
-             variable = multiplier % variables()
-
-             laws: do item = 1, num_laws
-
-                multiplied = expression()
-                call multiplied % append_leaf(UNKNOWN, multiplier % unknown_name(variable(item)))
-                call multiplied % combine(PRODUCT, formula(item))
-                region = lagrangian_assembly()
+                if (this % constraints % laws(item) % inequality) error stop 'unknowns: an inequality is not written yet'
 
                 select type (slice => this % constraints % laws(item) % slice)
                 class is (continuous_manifold)
                    region = slice % assembly
                 end select
 
-                ! A coordinate that the slice does not have is fixed at
-                ! its first point, since nothing in the term reads it
-                if (.not. allocated(region % coordinate)) allocate(region % coordinate(0))
+                select type (equation => this % constraints % laws(item) % equation)
+                class is (continuous_field)
+                   formula(item) = equation % formula
+                end select
 
-                point = [(all(region % coordinate /= solution % assembly % coordinate(direction)), direction = 1, size(solution % assembly % coordinate))]
-                call solution % assembly % add_term(multiplied, &
-                     & [character(len=NAME_LENGTH) :: pack(solution % assembly % coordinate, point), &
-                     &  pack(region % coordinate, region % line(:size(region % coordinate)) % first == region % line(:size(region % coordinate)) % last)], &
-                     & [pack(solution % assembly % line(:size(point)) % first, point), &
-                     &  pack(region % line(:size(region % coordinate)) % first, region % line(:size(region % coordinate)) % first == region % line(:size(region % coordinate)) % last)])
+             end if law_region
 
-             end do laws
+             if (.not. allocated(region % coordinate)) cycle regions
+             if (item <= num_laws)                    whole(item) = all(region % line(:size(region % coordinate)) % first < region % line(:size(region % coordinate)) % last)
 
-             solution % assembly % num_points = max(family % degree, 2 * maxval([highest, 0]) - 1) + 1
-             allocate(solution % numbers(solution % assembly % num_numbers), source = 0.0_dp)
+             axes: do direction = 1, size(region % coordinate)
 
-          class default
+                associate (line => region % line(direction))
 
-             error stop 'unknowns: only the polynomial basis is written yet'
+                  if (line % first == line % last) cycle axes
 
+                  coordinates: if (allocated(solution % assembly % coordinate)) then
+                     if (any(solution % assembly % coordinate == region % coordinate(direction))) cycle axes
+                  end if coordinates
+
+                  call solution % assembly % add_coordinate(region % coordinate(direction), line % first, line % last, family % num_cells)
+
+                end associate
+
+             end do axes
+          end do regions
+
+          integrands: do item = 1, num_terms
+             formula(num_laws + item) = objective % assembly % term(item) % integrand
+          end do integrands
+
+          ! The multipliers
+          select type (lambda => this % lambda)
+          class is (continuous_field)
+             multiplier = lambda % formula
           end select
+
+          if (size(multiplier % variables()) /= num_laws) error stop 'unknowns: each law has a multiplier of its own'
+
+          if (.not. allocated(solution % assembly % coordinate)) allocate(solution % assembly % coordinate(0))
+
+          num_axes = size(solution % assembly % coordinate)
+          allocate(reads(0), highest(num_axes, 0), order(num_axes), law_order(num_axes, num_laws))
+
+          ! Every unknown but the multipliers, and the highest
+          ! order of its derivatives along each coordinate
+          readers: do item = 1, size(formula)
+
+             variable = formula(item) % variables()
+
+             variables: do place = 1, size(variable)
+
+                if (formula(item) % node(1, variable(place)) == COORDINATE) cycle variables
+
+                name   = formula(item) % unknown_name(variable(place))
+                order  = formula(item) % orders(variable(place), solution % assembly % coordinate)
+                serial = findloc(reads == name, .true., dim = 1)
+
+                unknown_entry: if (serial == 0) then
+
+                   reads   = [reads, name]
+                   serial  = size(reads)
+                   highest = reshape([highest, order], [num_axes, serial])
+
+                end if unknown_entry
+
+                highest(:, serial) = max(highest(:, serial), order)
+
+             end do variables
+          end do readers
+
+          ! Each law fixes the unknown that it differentiates
+          ! most, or the one of most coordinates among equals. Two
+          ! laws over the whole manifold fix two unknowns, and the
+          ! law of the higher order is the first to take its own
+          fixed     = ''
+          law_order = 0
+
+          levels: do level = maxval([sum(highest, dim = 1), 0]), 0, -1
+             pairs: do item = 1, num_laws
+
+                variable = formula(item) % variables()
+                variable = pack(variable, formula(item) % node(1, variable) /= COORDINATE)
+
+                if (maxval([(sum(formula(item) % orders(variable(place), solution % assembly % coordinate)), place = 1, size(variable))]) /= level) cycle pairs
+
+                extent = -1
+
+                derivatives: do place = 1, size(variable)
+
+                   name   = formula(item) % unknown_name(variable(place))
+                   order  = formula(item) % orders(variable(place), solution % assembly % coordinate)
+                   widest = count([(index(name(index(name, '('):), trim(solution % assembly % coordinate(direction))) > 0, direction = 1, num_axes)])
+
+                   if (whole(item) .and. (widest == 0 .or. any(whole .and. fixed == name .and. [(serial /= item, serial = 1, num_laws)]))) cycle derivatives
+                   if (sum(order) < sum(law_order(:, item)) .or. (sum(order) == sum(law_order(:, item)) .and. widest <= extent)) cycle derivatives
+
+                   law_order(:, item) = order
+                   extent             = widest
+                   fixed(item)        = name
+
+                end do derivatives
+             end do pairs
+          end do levels
+
+          ! The degree and the continuity of every unknown
+          unknown_degree     = max(family % degree, 2 * highest - 1)
+          unknown_continuity = max(highest - 1, 0)
+
+          ! A law whose unknowns are all fixed by others fixes one
+          ! that no law does, as a constraint fixes its reaction.
+          ! That one takes the basis of the highest derivative in
+          ! the laws that read it
+          remaining_laws: do item = 1, num_laws
+
+             if (fixed(item) /= '') cycle remaining_laws
+
+             serial = findloc([(all(fixed /= reads(place)) .and. index(reads(place), '()') == 0, place = 1, size(reads))], .true., dim = 1)
+
+             if (serial == 0) error stop 'unknowns: a law has no unknown to fix'
+
+             fixed(item) = reads(serial)
+             order       = 0
+
+             reading_laws: do place = 1, num_laws
+
+                variable = formula(place) % variables()
+
+                if (any([(formula(place) % unknown_name(variable(direction)) == reads(serial), direction = 1, size(variable))])) &
+                     & order = max(order, law_order(:, place))
+
+             end do reading_laws
+
+             unknown_degree(:, serial)     = unknown_degree(:, serial) - order
+             unknown_continuity(:, serial) = max(order - 1, 0) - order
+
+          end do remaining_laws
+
+          variable = multiplier % variables()
+
+          multiplier_bases: do item = 1, num_laws
+
+             serial = findloc(reads == fixed(item), .true., dim = 1)
+             call solution % assembly % add_unknown(multiplier % unknown_name(variable(item)), &
+                  & unknown_degree(:, serial) - law_order(:, item), unknown_continuity(:, serial) - law_order(:, item))
+
+          end do multiplier_bases
+
+          allocate(solution % block(num_laws), source = MULTIPLIERS)
+
+          ! The states, which the laws fix, and then the design
+          blocks: do part = STATES, DESIGN
+             block_unknowns: do item = 1, size(reads)
+
+                if (any(fixed == reads(item)) .neqv. part == STATES) cycle block_unknowns
+
+                call solution % assembly % add_unknown(reads(item), unknown_degree(:, item), unknown_continuity(:, item))
+                solution % block = [solution % block, part]
+
+             end do block_unknowns
+          end do blocks
+
+          ! The terms: the integrals, and each law with its
+          ! multiplier on its slice, a coordinate at a point fixed
+          integrals: do item = 1, num_terms
+
+             associate (term => objective % assembly % term(item), axes_of_term => size(objective % assembly % coordinate))
+               call solution % assembly % add_term(term % integrand, pack(objective % assembly % coordinate, term % fixed(:axes_of_term)), &
+                    & pack(term % at(:axes_of_term), term % fixed(:axes_of_term)))
+             end associate
+
+          end do integrals
+
+          variable = multiplier % variables()
+
+          laws: do item = 1, num_laws
+
+             multiplied = expression()
+             call multiplied % append_leaf(UNKNOWN, multiplier % unknown_name(variable(item)))
+             call multiplied % combine(PRODUCT, formula(item))
+             region = lagrangian_assembly()
+
+             select type (slice => this % constraints % laws(item) % slice)
+             class is (continuous_manifold)
+                region = slice % assembly
+             end select
+
+             ! A coordinate that the slice does not have is fixed at
+             ! its first point, since nothing in the term reads it
+             if (.not. allocated(region % coordinate)) allocate(region % coordinate(0))
+
+             point = [(all(region % coordinate /= solution % assembly % coordinate(direction)), direction = 1, size(solution % assembly % coordinate))]
+             call solution % assembly % add_term(multiplied, &
+                  & [character(len=NAME_LENGTH) :: pack(solution % assembly % coordinate, point), &
+                  &  pack(region % coordinate, region % line(:size(region % coordinate)) % first == region % line(:size(region % coordinate)) % last)], &
+                  & [pack(solution % assembly % line(:size(point)) % first, point), &
+                  &  pack(region % line(:size(region % coordinate)) % first, region % line(:size(region % coordinate)) % first == region % line(:size(region % coordinate)) % last)])
+
+          end do laws
+
+          solution % assembly % num_points = max(family % degree, 2 * maxval([highest, 0]) - 1) + 1
+          allocate(solution % numbers(solution % assembly % num_numbers), source = 0.0_dp)
+
+       class default
+
+          error stop 'unknowns: only the polynomial basis is written yet'
 
        end select
 
     end select
+
+    call move_alloc(solution, unknowns)
 
   end function continuous_unknowns
 
@@ -362,21 +360,19 @@ contains
     class(continuous_lagrangian), intent(in)  :: this
     class(field)                , intent(in)  :: solution
     class(field)                , allocatable :: gradient
+    type(continuous_field)      , allocatable :: slope
     real(dp)                                  :: value
 
-    allocate(gradient, source = solution)
-
-    select type (gradient)
+    select type (solution)
     class is (continuous_field)
 
-       select type (solution)
-       class is (continuous_field)
-          call solution % assembly % evaluate(solution % numbers, value, gradient % numbers)
-       end select
-
-       gradient % integrated = .true.
+       allocate(slope, source = solution)
+       call solution % assembly % evaluate(solution % numbers, value, slope % numbers)
+       slope % integrated = .true.
 
     end select
+
+    call move_alloc(slope, gradient)
 
   end function continuous_partial
 
@@ -389,28 +385,24 @@ contains
     class(continuous_lagrangian), intent(in)  :: this
     class(field)                , intent(in)  :: solution, direction
     class(field)                , allocatable :: action
+    type(continuous_field)      , allocatable :: product
     type(sparse_matrix)                       :: matrix
     real(dp)                    , allocatable :: partial(:)
     real(dp)                                  :: value
 
-    allocate(action, source = direction)
-
-    select type (action)
+    select type (solution)
     class is (continuous_field)
 
-       select type (solution)
-       class is (continuous_field)
-
-          ! The kernel makes the second partials with the first
-          allocate(partial(size(solution % numbers)))
-          call solution % assembly % evaluate(solution % numbers, value, partial, matrix)
-
-       end select
-
-       action % numbers    = matrix % product(direction % values())
-       action % integrated = .true.
+       ! The kernel makes the second partials with the first
+       allocate(product, source = solution)
+       allocate(partial(size(solution % numbers)))
+       call solution % assembly % evaluate(solution % numbers, value, partial, matrix)
+       product % numbers    = matrix % product(direction % values())
+       product % integrated = .true.
 
     end select
+
+    call move_alloc(product, action)
 
   end function continuous_second_partial
 
@@ -617,6 +609,7 @@ contains
 
     class(continuous_lagrangian), intent(in)  :: this
     class(incidence_graph)      , allocatable :: graph
+    type(structure)             , allocatable :: places
     class(field)                , allocatable :: solution
     type(sparse_matrix)                       :: whole
     real(dp)                    , allocatable :: partial(:)
@@ -645,13 +638,12 @@ contains
     column   = whole % row
     entry    = [(int(item, int64), item = 1, size(row))]
     coupling = row /= column
-    allocate(structure :: graph)
+    allocate(places)
 
-    select type (graph)
-    class is (structure)
-       call graph % construct([row, pack(column, coupling)], [entry, pack(entry, coupling)], &
-            & [spread(1, 1, size(row)), spread(-1, 1, count(coupling))], part, part(row), int(DESIGN, int64))
-    end select
+    call places % construct([row, pack(column, coupling)], [entry, pack(entry, coupling)], &
+         & [spread(1, 1, size(row)), spread(-1, 1, count(coupling))], part, part(row), int(DESIGN, int64))
+
+    call move_alloc(places, graph)
 
   end function continuous_structure
 

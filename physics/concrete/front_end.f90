@@ -25,10 +25,10 @@ program front_end
   type(continuous_manifold)                        :: time, design
   type(continuous_lagrangian)                      :: physics
   class(manifold)            , allocatable, target :: whole, omega, omega_h, first, last, weights
-  class(lagrangian)          , allocatable         :: problem
+  class(lagrangian)          , allocatable         :: problem, nodal_problem
   class(residual)            , allocatable         :: motion, start, activation
   class(field)               , allocatable         :: instant, final, u, act, weight, lambda, nu, mu, kappa, misfit
-  class(field)               , allocatable         :: network, ending, solution, gradient, direction, action, nodal_field, nodal_solution, increment, nodal_problem
+  class(field)               , allocatable         :: network, ending, solution, gradient, direction, action, nodal_field, nodal_solution, increment
   real(dp)                                         :: amount
 
   ! The product of time and design, whose last instant tf is a design
@@ -91,13 +91,8 @@ program front_end
   ! The Lagrangian restricted, and its facts on the unisolvent points
   nodal_problem = problem % restriction(omega_h)
 
-  select type (nodal_problem)
-  class is (lagrangian)
-
-     gradient  = nodal_problem % partial(nodal_solution)
-     direction = gradient
-     action    = nodal_problem % second_partial(nodal_solution, direction)
-
-  end select
+  gradient  = nodal_problem % partial(nodal_solution)
+  direction = gradient
+  action    = nodal_problem % second_partial(nodal_solution, direction)
 
 end program front_end

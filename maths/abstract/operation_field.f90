@@ -277,6 +277,7 @@ module operation_field
 
      procedure(inner_product_interface)        , deferred :: inner_product
      procedure(add_quadrature_points_interface), deferred :: add_quadrature_points
+     procedure(integral_interface)             , deferred :: integral   ! of a field over it, a field without a coordinate
 
      ! The fields of the manifold, and the laws stated on it
      procedure(coordinate_interface), deferred :: coordinate   ! a coordinate, by its name
@@ -382,6 +383,7 @@ module operation_field
      procedure(field_interface)       , deferred        :: multiply_field       ! this = this * other
      procedure(field_interface)       , deferred        :: divide_field         ! this = this / other
      procedure(raise_interface)       , deferred        :: raise                ! this = this ** exponent
+     procedure(transform_interface)   , deferred        :: transform            ! this = a function of this
      procedure(derivative_interface)  , deferred        :: derivative           ! along one coordinate or several
      procedure(partial_interface)     , deferred        :: partial              ! in an unknown
      procedure(dot_interface)         , deferred        :: dot                  ! the products of the components, summed
@@ -468,6 +470,7 @@ module operation_field
      procedure, non_overridable :: multiply_field => residual_multiply_field   ! the equations, one by one
      procedure, non_overridable :: divide_field   => residual_divide_field     ! the equations, one by one
      procedure, non_overridable :: raise          => residual_raise            ! the equations, one by one
+     procedure, non_overridable :: transform      => residual_transform        ! the equations, one by one
      procedure, non_overridable :: derivative     => residual_derivative       ! the equations, one by one
      procedure, non_overridable :: partial        => residual_partial          ! the equations, one by one
      procedure, non_overridable :: dot            => residual_dot              ! the equations, one by one
@@ -568,6 +571,21 @@ module operation_field
        class(manifold), intent(inout) :: this
 
      end subroutine add_quadrature_points_interface
+
+     !----------------------------------------------------------------!
+     ! Interface for the integral of a field over the manifold: a field
+     ! without a coordinate, which is an objective.
+     !----------------------------------------------------------------!
+
+     impure function integral_interface(this, integrand) result(total)
+
+       import :: manifold, field
+
+       class(manifold), intent(in), target :: this
+       class(field)   , intent(in)         :: integrand
+       class(field)   , allocatable        :: total
+
+     end function integral_interface
 
      !----------------------------------------------------------------!
      ! Interface for a coordinate of the manifold, by its name.
@@ -858,6 +876,23 @@ module operation_field
        real(dp)    , intent(in)    :: exponent
 
      end subroutine raise_interface
+
+     !----------------------------------------------------------------!
+     ! Interface for a function of this field at each point: this =
+     ! operation(this), where operation is that of a node of an
+     ! expression, as SINE. bound is the second operand of GREATER, the
+     ! larger of this field and a number.
+     !----------------------------------------------------------------!
+
+     pure subroutine transform_interface(this, operation, bound)
+
+       import :: field, dp
+
+       class(field), intent(inout)        :: this
+       integer     , intent(in)           :: operation
+       real(dp)    , intent(in), optional :: bound
+
+     end subroutine transform_interface
 
      !----------------------------------------------------------------!
      ! Interface for the derivative of this field along a coordinate, or
@@ -1668,6 +1703,25 @@ contains
   end subroutine residual_raise
 
   !=====================================================================!
+  ! Transforms each equation by a function of it.
+  !=====================================================================!
+
+  pure subroutine residual_transform(this, operation, bound)
+
+    class(residual), intent(inout)        :: this
+    integer        , intent(in)           :: operation
+    real(dp)       , intent(in), optional :: bound
+    integer                               :: number
+
+    call this % refuse_inequality()
+
+    equations: do number = 1, size(this % laws)
+       call this % laws(number) % equation % transform(operation, bound)
+    end do equations
+
+  end subroutine residual_transform
+
+  !=====================================================================!
   ! Refuses an inequality: only a positive number keeps its sense, so
   ! its equation is neither multiplied by a field, nor divided by one,
   ! nor raised.
@@ -1692,22 +1746,20 @@ contains
     class(field)   , intent(in)           :: first
     class(field)   , intent(in), optional :: second, third, fourth
     class(field)   , allocatable          :: derivative
+    class(residual), allocatable          :: derivatives
     integer                               :: number
 
-    allocate(derivative, source = this)
+    allocate(derivatives, source = this)
 
-    select type (derivative)
-    class is (residual)
+    equations: do number = 1, size(this % laws)
 
-       equations: do number = 1, size(this % laws)
+       deallocate(derivatives % laws(number) % equation)
+       allocate(derivatives % laws(number) % equation, &
+            & source = this % laws(number) % equation % derivative(first, second, third, fourth))
 
-          deallocate(derivative % laws(number) % equation)
-          allocate(derivative % laws(number) % equation, &
-               & source = this % laws(number) % equation % derivative(first, second, third, fourth))
+    end do equations
 
-       end do equations
-
-    end select
+    call move_alloc(derivatives, derivative)
 
   end function residual_derivative
 
@@ -1721,21 +1773,19 @@ contains
     class(residual), intent(in)  :: this
     class(field)   , intent(in)  :: solution
     class(field)   , allocatable :: gradient
+    class(residual), allocatable :: partials
     integer                      :: number
 
-    allocate(gradient, source = this)
+    allocate(partials, source = this)
 
-    select type (gradient)
-    class is (residual)
+    equations: do number = 1, size(this % laws)
 
-       equations: do number = 1, size(this % laws)
+       deallocate(partials % laws(number) % equation)
+       allocate(partials % laws(number) % equation, source = this % laws(number) % equation % partial(solution))
 
-          deallocate(gradient % laws(number) % equation)
-          allocate(gradient % laws(number) % equation, source = this % laws(number) % equation % partial(solution))
+    end do equations
 
-       end do equations
-
-    end select
+    call move_alloc(partials, gradient)
 
   end function residual_partial
 
@@ -1749,35 +1799,37 @@ contains
     class(residual), intent(in)  :: this
     class(field)   , intent(in)  :: other
     class(field)   , allocatable :: product
+    class(residual), allocatable :: products
     integer                      :: number
 
     call this % refuse_inequality()
 
+    allocate(products, source = this)
+
     select type (other)
     class is (residual)
+
        if (size(this % laws) /= size(other % laws)) error stop 'residual: the laws are as many on both sides'
-    end select
 
-    allocate(product, source = this)
+       equation_pairs: do number = 1, size(this % laws)
 
-    select type (product)
-    class is (residual)
+          deallocate(products % laws(number) % equation)
+          allocate(products % laws(number) % equation, source = this % laws(number) % equation % dot(other % laws(number) % equation))
+
+       end do equation_pairs
+
+    class default
 
        equations: do number = 1, size(this % laws)
 
-          deallocate(product % laws(number) % equation)
-
-          select type (other)
-          class is (residual)
-             allocate(product % laws(number) % equation, &
-                  & source = this % laws(number) % equation % dot(other % laws(number) % equation))
-          class default
-             allocate(product % laws(number) % equation, source = this % laws(number) % equation % dot(other))
-          end select
+          deallocate(products % laws(number) % equation)
+          allocate(products % laws(number) % equation, source = this % laws(number) % equation % dot(other))
 
        end do equations
 
     end select
+
+    call move_alloc(products, product)
 
   end function residual_dot
 
@@ -1791,21 +1843,19 @@ contains
     class(residual), intent(in)  :: this
     class(field)   , intent(in)  :: solution
     class(field)   , allocatable :: value
+    class(residual), allocatable :: evaluated
     integer                      :: number
 
-    allocate(value, source = this)
+    allocate(evaluated, source = this)
 
-    select type (value)
-    class is (residual)
+    equations: do number = 1, size(this % laws)
 
-       equations: do number = 1, size(this % laws)
+       deallocate(evaluated % laws(number) % equation)
+       allocate(evaluated % laws(number) % equation, source = this % laws(number) % equation % value(solution))
 
-          deallocate(value % laws(number) % equation)
-          allocate(value % laws(number) % equation, source = this % laws(number) % equation % value(solution))
+    end do equations
 
-       end do equations
-
-    end select
+    call move_alloc(evaluated, value)
 
   end function residual_value
 

@@ -276,6 +276,7 @@ contains
     class(structure)      , intent(in)  :: this
     integer(int64)        , intent(in)  :: part
     class(incidence_graph), allocatable :: graph
+    type(structure)       , allocatable :: members
     integer(int64)                      :: serial_a(size(this % part_a)), serial_b(size(this % part_b)), item
     integer(int64)        , allocatable :: owned_a(:), owned_b(:)
     logical                             :: inside(size(this % role))
@@ -289,13 +290,12 @@ contains
     serial_a(owned_a) = [(item, item = 1, size(owned_a))]
     serial_b(owned_b) = [(item, item = 1, size(owned_b))]
     inside            = serial_a(this % member_a) > 0 .and. serial_b(this % member_b) > 0
-    allocate(structure :: graph)
+    allocate(members)
 
-    select type (graph)
-    class is (structure)
-       call graph % construct(pack(serial_a(this % member_a), inside), pack(serial_b(this % member_b), inside), &
-            & pack(this % role, inside), 0 * owned_a + 1, 0 * owned_b + 1, 1_int64)
-    end select
+    call members % construct(pack(serial_a(this % member_a), inside), pack(serial_b(this % member_b), inside), &
+         & pack(this % role, inside), 0 * owned_a + 1, 0 * owned_b + 1, 1_int64)
+
+    call move_alloc(members, graph)
 
   end function structure_inner
 

@@ -31,6 +31,7 @@ contains
     class(incidence_graph), intent(in)  :: problem
     class(hardware)       , intent(in)  :: machine
     class(incidence_graph), allocatable :: parted
+    type(structure)       , allocatable :: owned
     integer(int64)        , allocatable :: owner(:), owner_b(:), member_a(:), member_b(:), members(:)
     integer               , allocatable :: role(:)
     integer(int64)                      :: joint, item, num_incidences
@@ -63,12 +64,11 @@ contains
        end do incidences
     end do joints
 
-    allocate(structure :: parted)
+    allocate(owned)
 
-    select type (parted)
-    class is (structure)
-       call parted % construct(member_a, member_b, role, owner, owner_b, machine % num_parts())
-    end select
+    call owned % construct(member_a, member_b, role, owner, owner_b, machine % num_parts())
+
+    call move_alloc(owned, parted)
 
   end function partition
 

@@ -16,7 +16,7 @@ module operation_continuous_field
   use operation_discrete_field     , only : discrete_manifold, discrete_field
   use operation_lagrangian_assembly, only : lagrangian_assembly
   use operation_expression         , only : expression, NAME_LENGTH, ADDITION => SUM, MULTIPLICATION => PRODUCT, DIVISION => QUOTIENT, &
-       & UNKNOWN_NODE => UNKNOWN, COORDINATE_NODE => COORDINATE
+       & UNKNOWN_NODE => UNKNOWN, COORDINATE_NODE => COORDINATE, STEP => HEAVISIDE
 
   implicit none
 
@@ -43,6 +43,7 @@ module operation_continuous_field
      procedure :: multiply_field => continuous_multiply_field
      procedure :: divide_field   => continuous_divide_field
      procedure :: raise          => continuous_raise
+     procedure :: transform      => continuous_transform
      procedure :: derivative     => continuous_derivative
      procedure :: partial        => continuous_partial
      procedure :: dot            => continuous_dot
@@ -77,6 +78,7 @@ module operation_continuous_field
    contains
      procedure :: inner_product         => continuous_inner_product
      procedure :: add_quadrature_points => continuous_add_quadrature_points
+     procedure :: integral              => continuous_integral
      procedure :: coordinate            => continuous_coordinate
      procedure :: unknown               => continuous_unknown
      procedure :: normal                => continuous_normal
@@ -288,6 +290,37 @@ contains
   end subroutine continuous_raise
 
   !=====================================================================!
+  ! Transforms this continuous field by a function of it at each point.
+  ! The slope of a step is not read by a quadrature, so the step of an
+  ! unknown, a design among them, is refused.
+  !=====================================================================!
+
+  pure subroutine continuous_transform(this, operation, bound)
+
+    class(continuous_field), intent(inout)        :: this
+    integer                , intent(in)           :: operation
+    real(dp)               , intent(in), optional :: bound
+    type(expression)                              :: constant
+
+    if (this % formula % root == 0) error stop 'continuous_transform: only a function of a formula is written yet'
+
+    steps: if (operation == STEP) then
+       if (any(this % formula % node(1, this % formula % variables()) /= COORDINATE_NODE)) &
+            & error stop 'heaviside: the step of an unknown has no slope that a quadrature reads'
+    end if steps
+
+    operands: if (present(bound)) then
+
+       call constant % append_number(bound)
+       call this % formula % combine(operation, constant)
+
+    else
+       call this % formula % transform(operation)
+    end if operands
+
+  end subroutine continuous_transform
+
+  !=====================================================================!
   ! The derivative of a continuous field along a coordinate, or along
   ! several.
   !=====================================================================!
@@ -297,36 +330,32 @@ contains
     class(continuous_field), intent(in)           :: this
     class(field)           , intent(in)           :: first
     class(field)           , intent(in), optional :: second, third, fourth
-    class(field)           , allocatable          :: derivative, higher
+    class(field)           , allocatable          :: derivative
+    type(continuous_field) , allocatable          :: slope
 
     if (this % formula % root == 0) error stop 'continuous_derivative: only that of a formula is written yet'
 
-    allocate(derivative, source = this)
-
-    select type (derivative)
+    select type (first)
     class is (continuous_field)
 
-       select type (first)
-       class is (continuous_field)
+       if (first % formula % root == 0) error stop 'continuous_derivative: a derivative is taken along a coordinate'
 
-          if (first % formula % root == 0) error stop 'continuous_derivative: a derivative is taken along a coordinate'
+       associate (node => first % formula % node(:, first % formula % root))
 
-          associate (node => first % formula % node(:, first % formula % root))
+         if (node(1) /= COORDINATE_NODE) error stop 'continuous_derivative: a derivative is taken along a coordinate'
 
-            if (node(1) /= COORDINATE_NODE) error stop 'continuous_derivative: a derivative is taken along a coordinate'
+         allocate(slope, source = this)
+         call slope % formula % differentiate(first % formula % name(node(2)))
 
-            call derivative % formula % differentiate(first % formula % name(node(2)))
-
-          end associate
-
-       end select
+       end associate
 
     end select
 
-    if (.not. present(second)) return
-
-    allocate(higher, source = derivative % derivative(second, third, fourth))
-    call move_alloc(higher, derivative)
+    orders: if (present(second)) then
+       allocate(derivative, source = slope % derivative(second, third, fourth))
+    else
+       call move_alloc(slope, derivative)
+    end if orders
 
   end function continuous_derivative
 
@@ -370,48 +399,46 @@ contains
     class(continuous_field), intent(in)  :: this
     class(field)           , intent(in)  :: solution
     class(field)           , allocatable :: value
+    type(continuous_field) , allocatable :: evaluated
     real(dp)                             :: number
     integer                              :: range(2)
 
-    allocate(value, mold = this)
-    value % manifold => this % manifold
+    allocate(evaluated)
+    evaluated % manifold => this % manifold
 
     select type (solution)
     class is (continuous_field)
 
-       select type (value)
-       class is (continuous_field)
+       field_kind: if (allocated(this % assembly % term)) then
 
-          field_kind: if (allocated(this % assembly % term)) then
+          if (this % formula % root /= 0) error stop 'continuous_value: that of an integral and a formula together is not written yet'
 
-             if (this % formula % root /= 0) error stop 'continuous_value: that of an integral and a formula together is not written yet'
+          ! The terms of this field, on the bases of the solution
+          evaluated % assembly = solution % assembly
 
-             ! The terms of this field, on the bases of the solution
-             value % assembly = solution % assembly
+          if (allocated(evaluated % assembly % term)) deallocate(evaluated % assembly % term)
 
-             if (allocated(value % assembly % term)) deallocate(value % assembly % term)
+          call evaluated % add(this)
+          call evaluated % assembly % evaluate(solution % numbers, number)
+          evaluated % numbers = [number]
 
-             call value % add(this)
-             call value % assembly % evaluate(solution % numbers, number)
-             value % numbers = [number]
+       else
 
-          else
+          if (this % formula % node(1, this % formula % root) /= UNKNOWN_NODE) &
+               & error stop 'continuous_value: that of a formula is not written yet; an unknown and an integral have one'
 
-             if (this % formula % node(1, this % formula % root) /= UNKNOWN_NODE) &
-                  & error stop 'continuous_value: that of a formula is not written yet; an unknown and an integral have one'
+          range               = solution % assembly % numbers(this % formula % unknown_name(this % formula % root))
+          evaluated % numbers = solution % numbers(range(1):range(2))
 
-             range           = solution % assembly % numbers(this % formula % unknown_name(this % formula % root))
-             value % numbers = solution % numbers(range(1):range(2))
-
-          end if field_kind
-
-       end select
+       end if field_kind
 
     class default
 
        error stop 'continuous_value: the values of a continuous field are those of a continuous one'
 
     end select
+
+    call move_alloc(evaluated, value)
 
   end function continuous_value
 
@@ -544,6 +571,7 @@ contains
     class(continuous_field), intent(in)         :: this
     class(manifold)        , intent(in), target :: omega
     class(field)           , allocatable        :: mapped
+    type(discrete_field)   , allocatable        :: nodal_field
 
     if (.not. allocated(this % numbers)) error stop 'continuous_restriction: that of an expression is not written yet'
 
@@ -553,22 +581,19 @@ contains
        if (omega % family % number_of_basis_functions() /= this % manifold % basis % number_of_basis_functions()) &
             & error stop 'continuous_restriction: that onto the points of another basis is not written yet'
 
-       allocate(discrete_field :: mapped)
-       mapped % manifold => omega
+       allocate(nodal_field)
+       nodal_field % manifold => omega
 
-       select type (mapped)
-       class is (discrete_field)
-
-          allocate(mapped % origin, source = this)
-          mapped % numbers = this % numbers
-
-       end select
+       allocate(nodal_field % origin, source = this)
+       nodal_field % numbers = this % numbers
 
     class default
 
        error stop 'continuous_restriction: that onto a continuous manifold is not written yet'
 
     end select
+
+    call move_alloc(nodal_field, mapped)
 
   end function continuous_restriction
 
@@ -665,6 +690,44 @@ contains
   end subroutine continuous_add_quadrature_points
 
   !=====================================================================!
+  ! The integral of integrand over the continuous manifold. It keeps the
+  ! integrand and the lines that it is integrated on.
+  !=====================================================================!
+
+  impure function continuous_integral(this, integrand) result(total)
+
+    class(continuous_manifold), intent(in), target :: this
+    class(field)              , intent(in)         :: integrand
+    class(field)              , allocatable        :: total
+    type(continuous_field)    , allocatable        :: functional
+
+    allocate(functional)
+    functional % manifold => this
+    functional % assembly = this % assembly
+
+    if (.not. allocated(functional % assembly % coordinate)) allocate(functional % assembly % coordinate(0))
+
+    select type (integrand)
+    class is (continuous_field)
+
+       if (integrand % formula % root == 0) error stop 'integral: only that of a formula is written yet'
+
+       associate (first => this % assembly % line(:size(functional % assembly % coordinate)) % first, &
+            &     last  => this % assembly % line(:size(functional % assembly % coordinate)) % last)
+         call functional % assembly % add_term(integrand % formula, pack(functional % assembly % coordinate, first == last), pack(first, first == last))
+       end associate
+
+    class default
+
+       error stop 'integral: over a continuous manifold, only that of a continuous field is written yet'
+
+    end select
+
+    call move_alloc(functional, total)
+
+  end function continuous_integral
+
+  !=====================================================================!
   ! A coordinate of the continuous manifold, by its name.
   !=====================================================================!
 
@@ -673,14 +736,12 @@ contains
     class(continuous_manifold), intent(in), target :: this
     character(len=*)          , intent(in)         :: name
     class(field)              , allocatable        :: coordinate
+    type(continuous_field)    , allocatable        :: argument
 
-    allocate(continuous_field :: coordinate)
-    coordinate % manifold => this
-
-    select type (coordinate)
-    class is (continuous_field)
-       call coordinate % formula % append_leaf(COORDINATE_NODE, name)
-    end select
+    allocate(argument)
+    argument % manifold => this
+    call argument % formula % append_leaf(COORDINATE_NODE, name)
+    call move_alloc(argument, coordinate)
 
   end function continuous_coordinate
 
@@ -696,6 +757,7 @@ contains
     character(len=*)          , intent(in)           :: name
     integer                   , intent(in), optional :: num_components
     class(field)              , allocatable          :: unknown
+    type(continuous_field)    , allocatable          :: symbol
     character(len=NAME_LENGTH)                       :: arguments
     integer                                          :: direction
 
@@ -724,13 +786,10 @@ contains
 
     end if coordinates
 
-    allocate(continuous_field :: unknown)
-    unknown % manifold => this
-
-    select type (unknown)
-    class is (continuous_field)
-       call unknown % formula % append_leaf(UNKNOWN_NODE, name // '(' // trim(arguments(2:)) // ')')
-    end select
+    allocate(symbol)
+    symbol % manifold => this
+    call symbol % formula % append_leaf(UNKNOWN_NODE, name // '(' // trim(arguments(2:)) // ')')
+    call move_alloc(symbol, unknown)
 
   end function continuous_unknown
 
@@ -786,15 +845,16 @@ contains
     class(continuous_manifold), intent(in)  :: this
     class(field)              , intent(in)  :: equation
     class(manifold)           , allocatable :: slice
+    type(continuous_manifold) , allocatable :: portion
     type(expression)                        :: formula
     integer                   , allocatable :: variable(:)
     real(dp)                                :: height(3), root
     integer                                 :: item, num_laws, direction
     logical                                 :: inequality
 
-    allocate(slice, source = this)
+    allocate(portion, source = this)
 
-    if (allocated(slice % equation)) deallocate(slice % equation)
+    if (allocated(portion % equation)) deallocate(portion % equation)
 
     num_laws = 1
 
@@ -802,69 +862,66 @@ contains
     class is (residual)
        num_laws = size(equation % laws)
     class default
-       allocate(slice % equation, source = equation)
+       allocate(portion % equation, source = equation)
     end select
 
-    select type (slice)
-    class is (continuous_manifold)
+    laws: do item = 1, num_laws
 
-       laws: do item = 1, num_laws
+       inequality = .false.
 
-          inequality = .false.
+       select type (equation)
+       class is (residual)
 
-          select type (equation)
-          class is (residual)
+          inequality = equation % laws(item) % inequality
 
-             inequality = equation % laws(item) % inequality
-
-             select type (left => equation % laws(item) % equation)
-             class is (continuous_field)
-                formula = left % formula
-             end select
-
+          select type (left => equation % laws(item) % equation)
           class is (continuous_field)
-             formula = equation % formula
+             formula = left % formula
           end select
 
-          variable = formula % variables()
+       class is (continuous_field)
+          formula = equation % formula
+       end select
 
-          if (size(variable) /= 1) error stop 'continuous_slice: that by an equation of several variables is not written yet'
-          if (formula % node(1, variable(1)) /= COORDINATE_NODE) error stop 'continuous_slice: that by an unknown is not written yet'
+       variable = formula % variables()
 
-          call formula % evaluate(reshape([0.0_dp, 1.0_dp, 2.0_dp], [3, 1]), height)
+       if (size(variable) /= 1) error stop 'continuous_slice: that by an equation of several variables is not written yet'
+       if (formula % node(1, variable(1)) /= COORDINATE_NODE) error stop 'continuous_slice: that by an unknown is not written yet'
 
-          if (height(1) == height(2)) error stop 'continuous_slice: the equation does not change along its coordinate'
+       call formula % evaluate(reshape([0.0_dp, 1.0_dp, 2.0_dp], [3, 1]), height)
 
-          if (abs(height(3) - 2.0_dp * height(2) + height(1)) > 8.0_dp * epsilon(1.0_dp) * maxval(abs(height))) &
-               & error stop 'continuous_slice: that by an equation that is not linear is not written yet'
+       if (height(1) == height(2)) error stop 'continuous_slice: the equation does not change along its coordinate'
 
-          root      = height(1) / (height(1) - height(2))
-          direction = 0
+       if (abs(height(3) - 2.0_dp * height(2) + height(1)) > 8.0_dp * epsilon(1.0_dp) * maxval(abs(height))) &
+            & error stop 'continuous_slice: that by an equation that is not linear is not written yet'
 
-          if (allocated(slice % assembly % coordinate)) &
-               & direction = findloc(slice % assembly % coordinate == formula % unknown_name(variable(1)), .true., dim = 1)
+       root      = height(1) / (height(1) - height(2))
+       direction = 0
 
-          line_entry: if (direction == 0) then
+       if (allocated(portion % assembly % coordinate)) &
+            & direction = findloc(portion % assembly % coordinate == formula % unknown_name(variable(1)), .true., dim = 1)
 
-             call slice % assembly % add_coordinate(formula % unknown_name(variable(1)), -huge(1.0_dp), huge(1.0_dp), 1)
-             direction = size(slice % assembly % coordinate)
+       line_entry: if (direction == 0) then
 
-          end if line_entry
+          call portion % assembly % add_coordinate(formula % unknown_name(variable(1)), -huge(1.0_dp), huge(1.0_dp), 1)
+          direction = size(portion % assembly % coordinate)
 
-          associate (line => slice % assembly % line(direction))
+       end if line_entry
 
-            if (.not. inequality .and. (root < line % first .or. root > line % last)) &
-                 & error stop 'continuous_slice: the equation is zero nowhere on the manifold'
+       associate (line => portion % assembly % line(direction))
 
-            if (.not. inequality .or. height(2) < height(1)) line % first = max(line % first, root)
-            if (.not. inequality .or. height(2) > height(1)) line % last  = min(line % last, root)
-            if (line % first > line % last) error stop 'continuous_slice: no point satisfies the laws'
+         if (.not. inequality .and. (root < line % first .or. root > line % last)) &
+              & error stop 'continuous_slice: the equation is zero nowhere on the manifold'
 
-          end associate
+         if (.not. inequality .or. height(2) < height(1)) line % first = max(line % first, root)
+         if (.not. inequality .or. height(2) > height(1)) line % last  = min(line % last, root)
+         if (line % first > line % last) error stop 'continuous_slice: no point satisfies the laws'
 
-       end do laws
+       end associate
 
-    end select
+    end do laws
+
+    call move_alloc(portion, slice)
 
   end function continuous_slice
 

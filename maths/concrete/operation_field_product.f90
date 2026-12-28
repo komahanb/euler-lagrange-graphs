@@ -23,8 +23,10 @@ contains
 
   module impure function field_product(left, right) result(product)
 
-    class(field), intent(in)  :: left, right
-    class(field), allocatable :: product, law, multiplier
+    class(field)     , intent(in)  :: left, right
+    class(field)     , allocatable :: product, multiplier
+    class(residual)  , allocatable :: law
+    class(lagrangian), allocatable :: term
 
     kinds: if (is_law(left) .neqv. is_law(right)) then
 
@@ -33,32 +35,25 @@ contains
 
        order: if (is_law(right)) then
 
-          allocate(law, source = right)
+          law = right
           allocate(multiplier, source = left)
 
        else
 
-          allocate(law, source = left)
+          law = left
           allocate(multiplier, source = right)
 
        end if order
 
        select type (law)
        class is (continuous_residual)
-          allocate(continuous_lagrangian :: product)
+          allocate(continuous_lagrangian :: term)
        class default
-          allocate(discrete_lagrangian :: product)
+          allocate(discrete_lagrangian :: term)
        end select
 
-       select type (product)
-       class is (lagrangian)
-
-          select type (law)
-          class is (residual)
-             call product % construct(law, multiplier)
-          end select
-
-       end select
+       call term % construct(law, multiplier)
+       call move_alloc(term, product)
 
     else if (is_lagrangian(right) .and. .not. is_lagrangian(left)) then
 
