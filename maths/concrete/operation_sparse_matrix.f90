@@ -240,7 +240,9 @@ contains
   !=====================================================================!
   ! Orders the columns: from a column of least neighbours, each one's
   ! neighbours follow it, those of least neighbours first, and the whole
-  ! is then reversed. The pattern of the matrix is symmetric.
+  ! is then reversed. A column that couples with far more than others,
+  ! as that of a design with every instant, joins all of them, so it is
+  ! left to the end. The pattern of the matrix is symmetric.
   !=====================================================================!
 
   pure subroutine order_columns(this)
@@ -251,9 +253,11 @@ contains
     integer                             :: head, tail, item, column, entry, start, least, trial, current, opening
 
     degree = this % first(2:) - this % first(:this % num_rows)
-    placed = .false.
-    head   = 1
-    tail   = 0
+    placed = degree > 2 * sqrt(real(this % num_rows, dp))
+    tail   = count(placed)
+    head   = tail + 1
+
+    next(:tail) = pack([(column, column = 1, this % num_rows)], placed)
 
     fill: do while (tail < this % num_rows)
 

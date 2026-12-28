@@ -27,7 +27,7 @@ program forced_oscillator
 
   real(dp)                 , parameter           :: final_time = 6.0_dp      ! where the line of time ends
   real(dp)                 , parameter           :: forcing    = 2.5_dp      ! the frequency w
-  real(dp)                 , parameter           :: step       = 1.0e-3_dp   ! of the difference in w
+  real(dp)                 , parameter           :: increment  = 1.0e-3_dp   ! of the difference in w
   type(continuous_manifold)                      :: time, design
   class(manifold)          , allocatable, target :: positive, omega, first
   class(field)             , allocatable         :: instant, u, frequency, lambda, nu, mu, kappa, objective, z, amount
@@ -59,7 +59,7 @@ program forced_oscillator
      L = objective + lambda * omega % residual(u % derivative(instant, instant) + u - field_sine(frequency * instant)) &
           & + nu * first % residual(u) + mu * first % residual(u % derivative(instant)) + kappa * design % residual(frequency - forcing)
 
-     slope = (8 * (exact(choice, forcing + step) - exact(choice, forcing - step)) - exact(choice, forcing + 2 * step) + exact(choice, forcing - 2 * step)) / (12 * step)
+     slope = (8 * (exact(choice, forcing + increment) - exact(choice, forcing - increment)) - exact(choice, forcing + 2 * increment) + exact(choice, forcing - 2 * increment)) / (12 * increment)
 
      degrees: do degree = 3, 5
         levels: do level = 1, 3
@@ -98,23 +98,25 @@ program forced_oscillator
 contains
 
   !=====================================================================!
-  ! The objective of the exact motion at a frequency.
+  ! The objective of the exact motion at a frequency. The motion is a
+  ! forced part, sin(w t), and a free part, sin(t), so the objective is
+  ! made of the integrals of their squares and of their product.
   !=====================================================================!
 
-  pure real(dp) function exact(choice, rate)
+  pure real(dp) function exact(choice, frequency_value)
 
     integer , intent(in) :: choice
-    real(dp), intent(in) :: rate
-    real(dp)             :: forcing_square, motion_square, mixed
+    real(dp), intent(in) :: frequency_value
+    real(dp)             :: forced_square, free_square, forced_free_product
 
-    forcing_square = final_time / 2 - sin(2 * rate * final_time) / (4 * rate)
-    motion_square  = final_time / 2 - sin(2 * final_time) / 4
-    mixed          = sin((rate - 1) * final_time) / (2 * (rate - 1)) - sin((rate + 1) * final_time) / (2 * (rate + 1))
+    forced_square       = final_time / 2 - sin(2 * frequency_value * final_time) / (4 * frequency_value)
+    free_square         = final_time / 2 - sin(2 * final_time) / 4
+    forced_free_product = sin((frequency_value - 1) * final_time) / (2 * (frequency_value - 1)) - sin((frequency_value + 1) * final_time) / (2 * (frequency_value + 1))
 
     square: if (choice == 1) then
-       exact = (forcing_square - 2 * rate * mixed + rate ** 2 * motion_square) / (1 - rate ** 2) ** 2
+       exact = (forced_square - 2 * frequency_value * forced_free_product + frequency_value ** 2 * free_square) / (1 - frequency_value ** 2) ** 2
     else
-       exact = (forcing_square - rate * mixed) / (1 - rate ** 2)
+       exact = (forced_square - frequency_value * forced_free_product) / (1 - frequency_value ** 2)
     end if square
 
   end function exact

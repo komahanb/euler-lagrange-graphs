@@ -96,8 +96,9 @@ contains
     integer                     , allocatable :: variable(:)
     character(len=NAME_LENGTH)  , allocatable :: reads(:)
     integer                     , allocatable :: highest(:,:), order(:), law_order(:,:)
-    logical                     , allocatable :: point(:)
-    integer                                   :: item, place, direction, part, serial, extent, widest, num_laws, num_terms, num_axes
+    integer                     , allocatable :: unknown_degree(:,:), unknown_continuity(:,:)
+    logical                     , allocatable :: point(:), whole(:)
+    integer                                   :: item, place, direction, part, serial, level, extent, widest, num_laws, num_terms, num_axes
 
     if (.not. (allocated(this % J) .and. allocated(this % r))) error stop 'unknowns: only an objective with laws is written yet'
 
@@ -118,7 +119,8 @@ contains
 
              num_laws  = size(this % r % laws)
              num_terms = size(J % assembly % term)
-             allocate(formula(num_laws + num_terms), fixed(num_laws))
+             allocate(formula(num_laws + num_terms), fixed(num_laws), whole(num_laws))
+             whole = .false.
 
              ! The coordinates of the integrals and of the slices, and
              ! what each term reads: the laws, then the integrands
@@ -143,6 +145,7 @@ contains
                 end if law_region
 
                 if (.not. allocated(region % coordinate)) cycle regions
+                if (item <= num_laws)                    whole(item) = all(region % line(:size(region % coordinate)) % first < region % line(:size(region % coordinate)) % last)
 
                 axes: do direction = 1, size(region % coordinate)
 
@@ -205,36 +208,82 @@ contains
                 end do each_read
              end do readers
 
-             pairs: do item = 1, num_laws
+             ! Each law fixes the unknown that it differentiates
+             ! most, or the one of most coordinates among equals. Two
+             ! laws over the whole manifold fix two unknowns, and the
+             ! law of the higher order is the first to take its own
+             fixed     = ''
+             law_order = 0
 
-                variable           = formula(item) % variables()
-                law_order(:, item) = 0
-                extent             = -1
+             levels: do level = maxval([sum(highest, dim = 1), 0]), 0, -1
+                pairs: do item = 1, num_laws
 
-                ! The law fixes the unknown that it differentiates most,
-                ! or the one of most coordinates among equals
-                derivatives: do place = 1, size(variable)
+                   variable = formula(item) % variables()
+                   variable = pack(variable, formula(item) % node(1, variable) /= COORDINATE)
 
-                   if (formula(item) % node(1, variable(place)) == COORDINATE) cycle derivatives
+                   if (maxval([(sum(formula(item) % orders(variable(place), z % assembly % coordinate)), place = 1, size(variable))]) /= level) cycle pairs
 
-                   name   = formula(item) % unknown_name(variable(place))
-                   order  = formula(item) % orders(variable(place), z % assembly % coordinate)
-                   widest = count([(index(name(index(name, '('):), trim(z % assembly % coordinate(direction))) > 0, direction = 1, num_axes)])
+                   extent = -1
 
-                   if (sum(order) < sum(law_order(:, item)) .or. (sum(order) == sum(law_order(:, item)) .and. widest <= extent)) cycle derivatives
+                   derivatives: do place = 1, size(variable)
 
-                   law_order(:, item) = order
-                   extent             = widest
-                   fixed(item)        = name
+                      name   = formula(item) % unknown_name(variable(place))
+                      order  = formula(item) % orders(variable(place), z % assembly % coordinate)
+                      widest = count([(index(name(index(name, '('):), trim(z % assembly % coordinate(direction))) > 0, direction = 1, num_axes)])
 
-                end do derivatives
+                      if (whole(item) .and. (widest == 0 .or. any(whole .and. fixed == name .and. [(serial /= item, serial = 1, num_laws)]))) cycle derivatives
+                      if (sum(order) < sum(law_order(:, item)) .or. (sum(order) == sum(law_order(:, item)) .and. widest <= extent)) cycle derivatives
 
-                variable = multiplier % variables()
-                serial   = findloc(reads == fixed(item), .true., dim = 1)
+                      law_order(:, item) = order
+                      extent             = widest
+                      fixed(item)        = name
+
+                   end do derivatives
+                end do pairs
+             end do levels
+
+             ! The degree and the continuity of every unknown
+             unknown_degree     = max(family % degree, 2 * highest - 1)
+             unknown_continuity = max(highest - 1, 0)
+
+             ! A law whose unknowns are all fixed by others fixes one
+             ! that no law does, as a constraint fixes its reaction.
+             ! That one takes the basis of the highest derivative in
+             ! the laws that read it
+             remaining: do item = 1, num_laws
+
+                if (fixed(item) /= '') cycle remaining
+
+                serial = findloc([(all(fixed /= reads(place)) .and. index(reads(place), '()') == 0, place = 1, size(reads))], .true., dim = 1)
+
+                if (serial == 0) error stop 'unknowns: a law has no unknown to fix'
+
+                fixed(item) = reads(serial)
+                order       = 0
+
+                reading_laws: do place = 1, num_laws
+
+                   variable = formula(place) % variables()
+
+                   if (any([(formula(place) % unknown_name(variable(direction)) == reads(serial), direction = 1, size(variable))])) &
+                        & order = max(order, law_order(:, place))
+
+                end do reading_laws
+
+                unknown_degree(:, serial)     = unknown_degree(:, serial) - order
+                unknown_continuity(:, serial) = max(order - 1, 0) - order
+
+             end do remaining
+
+             variable = multiplier % variables()
+
+             multiplier_bases: do item = 1, num_laws
+
+                serial = findloc(reads == fixed(item), .true., dim = 1)
                 call z % assembly % add_unknown(multiplier % unknown_name(variable(item)), &
-                     & max(family % degree, 2 * highest(:, serial) - 1) - law_order(:, item), max(highest(:, serial) - 1, 0) - law_order(:, item))
+                     & unknown_degree(:, serial) - law_order(:, item), unknown_continuity(:, serial) - law_order(:, item))
 
-             end do pairs
+             end do multiplier_bases
 
              allocate(z % block(num_laws), source = MULTIPLIERS)
 
@@ -244,7 +293,7 @@ contains
 
                    if (any(fixed == reads(item)) .neqv. part == STATES) cycle unknowns
 
-                   call z % assembly % add_unknown(reads(item), max(family % degree, 2 * highest(:, item) - 1), max(highest(:, item) - 1, 0))
+                   call z % assembly % add_unknown(reads(item), unknown_degree(:, item), unknown_continuity(:, item))
                    z % block = [z % block, part]
 
                 end do unknowns

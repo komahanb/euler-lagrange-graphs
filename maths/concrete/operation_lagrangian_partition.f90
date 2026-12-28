@@ -33,19 +33,34 @@ contains
     class(incidence_graph), allocatable :: parted
     integer(int64)        , allocatable :: owner(:), owner_b(:), member_a(:), member_b(:), members(:)
     integer               , allocatable :: role(:)
-    integer(int64)                      :: joint, item
+    integer(int64)                      :: joint, item, num_incidences
 
     call this % owners(problem, machine, owner)
-    allocate(owner_b(problem % count(GRAPH_SIDE_B)), member_a(0), member_b(0), role(0))
+    allocate(owner_b(problem % count(GRAPH_SIDE_B)))
+
+    ! The incidences are counted, and then taken
+    num_incidences = 0
+
+    counts: do joint = 1, size(owner_b)
+       num_incidences = num_incidences + size(problem % incident(GRAPH_SIDE_B, joint))
+    end do counts
+
+    allocate(member_a(num_incidences), member_b(num_incidences), role(num_incidences))
+    num_incidences = 0
 
     joints: do joint = 1, size(owner_b)
 
        members        = problem % incident(GRAPH_SIDE_B, joint)
        owner_b(joint) = owner(members(1))
-       member_a       = [member_a, members]
-       member_b       = [member_b, 0 * members + joint]
-       role           = [role, (problem % incidence_role(GRAPH_SIDE_B, joint, members(item)), item = 1, size(members))]
 
+       incidences: do item = 1, size(members)
+
+          num_incidences           = num_incidences + 1
+          member_a(num_incidences) = members(item)
+          member_b(num_incidences) = joint
+          role(num_incidences)     = problem % incidence_role(GRAPH_SIDE_B, joint, members(item))
+
+       end do incidences
     end do joints
 
     allocate(structure :: parted)

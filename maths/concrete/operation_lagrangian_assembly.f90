@@ -283,6 +283,7 @@ contains
       real(dp)             , intent(inout), optional :: partial(:)
       type(sparse_matrix)  , intent(inout), optional :: second_partials
       integer              , allocatable             :: variable(:), orders(:,:), reads(:)
+      real(dp)             , allocatable             :: derivatives(:,:,:)
       integer                                        :: cell(NUM_AXES), count(NUM_AXES)
       integer                                        :: direction, row, serial
 
@@ -324,28 +325,31 @@ contains
 
          end do places
 
-         call add_cell(term, reads, orders, cell, value, partial, second_partials)
+         call add_cell(term, reads, orders, cell, derivatives, value, partial, second_partials)
 
       end do cells
 
     end subroutine add
 
     !===================================================================!
-    ! Adds the integral of a term over one cell.
+    ! Adds the integral of a term over one cell. All cells are equal, so
+    ! the derivatives of the functions at the points of the first cell
+    ! are those of every cell.
     !===================================================================!
 
-    pure subroutine add_cell(term, reads, orders, cell, value, partial, second_partials)
+    pure subroutine add_cell(term, reads, orders, cell, derivatives, value, partial, second_partials)
 
-      type(lagrangian_term), intent(in)              :: term
-      integer              , intent(in)              :: reads(:), orders(:,:), cell(NUM_AXES)
-      real(dp)             , intent(inout)           :: value
-      real(dp)             , intent(inout), optional :: partial(:)
-      type(sparse_matrix)  , intent(inout), optional :: second_partials
-      real(dp)             , allocatable             :: points(:,:), weights(:), x(:,:), v(:), g(:,:), h(:,:,:)
-      real(dp)             , allocatable             :: derivative(:,:), weighted(:,:)
-      real(dp)             , allocatable             :: derivatives(:,:,:)
-      integer              , allocatable             :: places(:,:), num_local(:)
-      integer                                        :: row, column, point
+      type(lagrangian_term), intent(in)                 :: term
+      integer              , intent(in)                 :: reads(:), orders(:,:), cell(NUM_AXES)
+      real(dp)             , intent(inout), allocatable :: derivatives(:,:,:)
+      real(dp)             , intent(inout)              :: value
+      real(dp)             , intent(inout), optional    :: partial(:)
+      type(sparse_matrix)  , intent(inout), optional    :: second_partials
+      real(dp)             , allocatable                :: points(:,:), weights(:), x(:,:), v(:), g(:,:), h(:,:,:)
+      real(dp)             , allocatable                :: derivative(:,:), weighted(:,:)
+      integer              , allocatable                :: places(:,:), num_local(:)
+      integer                                           :: row, column, point
+      logical                                           :: first_cell
 
       call cell_points(term, cell, points, weights)
       allocate(x(size(weights), size(reads)), v(size(weights)), g(size(weights), size(reads)))
@@ -356,7 +360,10 @@ contains
               &                                         this % unknown(reads(row)) % argument))
       end do widths
 
-      allocate(derivatives(size(weights), maxval([num_local, 1]), size(reads)), places(maxval([num_local, 1]), size(reads)))
+      allocate(places(maxval([num_local, 1]), size(reads)))
+      first_cell = .not. allocated(derivatives)
+
+      if (first_cell) allocate(derivatives(size(weights), maxval([num_local, 1]), size(reads)))
 
       values: do row = 1, size(reads)
 
@@ -364,8 +371,13 @@ contains
             x(:, row) = points(:, -reads(row))
          else
 
-            call unknown_derivative(this % unknown(reads(row)), points, orders(:, row), &
-                 &             derivatives(:, 1:num_local(row), row), places(1:num_local(row), row))
+            functions: if (first_cell) then
+               call unknown_derivative(this % unknown(reads(row)), points, orders(:, row), places(1:num_local(row), row), &
+                    &                  derivatives(:, 1:num_local(row), row))
+            else
+               call unknown_derivative(this % unknown(reads(row)), points, orders(:, row), places(1:num_local(row), row))
+            end if functions
+
             x(:, row) = matmul(derivatives(:, 1:num_local(row), row), z(places(1:num_local(row), row)))
 
          end if source
@@ -464,25 +476,26 @@ contains
     end subroutine cell_points
 
     !===================================================================!
-    ! The functions of an unknown, or a derivative of them, at the
-    ! points
-    ! of a cell, and the places of its numbers in z.
+    ! The places in z of the numbers of an unknown in a cell, and, when
+    ! asked, its functions, or a derivative of them, at the points of
+    ! the cell.
     !===================================================================!
 
-    pure subroutine unknown_derivative(unknown, points, orders, derivative, places)
+    pure subroutine unknown_derivative(unknown, points, orders, places, derivative)
 
-      type(unknown_basis), intent(in)  :: unknown
-      real(dp)           , intent(in)  :: points(:,:)
-      integer            , intent(in)  :: orders(:)
-      real(dp)           , intent(out) :: derivative(:,:)
-      integer            , intent(out) :: places(:)
-      real(dp)           , allocatable :: along(:,:)
-      integer                          :: direction, cell, column, local, repeat, stride
+      type(unknown_basis), intent(in)            :: unknown
+      real(dp)           , intent(in)            :: points(:,:)
+      integer            , intent(in)            :: orders(:)
+      integer            , intent(out)           :: places(:)
+      real(dp)           , intent(out), optional :: derivative(:,:)
+      real(dp)           , allocatable           :: along(:,:)
+      integer                                    :: direction, cell, column, local, repeat, stride
 
-      derivative = 1.0_dp
-      places     = unknown % first + 1
-      repeat     = 1
-      stride     = 1
+      if (present(derivative)) derivative = 1.0_dp
+
+      places = unknown % first + 1
+      repeat = 1
+      stride = 1
 
       axes: do direction = 1, size(orders)
 
@@ -490,14 +503,16 @@ contains
 
          associate (basis => unknown % basis(direction))
 
-           cell  = basis % cell(points(1, direction))
-           along = basis % derivative(cell, points(:, direction), orders(direction))
+           cell = basis % cell(points(1, direction))
+
+           if (present(derivative)) along = basis % derivative(cell, points(:, direction), orders(direction))
 
            functions: do column = 1, size(places)
 
-              local                 = mod((column - 1) / repeat, basis % degree + 1) + 1
-              derivative(:, column) = derivative(:, column) * along(:, local)
-              places(column)        = places(column) + stride * (basis % first_function(cell) + local - 2)
+              local          = mod((column - 1) / repeat, basis % degree + 1) + 1
+              places(column) = places(column) + stride * (basis % first_function(cell) + local - 2)
+
+              if (present(derivative)) derivative(:, column) = derivative(:, column) * along(:, local)
 
            end do functions
 

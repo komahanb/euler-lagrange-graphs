@@ -82,8 +82,10 @@ program physics/concrete front_end
 echo " PASS : the front end links"
 program physics/concrete decay
 "$build/programs/decay"
-program physics/concrete forced_oscillator
-"$build/programs/forced_oscillator"
+for motion in forced_oscillator pais_uhlenbeck mass_on_circle; do
+    program physics/concrete $motion
+    "$build/programs/$motion"
+done
 
 for test in test_structure test_expression test_kernels test_lagrangian; do
     program maths/concrete $test
