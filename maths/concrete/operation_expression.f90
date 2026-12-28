@@ -39,7 +39,7 @@ module operation_expression
   public :: CONSTANT, COORDINATE, UNKNOWN, DERIVATIVE, SUM, PRODUCT, QUOTIENT, POWER
   public :: SINE, COSINE, EXPONENTIAL, LOGARITHM, TANGENT, ROOT, GREATER, HEAVISIDE, NORMALIZED_COSH
 
-  integer, parameter :: NAME_LENGTH = 32   ! of a coordinate or an unknown
+  integer, parameter :: NAME_LENGTH = 64   ! of a coordinate or an unknown
 
   ! The operations: first the variables and the constants, then the
   ! operators, then the functions of one operand
@@ -137,7 +137,8 @@ contains
   end subroutine append
 
   !=====================================================================!
-  ! Appends a name, and returns its place.
+  ! Appends a name, and returns its place. A longer one is refused, for
+  ! two names that differ only past the length would be one.
   !=====================================================================!
 
   pure subroutine append_name(this, name, place)
@@ -146,6 +147,8 @@ contains
     character(len=*)          , intent(in)    :: name
     integer                   , intent(inout) :: place
     character(len=NAME_LENGTH), allocatable   :: names(:)
+
+    if (len_trim(name) > NAME_LENGTH) error stop 'append_name: a name of more than 64 letters, with its coordinates'
 
     if (.not. allocated(this % name)) allocate(this % name(0))
 

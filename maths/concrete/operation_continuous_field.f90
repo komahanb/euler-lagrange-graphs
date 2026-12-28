@@ -774,7 +774,8 @@ contains
   !=====================================================================!
   ! An unknown of the continuous manifold, by its name. Its arguments
   ! are the coordinates that the laws of the manifold bound, so one on a
-  ! point, or on a manifold without coordinates, is a number.
+  ! point, or on a manifold without coordinates, is a number. Blanks at
+  ! the end of a name are no part of it.
   !=====================================================================!
 
   impure function continuous_unknown(this, name, num_components) result(unknown)
@@ -784,7 +785,7 @@ contains
     integer                   , intent(in), optional :: num_components
     class(field)              , allocatable          :: unknown
     type(continuous_field)    , allocatable          :: symbol
-    character(len=NAME_LENGTH)                       :: arguments
+    character(len=:)          , allocatable          :: arguments
     integer                                          :: direction
 
     components: if (present(num_components)) then
@@ -808,7 +809,7 @@ contains
 
           end associate
 
-          arguments = trim(arguments) // ',' // trim(this % axis(direction))
+          arguments = arguments // ',' // trim(this % axis(direction))
 
        end do axes
 
@@ -816,7 +817,7 @@ contains
 
     allocate(symbol)
     symbol % manifold => this
-    call symbol % formula % append_leaf(UNKNOWN_NODE, name // '(' // trim(arguments(2:)) // ')')
+    call symbol % formula % append_leaf(UNKNOWN_NODE, trim(name) // '(' // arguments(2:) // ')')
     call move_alloc(symbol, unknown)
 
   end function continuous_unknown
