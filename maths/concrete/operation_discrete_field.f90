@@ -1,0 +1,594 @@
+!=====================================================================!
+! Module for the discrete manifold, its fields, its laws and its nodal
+! basis. They share one module since the manifold makes its own fields
+! and its own laws, and its basis is nodal. Nothing here names a
+! continuous kind.
+!
+! Author: Komahan Boopathy (komahan@gatech.edu)
+!=====================================================================!
+
+module operation_discrete_field
+
+  use iso_fortran_env, only : dp => real64, int64
+  use graph_incidence, only : incidence_graph
+  use operation_field, only : manifold, basis, field, residual
+
+  implicit none
+
+  private
+  public :: discrete_manifold, discrete_field, discrete_residual, nodal
+
+  !=====================================================================!
+  ! Type that models a discrete field: its coefficients in a nodal
+  ! basis.
+  !=====================================================================!
+
+  type, extends(field) :: discrete_field
+
+     real(dp)    , allocatable :: numbers(:)   ! the values at the points
+     class(field), allocatable :: origin       ! the field that was restricted onto the points
+
+   contains
+     procedure :: add            => discrete_add
+     procedure :: multiply       => discrete_multiply
+     procedure :: add_constant   => discrete_add_constant
+     procedure :: multiply_field => discrete_multiply_field
+     procedure :: divide_field   => discrete_divide_field
+     procedure :: raise          => discrete_raise
+     procedure :: derivative     => discrete_derivative
+     procedure :: partial        => discrete_partial
+     procedure :: dot            => discrete_dot
+     procedure :: value          => discrete_value
+     procedure :: values         => discrete_values
+     procedure :: restriction    => discrete_restriction
+     procedure :: prolongation   => discrete_prolongation
+  end type discrete_field
+
+  !=====================================================================!
+  ! Type that models a discrete residual: laws whose equations are
+  ! discrete fields. All it does is written once, in residual.
+  !=====================================================================!
+
+  type, extends(residual) :: discrete_residual
+  end type discrete_residual
+
+  !=====================================================================!
+  ! Type that models the discrete manifold. Its basis is nodal, and its
+  ! inner product M_h is a sum over its points, exact there.
+  !=====================================================================!
+
+  type, extends(manifold) :: discrete_manifold
+
+     class(basis), allocatable :: family   ! whose unisolvent points these are
+
+   contains
+     procedure :: inner_product         => discrete_inner_product
+     procedure :: add_quadrature_points => discrete_add_quadrature_points
+     procedure :: coordinate            => discrete_coordinate
+     procedure :: unknown               => discrete_unknown
+     procedure :: normal                => discrete_normal
+     procedure :: residual              => discrete_law
+     procedure :: inequality            => discrete_inequality
+     procedure :: slice                 => discrete_slice
+     procedure :: parametrization       => discrete_parametrization
+     procedure :: boundary              => discrete_boundary
+     procedure :: wireframe             => discrete_wireframe
+     procedure :: structure             => discrete_structure
+     procedure :: time                  => discrete_time
+     procedure :: space                 => discrete_space
+     procedure :: design                => discrete_design
+     procedure :: sum                   => discrete_sum
+     procedure :: negative              => discrete_negative
+     procedure :: product               => discrete_product
+     procedure :: quotient              => discrete_quotient
+  end type discrete_manifold
+
+  !=====================================================================!
+  ! Type that models a nodal basis: one function per point, equal to one
+  ! at its own point and zero at the others. It enriches nothing, and
+  ! its unisolvent points are the discrete manifold that contains it.
+  !=====================================================================!
+
+  type, extends(basis) :: nodal
+   contains
+     procedure :: enrich                    => nodal_enrich
+     procedure :: unisolvent_points         => nodal_unisolvent_points
+     procedure :: number_of_basis_functions => nodal_number_of_basis_functions
+  end type nodal
+
+  interface
+
+     !----------------------------------------------------------------!
+     ! Interface for the prolongation of a discrete field onto omega;
+     ! its body is in operation_discrete_field_prolongation, since it
+     ! makes a continuous field.
+     !----------------------------------------------------------------!
+
+     module impure function discrete_prolongation(this, omega) result(mapped)
+       class(discrete_field), intent(in)         :: this
+       class(manifold)      , intent(in), target :: omega
+       class(field)         , allocatable        :: mapped
+     end function discrete_prolongation
+
+  end interface
+
+contains
+
+  !=====================================================================!
+  ! Adds another field to this discrete field.
+  !=====================================================================!
+
+  impure subroutine discrete_add(this, other)
+
+    class(discrete_field), intent(inout) :: this
+    class(field)         , intent(in)    :: other
+
+    error stop 'discrete_add: its body is not written yet; the interface states only its contract'
+
+  end subroutine discrete_add
+
+  !=====================================================================!
+  ! Scales this discrete field by factor.
+  !=====================================================================!
+
+  pure subroutine discrete_multiply(this, factor)
+
+    class(discrete_field), intent(inout) :: this
+    real(dp)             , intent(in)    :: factor
+
+    error stop 'discrete_multiply: its body is not written yet; the interface states only its contract'
+
+  end subroutine discrete_multiply
+
+  !=====================================================================!
+  ! Adds a constant to this discrete field.
+  !=====================================================================!
+
+  pure subroutine discrete_add_constant(this, value)
+
+    class(discrete_field), intent(inout) :: this
+    real(dp)             , intent(in)    :: value
+
+    error stop 'discrete_add_constant: its body is not written yet; the interface states only its contract'
+
+  end subroutine discrete_add_constant
+
+  !=====================================================================!
+  ! Multiplies this discrete field by other at each point.
+  !=====================================================================!
+
+  pure subroutine discrete_multiply_field(this, other)
+
+    class(discrete_field), intent(inout) :: this
+    class(field)         , intent(in)    :: other
+
+    error stop 'discrete_multiply_field: its body is not written yet; the interface states only its contract'
+
+  end subroutine discrete_multiply_field
+
+  !=====================================================================!
+  ! Divides this discrete field by other at each point.
+  !=====================================================================!
+
+  pure subroutine discrete_divide_field(this, other)
+
+    class(discrete_field), intent(inout) :: this
+    class(field)         , intent(in)    :: other
+
+    error stop 'discrete_divide_field: its body is not written yet; the interface states only its contract'
+
+  end subroutine discrete_divide_field
+
+  !=====================================================================!
+  ! Raises this discrete field to exponent at each point.
+  !=====================================================================!
+
+  pure subroutine discrete_raise(this, exponent)
+
+    class(discrete_field), intent(inout) :: this
+    real(dp)             , intent(in)    :: exponent
+
+    error stop 'discrete_raise: its body is not written yet; the interface states only its contract'
+
+  end subroutine discrete_raise
+
+  !=====================================================================!
+  ! The derivative of a discrete field along a coordinate, or along
+  ! several.
+  !=====================================================================!
+
+  impure function discrete_derivative(this, first, second, third, fourth) result(derivative)
+
+    class(discrete_field), intent(in)           :: this
+    class(field)         , intent(in)           :: first
+    class(field)         , intent(in), optional :: second, third, fourth
+    class(field)         , allocatable          :: derivative
+
+    error stop 'discrete_derivative: its body is not written yet; the interface states only its contract'
+
+  end function discrete_derivative
+
+  !=====================================================================!
+  ! The partial derivative of this discrete field in the unknown z.
+  !=====================================================================!
+
+  impure function discrete_partial(this, z) result(g)
+
+    class(discrete_field), intent(in)  :: this
+    class(field)         , intent(in)  :: z
+    class(field)         , allocatable :: g
+
+    error stop 'discrete_partial: its body is not written yet; the interface states only its contract'
+
+  end function discrete_partial
+
+  !=====================================================================!
+  ! The dot product of this discrete field with other at each point.
+  !=====================================================================!
+
+  impure function discrete_dot(this, other) result(product)
+
+    class(discrete_field), intent(in)  :: this
+    class(field)         , intent(in)  :: other
+    class(field)         , allocatable :: product
+
+    error stop 'discrete_dot: its body is not written yet; the interface states only its contract'
+
+  end function discrete_dot
+
+  !=====================================================================!
+  ! This discrete field, where its unknowns have the values of those of
+  ! z.
+  !=====================================================================!
+
+  impure function discrete_value(this, z) result(value)
+
+    class(discrete_field), intent(in)  :: this
+    class(field)         , intent(in)  :: z
+    class(field)         , allocatable :: value
+
+    error stop 'discrete_value: its body is not written yet; the interface states only its contract'
+
+  end function discrete_value
+
+  !=====================================================================!
+  ! The numbers of this discrete field, point after point.
+  !=====================================================================!
+
+  pure function discrete_values(this) result(values)
+
+    class(discrete_field), intent(in)  :: this
+    real(dp)             , allocatable :: values(:)
+
+    allocate(values(0))
+
+    error stop 'discrete_values: its body is not written yet; the interface states only its contract'
+
+  end function discrete_values
+
+  !=====================================================================!
+  ! Restricts this discrete field onto omega.
+  !=====================================================================!
+
+  impure function discrete_restriction(this, omega) result(mapped)
+
+    class(discrete_field), intent(in)         :: this
+    class(manifold)      , intent(in), target :: omega
+    class(field)         , allocatable        :: mapped
+
+    error stop 'discrete_restriction: its body is not written yet; the interface states only its contract'
+
+  end function discrete_restriction
+
+  !=====================================================================!
+  ! The discrete inner product M_h: a sum over the points of the
+  ! discrete manifold.
+  !=====================================================================!
+
+  pure function discrete_inner_product(this, left, right) result(product)
+
+    class(discrete_manifold), intent(in) :: this
+    class(field)            , intent(in) :: left, right
+    real(dp)                             :: product
+
+    product = 0.0_dp
+
+    error stop 'discrete_inner_product: its body is not written yet; the interface states only its contract'
+
+  end function discrete_inner_product
+
+  !=====================================================================!
+  ! A sum over the points is exact, so the discrete inner product adds
+  ! no quadrature point.
+  !=====================================================================!
+
+  pure subroutine discrete_add_quadrature_points(this)
+
+    class(discrete_manifold), intent(inout) :: this
+
+  end subroutine discrete_add_quadrature_points
+
+  !=====================================================================!
+  ! A coordinate of the discrete manifold, by its name.
+  !=====================================================================!
+
+  impure function discrete_coordinate(this, name) result(coordinate)
+
+    class(discrete_manifold), intent(in), target :: this
+    character(len=*)        , intent(in)         :: name
+    class(field)            , allocatable        :: coordinate
+
+    error stop 'discrete_coordinate: its body is not written yet; the interface states only its contract'
+
+  end function discrete_coordinate
+
+  !=====================================================================!
+  ! An unknown of the discrete manifold, by its name.
+  !=====================================================================!
+
+  impure function discrete_unknown(this, name, num_components) result(unknown)
+
+    class(discrete_manifold), intent(in), target   :: this
+    character(len=*)        , intent(in)           :: name
+    integer                 , intent(in), optional :: num_components
+    class(field)            , allocatable          :: unknown
+
+    error stop 'discrete_unknown: its body is not written yet; the interface states only its contract'
+
+  end function discrete_unknown
+
+  !=====================================================================!
+  ! The factor time of the discrete manifold: the instants.
+  !=====================================================================!
+
+  impure function discrete_time(this) result(factor)
+
+    class(discrete_manifold), intent(in)  :: this
+    class(manifold)         , allocatable :: factor
+
+    error stop 'discrete_time: its body is not written yet; the interface states only its contract'
+
+  end function discrete_time
+
+  !=====================================================================!
+  ! The factor space of the discrete manifold: the places.
+  !=====================================================================!
+
+  impure function discrete_space(this) result(factor)
+
+    class(discrete_manifold), intent(in)  :: this
+    class(manifold)         , allocatable :: factor
+
+    error stop 'discrete_space: its body is not written yet; the interface states only its contract'
+
+  end function discrete_space
+
+  !=====================================================================!
+  ! The factor design of the discrete manifold: the values of the design
+  ! variables.
+  !=====================================================================!
+
+  impure function discrete_design(this) result(factor)
+
+    class(discrete_manifold), intent(in)  :: this
+    class(manifold)         , allocatable :: factor
+
+    error stop 'discrete_design: its body is not written yet; the interface states only its contract'
+
+  end function discrete_design
+
+  !=====================================================================!
+  ! The slice of the discrete manifold by an equation:
+  ! each cell is cut where the values of the equation change sign.
+  !=====================================================================!
+
+  impure function discrete_slice(this, equation) result(slice)
+
+    class(discrete_manifold), intent(in)  :: this
+    class(field)            , intent(in)  :: equation
+    class(manifold)         , allocatable :: slice
+
+    error stop 'discrete_slice: its body is not written yet; the interface states only its contract'
+
+  end function discrete_slice
+
+  !=====================================================================!
+  ! The points of the discrete manifold at given coordinates.
+  !=====================================================================!
+
+  impure function discrete_parametrization(this, first, second, third, fourth) result(points)
+
+    class(discrete_manifold), intent(in)           :: this
+    class(field)            , intent(in)           :: first
+    class(field)            , intent(in), optional :: second, third, fourth
+    class(manifold)         , allocatable          :: points
+
+    error stop 'discrete_parametrization: its body is not written yet; the interface states only its contract'
+
+  end function discrete_parametrization
+
+  !=====================================================================!
+  ! Where the discrete manifold ends: the parts of its wireframe that
+  ! belong to one cell alone.
+  !=====================================================================!
+
+  impure function discrete_boundary(this) result(portion)
+
+    class(discrete_manifold), intent(in)  :: this
+    class(manifold)         , allocatable :: portion
+
+    error stop 'discrete_boundary: its body is not written yet; the interface states only its contract'
+
+  end function discrete_boundary
+
+  !=====================================================================!
+  ! Where the cells of the discrete manifold end and meet: the faces of
+  ! volumes, the edges of surfaces, or the points of lines.
+  !=====================================================================!
+
+  impure function discrete_wireframe(this) result(portion)
+
+    class(discrete_manifold), intent(in)  :: this
+    class(manifold)         , allocatable :: portion
+
+    error stop 'discrete_wireframe: its body is not written yet; the interface states only its contract'
+
+  end function discrete_wireframe
+
+  !=====================================================================!
+  ! Which pieces of the discrete manifold meet at which part of its
+  ! wireframe.
+  !=====================================================================!
+
+  impure function discrete_structure(this) result(structure)
+
+    class(discrete_manifold), intent(in)  :: this
+    class(incidence_graph)  , allocatable :: structure
+
+    error stop 'discrete_structure: its body is not written yet; the interface states only its contract'
+
+  end function discrete_structure
+
+  !=====================================================================!
+  ! A component of the unit normal of the discrete manifold.
+  !=====================================================================!
+
+  impure function discrete_normal(this, coordinate) result(component)
+
+    class(discrete_manifold), intent(in), target :: this
+    class(field)            , intent(in)         :: coordinate
+    class(field)            , allocatable        :: component
+
+    error stop 'discrete_normal: its body is not written yet; the interface states only its contract'
+
+  end function discrete_normal
+
+  !=====================================================================!
+  ! The law that an equation is zero on the discrete manifold.
+  !=====================================================================!
+
+  impure function discrete_law(this, equation) result(law)
+
+    class(discrete_manifold), intent(in)  :: this
+    class(field)            , intent(in)  :: equation
+    class(residual)         , allocatable :: law
+
+    error stop 'discrete_law: its body is not written yet; the interface states only its contract'
+
+  end function discrete_law
+
+  !=====================================================================!
+  ! The law that an equation is at most zero on the discrete
+  ! manifold.
+  !=====================================================================!
+
+  impure function discrete_inequality(this, equation) result(law)
+
+    class(discrete_manifold), intent(in)  :: this
+    class(field)            , intent(in)  :: equation
+    class(residual)         , allocatable :: law
+
+    error stop 'discrete_inequality: its body is not written yet; the interface states only its contract'
+
+  end function discrete_inequality
+
+  !=====================================================================!
+  ! The points and the cells of two discrete manifolds, each once. Cells
+  ! that both have with opposite roles cancel.
+  !=====================================================================!
+
+  impure function discrete_sum(this, other) result(made)
+
+    class(discrete_manifold), intent(in)  :: this
+    class(manifold)         , intent(in)  :: other
+    class(manifold)         , allocatable :: made
+
+    error stop 'discrete_sum: its body is not written yet; the interface states only its contract'
+
+  end function discrete_sum
+
+  !=====================================================================!
+  ! The discrete manifold with the role of every cell reversed.
+  !=====================================================================!
+
+  impure function discrete_negative(this) result(negative)
+
+    class(discrete_manifold), intent(in)  :: this
+    class(manifold)         , allocatable :: negative
+
+    error stop 'discrete_negative: its body is not written yet; the interface states only its contract'
+
+  end function discrete_negative
+
+  !=====================================================================!
+  ! Every point of this discrete manifold with every point of other.
+  !=====================================================================!
+
+  impure function discrete_product(this, other) result(made)
+
+    class(discrete_manifold), intent(in)  :: this
+    class(manifold)         , intent(in)  :: other
+    class(manifold)         , allocatable :: made
+
+    error stop 'discrete_product: its body is not written yet; the interface states only its contract'
+
+  end function discrete_product
+
+  !=====================================================================!
+  ! The points of the factor that is left without other.
+  !=====================================================================!
+
+  impure function discrete_quotient(this, other) result(made)
+
+    class(discrete_manifold), intent(in)  :: this
+    class(manifold)         , intent(in)  :: other
+    class(manifold)         , allocatable :: made
+
+    error stop 'discrete_quotient: its body is not written yet; the interface states only its contract'
+
+  end function discrete_quotient
+
+  !=====================================================================!
+  ! A nodal basis enriches nothing.
+  !=====================================================================!
+
+  impure function nodal_enrich(this, z, g, goal_error) result(enriched)
+
+    class(nodal), intent(inout) :: this
+    class(field), intent(in)    :: z, g
+    real(dp)    , intent(in)    :: goal_error
+    logical                     :: enriched
+
+    enriched = .false.
+
+  end function nodal_enrich
+
+  !=====================================================================!
+  ! Unallocated: the unisolvent points of a nodal basis are the discrete
+  ! manifold that contains it.
+  !=====================================================================!
+
+  impure function nodal_unisolvent_points(this) result(unisolvent_points)
+
+    class(nodal)   , intent(in)  :: this
+    class(manifold), allocatable :: unisolvent_points
+
+  end function nodal_unisolvent_points
+
+  !=====================================================================!
+  ! The number of basis functions of a nodal basis: one per point of the
+  ! discrete manifold that contains it.
+  !=====================================================================!
+
+  pure function nodal_number_of_basis_functions(this) result(number_of_basis_functions)
+
+    class(nodal)  , intent(in) :: this
+    integer(int64)             :: number_of_basis_functions
+
+    number_of_basis_functions = 0
+
+    error stop 'nodal_number_of_basis_functions: its body is not written yet; the interface states only its contract'
+
+  end function nodal_number_of_basis_functions
+
+end module operation_discrete_field

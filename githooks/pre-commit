@@ -1,5 +1,7 @@
 #!/bin/bash
-# Reject a commit that breaks the naming rules (doc/coding-standards.md).
+# Reject a commit that breaks the naming rules (doc/coding-standards.md),
+# or the formatting rules of the contract
+# (tools/check_format.py).
 #
 # The check runs on the STAGED tree - what this commit will actually
 # contain - not the working tree, so an unstaged fix cannot make a
@@ -35,3 +37,21 @@ bash "$naming_check" "$staged_tree" || {
     echo " (doc/coding-standards.md); fix and stage the fix."
     exit 1
 }
+
+# The formatting rules of the contract, on the staged files
+contract_folders=("$staged_tree/maths" "$staged_tree/physics/abstract" "$staged_tree/physics/concrete")
+if [ -d "$staged_tree/maths" ]; then
+    format_check="$staged_tree/tools/check_format.py"
+    if [ ! -f "$format_check" ]; then
+        echo " the commit is rejected: the staged formatting check is missing"
+        exit 1
+    fi
+    for folder in "${contract_folders[@]}"; do
+        python3 "$format_check" check "$folder" || {
+            echo ""
+            echo " the commit is rejected: the staged contract breaks the"
+            echo " formatting rules (tools/check_format.py); fix and stage the fix."
+            exit 1
+        }
+    done
+fi

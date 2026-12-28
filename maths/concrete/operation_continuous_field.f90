@@ -1,0 +1,923 @@
+!=====================================================================!
+! Module for the continuous manifold, its fields and its laws. They
+! share one module since the manifold makes its own fields and its own
+! laws. Nothing here names a discrete kind, or a family of the basis.
+!
+! Author: Komahan Boopathy (komahan@gatech.edu)
+!=====================================================================!
+
+module operation_continuous_field
+
+  use iso_fortran_env              , only : dp => real64
+  use graph_incidence              , only : incidence_graph
+  use operation_field              , only : manifold, field, residual
+  use operation_discrete_field     , only : discrete_manifold, discrete_field
+  use operation_lagrangian_assembly, only : lagrangian_assembly
+  use operation_expression         , only : expression, NAME_LENGTH, ADDITION => SUM, MULTIPLICATION => PRODUCT, DIVISION => QUOTIENT, &
+       & UNKNOWN_NODE => UNKNOWN, COORDINATE_NODE => COORDINATE
+
+  implicit none
+
+  private
+  public :: continuous_manifold, continuous_field, continuous_residual
+
+  !=====================================================================!
+  ! Type that models a continuous field: its coefficients in a family,
+  ! or the expression that the operators make of other fields.
+  !=====================================================================!
+
+  type, extends(field) :: continuous_field
+
+     type(expression)                       :: formula                ! of the coordinates and the unknowns
+     type(lagrangian_assembly)              :: assembly               ! its integrals; of z, the bases and the terms of L
+     integer                  , allocatable :: block(:)               ! of each unknown of z: multipliers, states or design
+     real(dp)                 , allocatable :: numbers(:)             ! of the unknowns, one unknown after another
+     logical                                :: integrated = .false.   ! the numbers are those of a partial, dL/dz
+
+   contains
+     procedure :: add            => continuous_add
+     procedure :: multiply       => continuous_multiply
+     procedure :: add_constant   => continuous_add_constant
+     procedure :: multiply_field => continuous_multiply_field
+     procedure :: divide_field   => continuous_divide_field
+     procedure :: raise          => continuous_raise
+     procedure :: derivative     => continuous_derivative
+     procedure :: partial        => continuous_partial
+     procedure :: dot            => continuous_dot
+     procedure :: value          => continuous_value
+     procedure :: values         => continuous_values
+     procedure :: restriction    => continuous_restriction
+     procedure :: prolongation   => continuous_prolongation
+  end type continuous_field
+
+  !=====================================================================!
+  ! Type that models a continuous residual: laws whose equations are
+  ! continuous fields. All it does is written once, in residual.
+  !=====================================================================!
+
+  type, extends(residual) :: continuous_residual
+  end type continuous_residual
+
+  !=====================================================================!
+  ! Type that models the continuous manifold, Omega. Its basis is a
+  ! family. Its inner product M is the exact integral where the
+  ! expression has a closed form, and a quadrature at its own quadrature
+  ! points otherwise.
+  !=====================================================================!
+
+  type, extends(manifold) :: continuous_manifold
+
+     type(lagrangian_assembly) :: assembly   ! its coordinates, each with its line
+
+   contains
+     procedure :: inner_product         => continuous_inner_product
+     procedure :: add_quadrature_points => continuous_add_quadrature_points
+     procedure :: coordinate            => continuous_coordinate
+     procedure :: unknown               => continuous_unknown
+     procedure :: normal                => continuous_normal
+     procedure :: residual              => continuous_law
+     procedure :: inequality            => continuous_inequality
+     procedure :: slice                 => continuous_slice
+     procedure :: parametrization       => continuous_parametrization
+     procedure :: boundary              => continuous_boundary
+     procedure :: wireframe             => continuous_wireframe
+     procedure :: structure             => continuous_structure
+     procedure :: time                  => continuous_time
+     procedure :: space                 => continuous_space
+     procedure :: design                => continuous_design
+     procedure :: sum                   => continuous_sum
+     procedure :: negative              => continuous_negative
+     procedure :: product               => continuous_product
+     procedure :: quotient              => continuous_quotient
+  end type continuous_manifold
+
+contains
+
+  !=====================================================================!
+  ! Adds another field to this continuous field: the numbers of two
+  ! fields of unknowns, or the formulas and the integrals of two
+  ! expressions.
+  !=====================================================================!
+
+  impure subroutine continuous_add(this, other)
+
+    class(continuous_field), intent(inout) :: this
+    class(field)           , intent(in)    :: other
+    integer                                :: item, direction
+
+    select type (other)
+    class is (continuous_field)
+
+       if (.not. associated(this % manifold)) this % manifold => other % manifold
+
+       numbered: if (allocated(this % numbers) .and. allocated(other % numbers)) then
+
+          if (size(this % numbers) /= size(other % numbers)) error stop 'continuous_add: the two fields are on two bases'
+
+          this % numbers = this % numbers + other % numbers
+          return
+
+       else if (allocated(this % numbers) .or. allocated(other % numbers)) then
+
+          error stop 'continuous_add: the numbers of unknowns and an expression are not added'
+
+       end if numbered
+
+       formulas: if (this % formula % root == 0) then
+          this % formula = other % formula
+       else if (other % formula % root /= 0) then
+          call this % formula % combine(ADDITION, other % formula)
+       end if formulas
+
+       integrals: if (.not. allocated(this % assembly % term)) then
+          this % assembly = other % assembly
+       else if (allocated(other % assembly % term)) then
+
+          axes: do direction = 1, size(other % assembly % coordinate)
+
+             if (any(this % assembly % coordinate == other % assembly % coordinate(direction))) cycle axes
+
+             associate (line => other % assembly % line(direction))
+               call this % assembly % add_coordinate(other % assembly % coordinate(direction), line % first, line % last, line % num_cells)
+             end associate
+
+          end do axes
+
+          terms: do item = 1, size(other % assembly % term)
+
+             associate (term => other % assembly % term(item), axes_of_other => size(other % assembly % coordinate))
+               call this % assembly % add_term(term % integrand, pack(other % assembly % coordinate, term % fixed(:axes_of_other)), &
+                    & pack(term % at(:axes_of_other), term % fixed(:axes_of_other)))
+             end associate
+
+          end do terms
+
+       end if integrals
+
+    class default
+
+       error stop 'continuous_add: only a continuous field is added to one'
+
+    end select
+
+  end subroutine continuous_add
+
+  !=====================================================================!
+  ! Scales this continuous field by factor.
+  !=====================================================================!
+
+  pure subroutine continuous_multiply(this, factor)
+
+    class(continuous_field), intent(inout) :: this
+    real(dp)               , intent(in)    :: factor
+    type(expression)                       :: constant
+    integer                                :: item
+
+    call constant % append_number(factor)
+
+    if (allocated(this % numbers))   this % numbers = factor * this % numbers
+    if (this % formula % root /= 0)  call this % formula % combine(MULTIPLICATION, constant)
+    if (.not. allocated(this % assembly % term)) return
+
+    terms: do item = 1, size(this % assembly % term)
+       call this % assembly % term(item) % integrand % combine(MULTIPLICATION, constant)
+    end do terms
+
+  end subroutine continuous_multiply
+
+  !=====================================================================!
+  ! Adds a constant to this continuous field.
+  !=====================================================================!
+
+  pure subroutine continuous_add_constant(this, value)
+
+    class(continuous_field), intent(inout) :: this
+    real(dp)               , intent(in)    :: value
+    type(expression)                       :: constant
+
+    if (allocated(this % numbers)) error stop 'continuous_add_constant: a constant is added to an expression'
+
+    call constant % append_number(value)
+
+    empty: if (this % formula % root == 0) then
+       this % formula = constant
+    else
+       call this % formula % combine(ADDITION, constant)
+    end if empty
+
+  end subroutine continuous_add_constant
+
+  !=====================================================================!
+  ! Multiplies this continuous field by other at each point.
+  !=====================================================================!
+
+  pure subroutine continuous_multiply_field(this, other)
+
+    class(continuous_field), intent(inout) :: this
+    class(field)           , intent(in)    :: other
+
+    select type (other)
+    class is (continuous_field)
+
+       if (this % formula % root == 0 .or. other % formula % root == 0) &
+            & error stop 'continuous_multiply_field: only the product of two formulas is written yet'
+
+       call this % formula % combine(MULTIPLICATION, other % formula)
+
+    class default
+
+       error stop 'continuous_multiply_field: a continuous field is multiplied by one'
+
+    end select
+
+  end subroutine continuous_multiply_field
+
+  !=====================================================================!
+  ! Divides this continuous field by other at each point.
+  !=====================================================================!
+
+  pure subroutine continuous_divide_field(this, other)
+
+    class(continuous_field), intent(inout) :: this
+    class(field)           , intent(in)    :: other
+
+    select type (other)
+    class is (continuous_field)
+
+       if (this % formula % root == 0 .or. other % formula % root == 0) &
+            & error stop 'continuous_divide_field: only the quotient of two formulas is written yet'
+
+       call this % formula % combine(DIVISION, other % formula)
+
+    class default
+
+       error stop 'continuous_divide_field: a continuous field is divided by one'
+
+    end select
+
+  end subroutine continuous_divide_field
+
+  !=====================================================================!
+  ! Raises this continuous field to exponent at each point.
+  !=====================================================================!
+
+  pure subroutine continuous_raise(this, exponent)
+
+    class(continuous_field), intent(inout) :: this
+    real(dp)               , intent(in)    :: exponent
+
+    if (this % formula % root == 0) error stop 'continuous_raise: only the power of a formula is written yet'
+
+    call this % formula % raise(exponent)
+
+  end subroutine continuous_raise
+
+  !=====================================================================!
+  ! The derivative of a continuous field along a coordinate, or along
+  ! several.
+  !=====================================================================!
+
+  recursive impure function continuous_derivative(this, first, second, third, fourth) result(derivative)
+
+    class(continuous_field), intent(in)           :: this
+    class(field)           , intent(in)           :: first
+    class(field)           , intent(in), optional :: second, third, fourth
+    class(field)           , allocatable          :: derivative, higher
+
+    if (this % formula % root == 0) error stop 'continuous_derivative: only that of a formula is written yet'
+
+    allocate(derivative, source = this)
+
+    select type (derivative)
+    class is (continuous_field)
+
+       select type (first)
+       class is (continuous_field)
+
+          if (first % formula % root == 0) error stop 'continuous_derivative: a derivative is taken along a coordinate'
+
+          associate (node => first % formula % node(:, first % formula % root))
+
+            if (node(1) /= COORDINATE_NODE) error stop 'continuous_derivative: a derivative is taken along a coordinate'
+
+            call derivative % formula % differentiate(first % formula % name(node(2)))
+
+          end associate
+
+       end select
+
+    end select
+
+    if (.not. present(second)) return
+
+    allocate(higher, source = derivative % derivative(second, third, fourth))
+    call move_alloc(higher, derivative)
+
+  end function continuous_derivative
+
+  !=====================================================================!
+  ! The partial derivative of this continuous field in the unknown z.
+  !=====================================================================!
+
+  impure function continuous_partial(this, z) result(g)
+
+    class(continuous_field), intent(in)  :: this
+    class(field)           , intent(in)  :: z
+    class(field)           , allocatable :: g
+
+    error stop 'continuous_partial: its body is not written yet; the interface states only its contract'
+
+  end function continuous_partial
+
+  !=====================================================================!
+  ! The dot product of this continuous field with other at each point.
+  !=====================================================================!
+
+  impure function continuous_dot(this, other) result(product)
+
+    class(continuous_field), intent(in)  :: this
+    class(field)           , intent(in)  :: other
+    class(field)           , allocatable :: product
+
+    error stop 'continuous_dot: its body is not written yet; the interface states only its contract'
+
+  end function continuous_dot
+
+  !=====================================================================!
+  ! This continuous field, where its unknowns have the values of z: the
+  ! numbers of an unknown, or the number of an integral.
+  !=====================================================================!
+
+  impure function continuous_value(this, z) result(value)
+
+    class(continuous_field)  , intent(in)  :: this
+    class(field)             , intent(in)  :: z
+    class(field)             , allocatable :: value
+    type(lagrangian_assembly)              :: assembly
+    real(dp)                               :: number
+    integer                                :: item, num_axes, range(2)
+
+    allocate(value, mold = this)
+    value % manifold => this % manifold
+
+    select type (z)
+    class is (continuous_field)
+
+       select type (value)
+       class is (continuous_field)
+
+          kind_of_field: if (allocated(this % assembly % term)) then
+
+             if (this % formula % root /= 0) error stop 'continuous_value: that of an integral and a formula together is not written yet'
+
+             assembly = z % assembly
+
+             if (allocated(assembly % term)) deallocate(assembly % term)
+
+             num_axes = size(this % assembly % coordinate)
+
+             terms: do item = 1, size(this % assembly % term)
+
+                associate (term => this % assembly % term(item))
+                  call assembly % add_term(term % integrand, pack(this % assembly % coordinate, term % fixed(:num_axes)), &
+                       & pack(term % at(:num_axes), term % fixed(:num_axes)))
+                end associate
+
+             end do terms
+
+             call assembly % evaluate(z % numbers, number)
+             value % numbers = [number]
+
+          else
+
+             if (this % formula % node(1, this % formula % root) /= UNKNOWN_NODE) &
+                  & error stop 'continuous_value: that of a formula is not written yet; an unknown and an integral have one'
+
+             range           = z % assembly % numbers(this % formula % unknown_name(this % formula % root))
+             value % numbers = z % numbers(range(1):range(2))
+
+          end if kind_of_field
+
+       end select
+
+    class default
+
+       error stop 'continuous_value: the values of a continuous field are those of a continuous one'
+
+    end select
+
+  end function continuous_value
+
+  !=====================================================================!
+  ! The numbers of this continuous field.
+  !=====================================================================!
+
+  pure function continuous_values(this) result(values)
+
+    class(continuous_field), intent(in)  :: this
+    real(dp)               , allocatable :: values(:)
+
+    if (.not. allocated(this % numbers)) error stop 'continuous_values: an expression has values once its unknowns have'
+
+    values = this % numbers
+
+  end function continuous_values
+
+  !=====================================================================!
+  ! Restricts this continuous field onto omega: the value of each
+  ! unknown at its own points of omega. A function of the polynomial
+  ! family is one at its own point, so on its own points the values are
+  ! the numbers.
+  !=====================================================================!
+
+  impure function continuous_restriction(this, omega) result(mapped)
+
+    class(continuous_field), intent(in)         :: this
+    class(manifold)        , intent(in), target :: omega
+    class(field)           , allocatable        :: mapped
+
+    if (.not. allocated(this % numbers)) error stop 'continuous_restriction: that of an expression is not written yet'
+
+    select type (omega)
+    class is (discrete_manifold)
+
+       if (omega % family % number_of_basis_functions() /= this % manifold % basis % number_of_basis_functions()) &
+            & error stop 'continuous_restriction: that onto the points of another basis is not written yet'
+
+       allocate(discrete_field :: mapped)
+       mapped % manifold => omega
+
+       select type (mapped)
+       class is (discrete_field)
+
+          allocate(mapped % origin, source = this)
+          mapped % numbers = this % numbers
+
+       end select
+
+    class default
+
+       error stop 'continuous_restriction: that onto a continuous manifold is not written yet'
+
+    end select
+
+  end function continuous_restriction
+
+  !=====================================================================!
+  ! Prolongs this continuous field onto omega.
+  !=====================================================================!
+
+  impure function continuous_prolongation(this, omega) result(mapped)
+
+    class(continuous_field), intent(in)         :: this
+    class(manifold)        , intent(in), target :: omega
+    class(field)           , allocatable        :: mapped
+
+    error stop 'continuous_prolongation: its body is not written yet; the interface states only its contract'
+
+  end function continuous_prolongation
+
+  !=====================================================================!
+  ! The inner product of the continuous manifold. That of two fields of
+  ! unknowns is the integral of their product, each unknown over its own
+  ! coordinates, summed. A partial dL/dz is integrated already, number
+  ! by number, so its product with a field is the sum of the products of
+  ! their numbers.
+  !=====================================================================!
+
+  pure function continuous_inner_product(this, left, right) result(product)
+
+    class(continuous_manifold), intent(in)  :: this
+    class(field)              , intent(in)  :: left, right
+    real(dp)                                :: product
+    type(lagrangian_assembly)               :: assembly
+    type(expression)                        :: square, half
+    real(dp)                  , allocatable :: partial(:)
+    integer                                 :: item, num_axes
+
+    product = 0.0_dp
+    call half % append_number(0.5_dp)
+
+    select type (left)
+    class is (continuous_field)
+
+       select type (right)
+       class is (continuous_field)
+
+          integrated: if (left % integrated .or. right % integrated) then
+
+             product = dot_product(left % numbers, right % numbers)
+             return
+
+          end if integrated
+
+          ! The integral of u v is the partial, along v, of the integral
+          ! of u ** 2 / 2
+          assembly = left % assembly
+          num_axes = size(assembly % coordinate)
+
+          if (allocated(assembly % term)) deallocate(assembly % term)
+
+          unknowns: do item = 1, size(assembly % unknown)
+
+             associate (unknown => assembly % unknown(item))
+
+               square = expression()
+               call square % append_leaf(UNKNOWN_NODE, unknown % name)
+               call square % raise(2.0_dp)
+               call square % combine(MULTIPLICATION, half)
+               call assembly % add_term(square, pack(assembly % coordinate, .not. unknown % argument(:num_axes)), &
+                    & pack(assembly % line(:num_axes) % first, .not. unknown % argument(:num_axes)))
+
+             end associate
+
+          end do unknowns
+
+          allocate(partial(assembly % num_numbers))
+          call assembly % evaluate(left % numbers, product, partial)
+          product = dot_product(partial, right % numbers)
+
+       end select
+
+    end select
+
+  end function continuous_inner_product
+
+  !=====================================================================!
+  ! Adds quadrature points to the continuous inner product.
+  !=====================================================================!
+
+  pure subroutine continuous_add_quadrature_points(this)
+
+    class(continuous_manifold), intent(inout) :: this
+
+    error stop 'continuous_add_quadrature_points: its body is not written yet; the interface states only its contract'
+
+  end subroutine continuous_add_quadrature_points
+
+  !=====================================================================!
+  ! A coordinate of the continuous manifold, by its name.
+  !=====================================================================!
+
+  impure function continuous_coordinate(this, name) result(coordinate)
+
+    class(continuous_manifold), intent(in), target :: this
+    character(len=*)          , intent(in)         :: name
+    class(field)              , allocatable        :: coordinate
+
+    allocate(continuous_field :: coordinate)
+    coordinate % manifold => this
+
+    select type (coordinate)
+    class is (continuous_field)
+       call coordinate % formula % append_leaf(COORDINATE_NODE, name)
+    end select
+
+  end function continuous_coordinate
+
+  !=====================================================================!
+  ! An unknown of the continuous manifold, by its name. Its arguments
+  ! are the coordinates that the laws of the manifold bound, so one on a
+  ! point, or on a manifold without coordinates, is a number.
+  !=====================================================================!
+
+  impure function continuous_unknown(this, name, num_components) result(unknown)
+
+    class(continuous_manifold), intent(in), target   :: this
+    character(len=*)          , intent(in)           :: name
+    integer                   , intent(in), optional :: num_components
+    class(field)              , allocatable          :: unknown
+    character(len=NAME_LENGTH)                       :: arguments
+    integer                                          :: direction
+
+    components: if (present(num_components)) then
+       if (num_components /= 1) error stop 'continuous_unknown: one of several components is not written yet'
+    end if components
+
+    arguments = ''
+
+    bounded: if (allocated(this % assembly % coordinate)) then
+
+       axes: do direction = 1, size(this % assembly % coordinate)
+
+          associate (line => this % assembly % line(direction))
+
+            if (line % first == line % last) cycle axes
+
+            if (max(-line % first, line % last) == huge(1.0_dp)) &
+                 & error stop 'continuous_unknown: a coordinate does not end; slice the manifold by its two ends'
+
+          end associate
+
+          arguments = trim(arguments) // ',' // trim(this % assembly % coordinate(direction))
+
+       end do axes
+
+    end if bounded
+
+    allocate(continuous_field :: unknown)
+    unknown % manifold => this
+
+    select type (unknown)
+    class is (continuous_field)
+       call unknown % formula % append_leaf(UNKNOWN_NODE, name // '(' // trim(arguments(2:)) // ')')
+    end select
+
+  end function continuous_unknown
+
+  !=====================================================================!
+  ! The factor time of the continuous manifold: the instants.
+  !=====================================================================!
+
+  impure function continuous_time(this) result(factor)
+
+    class(continuous_manifold), intent(in)  :: this
+    class(manifold)           , allocatable :: factor
+
+    error stop 'continuous_time: its body is not written yet; the interface states only its contract'
+
+  end function continuous_time
+
+  !=====================================================================!
+  ! The factor space of the continuous manifold: the places.
+  !=====================================================================!
+
+  impure function continuous_space(this) result(factor)
+
+    class(continuous_manifold), intent(in)  :: this
+    class(manifold)           , allocatable :: factor
+
+    error stop 'continuous_space: its body is not written yet; the interface states only its contract'
+
+  end function continuous_space
+
+  !=====================================================================!
+  ! The factor design of the continuous manifold: the values of the
+  ! design variables.
+  !=====================================================================!
+
+  impure function continuous_design(this) result(factor)
+
+    class(continuous_manifold), intent(in)  :: this
+    class(manifold)           , allocatable :: factor
+
+    error stop 'continuous_design: its body is not written yet; the interface states only its contract'
+
+  end function continuous_design
+
+  !=====================================================================!
+  ! The slice of the continuous manifold by an equation, or by each law
+  ! of a residual in turn. Each equation is linear in one coordinate:
+  ! where it is zero is a point of the line of that coordinate, and
+  ! where it is at most zero is the part of the line on one side.
+  !=====================================================================!
+
+  impure function continuous_slice(this, equation) result(slice)
+
+    class(continuous_manifold), intent(in)  :: this
+    class(field)              , intent(in)  :: equation
+    class(manifold)           , allocatable :: slice
+    type(expression)                        :: formula
+    integer                   , allocatable :: variable(:)
+    real(dp)                                :: height(3), root
+    integer                                 :: item, num_laws, direction
+    logical                                 :: inequality
+
+    allocate(slice, source = this)
+
+    if (allocated(slice % equation)) deallocate(slice % equation)
+
+    num_laws = 1
+
+    select type (equation)
+    class is (residual)
+       num_laws = size(equation % laws)
+    class default
+       allocate(slice % equation, source = equation)
+    end select
+
+    select type (slice)
+    class is (continuous_manifold)
+
+       laws: do item = 1, num_laws
+
+          inequality = .false.
+
+          select type (equation)
+          class is (residual)
+
+             inequality = equation % laws(item) % inequality
+
+             select type (left => equation % laws(item) % equation)
+             class is (continuous_field)
+                formula = left % formula
+             end select
+
+          class is (continuous_field)
+             formula = equation % formula
+          end select
+
+          variable = formula % variables()
+
+          if (size(variable) /= 1) error stop 'continuous_slice: that by an equation of several variables is not written yet'
+          if (formula % node(1, variable(1)) /= COORDINATE_NODE) error stop 'continuous_slice: that by an unknown is not written yet'
+
+          call formula % evaluate(reshape([0.0_dp, 1.0_dp, 2.0_dp], [3, 1]), height)
+
+          if (height(1) == height(2)) error stop 'continuous_slice: the equation does not change along its coordinate'
+
+          if (abs(height(3) - 2.0_dp * height(2) + height(1)) > 8.0_dp * epsilon(1.0_dp) * maxval(abs(height))) &
+               & error stop 'continuous_slice: that by an equation that is not linear is not written yet'
+
+          root      = height(1) / (height(1) - height(2))
+          direction = 0
+
+          if (allocated(slice % assembly % coordinate)) &
+               & direction = findloc(slice % assembly % coordinate == formula % unknown_name(variable(1)), .true., dim = 1)
+
+          new_line: if (direction == 0) then
+
+             call slice % assembly % add_coordinate(formula % unknown_name(variable(1)), -huge(1.0_dp), huge(1.0_dp), 1)
+             direction = size(slice % assembly % coordinate)
+
+          end if new_line
+
+          associate (line => slice % assembly % line(direction))
+
+            if (.not. inequality .and. (root < line % first .or. root > line % last)) &
+                 & error stop 'continuous_slice: the equation is zero nowhere on the manifold'
+
+            if (.not. inequality .or. height(2) < height(1)) line % first = max(line % first, root)
+            if (.not. inequality .or. height(2) > height(1)) line % last  = min(line % last, root)
+            if (line % first > line % last) error stop 'continuous_slice: no point satisfies the laws'
+
+          end associate
+
+       end do laws
+
+    end select
+
+  end function continuous_slice
+
+  !=====================================================================!
+  ! The points of the continuous manifold at given coordinates.
+  !=====================================================================!
+
+  impure function continuous_parametrization(this, first, second, third, fourth) result(points)
+
+    class(continuous_manifold), intent(in)           :: this
+    class(field)              , intent(in)           :: first
+    class(field)              , intent(in), optional :: second, third, fourth
+    class(manifold)           , allocatable          :: points
+
+    error stop 'continuous_parametrization: its body is not written yet; the interface states only its contract'
+
+  end function continuous_parametrization
+
+  !=====================================================================!
+  ! Where the continuous manifold ends: the sum, over its inequalities,
+  ! of the points where each is zero.
+  !=====================================================================!
+
+  impure function continuous_boundary(this) result(portion)
+
+    class(continuous_manifold), intent(in)  :: this
+    class(manifold)           , allocatable :: portion
+
+    error stop 'continuous_boundary: its body is not written yet; the interface states only its contract'
+
+  end function continuous_boundary
+
+  !=====================================================================!
+  ! Where the pieces of the continuous manifold end and meet. Its pieces
+  ! are bounded by its laws, so the boundary of a cube has six faces,
+  ! its wireframe is the twelve edges, and that of the edges the eight
+  ! corners.
+  !=====================================================================!
+
+  impure function continuous_wireframe(this) result(portion)
+
+    class(continuous_manifold), intent(in)  :: this
+    class(manifold)           , allocatable :: portion
+
+    error stop 'continuous_wireframe: its body is not written yet; the interface states only its contract'
+
+  end function continuous_wireframe
+
+  !=====================================================================!
+  ! Which pieces of the continuous manifold meet at which part of its
+  ! wireframe.
+  !=====================================================================!
+
+  impure function continuous_structure(this) result(structure)
+
+    class(continuous_manifold), intent(in)  :: this
+    class(incidence_graph)    , allocatable :: structure
+
+    error stop 'continuous_structure: its body is not written yet; the interface states only its contract'
+
+  end function continuous_structure
+
+  !=====================================================================!
+  ! A component of the unit normal of the continuous manifold.
+  !=====================================================================!
+
+  impure function continuous_normal(this, coordinate) result(component)
+
+    class(continuous_manifold), intent(in), target :: this
+    class(field)              , intent(in)         :: coordinate
+    class(field)              , allocatable        :: component
+
+    error stop 'continuous_normal: its body is not written yet; the interface states only its contract'
+
+  end function continuous_normal
+
+  !=====================================================================!
+  ! The law that equation is zero on the continuous manifold.
+  !=====================================================================!
+
+  impure function continuous_law(this, equation) result(law)
+
+    class(continuous_manifold), intent(in)  :: this
+    class(field)              , intent(in)  :: equation
+    class(residual)           , allocatable :: law
+
+    allocate(continuous_residual :: law)
+    allocate(law % laws(1))
+    allocate(law % laws(1) % equation, source = equation)
+    allocate(law % laws(1) % slice, source = this)
+
+  end function continuous_law
+
+  !=====================================================================!
+  ! The law that equation is at most zero on the continuous manifold.
+  !=====================================================================!
+
+  impure function continuous_inequality(this, equation) result(law)
+
+    class(continuous_manifold), intent(in)  :: this
+    class(field)              , intent(in)  :: equation
+    class(residual)           , allocatable :: law
+
+    allocate(law, source = this % residual(equation))
+    law % laws(1) % inequality = .true.
+
+  end function continuous_inequality
+
+  !=====================================================================!
+  ! Two continuous manifolds joined along the points they share. A part
+  ! that both have in opposite orientations cancels.
+  !=====================================================================!
+
+  impure function continuous_sum(this, other) result(made)
+
+    class(continuous_manifold), intent(in)  :: this
+    class(manifold)           , intent(in)  :: other
+    class(manifold)           , allocatable :: made
+
+    error stop 'continuous_sum: its body is not written yet; the interface states only its contract'
+
+  end function continuous_sum
+
+  !=====================================================================!
+  ! The continuous manifold with the opposite orientation.
+  !=====================================================================!
+
+  impure function continuous_negative(this) result(negative)
+
+    class(continuous_manifold), intent(in)  :: this
+    class(manifold)           , allocatable :: negative
+
+    error stop 'continuous_negative: its body is not written yet; the interface states only its contract'
+
+  end function continuous_negative
+
+  !=====================================================================!
+  ! The product of two continuous manifolds, in this order.
+  !=====================================================================!
+
+  impure function continuous_product(this, other) result(made)
+
+    class(continuous_manifold), intent(in)  :: this
+    class(manifold)           , intent(in)  :: other
+    class(manifold)           , allocatable :: made
+
+    error stop 'continuous_product: its body is not written yet; the interface states only its contract'
+
+  end function continuous_product
+
+  !=====================================================================!
+  ! The factor of the continuous manifold that is left without other.
+  !=====================================================================!
+
+  impure function continuous_quotient(this, other) result(made)
+
+    class(continuous_manifold), intent(in)  :: this
+    class(manifold)           , intent(in)  :: other
+    class(manifold)           , allocatable :: made
+
+    error stop 'continuous_quotient: its body is not written yet; the interface states only its contract'
+
+  end function continuous_quotient
+
+end module operation_continuous_field

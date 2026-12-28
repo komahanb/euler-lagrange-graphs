@@ -1,0 +1,832 @@
+!=====================================================================!
+! Module for the expression of a scalar in coordinates and unknowns.
+!
+! An expression is a list of nodes in plain arrays. A node has an
+! operation and its operands, which stand before it in the list, so one
+! pass forward evaluates it and one pass backward differentiates it.
+! Equal nodes appear once. Nothing is nested, so the copy of an
+! expression is the copy of three arrays and compiles to few
+! instructions, whatever the expression states.
+!
+!      u * u + 3        1  UNKNOWN   u
+!                       2  PRODUCT   1  1
+!                       3  CONSTANT  3.0
+!                       4  SUM       2  3        the root.
+!
+! An unknown is known by its name and its arguments, 'u(t,x)', so its
+! derivative along a coordinate that is not an argument is zero. The
+! derivative of an unknown is a node too, with its coordinates in the
+! order of the alphabet, so u_xy and u_yx are one node.
+!
+! The variables of an expression are its coordinates, its unknowns and
+! the derivatives of its unknowns. evaluate returns the value, the
+! gradient and the hessian in them, at many points together. Every
+! derivative of a Lagrangian is made from these three.
+!
+! Author: Komahan Boopathy (komahan@gatech.edu)
+!=====================================================================!
+
+module operation_expression
+
+  use iso_fortran_env, only : dp => real64
+
+  implicit none
+
+  private
+  public :: expression, NAME_LENGTH
+  public :: CONSTANT, COORDINATE, UNKNOWN, DERIVATIVE, SUM, PRODUCT, QUOTIENT, POWER
+  public :: SINE, COSINE, EXPONENTIAL, LOGARITHM, TANGENT, ROOT, GREATER
+
+  integer, parameter :: NAME_LENGTH = 32   ! of a coordinate or an unknown
+
+  ! The operations: first the variables and the constants, then the
+  ! operators, then the functions of one operand
+  integer, parameter :: CONSTANT    = 1    ! its number
+  integer, parameter :: COORDINATE  = 2    ! left is its name
+  integer, parameter :: UNKNOWN     = 3    ! left is its name
+  integer, parameter :: DERIVATIVE  = 4    ! left is a node, right a name
+  integer, parameter :: SUM         = 5    ! left + right
+  integer, parameter :: PRODUCT     = 6    ! left * right
+  integer, parameter :: QUOTIENT    = 7    ! left / right
+  integer, parameter :: GREATER     = 8    ! the greater of two
+  integer, parameter :: POWER       = 9    ! left to its number
+  integer, parameter :: SINE        = 10   ! of the left operand
+  integer, parameter :: COSINE      = 11   ! of the left operand
+  integer, parameter :: EXPONENTIAL = 12   ! of the left operand
+  integer, parameter :: LOGARITHM   = 13   ! the natural one
+  integer, parameter :: TANGENT     = 14   ! the hyperbolic one
+  integer, parameter :: ROOT        = 15   ! the square root
+
+  !=====================================================================!
+  ! Type that models an expression: its nodes, and the root, the node
+  ! whose value is the value of the expression.
+  !=====================================================================!
+
+  type :: expression
+
+     integer                                 :: num_nodes = 0   ! in use, of those allocated
+     integer                                 :: root      = 0   ! the node whose value is that of the expression
+     integer                   , allocatable :: node(:,:)       ! operation, left, right
+     real(dp)                  , allocatable :: number(:)       ! of a constant or a power
+     character(len=NAME_LENGTH), allocatable :: name(:)         ! of the coordinates and the unknowns
+
+   contains
+
+     ! Statement
+     procedure :: append          ! a node, unless an equal one is there
+     procedure :: append_name     ! a name, unless it is there
+     procedure :: append_leaf     ! a coordinate or an unknown, by its name
+     procedure :: append_number   ! a constant
+     procedure :: combine         ! this and other, by an operator
+     procedure :: transform       ! this, by a function
+     procedure :: raise           ! this, to a number
+
+     ! Calculus
+     procedure          :: differentiate   ! along a coordinate
+     procedure          :: variables       ! the nodes of its variables
+     procedure          :: unknown_name    ! the unknown of a variable
+     procedure          :: orders          ! the orders of a variable, along coordinates
+     procedure          :: evaluate        ! value, gradient and hessian at points
+     procedure, private :: append_slope
+     procedure, private :: append_operator
+
+  end type expression
+
+contains
+
+  !=====================================================================!
+  ! Appends a node, and returns its place. An equal node is not added
+  ! again.
+  !=====================================================================!
+
+  pure subroutine append(this, operation, left, right, number, place)
+
+    class(expression), intent(inout) :: this
+    integer          , value         :: operation, left, right
+    real(dp)         , intent(in)    :: number
+    integer          , intent(inout) :: place
+    integer          , allocatable   :: node(:,:)
+    real(dp)         , allocatable   :: numbers(:)
+
+    if (.not. allocated(this % node)) allocate(this % node(3, 8), this % number(8))
+
+    search: do place = 1, this % num_nodes
+       if (all(this % node(:, place) == [operation, left, right]) .and. this % number(place) == number) return
+    end do search
+
+    growth: if (this % num_nodes == size(this % number)) then
+
+       allocate(node(3, 2 * this % num_nodes), numbers(2 * this % num_nodes))
+       node(:, 1:this % num_nodes) = this % node
+       numbers(1:this % num_nodes) = this % number
+       call move_alloc(node, this % node)
+       call move_alloc(numbers, this % number)
+
+    end if growth
+
+    this % num_nodes      = this % num_nodes + 1
+    place                 = this % num_nodes
+    this % node(:, place) = [operation, left, right]
+    this % number(place)  = number
+
+  end subroutine append
+
+  !=====================================================================!
+  ! Appends a name, and returns its place.
+  !=====================================================================!
+
+  pure subroutine append_name(this, name, place)
+
+    class(expression)         , intent(inout) :: this
+    character(len=*)          , intent(in)    :: name
+    integer                   , intent(inout) :: place
+    character(len=NAME_LENGTH), allocatable   :: names(:)
+
+    if (.not. allocated(this % name)) allocate(this % name(0))
+
+    search: do place = 1, size(this % name)
+       if (this % name(place) == name) return
+    end do search
+
+    allocate(names(place))
+    names(1:place - 1) = this % name
+    names(place) = name
+    call move_alloc(names, this % name)
+
+  end subroutine append_name
+
+  !=====================================================================!
+  ! Appends a coordinate or an unknown by its name, and makes it the
+  ! root.
+  !=====================================================================!
+
+  pure subroutine append_leaf(this, operation, name)
+
+    class(expression), intent(inout) :: this
+    integer          , intent(in)    :: operation
+    character(len=*) , intent(in)    :: name
+    integer                          :: place
+
+    call this % append_name(name, place)
+    call this % append(operation, place, 0, 0.0_dp, this % root)
+
+  end subroutine append_leaf
+
+  !=====================================================================!
+  ! Appends a constant, and makes it the root.
+  !=====================================================================!
+
+  pure subroutine append_number(this, number)
+
+    class(expression), intent(inout) :: this
+    real(dp)         , intent(in)    :: number
+
+    call this % append(CONSTANT, 0, 0, number, this % root)
+
+  end subroutine append_number
+
+  !=====================================================================!
+  ! Appends an operator on two nodes, and returns its place. Sums with
+  ! zero, and products with zero and one, are not added; two constants
+  ! give a constant.
+  !=====================================================================!
+
+  pure subroutine append_operator(this, operation, left, right, place)
+
+    class(expression), intent(inout) :: this
+    integer          , value         :: operation, left, right
+    integer          , intent(inout) :: place
+    logical                          :: constants(2)
+    real(dp)                         :: numbers(2)
+
+    constants = this % node(1, [left, right]) == CONSTANT
+    numbers   = this % number([left, right])
+
+    simplest: if (operation == SUM .and. constants(1) .and. numbers(1) == 0.0_dp) then
+       place = right
+    else if (operation == SUM .and. constants(2) .and. numbers(2) == 0.0_dp) then
+       place = left
+    else if (operation == PRODUCT .and. constants(1) .and. numbers(1) == 1.0_dp) then
+       place = right
+    else if (any(operation == [PRODUCT, QUOTIENT]) .and. constants(2) .and. numbers(2) == 1.0_dp) then
+       place = left
+    else if (operation == PRODUCT .and. any(constants .and. numbers == 0.0_dp)) then
+       call this % append(CONSTANT, 0, 0, 0.0_dp, place)
+    else if (operation == SUM .and. all(constants)) then
+       call this % append(CONSTANT, 0, 0, numbers(1) + numbers(2), place)
+    else if (operation == PRODUCT .and. all(constants)) then
+       call this % append(CONSTANT, 0, 0, numbers(1) * numbers(2), place)
+    else
+       call this % append(operation, left, right, 0.0_dp, place)
+    end if simplest
+
+  end subroutine append_operator
+
+  !=====================================================================!
+  ! Combines this expression with another by an operator: this is the
+  ! left operand, and other the right one.
+  !=====================================================================!
+
+  pure subroutine combine(this, operation, other)
+
+    class(expression), intent(inout) :: this
+    integer          , intent(in)    :: operation
+    class(expression), intent(in)    :: other
+    integer                          :: place(other % num_nodes)
+    integer                          :: item, left, right, first
+
+    first = this % root
+
+    nodes: do item = 1, other % num_nodes
+
+       left  = other % node(2, item)
+       right = other % node(3, item)
+
+       names: if (any(other % node(1, item) == [COORDINATE, UNKNOWN])) then
+          call this % append_name(other % name(other % node(2, item)), left)
+       else if (other % node(1, item) >= DERIVATIVE) then
+          left = place(left)
+       end if names
+
+       operands: if (other % node(1, item) == DERIVATIVE) then
+          call this % append_name(other % name(other % node(3, item)), right)
+       else if (other % node(1, item) > DERIVATIVE .and. other % node(1, item) < POWER) then
+          right = place(right)
+       end if operands
+
+       call this % append(other % node(1, item), left, right, other % number(item), place(item))
+
+    end do nodes
+
+    call this % append_operator(operation, first, place(other % root), this % root)
+
+  end subroutine combine
+
+  !=====================================================================!
+  ! Transforms this expression by a function of one operand.
+  !=====================================================================!
+
+  pure subroutine transform(this, operation)
+
+    class(expression), intent(inout) :: this
+    integer          , intent(in)    :: operation
+
+    call this % append(operation, this % root, 0, 0.0_dp, this % root)
+
+  end subroutine transform
+
+  !=====================================================================!
+  ! Raises this expression to a number.
+  !=====================================================================!
+
+  pure subroutine raise(this, exponent)
+
+    class(expression), intent(inout) :: this
+    real(dp)         , intent(in)    :: exponent
+
+    if (exponent /= 1.0_dp) call this % append(POWER, this % root, 0, exponent, this % root)
+
+  end subroutine raise
+
+  !=====================================================================!
+  ! Differentiates this expression along a coordinate, by the chain
+  ! rule. The slope of a node is a node after it; a slope of zero is not
+  ! added.
+  !=====================================================================!
+
+  impure subroutine differentiate(this, name)
+
+    class(expression), intent(inout) :: this
+    character(len=*) , intent(in)    :: name
+    integer                          :: slope(this % num_nodes)
+    integer                          :: item, along, one
+
+    call this % append_name(name, along)
+    call this % append(CONSTANT, 0, 0, 1.0_dp, one)
+    slope = 0
+
+    nodes: do item = 1, size(slope)
+
+       select case (this % node(1, item))
+       case (CONSTANT)
+          cycle nodes
+       case (COORDINATE)
+          if (this % node(2, item) == along) slope(item) = one
+       case (UNKNOWN, DERIVATIVE)
+          call this % append_slope(item, along, slope(item))
+       case default
+          call chain_rule(item)
+       end select
+
+    end do nodes
+
+    this % root = slope(this % root)
+
+    if (this % root == 0) call this % append_number(0.0_dp)
+
+  contains
+
+    !===================================================================!
+    ! The slope of an operator or a function, by those of its operands.
+    !===================================================================!
+
+    impure subroutine chain_rule(item)
+
+      integer, intent(in) :: item
+      integer             :: left, right, first, second
+
+      left  = this % node(2, item)
+      right = this % node(3, item)
+
+      operands: if (this % node(1, item) < POWER) then
+
+         if (slope(left) == 0 .and. slope(right) == 0) return
+
+         first  = slope(left)
+         second = slope(right)
+
+         if (first == 0)  call this % append(CONSTANT, 0, 0, 0.0_dp, first)
+         if (second == 0) call this % append(CONSTANT, 0, 0, 0.0_dp, second)
+
+      else
+
+         if (slope(left) == 0) return
+
+         first = slope(left)
+
+      end if operands
+
+      select case (this % node(1, item))
+      case (SUM)
+         call this % append_operator(SUM, first, second, slope(item))
+      case (PRODUCT)
+
+         call this % append_operator(PRODUCT, first, right, first)
+         call this % append_operator(PRODUCT, left, second, second)
+         call this % append_operator(SUM, first, second, slope(item))
+
+      case (QUOTIENT)
+
+         call this % append_operator(PRODUCT, item, second, second)
+         call negated(second)
+         call this % append_operator(SUM, first, second, first)
+         call this % append_operator(QUOTIENT, first, right, slope(item))
+
+      case default
+
+         call function_slope(item, left, second)
+         call this % append_operator(PRODUCT, second, first, slope(item))
+
+      end select
+
+    end subroutine chain_rule
+
+    !===================================================================!
+    ! The slope of a function in its operand.
+    !===================================================================!
+
+    impure subroutine function_slope(item, operand, place)
+
+      integer , value         :: item, operand
+      integer , intent(inout) :: place
+      integer                 :: other
+      real(dp)                :: exponent
+
+      select case (this % node(1, item))
+      case (POWER)
+
+         exponent = this % number(item)
+         call this % append(CONSTANT, 0, 0, exponent, other)
+         place = operand
+
+         if (exponent /= 2.0_dp) call this % append(POWER, operand, 0, exponent - 1.0_dp, place)
+
+         call this % append_operator(PRODUCT, other, place, place)
+
+      case (SINE)
+         call this % append(COSINE, operand, 0, 0.0_dp, place)
+      case (COSINE)
+
+         call this % append(SINE, operand, 0, 0.0_dp, place)
+         call negated(place)
+
+      case (EXPONENTIAL)
+         place = item
+      case (LOGARITHM)
+         call this % append(POWER, operand, 0, -1.0_dp, place)
+      case (TANGENT)
+
+         call this % append(POWER, item, 0, 2.0_dp, place)
+         call negated(place)
+         call this % append_operator(SUM, one, place, place)
+
+      case (ROOT)
+
+         call this % append(CONSTANT, 0, 0, 0.5_dp, other)
+         call this % append_operator(QUOTIENT, other, item, place)
+
+      case default
+
+         error stop 'differentiate: the greater of two has no slope where they are equal; it is not written yet'
+
+      end select
+
+    end subroutine function_slope
+
+    !===================================================================!
+    ! The negative of a node.
+    !===================================================================!
+
+    impure subroutine negated(place)
+
+      integer, intent(inout) :: place
+      integer                :: unity
+
+      call this % append(CONSTANT, 0, 0, -1.0_dp, unity)
+      call this % append_operator(PRODUCT, unity, place, place)
+
+    end subroutine negated
+
+  end subroutine differentiate
+
+  !=====================================================================!
+  ! Appends the derivative of an unknown, or of a derivative of one,
+  ! with the coordinates in the order of the alphabet. The place is zero
+  ! when the unknown does not have the coordinate as an argument.
+  !=====================================================================!
+
+  recursive pure subroutine append_slope(this, variable, along, place)
+
+    class(expression), intent(inout) :: this
+    integer          , value         :: variable, along
+    integer          , intent(inout) :: place
+    integer                          :: inner, last
+
+    place = 0
+
+    if (.not. has_argument(this % unknown_name(variable), this % name(along))) return
+
+    order: if (this % node(1, variable) == DERIVATIVE) then
+
+       inner = this % node(2, variable)
+       last  = this % node(3, variable)
+
+       repeated: if (lgt(this % name(last), this % name(along))) then
+
+          call this % append_slope(inner, along, inner)
+          call this % append(DERIVATIVE, inner, last, 0.0_dp, place)
+          return
+
+       end if repeated
+
+    end if order
+
+    call this % append(DERIVATIVE, variable, along, 0.0_dp, place)
+
+  end subroutine append_slope
+
+  !=====================================================================!
+  ! Whether an unknown, named with its arguments, has a coordinate as
+  ! one of them.
+  !=====================================================================!
+
+  pure logical function has_argument(name, coordinate)
+
+    character(len=*)        , intent(in) :: name, coordinate
+    character(len=len(name))             :: arguments
+
+    arguments      = name(index(name, '('):)
+    arguments(1:1) = ','
+    arguments(index(arguments, ')'):index(arguments, ')')) = ','
+    has_argument = index(arguments, ',' // trim(coordinate) // ',') > 0
+
+  end function has_argument
+
+  !=====================================================================!
+  ! The nodes of the variables that the root reads: the coordinates, the
+  ! unknowns and the derivatives of the unknowns, each once.
+  !=====================================================================!
+
+  pure function variables(this) result(places)
+
+    class(expression), intent(in)  :: this
+    integer          , allocatable :: places(:)
+    logical                        :: reads(this % num_nodes)
+    integer                        :: item
+
+    reads              = .false.
+    reads(this % root) = .true.
+
+    nodes: do item = this % num_nodes, 1, -1
+
+       if (.not. reads(item) .or. this % node(1, item) <= DERIVATIVE) cycle nodes
+
+       reads(this % node(2, item)) = .true.
+
+       if (this % node(1, item) < POWER) reads(this % node(3, item)) = .true.
+
+    end do nodes
+
+    associate (operation => this % node(1, 1:this % num_nodes))
+      places = pack([(item, item = 1, this % num_nodes)], reads .and. operation > CONSTANT .and. operation <= DERIVATIVE)
+    end associate
+
+  end function variables
+
+  !=====================================================================!
+  ! The name of the unknown of a variable, or of a coordinate.
+  !=====================================================================!
+
+  pure function unknown_name(this, variable) result(name)
+
+    class(expression)         , intent(in) :: this
+    integer                   , intent(in) :: variable
+    character(len=NAME_LENGTH)             :: name
+    integer                                :: item
+
+    item = variable
+
+    descent: do while (this % node(1, item) == DERIVATIVE)
+       item = this % node(2, item)
+    end do descent
+
+    name = this % name(this % node(2, item))
+
+  end function unknown_name
+
+  !=====================================================================!
+  ! The order of a variable along each coordinate named.
+  !=====================================================================!
+
+  pure function orders(this, variable, coordinates)
+
+    class(expression), intent(in) :: this
+    integer          , intent(in) :: variable
+    character(len=*) , intent(in) :: coordinates(:)
+    integer                       :: orders(size(coordinates))
+    integer                       :: item
+
+    orders = 0
+    item   = variable
+
+    descent: do while (this % node(1, item) == DERIVATIVE)
+
+       where (coordinates == this % name(this % node(3, item))) orders = orders + 1
+       item = this % node(2, item)
+
+    end do descent
+
+  end function orders
+
+  !=====================================================================!
+  ! Evaluates the expression at many points: its value, its gradient and
+  ! its hessian in its variables. x has a row for each point and a
+  ! column for each variable, in the order of variables(). The gradient
+  ! is one pass backward; the hessian is one pass forward and one
+  ! backward for each variable.
+  !=====================================================================!
+
+  pure subroutine evaluate(this, x, value, gradient, hessian)
+
+    class(expression), intent(in)                              :: this
+    real(dp)         , intent(in)                              :: x(:,:)
+    real(dp)         , intent(out)                             :: value(:)
+    real(dp)         , intent(out), optional                   :: gradient(:,:), hessian(:,:,:)
+    integer                                                    :: place(size(x, 2))
+    real(dp)         , dimension(size(x, 1), this % num_nodes) :: forward, adjoint, increment, curvature
+    real(dp)         , dimension(size(x, 1))                   :: slope, bend
+    integer                                                    :: column, item, left, right
+
+    place = this % variables()
+
+    seeds: do column = 1, size(place)
+       forward(:, place(column)) = x(:, column)
+    end do seeds
+
+    values: do item = 1, this % root
+
+       left  = this % node(2, item)
+       right = this % node(3, item)
+
+       select case (this % node(1, item))
+       case (CONSTANT)
+          forward(:, item) = this % number(item)
+       case (SUM)
+          forward(:, item) = forward(:, left) + forward(:, right)
+       case (PRODUCT)
+          forward(:, item) = forward(:, left) * forward(:, right)
+       case (QUOTIENT)
+          forward(:, item) = forward(:, left) / forward(:, right)
+       case (GREATER)
+          forward(:, item) = max(forward(:, left), forward(:, right))
+       case (POWER:)
+          call unary(item, forward(:, left), forward(:, item))
+       end select
+
+    end do values
+
+    value = forward(:, this % root)
+
+    if (.not. present(gradient)) return
+
+    adjoint                 = 0.0_dp
+    adjoint(:, this % root) = 1.0_dp
+
+    adjoints: do item = this % root, 1, -1
+
+       left  = this % node(2, item)
+       right = this % node(3, item)
+
+       select case (this % node(1, item))
+       case (SUM)
+
+          adjoint(:, left)  = adjoint(:, left)  + adjoint(:, item)
+          adjoint(:, right) = adjoint(:, right) + adjoint(:, item)
+
+       case (PRODUCT)
+
+          adjoint(:, left)  = adjoint(:, left)  + adjoint(:, item) * forward(:, right)
+          adjoint(:, right) = adjoint(:, right) + adjoint(:, item) * forward(:, left)
+
+       case (QUOTIENT)
+
+          adjoint(:, left)  = adjoint(:, left)  + adjoint(:, item) / forward(:, right)
+          adjoint(:, right) = adjoint(:, right) - adjoint(:, item) * forward(:, item) / forward(:, right)
+
+       case (GREATER)
+
+          adjoint(:, left)  = adjoint(:, left)  + merge(adjoint(:, item), 0.0_dp, forward(:, left) >= forward(:, right))
+          adjoint(:, right) = adjoint(:, right) + merge(adjoint(:, item), 0.0_dp, forward(:, left) < forward(:, right))
+
+       case (POWER:)
+
+          call unary(item, forward(:, left), value, slope)
+          adjoint(:, left) = adjoint(:, left) + adjoint(:, item) * slope
+
+       end select
+
+    end do adjoints
+
+    value = forward(:, this % root)
+
+    each: do column = 1, size(place)
+       gradient(:, column) = adjoint(:, place(column))
+    end do each
+
+    if (.not. present(hessian)) return
+
+    columns: do column = 1, size(place)
+
+       increment                   = 0.0_dp
+       increment(:, place(column)) = 1.0_dp
+
+       tangents: do item = 1, this % root
+
+          left  = this % node(2, item)
+          right = this % node(3, item)
+
+          select case (this % node(1, item))
+          case (SUM)
+             increment(:, item) = increment(:, left) + increment(:, right)
+          case (PRODUCT)
+             increment(:, item) = increment(:, left) * forward(:, right) + forward(:, left) * increment(:, right)
+          case (QUOTIENT)
+             increment(:, item) = (increment(:, left) - forward(:, item) * increment(:, right)) / forward(:, right)
+          case (GREATER)
+             increment(:, item) = merge(increment(:, left), increment(:, right), forward(:, left) >= forward(:, right))
+          case (POWER:)
+
+             call unary(item, forward(:, left), value, slope)
+             increment(:, item) = slope * increment(:, left)
+
+          end select
+
+       end do tangents
+
+       curvature = 0.0_dp
+
+       curvatures: do item = this % root, 1, -1
+
+          left  = this % node(2, item)
+          right = this % node(3, item)
+
+          select case (this % node(1, item))
+          case (SUM)
+
+             curvature(:, left)  = curvature(:, left)  + curvature(:, item)
+             curvature(:, right) = curvature(:, right) + curvature(:, item)
+
+          case (PRODUCT)
+
+             curvature(:, left)  = curvature(:, left)  + curvature(:, item) * forward(:, right) + adjoint(:, item) * increment(:, right)
+             curvature(:, right) = curvature(:, right) + curvature(:, item) * forward(:, left)  + adjoint(:, item) * increment(:, left)
+
+          case (QUOTIENT)
+
+             slope               = 1.0_dp / forward(:, right)
+             curvature(:, left)  = curvature(:, left)  + (curvature(:, item) - adjoint(:, item) * increment(:, right) * slope) * slope
+             curvature(:, right) = curvature(:, right) - (curvature(:, item) * forward(:, item) + adjoint(:, item) * increment(:, item) - adjoint(:, item) * forward(:, item) * increment(:, right) * slope) * slope
+
+          case (GREATER)
+
+             curvature(:, left)  = curvature(:, left)  + merge(curvature(:, item), 0.0_dp, forward(:, left) >= forward(:, right))
+             curvature(:, right) = curvature(:, right) + merge(curvature(:, item), 0.0_dp, forward(:, left) < forward(:, right))
+
+          case (POWER:)
+
+             call unary(item, forward(:, left), value, slope, bend)
+             curvature(:, left) = curvature(:, left) + curvature(:, item) * slope + adjoint(:, item) * bend * increment(:, left)
+
+          end select
+
+       end do curvatures
+
+       rows: do item = 1, size(place)
+          hessian(:, item, column) = curvature(:, place(item))
+       end do rows
+    end do columns
+
+    value = forward(:, this % root)
+
+  contains
+
+    !===================================================================!
+    ! A function of one operand, its slope and its curvature.
+    !===================================================================!
+
+    pure subroutine unary(item, u, f, first, second)
+
+      integer , intent(in)            :: item
+      real(dp), intent(in)            :: u(:)
+      real(dp), intent(out)           :: f(:)
+      real(dp), intent(out), optional :: first(:), second(:)
+      real(dp)                        :: exponent
+      real(dp)                        :: slope(size(u)), bend(size(u))
+
+      select case (this % node(1, item))
+      case (POWER)
+
+         exponent = this % number(item)
+
+         whole: if (exponent == anint(exponent) .and. abs(exponent) < 100.0_dp) then
+
+            f     = u ** nint(exponent)
+            slope = exponent * u ** (nint(exponent) - 1)
+            bend  = 0.0_dp
+
+            if (exponent /= 1.0_dp) bend = exponent * (exponent - 1.0_dp) * u ** (nint(exponent) - 2)
+
+         else
+
+            f     = u ** exponent
+            slope = exponent * u ** (exponent - 1.0_dp)
+            bend  = exponent * (exponent - 1.0_dp) * u ** (exponent - 2.0_dp)
+
+         end if whole
+
+      case (SINE)
+
+         f     = sin(u)
+         slope = cos(u)
+         bend  = -f
+
+      case (COSINE)
+
+         f     = cos(u)
+         slope = -sin(u)
+         bend  = -f
+
+      case (EXPONENTIAL)
+
+         f     = exp(u)
+         slope = f
+         bend  = f
+
+      case (LOGARITHM)
+
+         f     = log(u)
+         slope = 1.0_dp / u
+         bend  = -slope ** 2
+
+      case (TANGENT)
+
+         f     = tanh(u)
+         slope = 1.0_dp - f ** 2
+         bend  = -2.0_dp * f * slope
+
+      case (ROOT)
+
+         f     = sqrt(u)
+         slope = 0.5_dp / f
+         bend  = -0.5_dp * slope / u
+
+      end select
+
+      if (present(first))  first  = slope
+      if (present(second)) second = bend
+
+    end subroutine unary
+
+  end subroutine evaluate
+
+end module operation_expression

@@ -1,0 +1,515 @@
+!=====================================================================!
+! Module for the assembly of a Lagrangian on the bases of its unknowns.
+!
+! A Lagrangian is a sum of terms. A term is an expression integrated
+! over a box of coordinates, or over a part of the box where some
+! coordinates are fixed: the face at the first instant, a wall, a
+! corner. The objective and the product of each law with its multiplier
+! are terms alike, and nothing here knows which is which.
+!
+!      L = sum of the integrals of its terms
+!      z = the numbers of all unknowns: states, multipliers, design.
+!
+! Each unknown has a basis along each of its arguments. At the points of
+! a quadrature the functions T of the bases turn numbers into values,
+! the expression gives its derivatives there, and the same functions
+! turn them back into the partials of L in z:
+!
+!      dL/dz    = sum of T' w (dl/dv)
+!      d2L/dz2  = sum of T' w (d2l/dv2) T.
+!
+! So a time scheme, a finite element and a design variable differ in
+! their functions, and share this one loop.
+!
+! Author: Komahan Boopathy (komahan@gatech.edu)
+!=====================================================================!
+
+module operation_lagrangian_assembly
+
+  use iso_fortran_env        , only : dp => real64
+  use operation_expression   , only : expression, NAME_LENGTH, COORDINATE
+  use operation_polynomial   , only : polynomial, quadrature
+  use operation_sparse_matrix, only : sparse_matrix
+
+  implicit none
+
+  private
+  public :: lagrangian_assembly, NUM_AXES
+
+  integer, parameter :: NUM_AXES = 4   ! the most coordinates of a box
+
+  !=====================================================================!
+  ! Type that models an unknown: its name with its arguments, and its
+  ! basis along each of them.
+  !=====================================================================!
+
+  type :: unknown_basis
+
+     character(len=NAME_LENGTH) :: name                 ! 'u(t,x)'
+     integer                    :: first = 0            ! its first number in z, less one
+     logical                    :: argument(NUM_AXES)   ! whether it depends on a coordinate
+     type(polynomial)           :: basis(NUM_AXES)      ! along each coordinate
+
+   contains
+
+     procedure :: num_functions
+
+  end type unknown_basis
+
+  !=====================================================================!
+  ! Type that models a term: its expression, and the coordinates that
+  ! are fixed, with their values.
+  !=====================================================================!
+
+  type :: lagrangian_term
+
+     type(expression) :: integrand                   ! of the coordinates and the unknowns
+     logical          :: fixed(NUM_AXES) = .false.   ! whether a coordinate has one value
+     real(dp)         :: at(NUM_AXES)    = 0.0_dp    ! the value of a fixed coordinate
+
+  end type lagrangian_term
+
+  !=====================================================================!
+  ! Type that models the assembly: the box and its cells, the unknowns,
+  ! and the terms.
+  !=====================================================================!
+
+  type :: lagrangian_assembly
+
+     character(len=NAME_LENGTH), allocatable :: coordinate(:)     ! the names of the coordinates
+     type(polynomial)                        :: line(NUM_AXES)    ! the cells along each coordinate
+     type(unknown_basis)       , allocatable :: unknown(:)        ! the states, the multipliers and the design
+     type(lagrangian_term)     , allocatable :: term(:)           ! the objective, and each law with its multiplier
+     integer                                 :: num_points  = 2   ! of the quadrature, along a cell
+     integer                                 :: num_numbers = 0   ! the size of z
+
+   contains
+
+     procedure :: add_coordinate   ! its line, and the cells on it
+     procedure :: add_unknown      ! its name, and its degree
+     procedure :: add_term         ! an expression, and where it applies
+     procedure :: numbers          ! the first and the last number of an unknown
+     procedure :: evaluate         ! L, and its first and second partials in z
+
+  end type lagrangian_assembly
+
+contains
+
+  !=====================================================================!
+  ! The number of functions of an unknown: the product of those along
+  ! its arguments, and one for a number.
+  !=====================================================================!
+
+  pure integer function num_functions(this)
+
+    class(unknown_basis), intent(in) :: this
+    integer                          :: direction
+
+    num_functions = 1
+
+    axes: do direction = 1, NUM_AXES
+       if (this % argument(direction)) num_functions = num_functions * int(this % basis(direction) % number_of_basis_functions())
+    end do axes
+
+  end function num_functions
+
+  !=====================================================================!
+  ! Adds a coordinate: the line from first to last, in equal cells.
+  !=====================================================================!
+
+  pure subroutine add_coordinate(this, name, first, last, num_cells)
+
+    class(lagrangian_assembly), intent(inout) :: this
+    character(len=*)          , intent(in)    :: name
+    real(dp)                  , intent(in)    :: first, last
+    integer                   , intent(in)    :: num_cells
+    character(len=NAME_LENGTH)                :: added
+
+    added = name
+
+    if (.not. allocated(this % coordinate)) allocate(this % coordinate(0))
+
+    this % coordinate                    = [this % coordinate, added]
+    this % line(size(this % coordinate)) = polynomial(first, last, num_cells, 1, .true.)
+
+  end subroutine add_coordinate
+
+  !=====================================================================!
+  ! Adds an unknown, whose arguments are coordinates added before it.
+  ! Its degree is the same along each of them.
+  !=====================================================================!
+
+  pure subroutine add_unknown(this, name, degree, continuous)
+
+    class(lagrangian_assembly), intent(inout) :: this
+    character(len=*)          , intent(in)    :: name
+    integer                   , intent(in)    :: degree
+    logical                   , intent(in)    :: continuous
+    type(unknown_basis)       , allocatable   :: unknowns(:)
+    integer                                   :: direction, num_present
+
+    num_present = 0
+
+    if (allocated(this % unknown)) num_present = size(this % unknown)
+
+    allocate(unknowns(num_present + 1))
+
+    if (num_present > 0) unknowns(1:num_present) = this % unknown
+
+    associate (added => unknowns(num_present + 1))
+
+      added % name     = name
+      added % first    = this % num_numbers
+      added % argument = .false.
+
+      axes: do direction = 1, size(this % coordinate)
+
+         added % argument(direction)           = index(name, '(' // trim(this % coordinate(direction)) // ',') > 0 .or. &
+              &                             index(name, ',' // trim(this % coordinate(direction)) // ',') > 0 .or. &
+              &                             index(name, ',' // trim(this % coordinate(direction)) // ')') > 0 .or. &
+              &                             index(name, '(' // trim(this % coordinate(direction)) // ')') > 0
+         added % basis(direction)              = this % line(direction)
+         added % basis(direction) % degree     = degree
+         added % basis(direction) % continuous = continuous
+
+      end do axes
+
+      this % num_numbers = this % num_numbers + added % num_functions()
+
+    end associate
+
+    call move_alloc(unknowns, this % unknown)
+
+  end subroutine add_unknown
+
+  !=====================================================================!
+  ! Adds a term: an expression, integrated over the box, or over the
+  ! part where the coordinates named have the values given.
+  !=====================================================================!
+
+  pure subroutine add_term(this, integrand, fixed, at)
+
+    class(lagrangian_assembly), intent(inout)        :: this
+    type(expression)          , intent(in)           :: integrand
+    character(len=*)          , intent(in), optional :: fixed(:)
+    real(dp)                  , intent(in), optional :: at(:)
+    type(lagrangian_term)     , allocatable          :: terms(:)
+    integer                                          :: direction, item, num_present
+
+    num_present = 0
+
+    if (allocated(this % term)) num_present = size(this % term)
+
+    allocate(terms(num_present + 1))
+
+    if (num_present > 0) terms(1:num_present) = this % term
+
+    terms(num_present + 1) % integrand = integrand
+
+    portion: if (present(fixed)) then
+
+       each: do item = 1, size(fixed)
+
+          direction = findloc(this % coordinate == fixed(item), .true., dim = 1)
+          terms(num_present + 1) % fixed(direction) = .true.
+          terms(num_present + 1) % at(direction)    = at(item)
+
+       end do each
+
+    end if portion
+
+    call move_alloc(terms, this % term)
+
+  end subroutine add_term
+
+  !=====================================================================!
+  ! The first and the last number of an unknown in z.
+  !=====================================================================!
+
+  pure function numbers(this, name)
+
+    class(lagrangian_assembly), intent(in) :: this
+    character(len=*)          , intent(in) :: name
+    integer                                :: numbers(2)
+    integer                                :: item
+
+    item = findloc(this % unknown % name == name, .true., dim = 1)
+
+    if (item == 0) error stop 'lagrangian_assembly: an expression reads an unknown that was not added'
+
+    numbers = this % unknown(item) % first + [1, this % unknown(item) % num_functions()]
+
+  end function numbers
+
+  !=====================================================================!
+  ! Evaluates L at z, with its partial, and its second partials as
+  ! entries that are not summed yet.
+  !=====================================================================!
+
+  pure subroutine evaluate(this, z, value, partial, second_partials)
+
+    class(lagrangian_assembly), intent(in)              :: this
+    real(dp)                  , intent(in)              :: z(:)
+    real(dp)                  , intent(out)             :: value
+    real(dp)                  , intent(out)  , optional :: partial(:)
+    type(sparse_matrix)       , intent(inout), optional :: second_partials
+    integer                                             :: item
+
+    value = 0.0_dp
+
+    if (present(partial)) partial = 0.0_dp
+
+    restart: if (present(second_partials)) then
+
+       second_partials            = sparse_matrix()
+       second_partials % num_rows = this % num_numbers
+
+    end if restart
+
+    terms: do item = 1, size(this % term)
+       call add(this % term(item), value, partial, second_partials)
+    end do terms
+
+  contains
+
+    !===================================================================!
+    ! Adds one term, cell after cell.
+    !===================================================================!
+
+    pure subroutine add(term, value, partial, second_partials)
+
+      type(lagrangian_term), intent(in)              :: term
+      real(dp)             , intent(inout)           :: value
+      real(dp)             , intent(inout), optional :: partial(:)
+      type(sparse_matrix)  , intent(inout), optional :: second_partials
+      integer              , allocatable             :: variable(:), orders(:,:), reads(:)
+      integer                                        :: cell(NUM_AXES), count(NUM_AXES)
+      integer                                        :: direction, row, serial
+
+      variable = term % integrand % variables()
+      allocate(orders(size(this % coordinate), size(variable)), reads(size(variable)))
+
+      variables: do row = 1, size(variable)
+
+         associate (name => term % integrand % unknown_name(variable(row)))
+
+           kind_of: if (term % integrand % node(1, variable(row)) == COORDINATE) then
+              reads(row) = -findloc(this % coordinate == name, .true., dim = 1)
+           else
+              reads(row) = findloc(this % unknown % name == name, .true., dim = 1)
+           end if kind_of
+
+         end associate
+
+         if (reads(row) == 0) error stop 'lagrangian_assembly: a term reads a name that was not added'
+
+         orders(:, row) = term % integrand % orders(variable(row), this % coordinate)
+
+      end do variables
+
+      count = 1
+
+      axes: do direction = 1, size(this % coordinate)
+         if (.not. term % fixed(direction)) count(direction) = this % line(direction) % num_cells
+      end do axes
+
+      cells: do serial = 0, product(count) - 1
+
+         row = serial
+
+         places: do direction = 1, NUM_AXES
+
+            cell(direction) = mod(row, count(direction)) + 1
+            row             = row / count(direction)
+
+         end do places
+
+         call add_cell(term, reads, orders, cell, value, partial, second_partials)
+
+      end do cells
+
+    end subroutine add
+
+    !===================================================================!
+    ! Adds the integral of a term over one cell.
+    !===================================================================!
+
+    pure subroutine add_cell(term, reads, orders, cell, value, partial, second_partials)
+
+      type(lagrangian_term), intent(in)              :: term
+      integer              , intent(in)              :: reads(:), orders(:,:), cell(NUM_AXES)
+      real(dp)             , intent(inout)           :: value
+      real(dp)             , intent(inout), optional :: partial(:)
+      type(sparse_matrix)  , intent(inout), optional :: second_partials
+      real(dp)             , allocatable             :: points(:,:), weights(:), x(:,:), v(:), g(:,:), h(:,:,:)
+      real(dp)             , allocatable             :: derivative(:,:), weighted(:,:)
+      real(dp)             , allocatable             :: derivatives(:,:,:)
+      integer              , allocatable             :: places(:,:), num_local(:)
+      integer                                        :: row, column, point
+
+      call cell_points(term, cell, points, weights)
+      allocate(x(size(weights), size(reads)), v(size(weights)), g(size(weights), size(reads)))
+      allocate(num_local(size(reads)), source = 0)
+
+      widths: do row = 1, size(reads)
+         if (reads(row) > 0) num_local(row) = product(merge(this % unknown(reads(row)) % basis % degree + 1, 1, &
+              &                                         this % unknown(reads(row)) % argument))
+      end do widths
+
+      allocate(derivatives(size(weights), maxval([num_local, 1]), size(reads)), places(maxval([num_local, 1]), size(reads)))
+
+      values: do row = 1, size(reads)
+
+         source: if (reads(row) < 0) then
+            x(:, row) = points(:, -reads(row))
+         else
+
+            call unknown_derivative(this % unknown(reads(row)), points, orders(:, row), &
+                 &             derivatives(:, 1:num_local(row), row), places(1:num_local(row), row))
+            x(:, row) = matmul(derivatives(:, 1:num_local(row), row), z(places(1:num_local(row), row)))
+
+         end if source
+
+      end do values
+
+      second: if (present(second_partials)) then
+
+         allocate(h(size(weights), size(reads), size(reads)))
+         call term % integrand % evaluate(x, v, g, h)
+
+      else
+         call term % integrand % evaluate(x, v, g)
+      end if second
+
+      value = value + sum(weights * v)
+
+      if (.not. present(partial)) return
+
+      rows: do row = 1, size(reads)
+
+         if (reads(row) < 0) cycle rows
+
+         associate (to => places(1:num_local(row), row))
+           partial(to) = partial(to) + matmul(weights * g(:, row), derivatives(:, 1:num_local(row), row))
+         end associate
+
+         if (.not. present(second_partials)) cycle rows
+
+         columns: do column = 1, size(reads)
+
+            if (reads(column) < 0) cycle columns
+            if (all(h(:, row, column) == 0.0_dp) .and. all(h(:, column, row) == 0.0_dp)) cycle columns
+
+            derivative = derivatives(:, 1:num_local(column), column)
+            weighted   = derivatives(:, 1:num_local(row), row)
+
+            scaling: do point = 1, size(weights)
+               weighted(point, :) = weighted(point, :) * weights(point) * h(point, row, column)
+            end do scaling
+
+            call second_partials % add(places(1:num_local(row), row), places(1:num_local(column), column), &
+                 &                     matmul(transpose(weighted), derivative))
+
+         end do columns
+      end do rows
+
+    end subroutine add_cell
+
+    !===================================================================!
+    ! The points of a cell and their weights: the products of those
+    ! along each coordinate that is not fixed.
+    !===================================================================!
+
+    pure subroutine cell_points(term, cell, points, weights)
+
+      type(lagrangian_term), intent(in)               :: term
+      integer              , intent(in)               :: cell(NUM_AXES)
+      real(dp)             , intent(out), allocatable :: points(:,:), weights(:)
+      real(dp)                                        :: station_place(this % num_points), station_weight(this % num_points), length
+      integer                                         :: direction, num_all, point, repeat, station
+
+      num_all = this % num_points ** (size(this % coordinate) - count(term % fixed(1:size(this % coordinate))))
+      allocate(points(num_all, size(this % coordinate)), weights(num_all))
+      call quadrature(station_place, station_weight)
+      weights = 1.0_dp
+      repeat  = 1
+
+      axes: do direction = 1, size(this % coordinate)
+
+         repeated: if (term % fixed(direction)) then
+
+            points(:, direction) = term % at(direction)
+            cycle axes
+
+         end if repeated
+
+         associate (line => this % line(direction))
+
+           length = (line % last - line % first) / line % num_cells
+
+           each: do point = 1, num_all
+
+              station                  = mod((point - 1) / repeat, this % num_points) + 1
+              points(point, direction) = line % first + length * (cell(direction) - 1 + 0.5_dp * (station_place(station) + 1.0_dp))
+              weights(point)           = weights(point) * 0.5_dp * length * station_weight(station)
+
+           end do each
+
+         end associate
+
+         repeat = repeat * this % num_points
+
+      end do axes
+
+    end subroutine cell_points
+
+    !===================================================================!
+    ! The functions of an unknown, or a derivative of them, at the
+    ! points
+    ! of a cell, and the places of its numbers in z.
+    !===================================================================!
+
+    pure subroutine unknown_derivative(unknown, points, orders, derivative, places)
+
+      type(unknown_basis), intent(in)  :: unknown
+      real(dp)           , intent(in)  :: points(:,:)
+      integer            , intent(in)  :: orders(:)
+      real(dp)           , intent(out) :: derivative(:,:)
+      integer            , intent(out) :: places(:)
+      real(dp)           , allocatable :: along(:,:)
+      integer                          :: direction, cell, column, local, repeat, stride
+
+      derivative = 1.0_dp
+      places     = unknown % first + 1
+      repeat     = 1
+      stride     = 1
+
+      axes: do direction = 1, size(orders)
+
+         if (.not. unknown % argument(direction)) cycle axes
+
+         associate (basis => unknown % basis(direction))
+
+           cell  = basis % cell(points(1, direction))
+           along = basis % derivative(cell, points(:, direction), orders(direction))
+
+           functions: do column = 1, size(places)
+
+              local                 = mod((column - 1) / repeat, basis % degree + 1) + 1
+              derivative(:, column) = derivative(:, column) * along(:, local)
+              places(column)        = places(column) + stride * (basis % first_function(cell) + local - 2)
+
+           end do functions
+
+           repeat = repeat * (basis % degree + 1)
+           stride = stride * int(basis % number_of_basis_functions())
+
+         end associate
+
+      end do axes
+
+    end subroutine unknown_derivative
+
+  end subroutine evaluate
+
+end module operation_lagrangian_assembly
