@@ -28,7 +28,7 @@ program front_end
   class(lagrangian)          , allocatable         :: L
   class(residual)            , allocatable         :: motion, start, activation
   class(field)               , allocatable         :: instant, final, u, act, weight, lambda, nu, mu, kappa, misfit
-  class(field)               , allocatable         :: network, ending, z, g, v, Hv, uh, zh, dz, Lh
+  class(field)               , allocatable         :: network, ending, solution, g, v, Hv, uh, zh, dz, Lh
   real(dp)                                         :: amount
 
   ! The product of time and design, whose last instant tf is a design
@@ -78,14 +78,14 @@ program front_end
   L = physics + nu * start + network + ending
 
   ! The default minimization, one with a partitioner given, and a study
-  z = L % unknowns()
-  call L % minimize(z)
-  call L % minimize(z, P = minimum_cut())
-  call L % minimize(z, newton(solver = gmres(inner = inner_solve(inner = gmres(inner = leading_part())))))
+  solution = L % unknowns()
+  call L % minimize(solution)
+  call L % minimize(solution, given_partitioner = minimum_cut())
+  call L % minimize(solution, newton(solver = gmres(inner = inner_solve(inner = gmres(inner = leading_part())))))
 
   ! A field restricted onto the unisolvent points, and prolonged back
   uh = u % restriction(omega_h)
-  zh = z % restriction(omega_h)
+  zh = solution % restriction(omega_h)
   dz = zh % prolongation(omega)
 
   ! The Lagrangian restricted, and its facts on the unisolvent points

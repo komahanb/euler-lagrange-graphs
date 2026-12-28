@@ -1,15 +1,15 @@
 !=====================================================================!
 ! Module for Newton's method on a Lagrangian. The states, the
-! multipliers and the design are one list of numbers z, and each step
-! solves the second partials against the partial:
+! multipliers and the design are one list of numbers, the solution, and
+! each step solves the second partials against the partial:
 !
 !      (d2L/dz2) dz = - dL/dz.
 !
 ! There is no tolerance. The partial is a sum of terms that cancel, so
-! it cannot fall below their rounding, epsilon |d2L/dz2| |z|. The method
-! goes on while the partial falls, and it has converged when the partial
-! is at that rounding. A step that does not make the partial fall is
-! halved.
+! it cannot fall below their rounding, epsilon |d2L/dz2| |solution|.
+! The method goes on while the partial falls, and it has converged when
+! the partial is at that rounding. A step that does not make the
+! partial fall is halved.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -45,28 +45,28 @@ module operation_assembly_newton
 contains
 
   !=====================================================================!
-  ! Finds the stationary point of L from z.
+  ! Finds the stationary point of L from the solution.
   !=====================================================================!
 
-  impure subroutine minimize(this, lagrangian, z)
+  impure subroutine minimize(this, lagrangian, solution)
 
-    class(newton)            , intent(inout)      :: this
-    type(lagrangian_assembly), intent(in)         :: lagrangian
-    real(dp)                 , intent(inout)      :: z(:)
-    type(sparse_matrix)                           :: matrix
-    real(dp)                 , dimension(size(z)) :: partial, trial, step
-    real(dp)                                      :: value, length, before
-    logical                                       :: singular
+    class(newton)            , intent(inout)             :: this
+    type(lagrangian_assembly), intent(in)                :: lagrangian
+    real(dp)                 , intent(inout)             :: solution(:)
+    type(sparse_matrix)                                  :: matrix
+    real(dp)                 , dimension(size(solution)) :: partial, trial, step
+    real(dp)                                             :: value, length, before
+    logical                                              :: singular
 
     this % converged = .false.
     this % num_steps = 0
 
     steps: do
 
-       call lagrangian % evaluate(z, value, partial, matrix)
+       call lagrangian % evaluate(solution, value, partial, matrix)
        call matrix % complete()
        this % stationarity = norm2(partial)
-       this % rounding     = epsilon(1.0_dp) * norm2(matrix % magnitude(z))
+       this % rounding     = epsilon(1.0_dp) * norm2(matrix % magnitude(solution))
        this % converged    = this % stationarity <= this % rounding
 
        if (this % converged) exit steps
@@ -81,7 +81,7 @@ contains
 
        halvings: do
 
-          trial = z + length * step
+          trial = solution + length * step
           call lagrangian % evaluate(trial, value, partial)
 
           if (norm2(partial) < before) exit halvings
@@ -92,14 +92,14 @@ contains
           ! at the rounding, or the method fails
           floor: if (length < sqrt(epsilon(1.0_dp))) then
 
-             this % converged = before <= sqrt(real(size(z), dp)) * this % rounding
+             this % converged = before <= sqrt(real(size(solution), dp)) * this % rounding
              return
 
           end if floor
 
        end do halvings
 
-       z                = trial
+       solution         = trial
        this % num_steps = this % num_steps + 1
 
     end do steps

@@ -69,9 +69,10 @@ contains
 
   !=====================================================================!
   ! The unknowns of the continuous Lagrangian, deduced from its
-  ! statement: the multipliers, one a law in the order of the laws, then
-  ! every other unknown in the order it is read. z has the bases of its
-  ! unknowns and the terms of L, and every number is zero.
+  ! statement: the multipliers, one a law in the order of the laws,
+  ! then every other unknown in the order it is read. The solution has
+  ! the bases of its unknowns and the terms of L, and every number is
+  ! zero.
   !
   ! An unknown that is differentiated k times along a coordinate joins
   ! k - 1 derivatives from cell to cell, since the k-th would otherwise
@@ -84,10 +85,10 @@ contains
   ! solution.
   !=====================================================================!
 
-  impure function continuous_unknowns(this) result(z)
+  impure function continuous_unknowns(this) result(solution)
 
     class(continuous_lagrangian), intent(in)  :: this
-    class(field)                , allocatable :: z
+    class(field)                , allocatable :: solution
     type(expression)            , allocatable :: formula(:)
     type(expression)                          :: multiplier, multiplied
     type(lagrangian_assembly)                 :: region
@@ -102,10 +103,10 @@ contains
 
     if (.not. (allocated(this % J) .and. allocated(this % r))) error stop 'unknowns: only an objective with laws is written yet'
 
-    allocate(continuous_field :: z)
-    z % manifold => this % manifold
+    allocate(continuous_field :: solution)
+    solution % manifold => this % manifold
 
-    select type (z)
+    select type (solution)
     class is (continuous_field)
 
        select type (J => this % J)
@@ -153,11 +154,11 @@ contains
 
                      if (line % first == line % last) cycle axes
 
-                     coordinates: if (allocated(z % assembly % coordinate)) then
-                        if (any(z % assembly % coordinate == region % coordinate(direction))) cycle axes
+                     coordinates: if (allocated(solution % assembly % coordinate)) then
+                        if (any(solution % assembly % coordinate == region % coordinate(direction))) cycle axes
                      end if coordinates
 
-                     call z % assembly % add_coordinate(region % coordinate(direction), line % first, line % last, family % num_cells)
+                     call solution % assembly % add_coordinate(region % coordinate(direction), line % first, line % last, family % num_cells)
 
                    end associate
 
@@ -176,9 +177,9 @@ contains
 
              if (size(multiplier % variables()) /= num_laws) error stop 'unknowns: each law has a multiplier of its own'
 
-             if (.not. allocated(z % assembly % coordinate)) allocate(z % assembly % coordinate(0))
+             if (.not. allocated(solution % assembly % coordinate)) allocate(solution % assembly % coordinate(0))
 
-             num_axes = size(z % assembly % coordinate)
+             num_axes = size(solution % assembly % coordinate)
              allocate(reads(0), highest(num_axes, 0), order(num_axes), law_order(num_axes, num_laws))
 
              ! Every unknown but the multipliers, and the highest
@@ -192,7 +193,7 @@ contains
                    if (formula(item) % node(1, variable(place)) == COORDINATE) cycle variables
 
                    name   = formula(item) % unknown_name(variable(place))
-                   order  = formula(item) % orders(variable(place), z % assembly % coordinate)
+                   order  = formula(item) % orders(variable(place), solution % assembly % coordinate)
                    serial = findloc(reads == name, .true., dim = 1)
 
                    unknown_entry: if (serial == 0) then
@@ -221,15 +222,15 @@ contains
                    variable = formula(item) % variables()
                    variable = pack(variable, formula(item) % node(1, variable) /= COORDINATE)
 
-                   if (maxval([(sum(formula(item) % orders(variable(place), z % assembly % coordinate)), place = 1, size(variable))]) /= level) cycle pairs
+                   if (maxval([(sum(formula(item) % orders(variable(place), solution % assembly % coordinate)), place = 1, size(variable))]) /= level) cycle pairs
 
                    extent = -1
 
                    derivatives: do place = 1, size(variable)
 
                       name   = formula(item) % unknown_name(variable(place))
-                      order  = formula(item) % orders(variable(place), z % assembly % coordinate)
-                      widest = count([(index(name(index(name, '('):), trim(z % assembly % coordinate(direction))) > 0, direction = 1, num_axes)])
+                      order  = formula(item) % orders(variable(place), solution % assembly % coordinate)
+                      widest = count([(index(name(index(name, '('):), trim(solution % assembly % coordinate(direction))) > 0, direction = 1, num_axes)])
 
                       if (whole(item) .and. (widest == 0 .or. any(whole .and. fixed == name .and. [(serial /= item, serial = 1, num_laws)]))) cycle derivatives
                       if (sum(order) < sum(law_order(:, item)) .or. (sum(order) == sum(law_order(:, item)) .and. widest <= extent)) cycle derivatives
@@ -280,12 +281,12 @@ contains
              multiplier_bases: do item = 1, num_laws
 
                 serial = findloc(reads == fixed(item), .true., dim = 1)
-                call z % assembly % add_unknown(multiplier % unknown_name(variable(item)), &
+                call solution % assembly % add_unknown(multiplier % unknown_name(variable(item)), &
                      & unknown_degree(:, serial) - law_order(:, item), unknown_continuity(:, serial) - law_order(:, item))
 
              end do multiplier_bases
 
-             allocate(z % block(num_laws), source = MULTIPLIERS)
+             allocate(solution % block(num_laws), source = MULTIPLIERS)
 
              ! The states, which the laws fix, and then the design
              blocks: do part = STATES, DESIGN
@@ -293,8 +294,8 @@ contains
 
                    if (any(fixed == reads(item)) .neqv. part == STATES) cycle unknowns
 
-                   call z % assembly % add_unknown(reads(item), unknown_degree(:, item), unknown_continuity(:, item))
-                   z % block = [z % block, part]
+                   call solution % assembly % add_unknown(reads(item), unknown_degree(:, item), unknown_continuity(:, item))
+                   solution % block = [solution % block, part]
 
                 end do unknowns
              end do blocks
@@ -304,7 +305,7 @@ contains
              integrals: do item = 1, num_terms
 
                 associate (term => J % assembly % term(item), axes_of_term => size(J % assembly % coordinate))
-                  call z % assembly % add_term(term % integrand, pack(J % assembly % coordinate, term % fixed(:axes_of_term)), &
+                  call solution % assembly % add_term(term % integrand, pack(J % assembly % coordinate, term % fixed(:axes_of_term)), &
                        & pack(term % at(:axes_of_term), term % fixed(:axes_of_term)))
                 end associate
 
@@ -328,17 +329,17 @@ contains
                 ! its first point, since nothing in the term reads it
                 if (.not. allocated(region % coordinate)) allocate(region % coordinate(0))
 
-                point = [(all(region % coordinate /= z % assembly % coordinate(direction)), direction = 1, size(z % assembly % coordinate))]
-                call z % assembly % add_term(multiplied, &
-                     & [character(len=NAME_LENGTH) :: pack(z % assembly % coordinate, point), &
+                point = [(all(region % coordinate /= solution % assembly % coordinate(direction)), direction = 1, size(solution % assembly % coordinate))]
+                call solution % assembly % add_term(multiplied, &
+                     & [character(len=NAME_LENGTH) :: pack(solution % assembly % coordinate, point), &
                      &  pack(region % coordinate, region % line(:size(region % coordinate)) % first == region % line(:size(region % coordinate)) % last)], &
-                     & [pack(z % assembly % line(:size(point)) % first, point), &
+                     & [pack(solution % assembly % line(:size(point)) % first, point), &
                      &  pack(region % line(:size(region % coordinate)) % first, region % line(:size(region % coordinate)) % first == region % line(:size(region % coordinate)) % last)])
 
              end do laws
 
-             z % assembly % num_points = max(family % degree, 2 * maxval([highest, 0]) - 1) + 1
-             allocate(z % numbers(z % assembly % num_numbers), source = 0.0_dp)
+             solution % assembly % num_points = max(family % degree, 2 * maxval([highest, 0]) - 1) + 1
+             allocate(solution % numbers(solution % assembly % num_numbers), source = 0.0_dp)
 
           class default
 
@@ -353,24 +354,24 @@ contains
   end function continuous_unknowns
 
   !=====================================================================!
-  ! The partial of the continuous Lagrangian at z, dL/dz.
+  ! The partial of the continuous Lagrangian at the solution, dL/dz.
   !=====================================================================!
 
-  impure function continuous_partial(this, z) result(g)
+  impure function continuous_partial(this, solution) result(g)
 
     class(continuous_lagrangian), intent(in)  :: this
-    class(field)                , intent(in)  :: z
+    class(field)                , intent(in)  :: solution
     class(field)                , allocatable :: g
     real(dp)                                  :: value
 
-    allocate(g, source = z)
+    allocate(g, source = solution)
 
     select type (g)
     class is (continuous_field)
 
-       select type (z)
+       select type (solution)
        class is (continuous_field)
-          call z % assembly % evaluate(z % numbers, value, g % numbers)
+          call solution % assembly % evaluate(solution % numbers, value, g % numbers)
        end select
 
        g % integrated = .true.
@@ -383,10 +384,10 @@ contains
   ! The action of the second partials of the continuous Lagrangian on v.
   !=====================================================================!
 
-  impure function continuous_second_partial(this, z, v) result(Hv)
+  impure function continuous_second_partial(this, solution, v) result(Hv)
 
     class(continuous_lagrangian), intent(in)  :: this
-    class(field)                , intent(in)  :: z, v
+    class(field)                , intent(in)  :: solution, v
     class(field)                , allocatable :: Hv
     type(sparse_matrix)                       :: matrix
     real(dp)                    , allocatable :: partial(:)
@@ -397,12 +398,12 @@ contains
     select type (Hv)
     class is (continuous_field)
 
-       select type (z)
+       select type (solution)
        class is (continuous_field)
 
           ! The kernel makes the second partials with the first
-          allocate(partial(size(z % numbers)))
-          call z % assembly % evaluate(z % numbers, value, partial, matrix)
+          allocate(partial(size(solution % numbers)))
+          call solution % assembly % evaluate(solution % numbers, value, partial, matrix)
 
        end select
 
@@ -414,14 +415,14 @@ contains
   end function continuous_second_partial
 
   !=====================================================================!
-  ! The entries of block (a, b) at z, added into block, each at its row
-  ! and its column within the block.
+  ! The entries of block (a, b) at the solution, added into block, each
+  ! at its row and its column within the block.
   !=====================================================================!
 
-  pure subroutine continuous_block_entries(this, z, a, b, block)
+  pure subroutine continuous_block_entries(this, solution, a, b, block)
 
     class(continuous_lagrangian), intent(in)    :: this
-    class(field)                , intent(in)    :: z
+    class(field)                , intent(in)    :: solution
     integer                     , intent(in)    :: a, b
     class(matrix)               , intent(inout) :: block
     type(sparse_matrix)                         :: whole
@@ -429,18 +430,18 @@ contains
     real(dp)                                    :: value
     integer                                     :: item, first(MULTIPLIERS:DESIGN + 1)
 
-    select type (z)
+    select type (solution)
     class is (continuous_field)
 
-       allocate(partial(z % assembly % num_numbers))
-       call z % assembly % evaluate(z % numbers, value, partial, whole)
+       allocate(partial(solution % assembly % num_numbers))
+       call solution % assembly % evaluate(solution % numbers, value, partial, whole)
        call whole % complete()
 
        ! The numbers before each block, and before the end
-       first = z % assembly % num_numbers
+       first = solution % assembly % num_numbers
 
-       unknowns: do item = size(z % block), 1, -1
-          first(:z % block(item)) = z % assembly % unknown(item) % first
+       unknowns: do item = size(solution % block), 1, -1
+          first(:solution % block(item)) = solution % assembly % unknown(item) % first
        end do unknowns
 
     end select
@@ -461,14 +462,14 @@ contains
   end subroutine continuous_block_entries
 
   !=====================================================================!
-  ! The entries of the leading part of block (a, b) at z, added into
-  ! matrix.
+  ! The entries of the leading part of block (a, b) at the solution,
+  ! added into matrix.
   !=====================================================================!
 
-  pure subroutine continuous_preconditioner_entries(this, z, a, b, block)
+  pure subroutine continuous_preconditioner_entries(this, solution, a, b, block)
 
     class(continuous_lagrangian), intent(in)    :: this
-    class(field)                , intent(in)    :: z
+    class(field)                , intent(in)    :: solution
     integer                     , intent(in)    :: a, b
     class(matrix)               , intent(inout) :: block
 
@@ -481,20 +482,21 @@ contains
   ! Lagrangian in the objective.
   !
   ! On its own basis, the residual weighted by the multipliers is zero
-  ! once the laws hold there, so it tells nothing. Here z is taken onto
-  ! the basis of one degree more. One step of Newton there changes L by
-  ! -<g, H g>/2, with H the inverse of the second partials; the same
-  ! step on the basis of z changes it by what the iteration has still
-  ! left. The difference of the two is what the basis leaves out.
+  ! once the laws hold there, so it tells nothing. Here the solution is
+  ! taken onto the basis of one degree more. One step of Newton there
+  ! changes L by -<g, H g>/2, with H the inverse of the second
+  ! partials; the same step on the basis of the solution changes it by
+  ! what the iteration has still left. The difference of the two is
+  ! what the basis leaves out.
   !
   ! It is never below the rounding of the terms that L adds, since no
   ! objective is known better than that.
   !=====================================================================!
 
-  pure function continuous_estimate(this, z) result(estimate)
+  pure function continuous_estimate(this, solution) result(estimate)
 
     class(continuous_lagrangian), intent(in)  :: this
-    class(field)                , intent(in)  :: z
+    class(field)                , intent(in)  :: solution
     real(dp)                                  :: estimate
     type(lagrangian_assembly)                 :: assembly
     type(sparse_matrix)                       :: matrix, values
@@ -507,19 +509,19 @@ contains
     change   = 0.0_dp
     rounding = 0.0_dp
 
-    select type (z)
+    select type (solution)
     class is (continuous_field)
 
        bases: do raised = 0, 1
 
-          assembly               = z % assembly
+          assembly               = solution % assembly
           assembly % num_points  = assembly % num_points + raised
           assembly % num_numbers = 0
           numbers                = [real(dp) ::]
 
           unknowns: do item = 1, size(assembly % unknown)
 
-             associate (finer => assembly % unknown(item), given => z % assembly % unknown(item))
+             associate (finer => assembly % unknown(item), given => solution % assembly % unknown(item))
 
                finer % first          = assembly % num_numbers
                finer % basis % degree = given % basis % degree + raised
@@ -528,7 +530,7 @@ contains
                ! Along each coordinate in turn, the numbers of the
                ! finer basis that have the same values. All cells are
                ! equal, so those of the first cell tell the others
-               unknown_numbers = z % numbers(given % first + 1:given % first + given % num_functions())
+               unknown_numbers = solution % numbers(given % first + 1:given % first + given % num_functions())
                stride          = 1
 
                axes: do direction = 1, NUM_AXES
@@ -615,7 +617,7 @@ contains
 
     class(continuous_lagrangian), intent(in)  :: this
     class(incidence_graph)      , allocatable :: graph
-    class(field)                , allocatable :: z
+    class(field)                , allocatable :: solution
     type(sparse_matrix)                       :: whole
     real(dp)                    , allocatable :: partial(:)
     integer(int64)              , allocatable :: part(:), row(:), column(:), entry(:)
@@ -623,17 +625,17 @@ contains
     real(dp)                                  :: value
     integer                                   :: item
 
-    allocate(z, source = this % unknowns())
+    allocate(solution, source = this % unknowns())
 
-    select type (z)
+    select type (solution)
     class is (continuous_field)
 
-       z % numbers = [(2.0_dp + sin(real(item, dp)), item = 1, size(z % numbers))]
-       allocate(partial(size(z % numbers)))
-       call z % assembly % evaluate(z % numbers, value, partial, whole)
+       solution % numbers = [(2.0_dp + sin(real(item, dp)), item = 1, size(solution % numbers))]
+       allocate(partial(size(solution % numbers)))
+       call solution % assembly % evaluate(solution % numbers, value, partial, whole)
        call whole % complete()
 
-       part = [(spread(int(z % block(item), int64), 1, z % assembly % unknown(item) % num_functions()), item = 1, size(z % block))]
+       part = [(spread(int(solution % block(item), int64), 1, solution % assembly % unknown(item) % num_functions()), item = 1, size(solution % block))]
 
     end select
 

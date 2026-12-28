@@ -54,9 +54,9 @@ module operation_least_time
   ! restricted onto the unisolvent points of the basis of L's manifold,
   ! solved there by inner, and prolonged back. Its cost is its inner's
   ! on the unisolvent points plus the two maps. Its demand is its
-  ! inner's there, plus the restricted z and g. Without an inner, or on
-  ! a nodal basis, which is its own unisolvent points, its demand is
-  ! huge.
+  ! inner's there, plus the restricted solution and g. Without an
+  ! inner, or on a nodal basis, which is its own unisolvent points, its
+  ! demand is huge.
   type, extends(linear_solver) :: inner_solve
    contains
      procedure :: solve  => inner_solve_solve
@@ -75,11 +75,11 @@ module operation_least_time
      procedure :: demand => leading_part_demand
   end type leading_part
 
-  ! Type that models block elimination: the block where cost(L, z) is
-  ! least is eliminated, and the rest is solved by inner. Its cost is
-  ! the factorization of that block plus its inner's. Its demand is the
-  ! demand of the block plus its inner's; without an inner, or with the
-  ! block matrix-free, its demand is huge.
+  ! Type that models block elimination: the block where cost(L,
+  ! solution) is least is eliminated, and the rest is solved by inner.
+  ! Its cost is the factorization of that block plus its inner's. Its
+  ! demand is the demand of the block plus its inner's; without an
+  ! inner, or with the block matrix-free, its demand is huge.
   type, extends(linear_solver) :: elimination
    contains
      procedure :: solve  => elimination_solve
@@ -122,17 +122,17 @@ module operation_least_time
   end type multigrid
 
   !=====================================================================!
-  ! Type that models the default solver: of all kinds, each in its forms
-  ! and with its inner, the one of least time among those the memory
-  ! model admits on the share that z is split by. First each kind is
-  ! timed alone; a kind that needs an inner is not admitted without one.
-  ! Then each kind is tried with the least so far as its inner, while a
-  ! round lowers the least time. The inner of inner_solve is least_time
-  ! itself on the unisolvent points, where inner_solve is not admitted,
-  ! so the descent ends there. The choice is made once, by whichever of
-  ! solve, cost and demand is called first, and kept as its inner for as
-  ! long as least_time lives: one basis, since minimize makes its
-  ! minimizer again on every basis.
+  ! Type that models the default solver: of all kinds, each in its
+  ! forms and with its inner, the one of least time among those the
+  ! memory model admits on the share that the solution is split by.
+  ! First each kind is timed alone; a kind that needs an inner is not
+  ! admitted without one. Then each kind is tried with the least so far
+  ! as its inner, while a round lowers the least time. The inner of
+  ! inner_solve is least_time itself on the unisolvent points, where
+  ! inner_solve is not admitted, so the descent ends there. The choice
+  ! is made once, by whichever of solve, cost and demand is called
+  ! first, and kept as its inner for as long as least_time lives: one
+  ! basis, since minimize makes its minimizer again on every basis.
   !=====================================================================!
 
   type, extends(linear_solver) :: least_time
@@ -154,11 +154,11 @@ contains
   ! sparse and matrix-free kinds in operation_newton.
   !=====================================================================!
 
-  impure subroutine forms(solver, L, z, seconds)
+  impure subroutine forms(solver, L, solution, seconds)
 
     class(linear_solver)  , intent(inout) :: solver
     class(lagrangian)     , intent(in)    :: L
-    class(field)          , intent(in)    :: z
+    class(field)          , intent(in)    :: solution
     real(dp)              , intent(out)   :: seconds
     type(machine)                         :: hardware
     type(matrix_block)    , allocatable   :: fastest(:,:)
@@ -207,9 +207,9 @@ contains
        end do blocks
 
        ! Take the set when the memory model admits it and it is faster
-       if (.not. hardware % admits(solver % demand(L, z), z)) cycle
+       if (.not. hardware % admits(solver % demand(L, solution), solution)) cycle
 
-       time = hardware % elapsed(solver % cost(L, z), z)
+       time = hardware % elapsed(solver % cost(L, solution), solution)
 
        if (time >= seconds) cycle
 
@@ -224,15 +224,16 @@ contains
   end subroutine forms
 
   !=====================================================================!
-  ! The filled blocks of L at z, each reserved from the structure,
-  ! filled by L with entries, and completed: the one loop over the
-  ! filled blocks, for block_entries and preconditioner_entries alike.
+  ! The filled blocks of L at the solution, each reserved from the
+  ! structure, filled by L with entries, and completed: the one loop
+  ! over the filled blocks, for block_entries and
+  ! preconditioner_entries alike.
   !=====================================================================!
 
-  impure subroutine fill(L, z, matrix, entries)
+  impure subroutine fill(L, solution, matrix, entries)
 
     class(lagrangian)           , intent(in)    :: L
-    class(field)                , intent(in)    :: z
+    class(field)                , intent(in)    :: solution
     type(matrix_block)          , intent(inout) :: matrix(MULTIPLIERS:, MULTIPLIERS:)
     procedure(entries_interface)                :: entries
     class(incidence_graph)      , allocatable   :: structure
@@ -246,7 +247,7 @@ contains
           if (.not. allocated(matrix(a, b) % matrix)) cycle
 
           call matrix(a, b) % matrix % reserve(extent(structure, a), extent(structure, b), nonzeros(structure, a, b))
-          call entries(L, z, a, b, matrix(a, b) % matrix)
+          call entries(L, solution, a, b, matrix(a, b) % matrix)
           call matrix(a, b) % matrix % complete()
 
        end do fill_rows
@@ -255,35 +256,36 @@ contains
   end subroutine fill
 
   !=====================================================================!
-  ! The entries of block (a, b) of the second partials of L at z, added
-  ! into matrix: L % block_entries, as a procedure that fill takes.
+  ! The entries of block (a, b) of the second partials of L at the
+  ! solution, added into matrix: L % block_entries, as a procedure that
+  ! fill takes.
   !=====================================================================!
 
-  pure subroutine block_entries(L, z, a, b, block)
+  pure subroutine block_entries(L, solution, a, b, block)
 
     class(lagrangian), intent(in)    :: L
-    class(field)     , intent(in)    :: z
+    class(field)     , intent(in)    :: solution
     integer          , intent(in)    :: a, b
     class(matrix)    , intent(inout) :: block
 
-    call L % block_entries(z, a, b, block)
+    call L % block_entries(solution, a, b, block)
 
   end subroutine block_entries
 
   !=====================================================================!
-  ! The entries of the leading part of block (a, b) of L at z, added
-  ! into matrix: L % preconditioner_entries, as a procedure that fill
-  ! takes.
+  ! The entries of the leading part of block (a, b) of L at the
+  ! solution, added into matrix: L % preconditioner_entries, as a
+  ! procedure that fill takes.
   !=====================================================================!
 
-  pure subroutine preconditioner_entries(L, z, a, b, block)
+  pure subroutine preconditioner_entries(L, solution, a, b, block)
 
     class(lagrangian), intent(in)    :: L
-    class(field)     , intent(in)    :: z
+    class(field)     , intent(in)    :: solution
     integer          , intent(in)    :: a, b
     class(matrix)    , intent(inout) :: block
 
-    call L % preconditioner_entries(z, a, b, block)
+    call L % preconditioner_entries(solution, a, b, block)
 
   end subroutine preconditioner_entries
 
@@ -349,18 +351,18 @@ contains
   end function nonzeros
 
   !=====================================================================!
-  ! The step dz of GMRES: H dz = -g at z. Each vector of its basis is
-  ! the action of the second partials on the one before, made orthogonal
-  ! to all of them, twice, so that rounding leaves no part along them.
-  ! It ends when the residual is at the rounding of g, or when the basis
-  ! has as many vectors as g has numbers.
+  ! The step dz of GMRES: H dz = -g at the solution. Each vector of its
+  ! basis is the action of the second partials on the one before, made
+  ! orthogonal to all of them, twice, so that rounding leaves no part
+  ! along them. It ends when the residual is at the rounding of g, or
+  ! when the basis has as many vectors as g has numbers.
   !=====================================================================!
 
-  impure function gmres_solve(this, L, z, g) result(dz)
+  impure function gmres_solve(this, L, solution, g) result(dz)
 
     class(gmres)     , intent(inout) :: this
     class(lagrangian), intent(in)    :: L
-    class(field)     , intent(in)    :: z, g
+    class(field)     , intent(in)    :: solution, g
     class(field)     , allocatable   :: dz, basis(:), Hv
     real(dp)         , allocatable   :: triangle(:,:), left(:), cosine(:), sine(:)
     real(dp)                         :: size_of_g, overlap, length
@@ -370,7 +372,7 @@ contains
 
     num_numbers = size(g % values())
     size_of_g   = sqrt(g % manifold % inner_product(g, g))
-    allocate(dz, source = z)
+    allocate(dz, source = solution)
     call dz % multiply(0.0_dp)
 
     if (size_of_g == 0.0_dp) return
@@ -386,7 +388,7 @@ contains
 
        if (allocated(Hv)) deallocate(Hv)
 
-       allocate(Hv, source = L % second_partial(z, basis(vector)))
+       allocate(Hv, source = L % second_partial(solution, basis(vector)))
 
        ! Orthogonal to the vectors before it; the next place in
        ! the basis has the part along each of them
@@ -427,13 +429,13 @@ contains
     end do vectors
 
     ! The step, the sum of the vectors
-    solution: do vector = num_vectors, 1, -1
+    back_substitution: do vector = num_vectors, 1, -1
 
        left(vector) = (left(vector) - dot_product(triangle(vector, vector + 1:num_vectors), left(vector + 1:num_vectors))) / triangle(vector, vector)
        call basis(vector) % multiply(left(vector))
        call dz % add(basis(vector))
 
-    end do solution
+    end do back_substitution
 
   end function gmres_solve
 
@@ -442,11 +444,11 @@ contains
   ! of the second partials on each, and two passes over those before it.
   !=====================================================================!
 
-  impure function gmres_cost(this, L, z) result(expense)
+  impure function gmres_cost(this, L, solution) result(expense)
 
     class(gmres)          , intent(inout) :: this
     class(lagrangian)     , intent(in)    :: L
-    class(field)          , intent(in)    :: z
+    class(field)          , intent(in)    :: solution
     type(cost)                            :: expense
     class(incidence_graph), allocatable   :: structure
 
@@ -463,11 +465,11 @@ contains
   ! vectors, one more, the action on one, and the triangle.
   !=====================================================================!
 
-  impure function gmres_demand(this, L, z) result(demand)
+  impure function gmres_demand(this, L, solution) result(demand)
 
     class(gmres)          , intent(inout) :: this
     class(lagrangian)     , intent(in)    :: L
-    class(field)          , intent(in)    :: z
+    class(field)          , intent(in)    :: solution
     type(memory)                          :: demand
     class(incidence_graph), allocatable   :: structure
 
@@ -484,11 +486,11 @@ contains
   ! The step dz of the solve on the unisolvent points.
   !=====================================================================!
 
-  impure function inner_solve_solve(this, L, z, g) result(dz)
+  impure function inner_solve_solve(this, L, solution, g) result(dz)
 
     class(inner_solve), intent(inout)       :: this
     class(lagrangian) , intent(in)          :: L
-    class(field)      , intent(in)          :: z, g
+    class(field)      , intent(in)          :: solution, g
     class(field)      , allocatable         :: dz
     class(manifold)   , allocatable, target :: unisolvent_points
     class(field)      , allocatable         :: zh, gh, dzh, Lh
@@ -498,8 +500,9 @@ contains
     if (.not. allocated(unisolvent_points)) &
          & error stop 'inner_solve: a nodal basis is its own unisolvent points'
 
-    ! z, g and L restricted onto the unisolvent points of the basis
-    zh = z % restriction(unisolvent_points)
+    ! the solution, g and L restricted onto the unisolvent points of
+    ! the basis
+    zh = solution % restriction(unisolvent_points)
     gh = g % restriction(unisolvent_points)
     Lh = L % restriction(unisolvent_points)
 
@@ -517,11 +520,11 @@ contains
   ! The cost of the solve on the unisolvent points.
   !=====================================================================!
 
-  impure function inner_solve_cost(this, L, z) result(expense)
+  impure function inner_solve_cost(this, L, solution) result(expense)
 
     class(inner_solve), intent(inout) :: this
     class(lagrangian) , intent(in)    :: L
-    class(field)      , intent(in)    :: z
+    class(field)      , intent(in)    :: solution
     type(cost)                        :: expense
 
     error stop 'inner_solve_cost: its body is not written yet; the interface states only its contract'
@@ -532,11 +535,11 @@ contains
   ! The peak memory of the solve on the unisolvent points.
   !=====================================================================!
 
-  impure function inner_solve_demand(this, L, z) result(demand)
+  impure function inner_solve_demand(this, L, solution) result(demand)
 
     class(inner_solve), intent(inout) :: this
     class(lagrangian) , intent(in)    :: L
-    class(field)      , intent(in)    :: z
+    class(field)      , intent(in)    :: solution
     type(memory)                      :: demand
 
     ! Its solve is not written yet, so no memory admits it
@@ -548,25 +551,25 @@ contains
   ! The step dz of the solve of the leading part.
   !=====================================================================!
 
-  impure function leading_part_solve(this, L, z, g) result(dz)
+  impure function leading_part_solve(this, L, solution, g) result(dz)
 
     class(leading_part), intent(inout) :: this
     class(lagrangian)  , intent(in)    :: L
-    class(field)       , intent(in)    :: z, g
+    class(field)       , intent(in)    :: solution, g
     class(field)       , allocatable   :: dz
     real(dp)                           :: seconds
 
     ! Its forms, when not yet chosen
     form_blocks: if (.not. allocated(this % matrix)) then
 
-       call forms(this, L, z, seconds)
+       call forms(this, L, solution, seconds)
 
        if (.not. allocated(this % matrix)) error stop 'leading_part: no forms the memory model admits'
 
     end if form_blocks
 
     ! The leading part, each block in its form
-    call fill(L, z, this % matrix, preconditioner_entries)
+    call fill(L, solution, this % matrix, preconditioner_entries)
 
     error stop 'leading_part_solve: its body is not written yet; the interface states only its contract'
 
@@ -576,11 +579,11 @@ contains
   ! The cost of the solve of the leading part.
   !=====================================================================!
 
-  impure function leading_part_cost(this, L, z) result(expense)
+  impure function leading_part_cost(this, L, solution) result(expense)
 
     class(leading_part), intent(inout) :: this
     class(lagrangian)  , intent(in)    :: L
-    class(field)       , intent(in)    :: z
+    class(field)       , intent(in)    :: solution
     type(cost)                         :: expense
 
     error stop 'leading_part_cost: its body is not written yet; the interface states only its contract'
@@ -591,11 +594,11 @@ contains
   ! The peak memory of the solve of the leading part.
   !=====================================================================!
 
-  impure function leading_part_demand(this, L, z) result(demand)
+  impure function leading_part_demand(this, L, solution) result(demand)
 
     class(leading_part), intent(inout) :: this
     class(lagrangian)  , intent(in)    :: L
-    class(field)       , intent(in)    :: z
+    class(field)       , intent(in)    :: solution
     type(memory)                       :: demand
 
     ! Its solve is not written yet, so no memory admits it
@@ -607,11 +610,11 @@ contains
   ! The step dz of block elimination.
   !=====================================================================!
 
-  impure function elimination_solve(this, L, z, g) result(dz)
+  impure function elimination_solve(this, L, solution, g) result(dz)
 
     class(elimination), intent(inout) :: this
     class(lagrangian) , intent(in)    :: L
-    class(field)      , intent(in)    :: z, g
+    class(field)      , intent(in)    :: solution, g
     class(field)      , allocatable   :: dz
 
     error stop 'elimination_solve: its body is not written yet; the interface states only its contract'
@@ -622,11 +625,11 @@ contains
   ! The cost of block elimination.
   !=====================================================================!
 
-  impure function elimination_cost(this, L, z) result(expense)
+  impure function elimination_cost(this, L, solution) result(expense)
 
     class(elimination), intent(inout) :: this
     class(lagrangian) , intent(in)    :: L
-    class(field)      , intent(in)    :: z
+    class(field)      , intent(in)    :: solution
     type(cost)                        :: expense
 
     error stop 'elimination_cost: its body is not written yet; the interface states only its contract'
@@ -637,11 +640,11 @@ contains
   ! The peak memory of block elimination.
   !=====================================================================!
 
-  impure function elimination_demand(this, L, z) result(demand)
+  impure function elimination_demand(this, L, solution) result(demand)
 
     class(elimination), intent(inout) :: this
     class(lagrangian) , intent(in)    :: L
-    class(field)      , intent(in)    :: z
+    class(field)      , intent(in)    :: solution
     type(memory)                      :: demand
 
     ! Its solve is not written yet, so no memory admits it
@@ -654,11 +657,11 @@ contains
   ! matrix, factored, and solved.
   !=====================================================================!
 
-  impure function direct_solve(this, L, z, g) result(dz)
+  impure function direct_solve(this, L, solution, g) result(dz)
 
     class(direct)         , intent(inout) :: this
     class(lagrangian)     , intent(in)    :: L
-    class(field)          , intent(in)    :: z, g
+    class(field)          , intent(in)    :: solution, g
     class(field)          , allocatable   :: dz
     class(incidence_graph), allocatable   :: structure
     type(sparse_matrix)                   :: whole
@@ -669,14 +672,14 @@ contains
     ! Its forms, when not yet chosen
     form_blocks: if (.not. allocated(this % matrix)) then
 
-       call forms(this, L, z, seconds)
+       call forms(this, L, solution, seconds)
 
        if (.not. allocated(this % matrix)) error stop 'direct: no forms the memory model admits'
 
     end if form_blocks
 
     ! Every block in its form
-    call fill(L, z, this % matrix, block_entries)
+    call fill(L, solution, this % matrix, block_entries)
 
     ! The numbers before each block
     allocate(structure, source = L % structure())
@@ -714,7 +717,7 @@ contains
 
     if (singular) error stop 'direct: the second partials of L are singular'
 
-    allocate(dz, source = z)
+    allocate(dz, source = solution)
 
     select type (dz)
     class is (continuous_field)
@@ -732,11 +735,11 @@ contains
   ! a zero, the most that it can take.
   !=====================================================================!
 
-  impure function direct_cost(this, L, z) result(expense)
+  impure function direct_cost(this, L, solution) result(expense)
 
     class(direct)         , intent(inout) :: this
     class(lagrangian)     , intent(in)    :: L
-    class(field)          , intent(in)    :: z
+    class(field)          , intent(in)    :: solution
     type(cost)                            :: expense
     class(incidence_graph), allocatable   :: structure
 
@@ -751,11 +754,11 @@ contains
   ! hold.
   !=====================================================================!
 
-  impure function direct_demand(this, L, z) result(demand)
+  impure function direct_demand(this, L, solution) result(demand)
 
     class(direct)         , intent(inout) :: this
     class(lagrangian)     , intent(in)    :: L
-    class(field)          , intent(in)    :: z
+    class(field)          , intent(in)    :: solution
     type(memory)                          :: demand, block
     class(incidence_graph), allocatable   :: structure
     integer(int64)                        :: num_entries
@@ -796,11 +799,11 @@ contains
   ! The step dz of Gauss-Seidel.
   !=====================================================================!
 
-  impure function gauss_seidel_solve(this, L, z, g) result(dz)
+  impure function gauss_seidel_solve(this, L, solution, g) result(dz)
 
     class(gauss_seidel), intent(inout) :: this
     class(lagrangian)  , intent(in)    :: L
-    class(field)       , intent(in)    :: z, g
+    class(field)       , intent(in)    :: solution, g
     class(field)       , allocatable   :: dz
 
     error stop 'gauss_seidel_solve: its body is not written yet; the interface states only its contract'
@@ -811,11 +814,11 @@ contains
   ! The cost of Gauss-Seidel.
   !=====================================================================!
 
-  impure function gauss_seidel_cost(this, L, z) result(expense)
+  impure function gauss_seidel_cost(this, L, solution) result(expense)
 
     class(gauss_seidel), intent(inout) :: this
     class(lagrangian)  , intent(in)    :: L
-    class(field)       , intent(in)    :: z
+    class(field)       , intent(in)    :: solution
     type(cost)                         :: expense
 
     error stop 'gauss_seidel_cost: its body is not written yet; the interface states only its contract'
@@ -826,11 +829,11 @@ contains
   ! The peak memory of Gauss-Seidel.
   !=====================================================================!
 
-  impure function gauss_seidel_demand(this, L, z) result(demand)
+  impure function gauss_seidel_demand(this, L, solution) result(demand)
 
     class(gauss_seidel), intent(inout) :: this
     class(lagrangian)  , intent(in)    :: L
-    class(field)       , intent(in)    :: z
+    class(field)       , intent(in)    :: solution
     type(memory)                       :: demand
 
     ! Its solve is not written yet, so no memory admits it
@@ -842,11 +845,11 @@ contains
   ! The step dz of multigrid.
   !=====================================================================!
 
-  impure function multigrid_solve(this, L, z, g) result(dz)
+  impure function multigrid_solve(this, L, solution, g) result(dz)
 
     class(multigrid) , intent(inout) :: this
     class(lagrangian), intent(in)    :: L
-    class(field)     , intent(in)    :: z, g
+    class(field)     , intent(in)    :: solution, g
     class(field)     , allocatable   :: dz
 
     error stop 'multigrid_solve: its body is not written yet; the interface states only its contract'
@@ -857,11 +860,11 @@ contains
   ! The cost of multigrid.
   !=====================================================================!
 
-  impure function multigrid_cost(this, L, z) result(expense)
+  impure function multigrid_cost(this, L, solution) result(expense)
 
     class(multigrid) , intent(inout) :: this
     class(lagrangian), intent(in)    :: L
-    class(field)     , intent(in)    :: z
+    class(field)     , intent(in)    :: solution
     type(cost)                       :: expense
 
     error stop 'multigrid_cost: its body is not written yet; the interface states only its contract'
@@ -872,11 +875,11 @@ contains
   ! The peak memory of multigrid.
   !=====================================================================!
 
-  impure function multigrid_demand(this, L, z) result(demand)
+  impure function multigrid_demand(this, L, solution) result(demand)
 
     class(multigrid) , intent(inout) :: this
     class(lagrangian), intent(in)    :: L
-    class(field)     , intent(in)    :: z
+    class(field)     , intent(in)    :: solution
     type(memory)                     :: demand
 
     ! Its solve is not written yet, so no memory admits it
@@ -888,16 +891,16 @@ contains
   ! The step dz of the default solver, by its chosen kind.
   !=====================================================================!
 
-  impure function least_time_solve(this, L, z, g) result(dz)
+  impure function least_time_solve(this, L, solution, g) result(dz)
 
     class(least_time), intent(inout) :: this
     class(lagrangian), intent(in)    :: L
-    class(field)     , intent(in)    :: z, g
+    class(field)     , intent(in)    :: solution, g
     class(field)     , allocatable   :: dz
 
-    if (.not. allocated(this % inner)) this % inner = choice(this, L, z)
+    if (.not. allocated(this % inner)) this % inner = choice(this, L, solution)
 
-    dz = this % inner % solve(L, z, g)
+    dz = this % inner % solve(L, solution, g)
 
   end function least_time_solve
 
@@ -905,16 +908,16 @@ contains
   ! The cost of the default solver, by its chosen kind, its inner.
   !=====================================================================!
 
-  impure function least_time_cost(this, L, z) result(expense)
+  impure function least_time_cost(this, L, solution) result(expense)
 
     class(least_time), intent(inout) :: this
     class(lagrangian), intent(in)    :: L
-    class(field)     , intent(in)    :: z
+    class(field)     , intent(in)    :: solution
     type(cost)                       :: expense
 
-    if (.not. allocated(this % inner)) this % inner = choice(this, L, z)
+    if (.not. allocated(this % inner)) this % inner = choice(this, L, solution)
 
-    expense = this % inner % cost(L, z)
+    expense = this % inner % cost(L, solution)
 
   end function least_time_cost
 
@@ -923,30 +926,30 @@ contains
   ! inner.
   !=====================================================================!
 
-  impure function least_time_demand(this, L, z) result(demand)
+  impure function least_time_demand(this, L, solution) result(demand)
 
     class(least_time), intent(inout) :: this
     class(lagrangian), intent(in)    :: L
-    class(field)     , intent(in)    :: z
+    class(field)     , intent(in)    :: solution
     type(memory)                     :: demand
 
-    if (.not. allocated(this % inner)) this % inner = choice(this, L, z)
+    if (.not. allocated(this % inner)) this % inner = choice(this, L, solution)
 
-    demand = this % inner % demand(L, z)
+    demand = this % inner % demand(L, solution)
 
   end function least_time_demand
 
   !=====================================================================!
   ! The kind of least time that the memory model admits on the share of
-  ! z, chosen as least_time describes: each kind alone first, then
-  ! nested while a round lowers the least time.
+  ! the solution, chosen as least_time describes: each kind alone
+  ! first, then nested while a round lowers the least time.
   !=====================================================================!
 
-  recursive impure function choice(this, L, z) result(fastest_solver)
+  recursive impure function choice(this, L, solution) result(fastest_solver)
 
     class(least_time)   , intent(in)  :: this
     class(lagrangian)   , intent(in)  :: L
-    class(field)        , intent(in)  :: z
+    class(field)        , intent(in)  :: solution
     class(linear_solver), allocatable :: fastest_solver
     type(direct)                      :: factored
     type(gauss_seidel)                :: sweep
@@ -1021,7 +1024,7 @@ contains
       real(dp)                          :: seconds
 
       allocate(trial, source = candidate)
-      call forms(trial, L, z, seconds)
+      call forms(trial, L, solution, seconds)
 
       if (seconds >= least) return
 

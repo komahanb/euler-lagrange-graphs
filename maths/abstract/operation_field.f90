@@ -179,12 +179,12 @@ module operation_field
   public :: assignment(=)
 
   !=====================================================================!
-  ! Type that models what a minimizer reports about z besides z itself
-  ! (the solution and the multipliers): the norm of the stationarity,
-  ! the estimate of the discretization error in the objective, which is
-  ! zero until a discretization estimates it, and the adjoint error left
-  ! where enrich's adjointness loop stopped above round-off, zero when
-  ! it reached round-off.
+  ! Type that models what a minimizer reports about the solution
+  ! besides its values (the unknowns and the multipliers): the
+  ! norm of the stationarity, the estimate of the discretization error
+  ! in the objective, which is zero until a discretization estimates
+  ! it, and the adjoint error left where enrich's adjointness loop
+  ! stopped above round-off, zero when it reached round-off.
   !=====================================================================!
 
   type :: outcome
@@ -371,7 +371,7 @@ module operation_field
 
      class(manifold)       , pointer :: manifold => null()   ! the manifold it is defined on
      class(incidence_graph), pointer :: share    => null()   ! the partition it is split by, when set
-     type(outcome)                   :: outcome              ! what a minimizer reports besides z
+     type(outcome)                   :: outcome              ! what a minimizer reports besides the solution
 
    contains
 
@@ -382,11 +382,11 @@ module operation_field
      procedure(field_interface)       , deferred        :: divide_field         ! this = this / other
      procedure(raise_interface)       , deferred        :: raise                ! this = this ** exponent
      procedure(derivative_interface)  , deferred        :: derivative           ! along one coordinate or several
-     procedure(partial_interface)     , deferred        :: partial              ! in the unknown z
+     procedure(partial_interface)     , deferred        :: partial              ! in an unknown
      procedure(dot_interface)         , deferred        :: dot                  ! the products of the components, summed
-     procedure(value_interface)       , deferred        :: value                ! this, where the unknowns are those of z
+     procedure(value_interface)       , deferred        :: value                ! this, where the unknowns are those of the solution
      procedure(values_interface)      , deferred        :: values               ! its numbers, point after point
-     procedure(provide_interface)     , deferred        :: provide_values       ! to the unknowns of z
+     procedure(provide_interface)     , deferred        :: provide_values       ! to the unknowns of the solution
      procedure(map_interface)         , deferred        :: restriction          ! this, restricted onto omega
      procedure(map_interface)         , deferred        :: prolongation         ! this, prolonged onto omega
      procedure                        , non_overridable :: cost => field_cost   ! one exchange of a part's halo
@@ -501,17 +501,18 @@ module operation_field
      ! Interface for the enrichment of the basis, as its family allows:
      ! in order, by knot insertion, or in modes. The residual of L, g,
      ! drives it against the goal error: the basis enriches each member
-     ! (an element, a knot span, a mode) whose share of <z, g> exceeds
-     ! an equal share of the goal error. There is no knob. True when the
-     ! basis enriched anywhere; a nodal basis enriches nothing.
+     ! (an element, a knot span, a mode) whose share of <solution, g>
+     ! exceeds an equal share of the goal error. There is no knob. True
+     ! when the basis enriched anywhere; a nodal basis enriches
+     ! nothing.
      !----------------------------------------------------------------!
 
-     impure function enrich_interface(this, z, g, goal_error) result(enriched)
+     impure function enrich_interface(this, solution, g, goal_error) result(enriched)
 
        import :: basis, field, dp
 
        class(basis), intent(inout) :: this
-       class(field), intent(in)    :: z, g
+       class(field), intent(in)    :: solution, g
        real(dp)    , intent(in)    :: goal_error
        logical                     :: enriched
 
@@ -871,18 +872,18 @@ module operation_field
      end function derivative_interface
 
      !----------------------------------------------------------------!
-     ! Interface for the partial derivative of this field in the unknown
-     ! z, taken at the values that z has. That of a Lagrangian, in the
-     ! field of all its unknowns, is dL/dz, over the three blocks alike.
-     ! Stationarity is the condition that it vanishes, which Newton
-     ! drives to the estimate.
+     ! Interface for the partial derivative of this field in the
+     ! unknowns, taken at the values that they have in the solution.
+     ! That of a Lagrangian, in the field of all its unknowns, is
+     ! dL/dz, over the three blocks alike. Stationarity is the
+     ! condition that it vanishes, which Newton drives to the estimate.
      !----------------------------------------------------------------!
 
-     impure function partial_interface(this, z) result(g)
+     impure function partial_interface(this, solution) result(g)
 
        import :: field
 
-       class(field), intent(in)  :: this, z
+       class(field), intent(in)  :: this, solution
        class(field), allocatable :: g
 
      end function partial_interface
@@ -903,32 +904,33 @@ module operation_field
 
      !----------------------------------------------------------------!
      ! Interface for this field, where each unknown that it reads has
-     ! the values of that unknown in z, a solution or an estimate of
-     ! one. An unknown reads its own values: u % value(z).
+     ! the values of that unknown in the solution, or in an estimate of
+     ! one. An unknown reads its own values: u % value(solution).
      !----------------------------------------------------------------!
 
-     impure function value_interface(this, z) result(value)
+     impure function value_interface(this, solution) result(value)
 
        import :: field
 
-       class(field), intent(in)  :: this, z
+       class(field), intent(in)  :: this, solution
        class(field), allocatable :: value
 
      end function value_interface
 
      !----------------------------------------------------------------!
      ! Interface for the values that this field gives to the unknowns
-     ! of z: a solution gives its own, laws give those where they hold,
-     ! and a Lagrangian gives those of its minimum. An unknown that this
-     ! field does not have keeps the values it has in z.
+     ! of the solution: another solution gives its own, laws give those
+     ! where they hold, and a Lagrangian gives those of its minimum. An
+     ! unknown that this field does not have keeps the values it has in
+     ! the solution.
      !----------------------------------------------------------------!
 
-     impure subroutine provide_interface(this, z)
+     impure subroutine provide_interface(this, solution)
 
        import :: field
 
        class(field), intent(in)    :: this
-       class(field), intent(inout) :: z
+       class(field), intent(inout) :: solution
 
      end subroutine provide_interface
 
@@ -1173,26 +1175,27 @@ contains
   end function closure_error
 
   !=====================================================================!
-  ! One enrichment of the basis, written once, for z on this manifold
-  ! against the goal error. When the projection error of z is at
-  ! round-off, there is nothing to enrich and enrich returns false.
-  ! Otherwise the basis enriches by the residual g, and enrich returns
-  ! whether it did; a nodal basis enriches nothing.
+  ! One enrichment of the basis, written once, for the solution on this
+  ! manifold against the goal error. When the projection error of the
+  ! solution is at round-off, there is nothing to enrich and enrich
+  ! returns false. Otherwise the basis enriches by the residual g, and
+  ! enrich returns whether it did; a nodal basis enriches nothing.
   !
   ! The basis enriches in place, so enrich is the only place that holds
-  ! both bases: while the basis enriches, z keeps the basis it is on in
-  ! a copy of the manifold. There is one unisolvent point per basis
-  ! function, and an enrichment adds basis functions, so the old points
-  ! are never unisolvent on the enriched basis: enrich calls
-  ! unisolvent_points again and restricts z, on the basis it is on, onto
-  ! the new points. inverse_error on the new pick checks only that it
-  ! holds R P = I to round-off. Then, before it returns, enrich prolongs
-  ! z from the new points onto the enriched basis, so the next
-  ! minimization starts from z on the enriched basis: z is put on the
-  ! enriched manifold first, which resizes it to the enriched basis,
-  ! since a field reads the number of its values from its manifold's
-  ! basis, and the prolonged field, on the same manifold and basis, is
-  ! added to it; add changes no basis.
+  ! both bases: while the basis enriches, the solution keeps the basis
+  ! it is on in a copy of the manifold. There is one unisolvent point
+  ! per basis function, and an enrichment adds basis functions, so the
+  ! old points are never unisolvent on the enriched basis: enrich calls
+  ! unisolvent_points again and restricts the solution, on the basis it
+  ! is on, onto the new points. inverse_error on the new pick checks
+  ! only that it holds R P = I to round-off. Then, before it returns,
+  ! enrich prolongs the solution from the new points onto the enriched
+  ! basis, so the next minimization starts from the solution on the
+  ! enriched basis: the solution is put on the enriched manifold first,
+  ! which resizes it to the enriched basis, since a field reads the
+  ! number of its values from its manifold's basis, and the prolonged
+  ! field, on the same manifold and basis, is added to it; add changes
+  ! no basis.
   !
   ! While adjoint_error is above round-off and falls, enrich calls
   ! add_quadrature_points: the loop stops at round-off, or when an
@@ -1204,10 +1207,10 @@ contains
   ! loop over enrichments, and it stops on the estimate.
   !=====================================================================!
 
-  impure function enrich(this, z, g, goal_error) result(enriched)
+  impure function enrich(this, solution, g, goal_error) result(enriched)
 
     class(manifold), intent(inout), target :: this
-    class(field)   , intent(inout)         :: z
+    class(field)   , intent(inout)         :: solution
     class(field)   , intent(in)            :: g
     real(dp)       , intent(in)            :: goal_error
     logical                                :: enriched
@@ -1215,26 +1218,28 @@ contains
     class(field)   , allocatable           :: zh
     real(dp)                               :: gap, previous
 
-    ! Nothing to enrich when the projection error of z is at round-off
+    ! Nothing to enrich when the projection error of the solution is at
+    ! round-off
     enriched = .false.
 
-    if (this % projection_error(z) <= epsilon(1.0_dp) * sqrt(this % inner_product(z, z))) return
+    if (this % projection_error(solution) <= epsilon(1.0_dp) * sqrt(this % inner_product(solution, solution))) return
 
-    ! z keeps the basis it is on, in a copy of the manifold, while the
-    ! basis enriches where a member's share of <z, g> exceeds an equal
-    ! share of the goal error
-    allocate(z % manifold, source = this)
-    enriched = this % basis % enrich(z, g, goal_error)
+    ! the solution keeps the basis it is on, in a copy of the manifold,
+    ! while the basis enriches where a member's share of <solution, g>
+    ! exceeds an equal share of the goal error
+    allocate(solution % manifold, source = this)
+    enriched = this % basis % enrich(solution, g, goal_error)
 
-    ! The unisolvent points of the enriched basis, picked again, and z
-    ! on them, from the basis it is on
+    ! The unisolvent points of the enriched basis, picked again, and
+    ! the solution on them, from the basis it is on
     if (enriched) unisolvent_points = this % basis % unisolvent_points()
-    if (enriched) zh                = z % restriction(unisolvent_points)
+    if (enriched) zh                = solution % restriction(unisolvent_points)
 
-    ! The copy goes, and z is on the manifold again: its values are as
-    ! many as the enriched basis has, read through that connection
-    deallocate(z % manifold)
-    z % manifold => this
+    ! The copy goes, and the solution is on the manifold again: its
+    ! values are as many as the enriched basis has, read through that
+    ! connection
+    deallocate(solution % manifold)
+    solution % manifold => this
 
     if (.not. enriched) return
 
@@ -1242,25 +1247,25 @@ contains
     if (this % inverse_error(zh) > epsilon(1.0_dp) * sqrt(unisolvent_points % inner_product(zh, zh))) &
          & error stop 'enrich: the unisolvent points do not hold R P = I'
 
-    ! z, restricted onto the new unisolvent points, prolonged onto the
-    ! enriched basis: z, resized through its manifold, is on the
-    ! enriched basis, and the prolonged field is on it too, so both are
-    ! on one basis when it is added
-    call z % multiply(0.0_dp)
-    call z % add(zh % prolongation(this))
+    ! the solution, restricted onto the new unisolvent points,
+    ! prolonged onto the enriched basis: the solution, resized through
+    ! its manifold, is on the enriched basis, and the prolonged field
+    ! is on it too, so both are on one basis when it is added
+    call solution % multiply(0.0_dp)
+    call solution % add(zh % prolongation(this))
 
     ! Adjointness, R^T M_h = M P: quadrature points are added until the
     ! adjoint error is at round-off or no longer falls, the same exit
     ! as the enrichment loop in minimize; no knob, no tolerance. Where
     ! it stops above round-off, the adjoint error left is reported in
-    ! z % outcome
+    ! solution % outcome
     previous = huge(1.0_dp)
 
     adjointness: do
 
-       gap = this % adjoint_error(z, zh)
+       gap = this % adjoint_error(solution, zh)
 
-       if (gap <= epsilon(1.0_dp) * sqrt(this % inner_product(z, z))) exit
+       if (gap <= epsilon(1.0_dp) * sqrt(this % inner_product(solution, solution))) exit
        if (gap >= previous) exit
 
        previous = gap
@@ -1269,7 +1274,7 @@ contains
     end do adjointness
 
     ! The adjoint error left, when the loop stopped above round-off
-    z % outcome % adjoint_error = merge(gap, 0.0_dp, gap >= previous)
+    solution % outcome % adjoint_error = merge(gap, 0.0_dp, gap >= previous)
 
   end function enrich
 
@@ -1696,14 +1701,14 @@ contains
   end function residual_derivative
 
   !=====================================================================!
-  ! The partial derivative of each equation in the unknown z, on its own
+  ! The partial derivative of each equation in an unknown, on its own
   ! slice.
   !=====================================================================!
 
-  impure function residual_partial(this, z) result(g)
+  impure function residual_partial(this, solution) result(g)
 
     class(residual), intent(in)  :: this
-    class(field)   , intent(in)  :: z
+    class(field)   , intent(in)  :: solution
     class(field)   , allocatable :: g
     integer                      :: number
 
@@ -1715,7 +1720,7 @@ contains
        equations: do number = 1, size(this % laws)
 
           deallocate(g % laws(number) % equation)
-          allocate(g % laws(number) % equation, source = this % laws(number) % equation % partial(z))
+          allocate(g % laws(number) % equation, source = this % laws(number) % equation % partial(solution))
 
        end do equations
 
@@ -1766,14 +1771,14 @@ contains
   end function residual_dot
 
   !=====================================================================!
-  ! The equations, where their unknowns have the values of those of z.
-  ! They are zero where the laws hold.
+  ! The equations, where their unknowns have the values of those of the
+  ! solution. They are zero where the laws hold.
   !=====================================================================!
 
-  impure function residual_value(this, z) result(value)
+  impure function residual_value(this, solution) result(value)
 
     class(residual), intent(in)  :: this
-    class(field)   , intent(in)  :: z
+    class(field)   , intent(in)  :: solution
     class(field)   , allocatable :: value
     integer                      :: number
 
@@ -1785,7 +1790,7 @@ contains
        equations: do number = 1, size(this % laws)
 
           deallocate(value % laws(number) % equation)
-          allocate(value % laws(number) % equation, source = this % laws(number) % equation % value(z))
+          allocate(value % laws(number) % equation, source = this % laws(number) % equation % value(solution))
 
        end do equations
 

@@ -35,50 +35,50 @@ module operation_newton
 contains
 
   !=====================================================================!
-  ! Minimizes L from z by Newton's method. A step that does not make the
-  ! stationarity fall is halved.
+  ! Minimizes L from the solution by Newton's method. A step that does
+  ! not make the stationarity fall is halved.
   !=====================================================================!
 
-  impure subroutine newton_minimize(this, L, z)
+  impure subroutine newton_minimize(this, L, solution)
 
     class(newton)    , intent(inout) :: this
     class(lagrangian), intent(in)    :: L
-    class(field)     , intent(inout) :: z
+    class(field)     , intent(inout) :: solution
     class(field)     , allocatable   :: g, dz, trial
     real(dp)                         :: change, length
 
-    allocate(g, source = L % partial(z))
+    allocate(g, source = L % partial(solution))
 
     steps: do
 
        ! The sign of the estimate is the direction of the error, not its
        ! size
-       z % outcome % stationarity = sqrt(g % manifold % inner_product(g, g))
-       z % outcome % estimate     = abs(L % estimate(z))
+       solution % outcome % stationarity = sqrt(g % manifold % inner_product(g, g))
+       solution % outcome % estimate     = abs(L % estimate(solution))
 
        ! The step, H dz = -g, and the change it makes in the Lagrangian,
        ! <g, dz>/2: the error of the iteration in the objective
-       dz     = this % solver % solve(L, z, g)
+       dz     = this % solver % solve(L, solution, g)
        change = 0.5_dp * abs(g % manifold % inner_product(g, dz))
 
        length = 1.0_dp
 
        halvings: do
 
-          trial = z
+          trial = solution
           call trial % add(dz)
           g = L % partial(trial)
 
-          if (sqrt(g % manifold % inner_product(g, g)) < z % outcome % stationarity) exit halvings
+          if (sqrt(g % manifold % inner_product(g, g)) < solution % outcome % stationarity) exit halvings
 
           call dz % multiply(0.5_dp)
           length = 0.5_dp * length
 
-          ! No step along dz makes the partial fall: z is stationary to
-          ! rounding, or the second partials are singular
+          ! No step along dz makes the partial fall: the solution is
+          ! stationary to rounding, or the second partials are singular
           floor: if (length < sqrt(epsilon(1.0_dp))) then
 
-             if (change <= z % outcome % estimate) return
+             if (change <= solution % outcome % estimate) return
 
              error stop 'newton: no step makes the partial of L fall'
 
@@ -86,12 +86,12 @@ contains
 
        end do halvings
 
-       call z % add(dz)
+       call solution % add(dz)
 
        ! Stop when the error of the iteration is below the error of the
        ! discretization. Both are read only where the full step makes
        ! the partial fall: far from the solution neither is an error
-       if (length == 1.0_dp .and. change <= z % outcome % estimate) exit steps
+       if (length == 1.0_dp .and. change <= solution % outcome % estimate) exit steps
 
     end do steps
 
@@ -101,14 +101,14 @@ contains
   ! The cost of Newton: the cost of its solver for each step.
   !=====================================================================!
 
-  impure function newton_cost(this, L, z) result(expense)
+  impure function newton_cost(this, L, solution) result(expense)
 
     class(newton)    , intent(inout) :: this
     class(lagrangian), intent(in)    :: L
-    class(field)     , intent(in)    :: z
+    class(field)     , intent(in)    :: solution
     type(cost)                       :: expense
 
-    expense = this % solver % cost(L, z)
+    expense = this % solver % cost(L, solution)
 
     error stop 'newton_cost: its body is not written yet; the interface states only its contract'
 
@@ -116,18 +116,18 @@ contains
 
   !=====================================================================!
   ! The peak memory of Newton: the peak of its solver, plus three
-  ! fields, z, the partial g and the step dz, which Newton holds
-  ! while its solver solves.
+  ! fields, the solution, the partial g and the step dz, which Newton
+  ! holds while its solver solves.
   !=====================================================================!
 
-  impure function newton_demand(this, L, z) result(demand)
+  impure function newton_demand(this, L, solution) result(demand)
 
     class(newton)    , intent(inout) :: this
     class(lagrangian), intent(in)    :: L
-    class(field)     , intent(in)    :: z
+    class(field)     , intent(in)    :: solution
     type(memory)                     :: demand
 
-    demand              = this % solver % demand(L, z)
+    demand              = this % solver % demand(L, solution)
     demand % num_fields = demand % num_fields + 3
 
   end function newton_demand

@@ -26,9 +26,9 @@
 #      every run of use statements, the commas after the module names;
 #      in every run of assignments, the = (or the => of pointers);
 #   8. no declared name of one letter, except the symbols of the
-#      formulas, each of its own type: z, g, r, u, v and J a field, L a
-#      Lagrangian, M a minimizer, P a partitioner, a and b the integer
-#      indices of the blocks;
+#      formulas, each of its own type: g, r, u, v and J a field, L a
+#      Lagrangian, a and b the integer indices of the blocks; the
+#      solution, the method and the partitioning are named in full;
 #   9. every named constant and every component of a type says what it
 #      is, in a trailing comment or a comment on the line before it;
 #  10. in a do loop, an if block or a select, a blank line follows the
@@ -76,11 +76,9 @@ import sys
 
 FIELD = r'(type|class)\((field|continuous_field|discrete_field)\)'
 SYMBOLS = {
-    'z': FIELD, 'g': FIELD, 'u': FIELD, 'v': FIELD, 'J': FIELD,
+    'g': FIELD, 'u': FIELD, 'v': FIELD, 'J': FIELD,
     'r': r'(type|class)\((residual|continuous_residual|discrete_residual)\)',
     'L': r'(type|class)\((lagrangian|continuous_lagrangian|discrete_lagrangian)\)',
-    'M': r'(type|class)\((minimizer|newton)\)',
-    'P': r'(type|class)\((partitioner|minimum_cut)\)',
     'a': r'integer\b', 'b': r'integer\b',
 }
 

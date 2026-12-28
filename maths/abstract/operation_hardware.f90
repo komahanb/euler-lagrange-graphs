@@ -41,7 +41,7 @@ module operation_hardware
      procedure(time_interface)    , deferred        :: time       ! seconds that one member takes for a cost
      procedure(capacity_interface), deferred        :: capacity   ! bytes that one processor can hold
      procedure                    , non_overridable :: admits     ! whether a demand fits on every part
-     procedure                    , non_overridable :: elapsed    ! seconds that a cost takes on z's share
+     procedure                    , non_overridable :: elapsed    ! seconds that a cost takes on the solution's share
 
   end type hardware
 
@@ -86,22 +86,23 @@ module operation_hardware
 contains
 
   !=====================================================================!
-  ! The test of the memory model. On every part of z's share, the demand
-  ! on the part is its share of the bytes of the matrices, by the
-  ! members of side A it owns, plus, for each field of the demand, the
-  ! values that it owns, one for each side-A member that the part owns,
-  ! and its halo, which is what one exchange of z's halo sends. The
-  ! side-A members are every unknown field's values, each numbered from
-  ! the basis of its own manifold (structure), so a design on its own
-  ! manifold is counted by its own basis. The demand must fit within the
-  ! capacity of the processors of the same part of the machine.
+  ! The test of the memory model. On every part of the solution's
+  ! share, the demand on the part is its share of the bytes of the
+  ! matrices, by the members of side A it owns, plus, for each field of
+  ! the demand, the values that it owns, one for each side-A member
+  ! that the part owns, and its halo, which is what one exchange of the
+  ! solution's halo sends. The side-A members are every unknown field's
+  ! values, each numbered from the basis of its own manifold
+  ! (structure), so a design on its own manifold is counted by its own
+  ! basis. The demand must fit within the capacity of the processors of
+  ! the same part of the machine.
   !=====================================================================!
 
-  pure function admits(this, demand, z) result(fits)
+  pure function admits(this, demand, solution) result(fits)
 
     class(hardware), intent(in)  :: this
     type(memory)   , intent(in)  :: demand
-    class(field)   , intent(in)  :: z
+    class(field)   , intent(in)  :: solution
     logical                      :: fits
     type(cost)                   :: halo
     real(dp)                     :: fraction, supply, values
@@ -110,7 +111,7 @@ contains
 
     fits = .true.
 
-    parts: do part = 1, z % share % num_parts()
+    parts: do part = 1, solution % share % num_parts()
 
        ! The supply: the capacity of the part's processors
        hosts  = this % owned(PROCESSORS, part)
@@ -123,9 +124,9 @@ contains
        ! The demand on the part: its share of the matrices, the values
        ! of each field that it owns, one for each side-A member of the
        ! share, and the halo of each field
-       fraction = real(size(z % share % owned(GRAPH_SIDE_A, part)), dp) / real(z % share % count(GRAPH_SIDE_A), dp)
-       values   = real(size(z % share % owned(GRAPH_SIDE_A, part)), dp) * real(storage_size(1.0_dp) / 8, dp)
-       halo     = z % cost(part)
+       fraction = real(size(solution % share % owned(GRAPH_SIDE_A, part)), dp) / real(solution % share % count(GRAPH_SIDE_A), dp)
+       values   = real(size(solution % share % owned(GRAPH_SIDE_A, part)), dp) * real(storage_size(1.0_dp) / 8, dp)
+       halo     = solution % cost(part)
 
        exceed_supply: if (fraction * demand % bytes + real(demand % num_fields, dp) * (values + halo % bytes) > supply) then
 
@@ -139,19 +140,20 @@ contains
   end function admits
 
   !=====================================================================!
-  ! The time of a cost, expense, on the share that z is split by. The
-  ! share of the operations of each part, by the members of side A it
-  ! owns, is divided among the processors of the same part of the
-  ! machine. Each exchange of the part sends z's halo on the part and
-  ! the bytes of expense itself, over the slowest link among those
-  ! processors. The time of the slowest part is the elapsed time.
+  ! The time of a cost, expense, on the share that the solution is
+  ! split by. The share of the operations of each part, by the members
+  ! of side A it owns, is divided among the processors of the same part
+  ! of the machine. Each exchange of the part sends the solution's halo
+  ! on the part and the bytes of expense itself, over the slowest link
+  ! among those processors. The time of the slowest part is the elapsed
+  ! time.
   !=====================================================================!
 
-  pure function elapsed(this, expense, z) result(seconds)
+  pure function elapsed(this, expense, solution) result(seconds)
 
     class(hardware), intent(in)  :: this
     type(cost)     , intent(in)  :: expense
-    class(field)   , intent(in)  :: z
+    class(field)   , intent(in)  :: solution
     real(dp)                     :: seconds
     type(cost)                   :: work, exchange
     real(dp)                     :: fraction, part_time
@@ -160,16 +162,16 @@ contains
 
     seconds = 0.0_dp
 
-    parts: do part = 1, z % share % num_parts()
+    parts: do part = 1, solution % share % num_parts()
 
        ! The part's processors, and its share of the operations
        hosts    = this % owned(PROCESSORS, part)
-       fraction = real(size(z % share % owned(GRAPH_SIDE_A, part)), dp) / real(z % share % count(GRAPH_SIDE_A), dp)
+       fraction = real(size(solution % share % owned(GRAPH_SIDE_A, part)), dp) / real(solution % share % count(GRAPH_SIDE_A), dp)
        work     = cost(num_operations = fraction * expense % num_operations / real(size(hosts), dp))
 
-       ! Its exchanges, each sending z's halo on the part and the bytes
-       ! of expense
-       exchange                 = z % cost(part)
+       ! Its exchanges, each sending the solution's halo on the part
+       ! and the bytes of expense
+       exchange                 = solution % cost(part)
        exchange % num_exchanges = expense % num_exchanges
        exchange % bytes         = exchange % bytes + expense % bytes
 

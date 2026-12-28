@@ -324,10 +324,10 @@ contains
   ! Enriches the polynomial family in order, element by element.
   !=====================================================================!
 
-  impure function polynomial_enrich(this, z, g, goal_error) result(enriched)
+  impure function polynomial_enrich(this, solution, g, goal_error) result(enriched)
 
     class(polynomial), intent(inout) :: this
-    class(field)     , intent(in)    :: z, g
+    class(field)     , intent(in)    :: solution, g
     real(dp)         , intent(in)    :: goal_error
     logical                          :: enriched
 

@@ -41,7 +41,7 @@ program mass_on_circle
   real(dp)                 , parameter           :: increment       = 1.0e-3_dp           ! of the difference in each
   type(continuous_manifold)                      :: time, design
   class(manifold)          , allocatable, target :: positive, omega, first
-  class(field)             , allocatable         :: instant, horizontal, height, reaction, gravity, radius, objective, z, amount
+  class(field)             , allocatable         :: instant, horizontal, height, reaction, gravity, radius, objective, solution, amount
   class(field)             , allocatable         :: lambda_horizontal, lambda_height, lambda_circle, nu_horizontal, nu_height, mu_horizontal, mu_height
   class(field)             , allocatable         :: kappa_gravity, kappa_radius, kinetic, tension, circle, rest
   class(lagrangian)        , allocatable         :: body, closure, L
@@ -105,17 +105,17 @@ program mass_on_circle
         if (allocated(omega % basis)) deallocate(omega % basis)
 
         allocate(omega % basis, source = polynomial(0.0_dp, final_time, 4 * 2 ** level, degree, 0))
-        z = L % unknowns()
+        solution = L % unknowns()
 
-        call L % minimize(z, guess = rest)
+        call L % minimize(solution, guess = rest)
 
-        amount = objective % value(z)
+        amount = objective % value(solution)
         values = amount % values()
         error(level)          = abs(values(1) - reference(given_design))
-        amount                = kappa_gravity % value(z)
+        amount                = kappa_gravity % value(solution)
         values                = amount % values()
         slope_error(1, level) = abs(-values(1) - slope(1))
-        amount                = kappa_radius % value(z)
+        amount                = kappa_radius % value(solution)
         values                = amount % values()
         slope_error(2, level) = abs(-values(1) - slope(2))
 
@@ -132,11 +132,11 @@ program mass_on_circle
 
   ! From the solution itself the numbers stay as they are
   amount = L % unknowns()
-  call L % minimize(amount, guess = z)
+  call L % minimize(amount, guess = solution)
   call amount % multiply(-1.0_dp)
-  call amount % add(z)
+  call amount % add(solution)
 
-  if (maxval(abs(amount % values())) > 1.0e-7_dp * maxval(abs(z % values()))) error stop ' FAIL : the guess from a solution'
+  if (maxval(abs(amount % values())) > 1.0e-7_dp * maxval(abs(solution % values()))) error stop ' FAIL : the guess from a solution'
 
   print '(a)', ' PASS : the mass on a circle by the contract'
 

@@ -31,8 +31,8 @@ module operation_continuous_field
   type, extends(field) :: continuous_field
 
      type(expression)                       :: formula                ! of the coordinates and the unknowns
-     type(lagrangian_assembly)              :: assembly               ! its integrals; of z, the bases and the terms of L
-     integer                  , allocatable :: block(:)               ! of each unknown of z: multipliers, states or design
+     type(lagrangian_assembly)              :: assembly               ! its integrals; of the solution, the bases and the terms of L
+     integer                  , allocatable :: block(:)               ! of each unknown of the solution: multipliers, states or design
      real(dp)                 , allocatable :: numbers(:)             ! of the unknowns, one unknown after another
      logical                                :: integrated = .false.   ! the numbers are those of a partial, dL/dz
 
@@ -331,13 +331,13 @@ contains
   end function continuous_derivative
 
   !=====================================================================!
-  ! The partial derivative of this continuous field in the unknown z.
+  ! The partial derivative of this continuous field in an unknown.
   !=====================================================================!
 
-  impure function continuous_partial(this, z) result(g)
+  impure function continuous_partial(this, solution) result(g)
 
     class(continuous_field), intent(in)  :: this
-    class(field)           , intent(in)  :: z
+    class(field)           , intent(in)  :: solution
     class(field)           , allocatable :: g
 
     error stop 'continuous_partial: its body is not written yet; the interface states only its contract'
@@ -361,14 +361,14 @@ contains
   end function continuous_dot
 
   !=====================================================================!
-  ! This continuous field, where its unknowns have the values of z: the
-  ! numbers of an unknown, or the number of an integral.
+  ! This continuous field, where its unknowns have the values of the
+  ! solution: the numbers of an unknown, or the number of an integral.
   !=====================================================================!
 
-  impure function continuous_value(this, z) result(value)
+  impure function continuous_value(this, solution) result(value)
 
     class(continuous_field), intent(in)  :: this
-    class(field)           , intent(in)  :: z
+    class(field)           , intent(in)  :: solution
     class(field)           , allocatable :: value
     real(dp)                             :: number
     integer                              :: range(2)
@@ -376,7 +376,7 @@ contains
     allocate(value, mold = this)
     value % manifold => this % manifold
 
-    select type (z)
+    select type (solution)
     class is (continuous_field)
 
        select type (value)
@@ -386,13 +386,13 @@ contains
 
              if (this % formula % root /= 0) error stop 'continuous_value: that of an integral and a formula together is not written yet'
 
-             ! The terms of this field, on the bases of z
-             value % assembly = z % assembly
+             ! The terms of this field, on the bases of the solution
+             value % assembly = solution % assembly
 
              if (allocated(value % assembly % term)) deallocate(value % assembly % term)
 
              call value % add(this)
-             call value % assembly % evaluate(z % numbers, number)
+             call value % assembly % evaluate(solution % numbers, number)
              value % numbers = [number]
 
           else
@@ -400,8 +400,8 @@ contains
              if (this % formula % node(1, this % formula % root) /= UNKNOWN_NODE) &
                   & error stop 'continuous_value: that of a formula is not written yet; an unknown and an integral have one'
 
-             range           = z % assembly % numbers(this % formula % unknown_name(this % formula % root))
-             value % numbers = z % numbers(range(1):range(2))
+             range           = solution % assembly % numbers(this % formula % unknown_name(this % formula % root))
+             value % numbers = solution % numbers(range(1):range(2))
 
           end if field_kind
 
@@ -431,61 +431,61 @@ contains
   end function continuous_values
 
   !=====================================================================!
-  ! Gives the unknowns of z the numbers that they have in this field.
-  ! They are matched by name, on the same basis. On points, add
-  ! restricts this field first.
+  ! Gives the unknowns of the solution the numbers that they have in
+  ! this field. They are matched by name, on the same basis. On points,
+  ! add restricts this field first.
   !=====================================================================!
 
-  impure subroutine continuous_provide_values(this, z)
+  impure subroutine continuous_provide_values(this, solution)
 
     class(continuous_field), intent(in)    :: this
-    class(field)           , intent(inout) :: z
-    integer                                :: item, place, range(2), zrange(2)
+    class(field)           , intent(inout) :: solution
+    integer                                :: item, place, range(2), solution_range(2)
 
-    select type (z)
+    select type (solution)
     class is (continuous_field)
 
        unknowns: do item = 1, size(this % assembly % unknown)
 
-          place = findloc(z % assembly % unknown % name == this % assembly % unknown(item) % name, .true., dim = 1)
+          place = findloc(solution % assembly % unknown % name == this % assembly % unknown(item) % name, .true., dim = 1)
 
           if (place == 0) cycle unknowns
 
-          associate (own => this % assembly % unknown(item), other => z % assembly % unknown(place))
+          associate (own => this % assembly % unknown(item), other => solution % assembly % unknown(place))
 
             if (any(own % argument .neqv. other % argument) .or. any(own % argument .and. (own % basis % num_cells /= other % basis % num_cells &
                  & .or. own % basis % degree /= other % basis % degree .or. own % basis % continuity /= other % basis % continuity))) &
                  & error stop 'continuous_provide_values: a solution on another basis is not written yet'
 
-            range  = this % assembly % numbers(own % name)
-            zrange = z % assembly % numbers(other % name)
+            range          = this % assembly % numbers(own % name)
+            solution_range = solution % assembly % numbers(other % name)
 
           end associate
 
-          z % numbers(zrange(1):zrange(2)) = this % numbers(range(1):range(2))
+          solution % numbers(solution_range(1):solution_range(2)) = this % numbers(range(1):range(2))
 
        end do unknowns
 
     class default
 
-       call z % multiply(0.0_dp)
-       call z % add(this)
+       call solution % multiply(0.0_dp)
+       call solution % add(this)
 
     end select
 
   end subroutine continuous_provide_values
 
   !=====================================================================!
-  ! Gives the unknowns of z the values where these laws hold: where the
-  ! integral of half the squares of the equations is least. It is
-  ! quadratic, so one step of Newton's method gives them. An unknown
-  ! that no law reads keeps its own.
+  ! Gives the unknowns of the solution the values where these laws
+  ! hold: where the integral of half the squares of the equations is
+  ! least. It is quadratic, so one step of Newton's method gives them.
+  ! An unknown that no law reads keeps its own.
   !=====================================================================!
 
-  impure subroutine continuous_law_values(this, z)
+  impure subroutine continuous_law_values(this, solution)
 
     class(continuous_residual), intent(in)    :: this
-    class(field)              , intent(inout) :: z
+    class(field)              , intent(inout) :: solution
     type(continuous_field)                    :: squares
     type(sparse_matrix)                       :: matrix
     real(dp)                  , allocatable   :: partial(:)
@@ -493,11 +493,11 @@ contains
     integer                                   :: item
     logical                                   :: singular
 
-    select type (z)
+    select type (solution)
     class is (continuous_field)
 
-       squares % manifold => z % manifold
-       squares % assembly = z % assembly
+       squares % manifold => solution % manifold
+       squares % assembly = solution % assembly
 
        if (allocated(squares % assembly % term)) deallocate(squares % assembly % term)
 
@@ -509,8 +509,8 @@ contains
 
        end do laws
 
-       allocate(partial(size(z % numbers)))
-       call squares % assembly % evaluate(z % numbers, total, partial, matrix)
+       allocate(partial(size(solution % numbers)))
+       call squares % assembly % evaluate(solution % numbers, total, partial, matrix)
 
        unread_unknowns: do item = 1, size(partial)
           if (all(matrix % row(:matrix % num_entries) /= item)) call matrix % add([item], [item], reshape([1.0_dp], [1, 1]))
@@ -521,7 +521,7 @@ contains
 
        if (singular) error stop 'continuous_law_values: the laws do not determine every unknown that they read'
 
-       z % numbers = z % numbers - matrix % solve(partial)
+       solution % numbers = solution % numbers - matrix % solve(partial)
 
     class default
 

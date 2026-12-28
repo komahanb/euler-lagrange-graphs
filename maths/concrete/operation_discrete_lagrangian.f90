@@ -66,23 +66,23 @@ contains
   ! The unknowns of the discrete Lagrangian, deduced from its statement.
   !=====================================================================!
 
-  impure function discrete_unknowns(this) result(z)
+  impure function discrete_unknowns(this) result(solution)
 
     class(discrete_lagrangian), intent(in)  :: this
-    class(field)              , allocatable :: z
+    class(field)              , allocatable :: solution
 
     error stop 'discrete_unknowns: its body is not written yet; the interface states only its contract'
 
   end function discrete_unknowns
 
   !=====================================================================!
-  ! The partial of the discrete Lagrangian at z, dL/dz.
+  ! The partial of the discrete Lagrangian at the solution, dL/dz.
   !=====================================================================!
 
-  impure function discrete_partial(this, z) result(g)
+  impure function discrete_partial(this, solution) result(g)
 
     class(discrete_lagrangian), intent(in)  :: this
-    class(field)              , intent(in)  :: z
+    class(field)              , intent(in)  :: solution
     class(field)              , allocatable :: g
 
     error stop 'discrete_partial: its body is not written yet; the interface states only its contract'
@@ -93,10 +93,10 @@ contains
   ! The action of the second partials of the discrete Lagrangian on v.
   !=====================================================================!
 
-  impure function discrete_second_partial(this, z, v) result(Hv)
+  impure function discrete_second_partial(this, solution, v) result(Hv)
 
     class(discrete_lagrangian), intent(in)  :: this
-    class(field)              , intent(in)  :: z, v
+    class(field)              , intent(in)  :: solution, v
     class(field)              , allocatable :: Hv
 
     error stop 'discrete_second_partial: its body is not written yet; the interface states only its contract'
@@ -104,13 +104,13 @@ contains
   end function discrete_second_partial
 
   !=====================================================================!
-  ! The entries of block (a, b) at z, added into block.
+  ! The entries of block (a, b) at the solution, added into block.
   !=====================================================================!
 
-  pure subroutine discrete_block_entries(this, z, a, b, block)
+  pure subroutine discrete_block_entries(this, solution, a, b, block)
 
     class(discrete_lagrangian), intent(in)    :: this
-    class(field)              , intent(in)    :: z
+    class(field)              , intent(in)    :: solution
     integer                   , intent(in)    :: a, b
     class(matrix)             , intent(inout) :: block
 
@@ -119,14 +119,14 @@ contains
   end subroutine discrete_block_entries
 
   !=====================================================================!
-  ! The entries of the leading part of block (a, b) at z, added into
-  ! matrix.
+  ! The entries of the leading part of block (a, b) at the solution,
+  ! added into matrix.
   !=====================================================================!
 
-  pure subroutine discrete_preconditioner_entries(this, z, a, b, block)
+  pure subroutine discrete_preconditioner_entries(this, solution, a, b, block)
 
     class(discrete_lagrangian), intent(in)    :: this
-    class(field)              , intent(in)    :: z
+    class(field)              , intent(in)    :: solution
     integer                   , intent(in)    :: a, b
     class(matrix)             , intent(inout) :: block
 
@@ -139,10 +139,10 @@ contains
   ! Lagrangian in the objective.
   !=====================================================================!
 
-  pure function discrete_estimate(this, z) result(estimate)
+  pure function discrete_estimate(this, solution) result(estimate)
 
     class(discrete_lagrangian), intent(in) :: this
-    class(field)              , intent(in) :: z
+    class(field)              , intent(in) :: solution
     real(dp)                               :: estimate
 
     estimate = 0.0_dp

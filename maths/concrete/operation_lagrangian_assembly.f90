@@ -8,12 +8,12 @@
 ! are terms alike, and nothing here knows which is which.
 !
 !      L = sum of the integrals of its terms
-!      z = the numbers of all unknowns: states, multipliers, design.
+!      solution = the numbers of all states, multipliers and design.
 !
 ! Each unknown has a basis along each of its arguments. At the points of
 ! a quadrature the functions T of the bases turn numbers into values,
 ! the expression gives its derivatives there, and the same functions
-! turn them back into the partials of L in z:
+! turn them back into the partials of L in the solution:
 !
 !      dL/dz    = sum of T' w (dl/dv)
 !      d2L/dz2  = sum of T' w (d2l/dv2) T.
@@ -46,7 +46,7 @@ module operation_lagrangian_assembly
   type :: unknown_basis
 
      character(len=NAME_LENGTH) :: name                 ! 'u(t,x)'
-     integer                    :: first = 0            ! its first number in z, less one
+     integer                    :: first = 0            ! its first number in the solution, less one
      logical                    :: argument(NUM_AXES)   ! whether it depends on a coordinate
      type(polynomial)           :: basis(NUM_AXES)      ! along each coordinate
 
@@ -81,7 +81,7 @@ module operation_lagrangian_assembly
      type(unknown_basis)       , allocatable :: unknown(:)        ! the states, the multipliers and the design
      type(lagrangian_term)     , allocatable :: term(:)           ! the objective, and each law with its multiplier
      integer                                 :: num_points  = 2   ! of the quadrature, along a cell
-     integer                                 :: num_numbers = 0   ! the size of z
+     integer                                 :: num_numbers = 0   ! the size of the solution
 
    contains
 
@@ -89,7 +89,7 @@ module operation_lagrangian_assembly
      procedure :: add_unknown      ! its name, its degrees and its continuities
      procedure :: add_term         ! an expression, and where it applies
      procedure :: numbers          ! the first and the last number of an unknown
-     procedure :: evaluate         ! L, and its first and second partials in z
+     procedure :: evaluate         ! L, and its first and second partials in the solution
 
   end type lagrangian_assembly
 
@@ -223,7 +223,7 @@ contains
   end subroutine add_term
 
   !=====================================================================!
-  ! The first and the last number of an unknown in z.
+  ! The first and the last number of an unknown in the solution.
   !=====================================================================!
 
   pure function numbers(this, name)
@@ -242,14 +242,14 @@ contains
   end function numbers
 
   !=====================================================================!
-  ! Evaluates L at z, with its partial, and its second partials as
-  ! entries that are not summed yet.
+  ! Evaluates L at the solution, with its partial, and its second
+  ! partials as entries that are not summed yet.
   !=====================================================================!
 
-  pure subroutine evaluate(this, z, value, partial, second_partials)
+  pure subroutine evaluate(this, solution, value, partial, second_partials)
 
     class(lagrangian_assembly), intent(in)              :: this
-    real(dp)                  , intent(in)              :: z(:)
+    real(dp)                  , intent(in)              :: solution(:)
     real(dp)                  , intent(out)             :: value
     real(dp)                  , intent(out)  , optional :: partial(:)
     type(sparse_matrix)       , intent(inout), optional :: second_partials
@@ -378,7 +378,7 @@ contains
                call unknown_derivative(this % unknown(reads(row)), points, orders(:, row), places(1:num_local(row), row))
             end if functions
 
-            x(:, row) = matmul(derivatives(:, 1:num_local(row), row), z(places(1:num_local(row), row)))
+            x(:, row) = matmul(derivatives(:, 1:num_local(row), row), solution(places(1:num_local(row), row)))
 
          end if source
 
@@ -476,9 +476,9 @@ contains
     end subroutine cell_points
 
     !===================================================================!
-    ! The places in z of the numbers of an unknown in a cell, and, when
-    ! asked, its functions, or a derivative of them, at the points of
-    ! the cell.
+    ! The places in the solution of the numbers of an unknown in a
+    ! cell, and, when asked, its functions, or a derivative of them, at
+    ! the points of the cell.
     !===================================================================!
 
     pure subroutine unknown_derivative(unknown, points, orders, places, derivative)

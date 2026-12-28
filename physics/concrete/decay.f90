@@ -26,7 +26,7 @@ program decay
 
   type(continuous_manifold)                      :: time, design
   class(manifold)          , allocatable, target :: positive, omega, first, points
-  class(field)             , allocatable         :: instant, u, decay_rate, lambda, nu, kappa, objective, z, amount, guess
+  class(field)             , allocatable         :: instant, u, decay_rate, lambda, nu, kappa, objective, solution, amount, guess
   class(lagrangian)        , allocatable         :: L
   type(newton)                                   :: solver
   integer                                        :: degree, level
@@ -63,16 +63,16 @@ program decay
 
         allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 2 ** (level + 1), degree, 0))
 
-        z = L % unknowns()
-        call solver % minimize(L, z)
+        solution = L % unknowns()
+        call solver % minimize(L, solution)
 
-        amount = objective % value(z)
+        amount = objective % value(solution)
         values = amount % values()
         error(level)       = abs(values(1) - exact)
-        amount             = kappa % value(z)
+        amount             = kappa % value(solution)
         values             = amount % values()
         slope_error(level) = abs(-values(1) - slope)
-        estimate(level)    = z % outcome % estimate
+        estimate(level)    = solution % outcome % estimate
 
      end do levels
 
@@ -88,21 +88,21 @@ program decay
   ! The same, with nothing chosen but the basis it starts on
   deallocate(omega % basis)
   allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 16, 3, 0))
-  points = omega % basis % unisolvent_points()
-  z      = L % unknowns()
-  call L % minimize(z)
-  amount = objective % value(z)
+  points   = omega % basis % unisolvent_points()
+  solution = L % unknowns()
+  call L % minimize(solution)
+  amount = objective % value(solution)
   values = amount % values()
-  print '(a, 2es10.2)', ' by L % minimize(z), the error of J and its estimate', abs(values(1) - exact), z % outcome % estimate
+  print '(a, 2es10.2)', ' by L % minimize(solution), the error of J and its estimate', abs(values(1) - exact), solution % outcome % estimate
 
   if (abs(values(1) - exact) > 1.1_dp * error(3)) error stop ' FAIL : the default minimization of decay'
 
   ! The guess from the solution, and from its values at the points
   sides: do level = 1, 2
 
-     guess = z
+     guess = solution
 
-     if (level == 2) guess = z % restriction(points)
+     if (level == 2) guess = solution % restriction(points)
 
      amount = L % unknowns()
      call L % minimize(amount, guess = guess)
@@ -118,16 +118,16 @@ program decay
   amount = L % unknowns()
   call L % minimize(amount, guess = L)
   call amount % multiply(-1.0_dp)
-  call amount % add(z)
+  call amount % add(solution)
 
   if (maxval(abs(amount % values())) > 1.0e-12_dp) error stop ' FAIL : the guess from a Lagrangian'
 
   ! The solution given to a field on the points, and added to it
   call guess % multiply(0.0_dp)
-  call z % provide_values(guess)
-  call guess % add(z)
+  call solution % provide_values(guess)
+  call guess % add(solution)
 
-  if (maxval(abs(guess % values() - 2 * z % values())) > 0.0_dp) error stop ' FAIL : the sum on the points'
+  if (maxval(abs(guess % values() - 2 * solution % values())) > 0.0_dp) error stop ' FAIL : the sum on the points'
 
   print '(a)', ' PASS : decay by the contract'
 

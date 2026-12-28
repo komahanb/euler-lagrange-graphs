@@ -222,13 +222,13 @@ contains
   end function discrete_derivative
 
   !=====================================================================!
-  ! The partial derivative of this discrete field in the unknown z.
+  ! The partial derivative of this discrete field in an unknown.
   !=====================================================================!
 
-  impure function discrete_partial(this, z) result(g)
+  impure function discrete_partial(this, solution) result(g)
 
     class(discrete_field), intent(in)  :: this
-    class(field)         , intent(in)  :: z
+    class(field)         , intent(in)  :: solution
     class(field)         , allocatable :: g
 
     error stop 'discrete_partial: its body is not written yet; the interface states only its contract'
@@ -251,13 +251,13 @@ contains
 
   !=====================================================================!
   ! This discrete field, where its unknowns have the values of those of
-  ! z.
+  ! the solution.
   !=====================================================================!
 
-  impure function discrete_value(this, z) result(value)
+  impure function discrete_value(this, solution) result(value)
 
     class(discrete_field), intent(in)  :: this
-    class(field)         , intent(in)  :: z
+    class(field)         , intent(in)  :: solution
     class(field)         , allocatable :: value
 
     error stop 'discrete_value: its body is not written yet; the interface states only its contract'
@@ -278,31 +278,32 @@ contains
   end function discrete_values
 
   !=====================================================================!
-  ! Gives the unknowns of z the values of this discrete field: those of
-  ! the field that it was restricted from.
+  ! Gives the unknowns of the solution the values of this discrete
+  ! field: those of the field that it was restricted from.
   !=====================================================================!
 
-  impure subroutine discrete_provide_values(this, z)
+  impure subroutine discrete_provide_values(this, solution)
 
     class(discrete_field), intent(in)    :: this
-    class(field)         , intent(inout) :: z
-    class(field)         , allocatable   :: solution
+    class(field)         , intent(inout) :: solution
+    class(field)         , allocatable   :: origin_values
 
     if (.not. allocated(this % origin)) error stop 'discrete_provide_values: that of a field made on the points is not written yet'
 
-    allocate(solution, source = this % prolongation(this % origin % manifold))
-    call solution % provide_values(z)
+    allocate(origin_values, source = this % prolongation(this % origin % manifold))
+    call origin_values % provide_values(solution)
 
   end subroutine discrete_provide_values
 
   !=====================================================================!
-  ! Gives the unknowns of z the values where these laws hold.
+  ! Gives the unknowns of the solution the values where these laws
+  ! hold.
   !=====================================================================!
 
-  impure subroutine discrete_law_values(this, z)
+  impure subroutine discrete_law_values(this, solution)
 
     class(discrete_residual), intent(in)    :: this
-    class(field)            , intent(inout) :: z
+    class(field)            , intent(inout) :: solution
 
     error stop 'discrete_law_values: its body is not written yet; the interface states only its contract'
 
@@ -594,10 +595,10 @@ contains
   ! A nodal basis enriches nothing.
   !=====================================================================!
 
-  impure function nodal_enrich(this, z, g, goal_error) result(enriched)
+  impure function nodal_enrich(this, solution, g, goal_error) result(enriched)
 
     class(nodal), intent(inout) :: this
-    class(field), intent(in)    :: z, g
+    class(field), intent(in)    :: solution, g
     real(dp)    , intent(in)    :: goal_error
     logical                     :: enriched
 

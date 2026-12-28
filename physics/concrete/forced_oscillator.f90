@@ -30,7 +30,7 @@ program forced_oscillator
   real(dp)                 , parameter           :: increment  = 1.0e-3_dp   ! of the difference in w
   type(continuous_manifold)                      :: time, design
   class(manifold)          , allocatable, target :: positive, omega, first
-  class(field)             , allocatable         :: instant, u, frequency, lambda, nu, mu, kappa, objective, z, amount
+  class(field)             , allocatable         :: instant, u, frequency, lambda, nu, mu, kappa, objective, solution, amount
   class(lagrangian)        , allocatable         :: L
   integer                                        :: choice, degree, level
   real(dp)                                       :: error(3), slope_error(3), slope, values(1)
@@ -67,13 +67,13 @@ program forced_oscillator
            if (allocated(omega % basis)) deallocate(omega % basis)
 
            allocate(omega % basis, source = polynomial(0.0_dp, final_time, 4 * 2 ** level, degree, 0))
-           z = L % unknowns()
-           call L % minimize(z)
+           solution = L % unknowns()
+           call L % minimize(solution)
 
-           amount = objective % value(z)
+           amount = objective % value(solution)
            values = amount % values()
            error(level)       = abs(values(1) - exact(choice, forcing))
-           amount             = kappa % value(z)
+           amount             = kappa % value(solution)
            values             = amount % values()
            slope_error(level) = abs(-values(1) - slope)
 

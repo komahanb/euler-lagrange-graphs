@@ -23,9 +23,10 @@
 ! partitioner and the cost model read. It names no hardware.
 !
 ! The Lagrangian, the minimizer and the partitioner name each other (L
-! % minimize(z, M, P, guess)), so they share one module. The body of
-! minimize names the solvers, which name the Lagrangian, so it is in a
-! submodule, operation_lagrangian_minimization.
+! % minimize(solution, given_minimizer, given_partitioner, guess)), so
+! they share one module. The body of minimize names the solvers, which
+! name the Lagrangian, so it is in a submodule,
+! operation_lagrangian_minimization.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -46,7 +47,7 @@ module operation_lagrangian
   public :: lagrangian, minimizer, partitioner, MULTIPLIERS, STATES, DESIGN, entries_interface
   public :: assignment(=)
 
-  ! The three blocks of the unknowns z, treated alike
+  ! The three blocks of the unknowns, treated alike
   integer, parameter :: MULTIPLIERS = 1   ! the multipliers lambda, one a law
   integer, parameter :: STATES      = 2   ! the fields that the laws fix
   integer, parameter :: DESIGN      = 3   ! every other unknown
@@ -90,7 +91,7 @@ module operation_lagrangian
      procedure, non_overridable :: raise          => lagrangian_raise            ! J raised, the laws as they are
      procedure, non_overridable :: derivative     => lagrangian_derivative       ! the derivative of J and of each law
      procedure, non_overridable :: dot            => lagrangian_dot              ! the product: L has one component
-     procedure, non_overridable :: value          => lagrangian_value            ! J and each term, at the values of z
+     procedure, non_overridable :: value          => lagrangian_value            ! J and each term, at the values of the solution
      procedure, non_overridable :: values         => lagrangian_values           ! the number of J
      procedure, non_overridable :: provide_values => lagrangian_provide_values   ! those of its minimum
      procedure, private         :: add_objective
@@ -105,10 +106,10 @@ module operation_lagrangian
      procedure(estimate_interface)      , deferred :: estimate                 ! the error of the discretization
      procedure(structure_interface)     , deferred :: structure                ! the entries' places, all blocks
 
-     ! The minimization, with M and P when present and the least cost
-     ! otherwise; the basis is enriched by the residual of L against the
-     ! goal error. Written once for both sides
-     ! (operation_lagrangian_minimization).
+     ! The minimization, by the minimizer and the partitioner given, or
+     ! by those of least cost; the basis is enriched by the
+     ! residual of L against the goal error. Written once for both
+     ! sides (operation_lagrangian_minimization).
      procedure, non_overridable :: minimize
 
   end type lagrangian
@@ -153,12 +154,12 @@ module operation_lagrangian
      ! the design block alone.
      !----------------------------------------------------------------!
 
-     impure function unknowns_interface(this) result(z)
+     impure function unknowns_interface(this) result(solution)
 
        import :: lagrangian, field
 
        class(lagrangian), intent(in)  :: this
-       class(field)     , allocatable :: z
+       class(field)     , allocatable :: solution
 
      end function unknowns_interface
 
@@ -166,44 +167,45 @@ module operation_lagrangian
      ! Interface for the action of the second partials of L on v.
      !----------------------------------------------------------------!
 
-     impure function second_partial_interface(this, z, v) result(Hv)
+     impure function second_partial_interface(this, solution, v) result(Hv)
 
        import :: lagrangian, field
 
        class(lagrangian), intent(in)  :: this
-       class(field)     , intent(in)  :: z, v
+       class(field)     , intent(in)  :: solution, v
        class(field)     , allocatable :: Hv
 
      end function second_partial_interface
 
      !----------------------------------------------------------------!
-     ! Interface for the entries of block (a, b) at z, added into
-     ! block, the block's matrix in its form, in the block's own rows
-     ! and columns.
+     ! Interface for the entries of block (a, b) at the solution, added
+     ! into block, the block's matrix in its form, in the block's own
+     ! rows and columns.
      !----------------------------------------------------------------!
 
-     pure subroutine entries_interface(this, z, a, b, block)
+     pure subroutine entries_interface(this, solution, a, b, block)
 
        import :: lagrangian, field, matrix
 
        class(lagrangian), intent(in)    :: this
-       class(field)     , intent(in)    :: z
+       class(field)     , intent(in)    :: solution
        integer          , intent(in)    :: a, b
        class(matrix)    , intent(inout) :: block
 
      end subroutine entries_interface
 
      !----------------------------------------------------------------!
-     ! Interface for the adjoint estimate of the discretization error in
-     ! the objective at z: the residual weighted by the multipliers.
+     ! Interface for the adjoint estimate of the discretization error
+     ! in the objective at the solution: the residual weighted by the
+     ! multipliers.
      !----------------------------------------------------------------!
 
-     pure function estimate_interface(this, z) result(estimate)
+     pure function estimate_interface(this, solution) result(estimate)
 
        import :: lagrangian, field, dp
 
        class(lagrangian), intent(in) :: this
-       class(field)     , intent(in) :: z
+       class(field)     , intent(in) :: solution
        real(dp)                      :: estimate
 
      end function estimate_interface
@@ -245,53 +247,52 @@ module operation_lagrangian
      end function structure_interface
 
      !----------------------------------------------------------------!
-     ! Interface for the stationary point of L, starting from z. On
-     ! return, z holds the solution in STATES and DESIGN and the
-     ! multipliers in MULTIPLIERS, and z % outcome holds the
-     ! stationarity, the estimate and the adjoint error left; nothing
-     ! else is returned.
+     ! Interface for the stationary point of L, starting from the
+     ! solution. On return it has the values at that point, in STATES,
+     ! DESIGN and MULTIPLIERS, and its outcome is the stationarity, the
+     ! estimate and the adjoint error left; nothing else is returned.
      !----------------------------------------------------------------!
 
-     impure subroutine minimize_interface(this, L, z)
+     impure subroutine minimize_interface(this, L, solution)
 
        import :: minimizer, lagrangian, field
 
        class(minimizer) , intent(inout) :: this
        class(lagrangian), intent(in)    :: L
-       class(field)     , intent(inout) :: z
+       class(field)     , intent(inout) :: solution
 
      end subroutine minimize_interface
 
      !----------------------------------------------------------------!
-     ! Interface for the cost of minimizing L from z, on z's share. A
-     ! minimizer may keep what its cost decides, as Newton's solver
-     ! does.
+     ! Interface for the cost of minimizing L from the solution, on the
+     ! solution's share. A minimizer may keep what its cost decides, as
+     ! Newton's solver does.
      !----------------------------------------------------------------!
 
-     impure function cost_interface(this, L, z) result(expense)
+     impure function cost_interface(this, L, solution) result(expense)
 
        import :: minimizer, lagrangian, field, cost
 
        class(minimizer) , intent(inout) :: this
        class(lagrangian), intent(in)    :: L
-       class(field)     , intent(in)    :: z
+       class(field)     , intent(in)    :: solution
        type(cost)                       :: expense
 
      end function cost_interface
 
      !----------------------------------------------------------------!
-     ! Interface for the peak memory that a minimization of L from z
-     ! holds. A minimizer may keep what its demand decides, as Newton's
-     ! solver does.
+     ! Interface for the peak memory that a minimization of L from the
+     ! solution holds. A minimizer may keep what its demand decides, as
+     ! Newton's solver does.
      !----------------------------------------------------------------!
 
-     impure function demand_interface(this, L, z) result(demand)
+     impure function demand_interface(this, L, solution) result(demand)
 
        import :: minimizer, lagrangian, field, memory
 
        class(minimizer) , intent(inout) :: this
        class(lagrangian), intent(in)    :: L
-       class(field)     , intent(in)    :: z
+       class(field)     , intent(in)    :: solution
        type(memory)                     :: demand
 
      end function demand_interface
@@ -326,21 +327,22 @@ module operation_lagrangian
   interface
 
      !----------------------------------------------------------------!
-     ! Interface for the minimization of L from z, with M and P when
-     ! present; its body is in operation_lagrangian_minimization.
+     ! Interface for the minimization of L from the solution, by the
+     ! minimizer and the partitioner given, if any; its body is in
+     ! operation_lagrangian_minimization.
      !
      ! guess gives the values that the minimization starts from. It is
      ! a field: the laws that the unknowns meet at the start, as omega
      ! % residual(u - f), with f a formula or the output of a network;
      ! or a solution found before, continuous or at points. An unknown
-     ! that the laws do not read keeps its values in z.
+     ! that the laws do not read keeps its values in the solution.
      !----------------------------------------------------------------!
 
-     recursive module impure subroutine minimize(this, z, M, P, guess)
+     recursive module impure subroutine minimize(this, solution, given_minimizer, given_partitioner, guess)
        class(lagrangian) , intent(in)            :: this
-       class(field)      , intent(inout), target :: z
-       class(minimizer)  , intent(in), optional  :: M
-       class(partitioner), intent(in), optional  :: P
+       class(field)      , intent(inout), target :: solution
+       class(minimizer)  , intent(in), optional  :: given_minimizer
+       class(partitioner), intent(in), optional  :: given_partitioner
        class(field)      , intent(in), optional  :: guess
      end subroutine minimize
 
@@ -630,14 +632,14 @@ contains
   end function lagrangian_dot
 
   !=====================================================================!
-  ! The Lagrangian, where its unknowns have the values of those of z:
-  ! the objective, and each law with its multiplier.
+  ! The Lagrangian, where its unknowns have the values of those of the
+  ! solution: the objective, and each law with its multiplier.
   !=====================================================================!
 
-  impure function lagrangian_value(this, z) result(value)
+  impure function lagrangian_value(this, solution) result(value)
 
     class(lagrangian), intent(in)  :: this
-    class(field)     , intent(in)  :: z
+    class(field)     , intent(in)  :: solution
     class(field)     , allocatable :: value
 
     error stop 'lagrangian_value: its body is not written yet; the interface states only its contract'
@@ -645,19 +647,19 @@ contains
   end function lagrangian_value
 
   !=====================================================================!
-  ! Gives the unknowns of z the values that they have at the minimum of
-  ! this Lagrangian.
+  ! Gives the unknowns of the solution the values that they have at the
+  ! minimum of this Lagrangian.
   !=====================================================================!
 
-  recursive impure subroutine lagrangian_provide_values(this, z)
+  recursive impure subroutine lagrangian_provide_values(this, solution)
 
     class(lagrangian), intent(in)    :: this
-    class(field)     , intent(inout) :: z
-    class(field)     , allocatable   :: solution
+    class(field)     , intent(inout) :: solution
+    class(field)     , allocatable   :: minimum
 
-    allocate(solution, source = this % unknowns())
-    call this % minimize(solution)
-    call solution % provide_values(z)
+    allocate(minimum, source = this % unknowns())
+    call this % minimize(minimum)
+    call minimum % provide_values(solution)
 
   end subroutine lagrangian_provide_values
 

@@ -40,7 +40,7 @@ program van_der_pol
   real(dp)                 , parameter           :: recorded_damping = 1.4837523856_dp      ! its damping of least J
   type(continuous_manifold)                      :: time, design
   class(manifold)          , allocatable, target :: positive, omega, first
-  class(field)             , allocatable         :: instant, u, damping, lambda, nu, mu, kappa, objective, z, amount, rest, given_motion
+  class(field)             , allocatable         :: instant, u, damping, lambda, nu, mu, kappa, objective, solution, amount, rest, given_motion
   class(field)             , allocatable         :: second, force, stiffness, lambda_second, lambda_force, nu_second, mu_second, kappa_stiffness, energy_sum
   class(lagrangian)        , allocatable         :: motion, L
   integer                                        :: degree, level
@@ -84,13 +84,13 @@ program van_der_pol
         if (allocated(omega % basis)) deallocate(omega % basis)
 
         allocate(omega % basis, source = polynomial(0.0_dp, final_time, 4 * 2 ** level, degree, 0))
-        z = L % unknowns()
-        call L % minimize(z, guess = rest)
+        solution = L % unknowns()
+        call L % minimize(solution, guess = rest)
 
-        amount = objective % value(z)
+        amount = objective % value(solution)
         values = amount % values()
         error(level)       = abs(values(1) - exact)
-        amount             = kappa % value(z)
+        amount             = kappa % value(solution)
         values             = amount % values()
         slope_error(level) = abs(-values(1) - slope)
 
@@ -109,10 +109,10 @@ program van_der_pol
   ! The first guess is the motion at the damping it fixed, since at rest
   ! the law does not read the damping
   L            = motion
-  given_motion = z
-  z            = L % unknowns()
-  call L % minimize(z, guess = given_motion)
-  amount = damping % value(z)
+  given_motion = solution
+  solution     = L % unknowns()
+  call L % minimize(solution, guess = given_motion)
+  amount = damping % value(solution)
   values = amount % values()
 
   print '(a, f14.10, es10.2)', ' the damping of least J, and its difference from the one recorded', values, values(1) - recorded_damping
@@ -139,17 +139,17 @@ program van_der_pol
   rest = omega % residual(u - start(1)) + omega % residual(second - start(2)) + omega % residual(force - given_stiffness * (start(1) - start(2))) &
        & + design % residual(stiffness - given_stiffness)
 
-  z = L % unknowns()
-  call L % minimize(z, guess = rest)
+  solution = L % unknowns()
+  call L % minimize(solution, guess = rest)
 
   exact = energy(given_damping, given_stiffness, start)
   slope = (8 * (energy(given_damping, given_stiffness + increment, start) - energy(given_damping, given_stiffness - increment, start)) &
        & - energy(given_damping, given_stiffness + 2 * increment, start) + energy(given_damping, given_stiffness - 2 * increment, start)) / (12 * increment)
 
-  amount = energy_sum % value(z)
+  amount = energy_sum % value(solution)
   values = amount % values()
   error(1)       = abs(values(1) - exact)
-  amount         = kappa_stiffness % value(z)
+  amount         = kappa_stiffness % value(solution)
   values         = amount % values()
   slope_error(1) = abs(-values(1) - slope)
 

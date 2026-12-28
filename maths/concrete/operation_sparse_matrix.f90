@@ -574,31 +574,31 @@ contains
 
     class(sparse_matrix), intent(in) :: this
     real(dp)            , intent(in) :: b(:)
-    real(dp)                         :: x(size(b)), y(size(b)), z(size(b))
+    real(dp)                         :: x(size(b)), y(size(b)), ordered_solution(size(b))
     integer                          :: item, entry
 
     y = b * this % scale
 
     forward: do item = 1, this % num_rows
 
-       z(item) = y(this % pivot(item))
+       ordered_solution(item) = y(this % pivot(item))
 
        lower_entries: do entry = this % lower_first(item), this % lower_first(item + 1) - 1
-          y(this % lower_row(entry)) = y(this % lower_row(entry)) - this % lower(entry) * z(item)
+          y(this % lower_row(entry)) = y(this % lower_row(entry)) - this % lower(entry) * ordered_solution(item)
        end do lower_entries
     end do forward
 
     backward: do item = this % num_rows, 1, -1
 
-       entry   = this % upper_first(item + 1) - 1
-       z(item) = z(item) / this % upper(entry)
+       entry                  = this % upper_first(item + 1) - 1
+       ordered_solution(item) = ordered_solution(item) / this % upper(entry)
 
        upper_entries: do entry = this % upper_first(item), this % upper_first(item + 1) - 2
-          z(this % upper_row(entry)) = z(this % upper_row(entry)) - this % upper(entry) * z(item)
+          ordered_solution(this % upper_row(entry)) = ordered_solution(this % upper_row(entry)) - this % upper(entry) * ordered_solution(item)
        end do upper_entries
     end do backward
 
-    x(this % order) = z
+    x(this % order) = ordered_solution
 
   end function substitute
 

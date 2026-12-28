@@ -31,7 +31,7 @@ program pais_uhlenbeck
   real(dp)                 , parameter           :: increment    = 1.0e-3_dp           ! of the difference in a and in b
   type(continuous_manifold)                      :: time, design
   class(manifold)          , allocatable, target :: positive, omega, first
-  class(field)             , allocatable         :: instant, u, slow_frequency, fast_frequency, lambda, nu_value, nu_slope, nu_curvature, nu_third, kappa_slow, kappa_fast, objective, z, amount
+  class(field)             , allocatable         :: instant, u, slow_frequency, fast_frequency, lambda, nu_value, nu_slope, nu_curvature, nu_third, kappa_slow, kappa_fast, objective, solution, amount
   class(lagrangian)        , allocatable         :: L
   integer                                        :: degree, level, item
   real(dp)                                       :: error(3), slope_error(2, 3), slope(2), perturbation(2), values(1)
@@ -78,16 +78,16 @@ program pais_uhlenbeck
         if (allocated(omega % basis)) deallocate(omega % basis)
 
         allocate(omega % basis, source = polynomial(0.0_dp, final_time, 2 * 2 ** level, degree, 0))
-        z = L % unknowns()
-        call L % minimize(z)
+        solution = L % unknowns()
+        call L % minimize(solution)
 
-        amount = objective % value(z)
+        amount = objective % value(solution)
         values = amount % values()
         error(level)          = abs(values(1) - exact(frequency))
-        amount                = kappa_slow % value(z)
+        amount                = kappa_slow % value(solution)
         values                = amount % values()
         slope_error(1, level) = abs(-values(1) - slope(1))
-        amount                = kappa_fast % value(z)
+        amount                = kappa_fast % value(solution)
         values                = amount % values()
         slope_error(2, level) = abs(-values(1) - slope(2))
 

@@ -1,12 +1,12 @@
 !=====================================================================!
 ! The minimization of a Lagrangian, written once for both sides.
 !
-! The partitioner is P when present and the minimum cut otherwise. The
-! minimizer is M when present and otherwise Newton with least_time,
-! which chooses the solver of least time on the share. On each basis,
-! the structure of the second partials of L, without values, is
-! partitioned onto the machine, z is split by the share, and the
-! minimizer is used if the memory model admits its demand.
+! The partitioner is the minimum cut unless one is given. The minimizer
+! is Newton with least_time unless one is given; least_time chooses the
+! solver of least time on the share. On each basis, the structure of
+! the second partials of L, without values, is partitioned onto the
+! machine, the solution is split by the share, and the minimizer is
+! used if the memory model admits its demand.
 !
 ! The minimizer follows the structure as a field follows its manifold:
 ! it is made again on every basis and lives for that basis alone, so
@@ -15,9 +15,9 @@
 ! outlives the basis it was made on. There is no reset and no flag.
 !
 ! The manifold then does one enrichment of its basis by the residual of
-! L against the estimate as the goal error: z is restricted onto the
-! new unisolvent points and prolonged onto the enriched basis, so the
-! next minimization starts from it. This is the only loop over
+! L against the estimate as the goal error: the solution is restricted
+! onto the new unisolvent points and prolonged onto the enriched basis,
+! so the next minimization starts from it. This is the only loop over
 ! enrichments, and its only stopping test is the estimate: it stops
 ! when the estimate no longer falls, or when the basis enriches
 ! nothing.
@@ -40,49 +40,53 @@ submodule (operation_lagrangian) operation_lagrangian_minimization
 contains
 
   !=====================================================================!
-  ! Minimizes L from z, or from the values that guess gives to z: one
-  ! minimization on each basis, for as long as the estimate falls.
+  ! Minimizes L from the solution, or from the values that guess gives
+  ! to the solution: one minimization on each basis, for as long as the
+  ! estimate falls.
   !=====================================================================!
 
-  recursive module impure subroutine minimize(this, z, M, P, guess)
+  recursive module impure subroutine minimize(this, solution, given_minimizer, given_partitioner, guess)
 
     class(lagrangian) , intent(in)            :: this
-    class(field)      , intent(inout), target :: z
-    class(minimizer)  , intent(in), optional  :: M
-    class(partitioner), intent(in), optional  :: P
+    class(field)      , intent(inout), target :: solution
+    class(minimizer)  , intent(in), optional  :: given_minimizer
+    class(partitioner), intent(in), optional  :: given_partitioner
     class(field)      , intent(in), optional  :: guess
     type(machine)                             :: hardware
-    class(partitioner), allocatable           :: partitioning
-    class(minimizer)  , allocatable           :: method
+    type(minimum_cut)                         :: default_partitioner
+    class(minimizer)  , allocatable           :: basis_minimizer
+    type(memory)                              :: demand
     real(dp)                                  :: previous_estimate
 
-    if (present(P))       allocate(partitioning, source = P)
-    if (.not. present(P)) allocate(minimum_cut :: partitioning)
-
-    if (present(guess)) call guess % provide_values(z)
+    if (present(guess)) call guess % provide_values(solution)
 
     previous_estimate = huge(1.0_dp)
 
     enrichments: do
 
-       ! Each field that L makes from z takes the share of z
-       allocate(z % share, source = partitioning % partition(this % structure(), hardware))
+       ! Each part of the machine takes its share of the solution
+       if (present(given_partitioner))       allocate(solution % share, source = given_partitioner % partition(this % structure(), hardware))
+       if (.not. present(given_partitioner)) allocate(solution % share, source = default_partitioner % partition(this % structure(), hardware))
 
-       ! The method is made again on each basis, since what it chooses
+       ! The minimizer is made again on each basis: what it chooses
        ! follows from the structure on that basis
-       if (present(M))       allocate(method, source = M)
-       if (.not. present(M)) allocate(method, source = newton(least_time()))
+       if (present(given_minimizer))       allocate(basis_minimizer, source = given_minimizer)
+       if (.not. present(given_minimizer)) allocate(basis_minimizer, source = newton(least_time()))
 
-       if (.not. hardware % admits(method % demand(this, z), z)) error stop 'minimize: the memory model does not admit the minimizer'
+       ! The memory that the minimizer needs, against that of the
+       ! machine
+       demand = basis_minimizer % demand(this, solution)
 
-       call method % minimize(this, z)
-       deallocate(method, z % share)
+       if (.not. hardware % admits(demand, solution)) error stop 'minimize: the machine has too little memory for the minimizer'
 
-       if (z % outcome % estimate >= previous_estimate) exit enrichments
+       call basis_minimizer % minimize(this, solution)
+       deallocate(basis_minimizer, solution % share)
 
-       previous_estimate = z % outcome % estimate
+       if (solution % outcome % estimate >= previous_estimate) exit enrichments
 
-       if (.not. this % manifold % enrich(z, this % partial(z), z % outcome % estimate)) exit enrichments
+       previous_estimate = solution % outcome % estimate
+
+       if (.not. this % manifold % enrich(solution, this % partial(solution), solution % outcome % estimate)) exit enrichments
 
     end do enrichments
 
