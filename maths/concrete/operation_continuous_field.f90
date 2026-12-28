@@ -12,7 +12,6 @@ module operation_continuous_field
   use graph_incidence              , only : incidence_graph
   use operation_field              , only : manifold, field, residual
   use operation_assembly_newton    , only : newton
-  use operation_discrete_field     , only : discrete_manifold, discrete_field
   use operation_lagrangian_assembly, only : lagrangian_assembly, NUM_AXES
   use operation_expression         , only : expression, NAME_LENGTH, ADDITION => SUM, MULTIPLICATION => PRODUCT, DIVISION => QUOTIENT, &
        & UNKNOWN_NODE => UNKNOWN, COORDINATE_NODE => COORDINATE, STEP => HEAVISIDE
@@ -96,6 +95,22 @@ module operation_continuous_field
      procedure :: quotient              => continuous_quotient
   end type continuous_manifold
 
+  interface
+
+     !----------------------------------------------------------------!
+     ! Interface for the restriction of a continuous field onto omega;
+     ! its body is in operation_continuous_field_restriction, since it
+     ! makes a discrete field.
+     !----------------------------------------------------------------!
+
+     module impure function continuous_restriction(this, omega) result(mapped)
+       class(continuous_field), intent(in)         :: this
+       class(manifold)        , intent(in), target :: omega
+       class(field)           , allocatable        :: mapped
+     end function continuous_restriction
+
+  end interface
+
 contains
 
   !=====================================================================!
@@ -130,12 +145,8 @@ contains
 
        end if numbers
 
-    class is (discrete_field)
-       call this % add(other % prolongation(this % manifold))
     class default
-
-       error stop 'continuous_add: only a field is added to a continuous one'
-
+       call this % add(other % prolongation(this % manifold))
     end select
 
   end subroutine continuous_add
@@ -512,45 +523,6 @@ contains
     end select
 
   end subroutine continuous_law_values
-
-  !=====================================================================!
-  ! Restricts this continuous field onto omega: the value of each
-  ! unknown at its own points of omega. A function of the polynomial
-  ! family is one at its own point, so on its own points the values are
-  ! the numbers. On a smoother basis the numbers of a point are the
-  ! value there and its derivatives.
-  !=====================================================================!
-
-  impure function continuous_restriction(this, omega) result(mapped)
-
-    class(continuous_field), intent(in)         :: this
-    class(manifold)        , intent(in), target :: omega
-    class(field)           , allocatable        :: mapped
-    type(discrete_field)   , allocatable        :: nodal_field
-
-    if (.not. allocated(this % numbers)) error stop 'continuous_restriction: that of an expression is not written yet'
-
-    select type (omega)
-    class is (discrete_manifold)
-
-       if (omega % family % number_of_basis_functions() /= this % manifold % basis % number_of_basis_functions()) &
-            & error stop 'continuous_restriction: that onto the points of another basis is not written yet'
-
-       allocate(nodal_field)
-       nodal_field % manifold => omega
-
-       allocate(nodal_field % origin, source = this)
-       nodal_field % numbers = this % numbers
-
-    class default
-
-       error stop 'continuous_restriction: that onto a continuous manifold is not written yet'
-
-    end select
-
-    call move_alloc(nodal_field, mapped)
-
-  end function continuous_restriction
 
   !=====================================================================!
   ! Prolongs this continuous field onto omega.
