@@ -51,6 +51,12 @@
 ! the area at each place is the larger of the one that the buckling and
 ! the one that the stress asks for: the volume 0.924436.
 !
+! The law of the stress is stated times the cube of the radius, which
+! falls to zero at the head. In the mean of the squares, weighted by the
+! square of 1 - z, the stress is within 0.4 per cent of the limit from
+! what the free field states. Without that weight it is 1.8 per cent,
+! and at the last points of the head the law says little.
+!
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
 
