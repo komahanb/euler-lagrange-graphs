@@ -1,17 +1,22 @@
 !=====================================================================!
-! An airplane in level flight, held by its wing and its tail, and the
-! place of the wing and the span of the tail for the least drag. The
-! numbers are those of the plain airplane of the first library, which
-! flies at 150 m/s. x runs aft from the nose and z up, lengths are in m
-! and a span is that of one side. Forces are divided by the density of
-! the air times the square of the speed.
+! An airplane in steady flight, held by its wing, its tail and its fin,
+! with both engines or with one, and the place of the wing and the span
+! of the tail for the least drag. The numbers are those of the plain
+! airplane of the first library, which flies at 150 m/s. The place runs
+! aft from the nose, lengths are in m, and a span is that of one side.
+! Forces are divided by the density of the air times the square of the
+! speed.
 !
-! Each surface is a lifting line. At the place y = cos(q) of its span,
-! from 0 at the root to 1 at the tip, its circulation is a sum over the
-! odd m, and this turns the air down by the angle:
+! Each surface is a lifting line. At the place cos(q) of its span, from
+! 1 at the starboard tip to -1 at the port tip, its circulation is a sum
+! over m, and this turns the air down by the angle:
 !
 !      lift = sum of l_m sin(m q),
 !      downwash = sum of m l_m sin(m q) / (4 span sin(q)).
+!
+! In a symmetric flight the m are odd and one side is computed, twice.
+! In the others all m are used and each side is computed. The fin has
+! its mirror behind its root, so its m are odd.
 !
 ! The tail is in the wake of the wing, whose downwash there is twice
 ! that at the wing. The circulation is the one of the angle of each
@@ -19,46 +24,55 @@
 !
 !      lift = pi chord cosine (angle - downwash).
 !
-! Here cosine is that of the sweep. The elevator turns the whole tail.
+! Here cosine is that of the sweep. The elevator turns the whole tail,
+! the ailerons turn the outer wing, one side up and the other down, and
+! the rudder adds half its angle to the fin.
 ! The l_m are numbers, and so the law has one multiplier for each: it
 ! is stated times a sum of the same sines, summed along the span.
 !
-! The balance has three laws: the forces of the air, of the friction,
-! of the weight and of the engines add to zero along x and along z, and
-! so do their moments. They fix the angle of attack, the elevator and
-! the thrust. A second set of l_m is the change of the first with the
-! angle of attack. It gives the stability: how far the lift of such a
-! change acts behind the centre of the mass, over the mean chord. The
-! drag is the part of the thrust along the flight.
+! The forces of the air, of the friction, of the weight and of the
+! engines add to zero, and so do their moments. In a symmetric flight
+! these are three laws, which fix the angle of attack, the elevator and
+! the thrust. In the others they are six, which fix the bank, the
+! ailerons and the rudder too. The drag is the part of the thrust along
+! the flight.
 !
-! Three questions are asked of the one statement:
+! In a symmetric flight a second set of l_m is the change of the first
+! with the angle of attack. It gives the stability: how far the lift of
+! such a change acts behind the centre of the mass, over the mean chord.
+!
+! Six questions are asked of the one statement:
 !
 !      1  the drag of the given airplane, and its derivatives by the
-!         places and the spans of the wing and of the tail;
-!      2  the place of the wing at which the stability is 0.2, with a
+!         places and the spans of the surfaces;
+!      2  the same with the port engine alone;
+!      3  the same with both, and the air 5 degrees from the side;
+!      4  the span of the fin at which the port engine alone needs a
+!         rudder of 0.05 radians;
+!      5  the place of the wing at which the stability is 0.2, with a
 !         span of the tail of 3 m;
-!      3  the place of the wing and the span of the tail of the least
+!      6  the place of the wing and the span of the tail of the least
 !         drag, with a stability of at least 0.2.
 !
-! The third starts from the second. From the first Newton found no
+! The sixth starts from the fifth. From the first Newton found no
 ! solution. The first library asks for a stability of 0.05. With that
-! the span of the tail of least drag is 0.84 m, so 0.2 is asked. It is
-! then 2.64 m, still less than its chord. A lifting line is a rough
+! the span of the tail of least drag is 0.79 m, so 0.2 is asked. It is
+! then 2.66 m, still less than its chord. A lifting line is a rough
 ! model of so short a surface, and nothing here limits the angle of the
-! elevator, so the third answer is that of this statement and not yet a
-! tail to build.
+! elevator, so the sixth answer is that of this statement and not yet a
+! tail to build. With more sines Newton gave the fourth question a
+! second answer, of less drag, which was not the fin of the reference.
 !
-! The references are a separate computation, with 100 sines whose law
-! holds at 100 places, and a sequence of quadratic problems for the last
-! question. With the 6 sines here the drag, the attack, the thrust and
-! the shapes are within 0.2 per cent of it, the elevator within 0.6 and
-! the derivative by the place of the wing within 1.6. With 8 sines this
-! last is within 0.3 per cent, at four times the cost.
+! The references are a separate computation, with 60 and 120 sines whose
+! law holds at as many places, and a sequence of quadratic problems for
+! the last question. With the few sines here the drag, the attack, the
+! thrust and the shapes are within 0.2 per cent of it, the other angles
+! within 6e-4 radians and the derivatives within 4 per cent.
 !
 ! The fuselage gives friction and weight and no lift. Not included are
-! the fin, the pylons, the skin of the engines, the round tips of the
-! surfaces and what the fuselage covers of the wing. The first library
-! has them, so its drag is another number.
+! the pylons, the skin of the engines, the round tips of the surfaces
+! and what the fuselage covers of the wing. The first library has them,
+! so its drag is another number.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -74,35 +88,41 @@ program airplane_balance
 
   implicit none
 
-  real(dp)                 , parameter           :: quarter_turn    = acos(-1.0_dp) / 2                                          ! pi / 2
-  real(dp)                 , parameter           :: pressure        = 0.9_dp * 150.0_dp ** 2                                     ! the density of the air times the square of the speed, in N / m ** 2
-  real(dp)                 , parameter           :: gravity         = 9.81e3_dp / pressure                                       ! the weight of a tonne, over the pressure
-  real(dp)                 , parameter           :: friction        = 0.003_dp / 2                                               ! the coefficient of the skin, over the pressure
-  real(dp)                 , parameter           :: skin_mass       = 2.7_dp * 6.0e-3_dp                                         ! of the unit of area, in t / m ** 2
-  real(dp)                 , parameter           :: payload(2)      = [45.0_dp, 16.2_dp]                                         ! its mass in t and its place, at the height 0
-  real(dp)                 , parameter           :: engines(3)      = [5.0_dp, 13.6_dp, -2.3_dp]                                 ! the mass of both, their place and their height
-  real(dp)                 , parameter           :: fuselage(2)     = [370.270550_dp, 16.425856_dp]                              ! the area of its skin and the place of the centre
-  real(dp)                 , parameter           :: level(2)        = [-1.0_dp, 0.8_dp]                                          ! the height of the root of the wing and of the tail
-  real(dp)                 , parameter           :: chord(2)        = [7.2_dp, 4.0_dp]                                           ! of the root
-  real(dp)                 , parameter           :: taper(2)        = [0.24_dp, 0.35_dp]                                         ! the chord of the tip over that of the root
-  real(dp)                 , parameter           :: sweep(2)        = [0.52_dp, 0.62_dp]                                         ! how far aft the front runs for a unit of the span
-  real(dp)                 , parameter           :: dihedral(2)     = [0.09_dp, 0.1_dp]                                          ! how far up it runs
-  real(dp)                 , parameter           :: incline(2)      = sqrt(1.0_dp + dihedral ** 2)                               ! the length across the flight for a unit of the span
-  real(dp)                 , parameter           :: least_stability = 0.2_dp                                                     ! over the mean chord of the wing
-  integer                  , parameter           :: num_modes       = 6                                                          ! the sines of each surface
-  character(len=4)         , parameter           :: names(2)        = ['wing', 'tail']                                           ! of the surfaces
-  character(len=10)        , parameter           :: numbers(4)      = ['wing_front', 'tail_front', 'wing_span ', 'tail_span ']   ! of the shape
-  character(len=10)        , parameter           :: balance(3)      = ['attack    ', 'elevator  ', 'thrust    ']                 ! the unknowns of the balance
+  real(dp)                 , parameter           :: quarter_turn                = acos(-1.0_dp) / 2                                                          ! pi / 2
+  real(dp)                 , parameter           :: pressure                    = 0.9_dp * 150.0_dp ** 2                                                     ! the density of the air times the square of the speed, in N / m ** 2
+  real(dp)                 , parameter           :: gravity                     = 9.81e3_dp / pressure                                                       ! the weight of a tonne, over the pressure
+  real(dp)                 , parameter           :: friction                    = 0.003_dp / 2                                                               ! the coefficient of the skin, over the pressure
+  real(dp)                 , parameter           :: skin_mass                   = 2.7_dp * 6.0e-3_dp                                                         ! of the unit of area, in t / m ** 2
+  real(dp)                 , parameter           :: payload(2)                  = [45.0_dp, 16.2_dp]                                                         ! its mass in t and its place, at the height 0
+  real(dp)                 , parameter           :: engines(4)                  = [5.0_dp, 13.6_dp, 5.9_dp, -2.3_dp]                                         ! the mass of both, their place, their distance from the middle and their height
+  real(dp)                 , parameter           :: fuselage(2)                 = [370.270550_dp, 16.425856_dp]                                              ! the area of its skin and the place of the centre
+  real(dp)                 , parameter           :: fin_front                   = 27.6_dp                                                                    ! in m
+  real(dp)                 , parameter           :: level(3)                    = [-1.0_dp, 0.8_dp, 0.7_dp]                                                  ! the height of the root of each surface
+  real(dp)                 , parameter           :: chord(3)                    = [7.2_dp, 4.0_dp, 6.0_dp]                                                   ! of the root
+  real(dp)                 , parameter           :: taper(3)                    = [0.24_dp, 0.35_dp, 0.35_dp]                                                ! the chord of the tip over that of the root
+  real(dp)                 , parameter           :: sweep(3)                    = [0.52_dp, 0.62_dp, 0.8_dp]                                                 ! how far aft the front runs for a unit of the span
+  real(dp)                 , parameter           :: across(3)                   = [1.0_dp, 1.0_dp, 0.0_dp]                                                   ! how far to the side it runs
+  real(dp)                 , parameter           :: rise(3)                     = [0.09_dp, 0.1_dp, 1.0_dp]                                                  ! how far up it runs
+  real(dp)                 , parameter           :: incline(3)                  = sqrt(across ** 2 + rise ** 2)                                              ! the length across the flight for a unit of the span
+  real(dp)                 , parameter           :: least_stability             = 0.2_dp                                                                     ! over the mean chord of the wing
+  real(dp)                 , parameter           :: given_rudder                = 0.05_dp                                                                    ! in radians, with one engine
+  character(len=4)         , parameter           :: names(3)                    = ['wing', 'tail', 'fin ']                                                   ! of the surfaces
+  character(len=10)        , parameter           :: numbers(5)                  = ['wing_front', 'tail_front', 'wing_span ', 'tail_span ', 'fin_span  ']     ! of the shape
+  character(len=8)         , parameter           :: balance(6)                  = ['attack  ', 'elevator', 'thrust  ', 'bank    ', 'aileron ', 'rudder  ']   ! the unknowns of the balance
+  integer                  , parameter           :: num_questions               = 6                                                                          ! asked below
+  logical                  , parameter           :: is_symmetric(num_questions) = [.true., .false., .false., .false., .true., .true.]                        ! about the middle
+  real(dp)                 , parameter           :: thrust_arm(num_questions)   = [0.0_dp, engines(3), 0.0_dp, engines(3), 0.0_dp, 0.0_dp]                   ! of the engines that run, to port
+  real(dp)                 , parameter           :: sideslip(num_questions)     = [0.0_dp, 0.0_dp, quarter_turn / 18, 0.0_dp, 0.0_dp, 0.0_dp]                ! in radians
   type(continuous_manifold)                      :: along, design
   class(manifold)          , allocatable, target :: beyond, omega
-  class(field)             , allocatable         :: x, place, sine_place, attack, elevator, thrust, sine_attack, cosine_attack, mass, mass_aft, mass_up, forward_change, upward_change, pitching_change
-  class(field)             , allocatable         :: front, span, wing_span, slope, local_chord, aft, up, centre, measure, angle, resistance, lift, lift_change, downwash, downwash_change, wake
-  class(field)             , allocatable         :: skin, skin_aft, skin_up, forward, upward, pitching, forward_slope, upward_slope, pitching_slope, force_x, force_z, circulation_laws
-  class(field)             , allocatable         :: drag, density, stability, number, amount, guess, solution
+  class(field)             , allocatable         :: x, place, sine_place, attack, elevator, thrust, mass, mass_aft, mass_up, forward_change, upward_change, pitching_change
+  class(field)             , allocatable         :: flow_aft, flow_up, weight_aft, weight_side, weight_up
+  class(field)             , allocatable         :: skin, skin_aft, skin_up, forward, sideways, upward, rolling, pitching, yawing, forward_slope, upward_slope, pitching_slope, circulation_laws
+  class(field)             , allocatable         :: drag, density, stability, number, amount, guess, solution, given_solution
   class(lagrangian)        , allocatable         :: problem
-  integer                                        :: item, entry
-  logical                                        :: is_fixed
-  real(dp)                                       :: given_shape(4, 3), found(8), reference(8, 3), tolerance(8, 3)
+  integer                                        :: question, item, entry
+  logical                                        :: is_free(5, num_questions)
+  real(dp)                                       :: shape(5, num_questions), found(12), reference(12, num_questions), tolerance(12, num_questions)
 
   ! The span of a surface: the place is 0 at its root and 1 at its tip
   x          = along % coordinate('x')
@@ -113,186 +133,92 @@ program airplane_balance
 
   allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 2, 6, 0))
 
-  ! The unknowns of the balance, and the numbers of the stability, with
-  ! the mass in t
+  ! The unknowns that every flight has, with the mass in t
   attack          = design % unknown('attack')
   elevator        = design % unknown('elevator')
   thrust          = design % unknown('thrust')
-  wing_span       = design % unknown('wing_span')
   mass            = design % unknown('mass')
   mass_aft        = design % unknown('mass_aft')
   mass_up         = design % unknown('mass_up')
   forward_change  = design % unknown('forward_change')
   upward_change   = design % unknown('upward_change')
   pitching_change = design % unknown('pitching_change')
-  sine_attack     = sine(attack)
-  cosine_attack   = cosine(attack)
-
-  surfaces: do item = 1, 2
-
-     if (item == 2) deallocate(front, span, slope, local_chord, aft, up, centre, measure, angle, lift, lift_change, downwash, downwash_change, resistance, force_x, force_z)
-
-     ! The chord, the line at a quarter of it, and the middle of it
-     front       = design % unknown(names(item) // '_front')
-     span        = design % unknown(names(item) // '_span')
-     local_chord = chord(item) * (1.0_dp - (1.0_dp - taper(item)) * place)
-     slope       = sweep(item) - 0.25_dp * chord(item) * (1.0_dp - taper(item)) / span
-     aft         = front + 0.25_dp * chord(item) + slope * span * place
-     up          = level(item) + dihedral(item) * span * place
-     centre      = front + sweep(item) * span * place + 0.5_dp * local_chord
-
-     ! The circulation, its change with the attack, and their downwash
-     lift            = sine_place * series(names(item) // '_lift_', 0, place)
-     lift_change     = sine_place * series(names(item) // '_change_', 0, place)
-     downwash        = series(names(item) // '_lift_', 1, place) / (4.0_dp * span)
-     downwash_change = series(names(item) // '_change_', 1, place) / (4.0_dp * span)
-     angle           = sine_attack / incline(item)
-
-     ! The tail turns, and is in the wake of the wing
-     tails: if (item == 2) then
-
-        wake = span / wing_span * place
-        call angle % add(elevator)
-        call downwash % add(series('wing_lift_', 1, wake) / (2.0_dp * wing_span))
-        call downwash_change % add(series('wing_change_', 1, wake) / (2.0_dp * wing_span))
-
-     end if tails
-
-     ! The circulation is that of the angle of the section to the air
-     resistance = root(slope ** 2 + incline(item) ** 2) / (2 * quarter_turn * incline(item) * local_chord)
-
-     if (item == 1) circulation_laws = sine_place ** 2 * series('wing_lambda_', 0, place) * (resistance * lift + downwash - angle)
-     if (item == 2) call circulation_laws % add(sine_place ** 2 * series('tail_lambda_', 0, place) * (resistance * lift + downwash - angle))
-
-     call circulation_laws % add(sine_place ** 2 * series(names(item) // '_mu_', 0, place) * (resistance * lift_change + downwash_change - cosine_attack / incline(item)))
-
-     ! The skin on the four faces, and its moments
-     measure = 4 * quarter_turn * span * sine_place * local_chord
-     call collect(skin, measure)
-     call collect(skin_aft, measure * centre)
-     call collect(skin_up, measure * up)
-
-     ! The force of the air on both sides, and its moment
-     deallocate(measure)
-     measure = 2 * quarter_turn * span * sine_place
-     force_x = measure * lift * (incline(item) * downwash - sine_attack)
-     force_z = measure * lift * (cosine_attack - dihedral(item) / incline(item) * slope * downwash)
-     call collect(forward, force_x)
-     call collect(upward, force_z)
-     call collect(pitching, up * force_x - aft * force_z)
-
-     ! Their change with the angle of attack
-     deallocate(force_x, force_z)
-     force_x = measure * (lift * (incline(item) * downwash_change - cosine_attack) + lift_change * (incline(item) * downwash - sine_attack))
-     force_z = measure * (lift_change * (cosine_attack - dihedral(item) / incline(item) * slope * downwash) &
-          & - lift * (sine_attack + dihedral(item) / incline(item) * slope * downwash_change))
-     call collect(forward_slope, force_x)
-     call collect(upward_slope, force_z)
-     call collect(pitching_slope, up * force_x - aft * force_z)
-
-  end do surfaces
-
-  ! The skin of the fuselage
-  call skin % add(fuselage(1) * place ** 0)
-  call skin_aft % add(fuselage(1) * fuselage(2) * place ** 0)
-
-  ! The drag in kN, and the laws of the circulation, of the masses, of
-  ! the balance and of its change, each summed along the span
-  drag    = 1.0e-3_dp * pressure * thrust * cosine_attack
-  density = drag + circulation_laws
-  call density % add(design % unknown('nu_mass') * (mass - payload(1) - engines(1) - skin_mass * skin))
-  call density % add(design % unknown('nu_aft') * (mass_aft - payload(1) * payload(2) - engines(1) * engines(2) - skin_mass * skin_aft))
-  call density % add(design % unknown('nu_up') * (mass_up - engines(1) * engines(3) - skin_mass * skin_up))
-  call density % add(design % unknown('nu_forward') * (forward + friction * skin * cosine_attack + gravity * mass * sine_attack - thrust))
-  call density % add(design % unknown('nu_upward') * (upward + friction * skin * sine_attack - gravity * mass * cosine_attack))
-  call density % add(design % unknown('nu_pitching') * (pitching + friction * (skin_up * cosine_attack - skin_aft * sine_attack) &
-       & + gravity * (mass_up * sine_attack + mass_aft * cosine_attack) - engines(3) * thrust))
-  call density % add(design % unknown('mu_forward') * (forward_change - forward_slope + friction * skin * sine_attack))
-  call density % add(design % unknown('mu_upward') * (upward_change - upward_slope - friction * skin * cosine_attack))
-  call density % add(design % unknown('mu_pitching') * (pitching_change - pitching_slope + friction * (skin_up * sine_attack + skin_aft * cosine_attack)))
 
   ! What the stability lacks, times the change of the lift
   stability = least_stability * chord(1) * (1.0_dp + taper(1)) / 2 * upward_change + pitching_change - (mass_up * forward_change - mass_aft * upward_change) / mass
 
+  ! The shape of each question, and the numbers that it leaves free
+  shape         = spread([11.4_dp, 30.2_dp, 17.0_dp, 6.2_dp, 7.0_dp], 2, num_questions)
+  shape(4, 5:)  = 3.0_dp
+  is_free       = .false.
+  is_free(5, 4) = .true.
+  is_free(1, 5) = .true.
+  is_free(1, 6) = .true.
+  is_free(4, 6) = .true.
+
   ! The first guess, of the given airplane
-  given_shape(:, 1) = [11.4_dp, 30.2_dp, 17.0_dp, 6.2_dp]
-  given_shape(:, 2) = [11.4_dp, 30.2_dp, 17.0_dp, 3.0_dp]
-  given_shape(:, 3) = given_shape(:, 2)
-  guess             = design % residual(design % unknown('tail_front') - given_shape(2, 1)) + design % residual(attack - 0.08_dp) + design % residual(thrust - 1.6_dp) + design % residual(mass - 62.0_dp) + design % residual(mass_aft - 1017.0_dp)
+  guess = design % residual(attack - 0.08_dp) + design % residual(thrust - 1.6_dp) + design % residual(mass - 62.0_dp) + design % residual(mass_aft - 1017.0_dp)
   call guess % add(design % residual(upward_change - 380.0_dp) + design % residual(design % unknown('wing_lift_1') - 1.0_dp) + design % residual(design % unknown('wing_change_1') - 12.0_dp))
 
-  ! The references, in the order in which the numbers are printed
-  reference(:, 1) = [32.769479670_dp, 0.084917313_dp, -0.035650247_dp, 1.624098037_dp, -0.401755283_dp, 0.000348121_dp, -0.622675820_dp, 0.379943389_dp]
-  reference(:, 2) = [31.410126586_dp, 0.087256558_dp, -0.062665363_dp, 1.557041029_dp, 11.841792633_dp, 30.200000000_dp, 17.000000000_dp, 3.000000000_dp]
-  reference(:, 3) = [31.361159012_dp, 0.087698328_dp, -0.075443850_dp, 1.554673876_dp, 11.919962400_dp, 30.200000000_dp, 17.000000000_dp, 2.642205260_dp]
+  given_numbers: do item = 1, 5
 
-  ! Of the elevator and of the derivatives, less is asked
-  tolerance       = 2.0e-3_dp * abs(reference)
-  tolerance(3, :) = 6.0e-3_dp * abs(reference(3, :))
-  tolerance(5, 1) = 2.0e-2_dp * abs(reference(5, 1))
-  tolerance(6, 1) = 1.0e-4_dp
-  tolerance(7, 1) = 4.0e-3_dp * abs(reference(7, 1))
+     number = design % unknown(trim(numbers(item)))
+     call guess % add(design % residual(number - shape(item, 1)))
+     deallocate(number)
 
-  questions: do item = 1, 3
+  end do given_numbers
 
-     problem = integral(density, omega) + design % unknown('kappa_tail_front') * design % residual(design % unknown('tail_front') - given_shape(2, item))
+  ! The references: the drag, the balance, and the derivatives of the
+  ! drag or the shape
+  reference(:, 1) = [34.91922766_dp, 0.08483130_dp, -0.02859427_dp, 1.73062968_dp, 0.00000000_dp, 0.00000000_dp, 0.00000000_dp, -0.5115274_dp, -0.0083978_dp, -0.6800059_dp, 0.3538782_dp, 0.3134770_dp]
+  reference(:, 2) = [34.98851157_dp, 0.08480658_dp, -0.02853240_dp, 1.73405981_dp, -0.02249408_dp, 0.00445297_dp, 0.03011919_dp, -0.5128790_dp, -0.0083463_dp, -0.6830317_dp, 0.3554991_dp, 0.2918483_dp]
+  reference(:, 3) = [35.07377478_dp, 0.08550052_dp, -0.02870153_dp, 1.74502886_dp, -0.00587827_dp, 0.04006062_dp, -0.17099297_dp, -0.5241805_dp, -0.0086235_dp, -0.6856678_dp, 0.3612651_dp, 0.3142042_dp]
+  reference(:, 4) = [34.40641329_dp, 0.08488164_dp, -0.03093989_dp, 1.70522142_dp, -0.02344033_dp, 0.00353458_dp, 0.05000000_dp, 11.4000000_dp, 30.2000000_dp, 17.0000000_dp, 6.2000000_dp, 4.8610684_dp]
+  reference(:, 5) = [33.42601549_dp, 0.08854970_dp, -0.06367141_dp, 1.65716013_dp, 0.00000000_dp, 0.00000000_dp, 0.00000000_dp, 12.1099821_dp, 30.2000000_dp, 17.0000000_dp, 3.0000000_dp, 7.0000000_dp]
+  reference(:, 6) = [33.37990495_dp, 0.08898344_dp, -0.07609255_dp, 1.65493799_dp, 0.00000000_dp, 0.00000000_dp, 0.00000000_dp, 12.1842083_dp, 30.2000000_dp, 17.0000000_dp, 2.6557292_dp, 7.0000000_dp]
+
+  ! What is allowed of each: of the drag, the attack, the thrust and
+  ! the shape a part, of the other angles and of the derivatives a value
+  tolerance         = 2.0e-3_dp * abs(reference)
+  tolerance(3, :)   = 6.0e-4_dp
+  tolerance(5:7, :) = 6.0e-4_dp
+  tolerance(8:, :3) = 1.5e-2_dp
+
+  questions: do question = 1, num_questions
+
+     call state_laws()
+
+     problem = integral(density, omega) + design % unknown('kappa_tail_front') * design % residual(design % unknown('tail_front') - shape(2, question))
 
      ! The other numbers that a question fixes
-     pins: do entry = 1, 4
+     pins: do item = 1, 5
 
-        if (entry == 2) cycle pins
+        if (item == 2 .or. is_free(item, question)) cycle pins
 
-        is_fixed = item == 1 .or. entry == 3 .or. (item == 2 .and. entry == 4)
-        number   = design % unknown(trim(numbers(entry)))
-
-        if (item == 1) call guess % add(design % residual(number - given_shape(entry, 1)))
-        if (is_fixed) call problem % add(design % unknown('kappa_' // trim(numbers(entry))) * design % residual(number - given_shape(entry, item)))
-
+        number = design % unknown(trim(numbers(item)))
+        call problem % add(design % unknown('kappa_' // trim(numbers(item))) * design % residual(number - shape(item, question)))
         deallocate(number)
 
      end do pins
 
-     if (item == 2) call problem % add(design % unknown('stability_multiplier') * design % residual(stability))
-     if (item == 3) call problem % add(design % unknown('stability_multiplier') * design % inequality(stability))
+     if (question == 4) call problem % add(design % unknown('rudder_multiplier') * design % residual(design % unknown('rudder') - given_rudder))
+     if (question == 5) call problem % add(design % unknown('stability_multiplier') * design % residual(stability))
+     if (question == 6) call problem % add(design % unknown('stability_multiplier') * design % inequality(stability))
 
      solution = problem % unknowns()
      call problem % minimize(solution, guess = guess)
 
-     ! The drag, the balance, the shape and the multipliers
-     found    = 0.0_dp
-     number   = integral(drag, omega)
-     amount   = number % value(solution)
-     found(1) = sum(amount % values())
-     deallocate(number)
+     call report()
 
-     balances: do entry = 1, 3
+     ! The next question starts from this answer, or from the first
+     if (question == 1) given_solution = 1.0_dp * solution
 
-        number = design % unknown(trim(balance(entry)))
-        amount = number % value(solution)
-        found(1 + entry) = sum(amount % values())
-        deallocate(number)
+     deallocate(guess)
 
-     end do balances
+     if (question == 4) allocate(guess, source = given_solution)
+     if (question /= 4) allocate(guess, source = solution)
 
-     shapes: do entry = 1, 4
-
-        if (item == 1) number = design % unknown('kappa_' // trim(numbers(entry)))
-        if (item > 1) number = design % unknown(trim(numbers(entry)))
-
-        amount = number % value(solution)
-        found(4 + entry) = sum(amount % values()) * merge(-1, 1, item == 1)
-        deallocate(number)
-
-     end do shapes
-
-     print '(a, i0, a, f13.8, a, 3f13.9)', ' question ', item, '   drag', found(1), '   attack, elevator and thrust', found(2:4)
-     print '(a, 4f14.8)', merge('   the derivatives of the drag', '   the places and the spans   ', item == 1), found(5:8)
-
-     if (any(abs(found - reference(:, item)) > tolerance(:, item))) error stop ' FAIL : the balance of the airplane'
-
-     deallocate(guess, problem)
-     allocate(guess, source = solution)
-     deallocate(solution)
+     deallocate(problem, solution, density, drag)
 
   end do questions
 
@@ -301,39 +227,279 @@ program airplane_balance
 contains
 
   !=====================================================================!
-  ! The sum over the modes of a surface, each a function of the place
-  ! cos(q): sin(m q) / sin(q) with m odd, times m where the power is 1.
+  ! States the drag in kN, and the laws of the circulation, of the
+  ! masses and of the balance of one question, summed along the span.
   !=====================================================================!
 
-  impure function series(name, power, given_place) result(total)
+  impure subroutine state_laws()
 
-    character(len=*), intent(in)  :: name    ! of the unknowns, before the number of the mode
-    integer         , intent(in)  :: power   ! of m
+    integer                   :: item
+    class(field), allocatable :: bank
+
+    ! The air that meets the airplane
+    flow_aft = cos(sideslip(question)) * cosine(attack)
+    flow_up  = cos(sideslip(question)) * sine(attack)
+
+    surfaces: do item = 1, 3
+
+       call add_skin(item)
+
+       if (item < 3 .or. .not. is_symmetric(question)) call add_lift(item, 1.0_dp)
+       if (item < 3 .and. .not. is_symmetric(question)) call add_lift(item, -1.0_dp)
+
+    end do surfaces
+
+    drag    = 1.0e-3_dp * pressure * thrust * flow_aft
+    density = drag + circulation_laws
+
+    call density % add(design % unknown('nu_mass') * (mass - payload(1) - engines(1) - skin_mass * (skin + fuselage(1))))
+    call density % add(design % unknown('nu_aft') * (mass_aft - payload(1) * payload(2) - engines(1) * engines(2) - skin_mass * (skin_aft + fuselage(1) * fuselage(2))))
+    call density % add(design % unknown('nu_up') * (mass_up - engines(1) * engines(4) - skin_mass * skin_up))
+
+    ! The direction of the weight
+    planes: if (is_symmetric(question)) then
+
+       weight_aft = 1.0_dp * flow_up
+       weight_up  = -1.0_dp * flow_aft
+
+    else
+
+       bank        = design % unknown('bank')
+       weight_aft  = cosine(bank) * sine(attack) - sin(sideslip(question)) * sine(bank) * cosine(attack)
+       weight_side = cos(sideslip(question)) * sine(bank)
+       weight_up   = -1.0_dp * cosine(bank) * cosine(attack) - sin(sideslip(question)) * sine(bank) * sine(attack)
+
+    end if planes
+
+    ! The forces aft and up, and the moment that lifts the nose
+    call density % add(design % unknown('nu_forward') * (forward + friction * (skin + fuselage(1)) * flow_aft + gravity * mass * weight_aft - thrust))
+    call density % add(design % unknown('nu_upward') * (upward + friction * (skin + fuselage(1)) * flow_up + gravity * mass * weight_up))
+    call density % add(design % unknown('nu_pitching') * (pitching + friction * (skin_up * flow_aft - (skin_aft + fuselage(1) * fuselage(2)) * flow_up) &
+         & + gravity * (mass_up * weight_aft - mass_aft * weight_up) - engines(4) * thrust))
+
+    changes: if (is_symmetric(question)) then
+
+       ! Their change with the angle of attack
+       call density % add(design % unknown('mu_forward') * (forward_change - forward_slope + friction * (skin + fuselage(1)) * flow_up))
+       call density % add(design % unknown('mu_upward') * (upward_change - upward_slope - friction * (skin + fuselage(1)) * flow_aft))
+       call density % add(design % unknown('mu_pitching') * (pitching_change - pitching_slope + friction * (skin_up * flow_up + (skin_aft + fuselage(1) * fuselage(2)) * flow_aft)))
+       deallocate(forward_slope, upward_slope, pitching_slope)
+
+    else
+
+       ! The force to starboard, and the moments that roll and yaw
+       call density % add(design % unknown('nu_sideways') * (sideways + friction * sin(sideslip(question)) * (skin + fuselage(1)) + gravity * mass * weight_side))
+       call density % add(design % unknown('nu_rolling') * (rolling - friction * sin(sideslip(question)) * skin_up - gravity * mass_up * weight_side))
+       call density % add(design % unknown('nu_yawing') * (yawing + friction * sin(sideslip(question)) * (skin_aft + fuselage(1) * fuselage(2)) &
+            & + gravity * mass_aft * weight_side - thrust_arm(question) * thrust))
+       deallocate(sideways, rolling, yawing, weight_side)
+
+    end if changes
+
+    deallocate(skin, skin_aft, skin_up, forward, upward, pitching, circulation_laws, flow_aft, flow_up, weight_aft, weight_up)
+
+  end subroutine state_laws
+
+  !=====================================================================!
+  ! Adds the skin of a surface and its moments: four faces of a surface
+  ! with two sides, and two of the fin.
+  !=====================================================================!
+
+  impure subroutine add_skin(item)
+
+    integer     , intent(in)  :: item
+    class(field), allocatable :: front, span, local_chord, measure
+
+    if (item < 3) front = design % unknown(names(item) // '_front')
+    if (item == 3) front = fin_front * place ** 0
+
+    span        = design % unknown(trim(names(item)) // '_span')
+    local_chord = chord(item) * (1.0_dp - (1.0_dp - taper(item)) * place)
+    measure     = 2 * quarter_turn * (1.0_dp + across(item)) * span * sine_place * local_chord
+
+    call collect(skin, measure)
+    call collect(skin_aft, measure * (front + sweep(item) * span * place + 0.5_dp * local_chord))
+    call collect(skin_up, measure * (level(item) + rise(item) * span * place))
+
+  end subroutine add_skin
+
+  !=====================================================================!
+  ! Adds the law of the circulation of one side of a surface, and the
+  ! force of the air on it with its moments. In a symmetric flight the
+  ! side counts twice, and the changes with the attack are added.
+  !=====================================================================!
+
+  impure subroutine add_lift(item, side)
+
+    integer         , intent(in)  :: item
+    real(dp)        , intent(in)  :: side            ! 1 to starboard, -1 to port
+    character(len=:), allocatable :: name            ! of the surface
+    integer                       :: largest, step   ! of the sines
+    real(dp)                      :: normal(2:3)     ! the direction of the lift, to starboard and up
+    real(dp)                      :: line(2:3)       ! of the points at a quarter of the chord, for a unit of the span
+    class(field)    , allocatable :: front, span, wing_span, slope, local_chord, aft, up, angle, resistance, wake, measure
+    class(field)    , allocatable :: lift, lift_change, downwash, downwash_change, air_side, air_up, force_aft, force_side, force_up
+
+    name    = trim(names(item))
+    largest = merge(11, 8, is_symmetric(question))
+    step    = merge(2, 1, is_symmetric(question) .or. item == 3)
+    normal  = [-side * rise(item), across(item)] / incline(item)
+    line    = [across(item), side * rise(item)]
+
+    if (item == 3) normal = [1.0_dp, 0.0_dp]
+    if (item == 3) line = [0.0_dp, -1.0_dp]
+
+    if (item < 3) front = design % unknown(name // '_front')
+    if (item == 3) front = fin_front * place ** 0
+
+    span        = design % unknown(name // '_span')
+    local_chord = chord(item) * (1.0_dp - (1.0_dp - taper(item)) * place)
+    slope       = sweep(item) - 0.25_dp * chord(item) * (1.0_dp - taper(item)) / span
+    aft         = front + 0.25_dp * chord(item) + slope * span * place
+    up          = level(item) + rise(item) * span * place
+
+    ! The circulation, its downwash, and the angle to the air
+    lift     = sine_place * series(name // '_lift_', 0, side * place, largest, step)
+    downwash = series(name // '_lift_', 1, side * place, largest, step) / (4.0_dp * span)
+    angle    = normal(3) * flow_up + normal(2) * sin(sideslip(question))
+
+    ! The controls, and the wake of the wing at the tail
+    controls: select case (item)
+    case (1)
+       if (.not. is_symmetric(question)) call angle % add(side * design % unknown('aileron') * place ** 2 * (1.5_dp - place))
+    case (2)
+
+       wing_span = design % unknown('wing_span')
+       wake      = side * span / wing_span * place
+       call angle % add(elevator)
+       call downwash % add(series('wing_lift_', 1, wake, largest, step) / (2.0_dp * wing_span))
+
+    case (3)
+       call angle % add(0.5_dp * design % unknown('rudder'))
+    end select controls
+
+    ! The circulation is that of the angle of the section to the air
+    resistance = root(slope ** 2 + incline(item) ** 2) / (2 * quarter_turn * incline(item) * local_chord)
+    call collect(circulation_laws, sine_place ** 2 * series(name // '_lambda_', 0, side * place, largest, step) * (resistance * lift + downwash - angle))
+
+    ! The force, across the air and the line
+    measure   = merge(2, 1, is_symmetric(question)) * quarter_turn * span * sine_place
+    air_side  = sin(sideslip(question)) - normal(2) * downwash
+    air_up    = flow_up - normal(3) * downwash
+    force_aft = measure * lift * (line(3) * air_side - line(2) * air_up)
+
+    if (item < 3) force_up = measure * lift * (line(2) * flow_aft - side * slope * air_side)
+    if (item == 3) force_up = measure * lift * slope * air_side
+
+    call collect(forward, force_aft)
+    call collect(upward, force_up)
+    call collect(pitching, up * force_aft - aft * force_up)
+
+    planes: if (is_symmetric(question)) then
+
+       ! The change of all this with the angle of attack
+       lift_change     = sine_place * series(name // '_change_', 0, place, largest, step)
+       downwash_change = series(name // '_change_', 1, place, largest, step) / (4.0_dp * span)
+
+       if (item == 2) call downwash_change % add(series('wing_change_', 1, wake, largest, step) / (2.0_dp * wing_span))
+
+       call circulation_laws % add(sine_place ** 2 * series(name // '_mu_', 0, place, largest, step) * (resistance * lift_change + downwash_change - normal(3) * flow_aft))
+
+       deallocate(force_aft, force_up)
+       force_aft = measure * (lift_change * (line(3) * air_side - line(2) * air_up) - lift * (line(3) * normal(2) * downwash_change + line(2) * (flow_aft - normal(3) * downwash_change)))
+       force_up  = measure * (lift_change * (line(2) * flow_aft - slope * air_side) + lift * (slope * normal(2) * downwash_change - line(2) * flow_up))
+       call collect(forward_slope, force_aft)
+       call collect(upward_slope, force_up)
+       call collect(pitching_slope, up * force_aft - aft * force_up)
+
+    else
+
+       ! The force to starboard, and the moments that roll and yaw
+       if (item < 3) force_side = measure * lift * (side * slope * air_up - line(3) * flow_aft)
+       if (item == 3) force_side = measure * lift * (flow_aft - slope * air_up)
+
+       call collect(sideways, force_side)
+       call collect(rolling, side * across(item) * span * place * force_up - up * force_side)
+       call collect(yawing, aft * force_side - side * across(item) * span * place * force_aft)
+
+    end if planes
+
+  end subroutine add_lift
+
+  !=====================================================================!
+  ! Prints the answer to a question, and stops where it is not that of
+  ! the reference.
+  !=====================================================================!
+
+  impure subroutine report()
+
+    integer :: item
+    logical :: is_given   ! the shape, so that the derivatives of the drag are asked
+
+    is_given = .not. any(is_free(:, question))
+    found    = 0.0_dp
+    number   = integral(drag, omega)
+    amount   = number % value(solution)
+    found(1) = sum(amount % values())
+    deallocate(number)
+
+    values: do item = 1, 11
+
+       if (is_symmetric(question) .and. item > 3 .and. item < 7) cycle values
+
+       if (item < 7) number = design % unknown(trim(balance(min(item, 6))))
+       if (item > 6) number = design % unknown(trim(merge('kappa_', '      ', is_given)) // trim(numbers(max(item, 7) - 6)))
+
+       amount = number % value(solution)
+       found(item + 1) = sum(amount % values()) * merge(-1, 1, is_given .and. item > 6)
+       deallocate(number)
+
+    end do values
+
+    print '(a, i0, a, f13.8, a, 3f12.8)', ' question ', question, '   drag', found(1), '   attack, elevator and thrust', found(2:4)
+    print '(a, 3f12.8)', '   bank, aileron and rudder    ', found(5:7)
+    print '(a, 5f14.8)', merge('   the derivatives of the drag ', '   the places and the spans    ', is_given), found(8:)
+
+    if (any(abs(found - reference(:, question)) > tolerance(:, question))) error stop ' FAIL : the balance of the airplane'
+
+  end subroutine report
+
+  !=====================================================================!
+  ! The sum over the modes of a surface, each a function of the place
+  ! cos(q): sin(m q) / sin(q), times m where the power is 1. With the
+  ! step 2 the m are odd, and the two sides are alike.
+  !=====================================================================!
+
+  impure function series(name, power, given_place, largest, step) result(total)
+
+    character(len=*), intent(in)  :: name      ! of the unknowns, before the number of the mode
+    integer         , intent(in)  :: power     ! of m
     class(field)    , intent(in)  :: given_place
+    integer         , intent(in)  :: largest   ! m
+    integer         , intent(in)  :: step      ! of m
     class(field)    , allocatable :: total
     class(field)    , allocatable :: coefficient
-    real(dp)                      :: factor(-1:num_modes, 0:num_modes)
-    character(len=1)              :: digit
+    real(dp)                      :: factor(-1:largest, 0:largest)
+    character(len=2)              :: digits
     integer                       :: mode, term
 
-    ! Each function by the powers of (2 cos(q)) ** 2
+    ! Each function by the powers of 2 cos(q)
     factor       = 0.0_dp
-    factor(0, 0) = -1.0_dp
     factor(0, 1) = 1.0_dp
 
-    recurrence: do mode = 2, num_modes
-       factor(0:, mode) = factor(:num_modes - 1, mode - 1) - 2 * factor(0:, mode - 1) - factor(0:, mode - 2)
+    recurrence: do mode = 2, largest
+       factor(0:, mode) = factor(:largest - 1, mode - 1) - factor(0:, mode - 2)
     end do recurrence
 
-    powers: do term = 0, num_modes - 1
-       modes: do mode = term + 1, num_modes
+    powers: do term = 0, largest - 1, step
+       modes: do mode = term + 1, largest, 2
 
-          write(digit, '(i1)') mode
-          call collect(coefficient, factor(term, mode) * real(2 * mode - 1, dp) ** power * design % unknown(name // digit))
+          write(digits, '(i0)') mode
+          call collect(coefficient, factor(term, mode) * real(mode, dp) ** power * design % unknown(name // trim(digits)))
 
        end do modes
 
-       call collect(total, coefficient * (2.0_dp * given_place) ** (2 * term))
+       call collect(total, coefficient * (2.0_dp * given_place) ** term)
        deallocate(coefficient)
 
     end do powers
