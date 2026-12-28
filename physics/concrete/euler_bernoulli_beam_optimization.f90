@@ -11,7 +11,7 @@
 !
 !      z = sin(pi x / L) ** 2 cos(omega t).
 !
-! The objective is the misfit, the integral of (w - z) ** 2 / 2. Four
+! The objective is the misfit, the integral of (w - z) ** 2 / 2. Five
 ! questions are asked of the one statement:
 !
 !      the stiffness of least misfit;
@@ -21,7 +21,17 @@
 !      multiplier is the rate at which the misfit falls as the bound
 !      is raised;
 !      the same with s1 fixed at 0.45 by a law, whose multiplier has to
-!      be the same number.
+!      be the same number;
+!      the least mean stiffness, the mean of EI / EI_0 along the beam,
+!      with the misfit at 1e-4.
+!
+! The last one bounds an integral of the state, which an inequality on
+! the design may not read. Its multiplier rho is therefore an unknown of
+! the objective, which is the mean stiffness + rho (misfit - 1e-4), and
+! the stationarity in rho is the condition. This is a law and not a
+! bound, and it is the answer to the bound where rho is positive, as it
+! is found here. The first solution has rho fixed at 100, and the
+! second has it free.
 !
 ! The velocity is an unknown of its own. With the second derivative in
 ! time in one law, the vibrations that the cells do not resolve grow by
@@ -37,6 +47,13 @@
 ! with 4 cells of the degree 6 it is 2.557e-5. On the 2 cells of this
 ! program it is 28 per cent below the reference, so the check is that
 ! the bound and the law give one number, not that it is the reference.
+!
+! The least mean stiffness by the same separate computation is 1.127414,
+! with rho = 101.268, s1 = 0.0412 and s2 = 0.3205. On 2 cells of the
+! degree 6 its error is 7e-4 and that of rho is 1.4 per cent. The design
+! is known less well, to 0.07, since s1 and s2 can be exchanged there
+! with little change of the mean and of the misfit. With 4 such cells
+! its error is 0.007.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -60,11 +77,14 @@ program euler_bernoulli_beam_optimization
   real(dp)                 , parameter           :: given_design(2)   = [0.5_dp, -0.3_dp]                                   ! s1 and s2 of the load
   real(dp)                 , parameter           :: largest_slope     = 0.45_dp                                             ! the bound on s1
   real(dp)                 , parameter           :: bounded_curvature = -0.2301342_dp                                       ! s2 with the bound, the reference
+  real(dp)                 , parameter           :: given_misfit      = 1.0e-4_dp                                           ! of the least mean stiffness
+  real(dp)                 , parameter           :: given_multiplier  = 100.0_dp                                            ! rho, in the first of its two solutions
+  real(dp)                 , parameter           :: mean_reference(2) = [1.127414_dp, 101.268_dp]                           ! the least mean stiffness and rho
   type(continuous_manifold)                      :: time, space, design
   class(manifold)          , allocatable, target :: positive, duration, beyond, span, omega, first, left, right
   class(field)             , allocatable         :: instant, x, deflection, velocity, slope, curvature, target_deflection, moment, load, scale
-  class(field)             , allocatable         :: mu, kappa, objective, solution, amount, guess, second_guess, joined_guess
-  class(lagrangian)        , allocatable         :: beam, second_beam, problem
+  class(field)             , allocatable         :: mu, kappa, rho, former, objective, solution, amount, guess, second_guess, joined_guess
+  class(lagrangian)        , allocatable         :: beam, second_beam, problem, beam_laws
   integer                                        :: level, harmonic
   character(len=1)                               :: number                                                                  ! the harmonic, in the names
   real(dp)                                       :: found(2), error(2, 2, 2), multiplier(2), values(1)
@@ -87,6 +107,7 @@ program euler_bernoulli_beam_optimization
   curvature = design % unknown('s2')
   mu        = design % unknown('mu')
   kappa     = design % unknown('kappa')
+  rho       = design % unknown('rho')
 
   ! The second motion, and then the first, which is kept for the bound
   motions: do harmonic = 2, 1, -1
@@ -108,11 +129,13 @@ program euler_bernoulli_beam_optimization
      moment    = scale * deflection % derivative(x, x)
      objective = integral((deflection - target_deflection) ** 2 / 2.0_dp, omega)
 
-     beam = objective + omega % unknown('lambda_v' // number) * omega % residual(mass * velocity % derivative(instant) + moment % derivative(x, x) - load) &
+     beam_laws = omega % unknown('lambda_v' // number) * omega % residual(mass * velocity % derivative(instant) + moment % derivative(x, x) - load) &
           & + omega % unknown('lambda_w' // number) * omega % residual(deflection % derivative(instant) - velocity) &
           & + first % unknown('nu_w' // number) * first % residual(deflection - target_deflection) + first % unknown('nu_v' // number) * first % residual(velocity) &
           & + left % unknown('left_w' // number) * left % residual(deflection % derivative(instant)) + left % unknown('left_s' // number) * left % residual(deflection % derivative(instant, x)) &
           & + right % unknown('right_w' // number) * right % residual(deflection % derivative(instant)) + right % unknown('right_s' // number) * right % residual(deflection % derivative(instant, x))
+
+     beam = objective + beam_laws
 
      ! The first guess is the deflection to be found, at a constant
      ! stiffness
@@ -193,6 +216,32 @@ program euler_bernoulli_beam_optimization
   end do conditions
 
   if (multiplier(1) <= 0.0_dp .or. abs(multiplier(1) - multiplier(2)) > 1.0e-2_dp * multiplier(1)) error stop ' FAIL : the multiplier of the bound'
+
+  ! The least mean stiffness, with its multiplier fixed and then free
+  deallocate(omega % basis, objective, joined_guess)
+  allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 2, 6, 0))
+
+  objective    = integral((1.0_dp + slope / 2.0_dp + curvature / 3.0_dp) / length + rho * ((deflection - target_deflection) ** 2 / 2.0_dp - given_misfit / length), omega)
+  joined_guess = guess + design % residual(slope - given_design(1)) + design % residual(curvature - given_design(2)) + design % residual(rho - given_multiplier)
+  problem      = objective + beam_laws + kappa * design % residual(rho - given_multiplier)
+  former       = problem % unknowns()
+  call problem % minimize(former, guess = joined_guess)
+
+  deallocate(solution)
+  problem  = objective + beam_laws
+  solution = problem % unknowns()
+  call problem % minimize(solution, guess = former)
+
+  amount        = slope % value(solution)
+  found(1)      = sum(amount % values())
+  amount        = curvature % value(solution)
+  found(2)      = sum(amount % values())
+  amount        = rho % value(solution)
+  multiplier(1) = sum(amount % values())
+  print '(a, 2f13.9, a, f12.7, a, f12.6)', '  with the misfit at 1e-4     ', found, '  mean', 1 + found(1) / 2 + found(2) / 3, '  multiplier', multiplier(1)
+
+  if (abs(1 + found(1) / 2 + found(2) / 3 - mean_reference(1)) > 1.0e-3_dp) error stop ' FAIL : the least mean stiffness'
+  if (abs(multiplier(1) / mean_reference(2) - 1) > 2.0e-2_dp) error stop ' FAIL : the multiplier of the misfit'
 
   print '(a)', ' PASS : the stiffness of a beam by the contract'
 
