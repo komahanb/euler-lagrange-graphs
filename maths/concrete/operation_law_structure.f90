@@ -157,7 +157,7 @@ contains
 
          if (.not. allocated(slice % axis)) return
 
-         associate (line => slice % line(:size(slice % axis)))
+         associate (line => slice % line)
            is_whole(item) = all(line % first < line % last)
          end associate
 

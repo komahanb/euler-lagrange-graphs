@@ -19,9 +19,7 @@ module operation_continuous_field
   implicit none
 
   private
-  public :: continuous_manifold, continuous_field, continuous_residual, NUM_AXES
-
-  integer, parameter :: NUM_AXES = 4   ! the most coordinates of a manifold
+  public :: continuous_manifold, continuous_field, continuous_residual
 
   !=====================================================================!
   ! Type that models the continuous manifold, Omega. Its basis is a
@@ -31,8 +29,8 @@ module operation_continuous_field
 
   type, extends(manifold) :: continuous_manifold
 
-     character(len=NAME_LENGTH), allocatable :: axis(:)          ! the names of its coordinates
-     type(polynomial)                        :: line(NUM_AXES)   ! its cells along each coordinate, or one point
+     character(len=NAME_LENGTH), allocatable :: axis(:)   ! the names of its coordinates
+     type(polynomial)          , allocatable :: line(:)   ! its cells along each coordinate, or one point
 
    contains
      procedure :: add_coordinate   => continuous_add_coordinate   ! its name, its line, and the cells on it
@@ -218,12 +216,10 @@ contains
 
     added = name
 
-    if (.not. allocated(this % axis)) allocate(this % axis(0))
+    if (.not. allocated(this % axis)) allocate(this % axis(0), this % line(0))
 
-    if (size(this % axis) == NUM_AXES) error stop 'continuous_add_coordinate: a manifold has too many coordinates'
-
-    this % axis                    = [this % axis, added]
-    this % line(size(this % axis)) = polynomial(first, last, num_cells, 1, 0)
+    this % axis = [this % axis, added]
+    this % line = [this % line, polynomial(first, last, num_cells, 1, 0)]
 
   end subroutine continuous_add_coordinate
 
@@ -601,7 +597,7 @@ contains
     class(continuous_field)   , intent(in)    :: this
     class(field)              , intent(inout) :: solution
     character(len=NAME_LENGTH), allocatable   :: names(:)
-    integer                                   :: item, place, num_coordinates, range(2), solution_range(2)
+    integer                                   :: item, place, range(2), solution_range(2)
     logical                                   :: is_same_basis
 
     select type (solution)
@@ -615,10 +611,8 @@ contains
 
           if (place == 0) cycle fields
 
-          num_coordinates = size(this % portion(item) % axis)
-
           ! The two bases are compared along each coordinate
-          associate (own => this % portion(item) % line(:num_coordinates), other => solution % portion(place) % line(:num_coordinates))
+          associate (own => this % portion(item) % line, other => solution % portion(place) % line)
 
             is_same_basis = all(own % num_cells == other % num_cells)   ! as many cells
             is_same_basis = is_same_basis .and. all(own % degree == other % degree)   ! the same degree
@@ -841,7 +835,7 @@ contains
     real(dp)                                            :: height(3), root
     logical                                             :: upper
 
-    if (allocated(this % axis)) deallocate(this % axis)
+    if (allocated(this % axis)) deallocate(this % axis, this % line)
 
     num_coordinates = 0
     end_item        = 0
@@ -849,7 +843,7 @@ contains
     if (present(end_law)) end_item = end_law
     if (.not. allocated(this % laws)) return
 
-    allocate(this % axis(0))
+    allocate(this % axis(0), this % line(0))
     num_laws = this % laws % num_laws()
 
     ! Each law in order, and the one that gives an end after the others

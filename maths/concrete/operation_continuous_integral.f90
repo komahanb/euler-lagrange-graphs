@@ -42,10 +42,14 @@ contains
        functional % integrand(1) = integrand % formula
 
        ! A manifold without a coordinate is one point
-       if (allocated(this % axis))       functional % portion(1) % axis = this % axis
-       if (.not. allocated(this % axis)) allocate(functional % portion(1) % axis(0))
+       coordinates: if (allocated(this % axis)) then
 
-       functional % portion(1) % line = this % line
+          functional % portion(1) % axis = this % axis
+          functional % portion(1) % line = this % line
+
+       else
+          allocate(functional % portion(1) % axis(0), functional % portion(1) % line(0))
+       end if coordinates
 
     class is (lagrangian)
 

@@ -88,9 +88,9 @@ contains
       real(dp)                 , allocatable             :: derivatives(:,:,:)
       integer                  , allocatable             :: place(:,:)
       integer                                            :: cell(size(portion % axis)), count(size(portion % axis))
-      integer                                            :: direction, row, serial
+      integer                                            :: direction, row, serial, num_arguments
 
-      line = portion % line(:size(line))
+      line = portion % line
 
       family: if (associated(solution % manifold)) then
 
@@ -101,8 +101,9 @@ contains
 
       end if family
 
-      variable = integrand % variables()
-      allocate(orders(size(line), size(variable)), reads(size(variable)), place(NUM_AXES, size(variable)))
+      variable      = integrand % variables()
+      num_arguments = maxval([(size(solution % portion(row) % axis), row = 1, size(solution % portion))])
+      allocate(orders(size(line), size(variable)), reads(size(variable)), place(num_arguments, size(variable)))
       place = 0
 
       variables: do row = 1, size(variable)
@@ -198,7 +199,7 @@ contains
          if (reads(row) < 0) cycle widths
 
          associate (own => solution % portion(reads(row)))
-           num_local(row) = product(own % line(:size(own % axis)) % degree + 1)
+           num_local(row) = product(own % line % degree + 1)
          end associate
 
       end do widths

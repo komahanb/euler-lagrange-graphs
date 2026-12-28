@@ -19,7 +19,7 @@
 submodule (operation_continuous_lagrangian) operation_lagrangian_fields
 
   use operation_field           , only : residual
-  use operation_continuous_field, only : continuous_manifold, NUM_AXES
+  use operation_continuous_field, only : continuous_manifold
   use operation_expression      , only : expression, NAME_LENGTH, COORDINATE, FIELD_NODE => FIELD
   use operation_lagrangian      , only : FIXED
   use graph_incidence           , only : GRAPH_SIDE_B
@@ -126,7 +126,7 @@ contains
       class(residual), pointer            :: law
       integer                             :: item
 
-      allocate(box % axis(0))
+      allocate(box % axis(0), box % line(0))
 
       select type (basis => this % manifold % basis)
       class is (polynomial)
@@ -500,7 +500,7 @@ contains
 
       arguments = ',' // names(item)(index(names(item), '(') + 1:index(names(item), ')') - 1) // ','
       last      = 0
-      allocate(portion % axis(0))
+      allocate(portion % axis(0), portion % line(0))
 
       axes: do direction = 1, num_axes
 
