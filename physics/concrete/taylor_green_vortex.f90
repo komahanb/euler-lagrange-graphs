@@ -57,7 +57,7 @@ program taylor_green_vortex
   real(dp)                 , parameter           :: amplitude(2)    = [0.0_dp, 0.5_dp]           ! of the second sine of each start
   real(dp)                 , parameter           :: bound(2)        = [2.0e-3_dp, 1.0e-2_dp]     ! on the relative errors
   type(continuous_manifold)                      :: time, width, height, design
-  class(manifold)          , allocatable, target :: positive, duration, beyond, breadth, above, rise, omega, first, left, right, bottom, top
+  class(manifold)          , allocatable, target :: duration, breadth, rise, omega, first, left, right, bottom, top
   class(field)             , allocatable         :: instant, x, y, stream, vorticity, viscosity, start, spin, objective, solution, amount, multiplier, rest
   class(lagrangian)        , allocatable         :: laws, problem
   integer                                        :: vortex
@@ -70,14 +70,11 @@ program taylor_green_vortex
 
   ! The time, the square, their product, its first instant and mirrors
   instant  = time % coordinate('t')
-  positive = time % slice(time % inequality(-instant))
-  duration = positive % slice(positive % inequality(instant - 1.0_dp))
+  duration = time % slice(time % inequality(-instant) + time % inequality(instant - 1.0_dp))
   x        = width % coordinate('x')
-  beyond   = width % slice(width % inequality(-x))
-  breadth  = beyond % slice(beyond % inequality(x - side))
+  breadth  = width % slice(width % inequality(-x) + width % inequality(x - side))
   y        = height % coordinate('y')
-  above    = height % slice(height % inequality(-y))
-  rise     = above % slice(above % inequality(y - side))
+  rise     = height % slice(height % inequality(-y) + height % inequality(y - side))
   omega    = duration * breadth * rise
   first    = omega % slice(instant)
   left     = omega % slice(x)

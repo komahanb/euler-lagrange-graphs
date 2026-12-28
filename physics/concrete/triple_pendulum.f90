@@ -54,18 +54,17 @@ program triple_pendulum
   integer                  , parameter           :: num_loads     = 2                                                             ! the steps of gravity
   character(len=*)         , parameter           :: angle_name(5) = ['turn  ', 'fall  ', 'roll  ', 'hinge2', 'hinge3']            ! of the unknowns
   type(continuous_manifold)                      :: time, design
-  class(manifold)          , allocatable, target :: positive, omega, first
+  class(manifold)          , allocatable, target :: omega, first
   class(field)             , allocatable         :: instant, angle, gravity, mass_factor, lift_factor, density, objective
-  class(field)             , allocatable         :: along, across, up, joint, centre, solution, previous, amount, rest, kappa
+  class(field)             , allocatable         :: axial, lateral, normal, joint, centre, solution, previous, amount, rest, kappa
   class(lagrangian)        , allocatable         :: laws, problem
   integer                                        :: direction, bar, item, load
   real(dp)                                       :: stationary_values(3), error(3)
 
   ! The line of time, and its first instant
-  instant  = time % coordinate('t')
-  positive = time % slice(time % inequality(-instant))
-  omega    = positive % slice(positive % inequality(instant - 1.0_dp))
-  first    = omega % slice(instant)
+  instant = time % coordinate('t')
+  omega   = time % slice(time % inequality(-instant) + time % inequality(instant - 1.0_dp))
+  first   = omega % slice(instant)
 
   ! The designs
   gravity     = design % unknown('g')
@@ -79,26 +78,26 @@ program triple_pendulum
   directions: do direction = 1, 3
 
      ! The axes of the first bar, along this direction
-     along  = merge(1.0_dp, 0.0_dp, direction == 1) + 0.0_dp * instant
-     across = merge(1.0_dp, 0.0_dp, direction == 2) + 0.0_dp * instant
-     up     = merge(1.0_dp, 0.0_dp, direction == 3) + 0.0_dp * instant
-     call turn(along, across, omega % unknown(trim(angle_name(1))))
-     call turn(up, along, omega % unknown(trim(angle_name(2))))
-     call turn(across, up, omega % unknown(trim(angle_name(3))))
+     axial   = merge(1.0_dp, 0.0_dp, direction == 1) + 0.0_dp * instant
+     lateral = merge(1.0_dp, 0.0_dp, direction == 2) + 0.0_dp * instant
+     normal  = merge(1.0_dp, 0.0_dp, direction == 3) + 0.0_dp * instant
+     call turn(axial, lateral, omega % unknown(trim(angle_name(1))))
+     call turn(normal, axial, omega % unknown(trim(angle_name(2))))
+     call turn(lateral, normal, omega % unknown(trim(angle_name(3))))
 
      joint = merge(0.01_dp, 0.0_dp, direction == 3) * (lift_factor - 1.0_dp) * (1.0_dp - cosine(2.0_dp * instant))
 
      bars: do bar = 1, 3
 
-        if (bar > 1) call turn(up, along, omega % unknown(trim(angle_name(bar + 2))))
+        if (bar > 1) call turn(normal, axial, omega % unknown(trim(angle_name(bar + 2))))
 
         ! The mass of each bar is its number, and so is its length
-        centre = joint + bar / 2.0_dp * along
-        call joint % add(real(bar, dp) * along)
+        centre = joint + bar / 2.0_dp * axial
+        call joint % add(real(bar, dp) * axial)
 
         call density % add(bar / 2.0_dp * centre % derivative(instant) ** 2)
-        call density % add(bar ** 3 / 24.0_dp * along % derivative(instant) ** 2)
-        call density % add(bar * width ** 2 / 24 * (across % derivative(instant) ** 2 + up % derivative(instant) ** 2))
+        call density % add(bar ** 3 / 24.0_dp * axial % derivative(instant) ** 2)
+        call density % add(bar * width ** 2 / 24 * (lateral % derivative(instant) ** 2 + normal % derivative(instant) ** 2))
 
         if (bar == 1)       call density % add((mass_factor - 1.0_dp) * centre % derivative(instant) ** 2 / 2.0_dp)
         if (direction == 3) call density % add(-real(bar, dp) * gravity * centre)
@@ -142,13 +141,13 @@ program triple_pendulum
   amount               = objective % value(solution)
   stationary_values(1) = sum(amount % values())
 
-  designs: do item = 1, 2
+  derivatives: do item = 1, 2
 
      kappa  = design % unknown('kappa' // merge('1', '2', item == 1))
      amount = kappa % value(solution)
      stationary_values(item + 1) = -sum(amount % values())
 
-  end do designs
+  end do derivatives
 
   error = abs(stationary_values - reference)
   print '(a, 3es20.11)', ' three bars that swing, J and its two derivatives', stationary_values

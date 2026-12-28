@@ -81,7 +81,7 @@ program euler_bernoulli_beam_optimization
   real(dp)                 , parameter           :: given_multiplier  = 100.0_dp                                            ! rho, in the first of its two solutions
   real(dp)                 , parameter           :: mean_reference(2) = [1.127414_dp, 101.268_dp]                           ! the least mean stiffness and rho
   type(continuous_manifold)                      :: time, space, design
-  class(manifold)          , allocatable, target :: positive, duration, beyond, span, omega, first, left, right
+  class(manifold)          , allocatable, target :: duration, span, omega, first, left, right
   class(field)             , allocatable         :: instant, x, deflection, velocity, slope, curvature, target_deflection, moment, load, scale
   class(field)             , allocatable         :: mu, kappa, rho, former, objective, solution, amount, guess, second_guess, joined_guess
   class(lagrangian)        , allocatable         :: beam, second_beam, problem, beam_laws
@@ -92,11 +92,9 @@ program euler_bernoulli_beam_optimization
   ! The time, the beam, and their product with its first instant and its
   ! two ends
   instant  = time % coordinate('t')
-  positive = time % slice(time % inequality(-instant))
-  duration = positive % slice(positive % inequality(instant - 1.0_dp))
+  duration = time % slice(time % inequality(-instant) + time % inequality(instant - 1.0_dp))
   x        = space % coordinate('x')
-  beyond   = space % slice(space % inequality(-x))
-  span     = beyond % slice(beyond % inequality(x - length))
+  span     = space % slice(space % inequality(-x) + space % inequality(x - length))
   omega    = duration * span
   first    = omega % slice(instant)
   left     = omega % slice(x)

@@ -104,8 +104,8 @@ program lifting_wing
   real(dp)                 , parameter           :: friction_factor   = 2 * friction / (quarter_turn * unit_potential ** 2)                             ! of the drag of an area
   real(dp)                 , parameter           :: weight_factor     = 4 * skin_density * gravity * unit_span ** 2 * 1.0e-3_dp / payload               ! of an area, for 1 mm
   real(dp)                 , parameter           :: stress_factor     = 3.248_dp * payload / 2 / (1.0e-3_dp * unit_span * thickness * largest_stress)   ! of the skin, in mm
-  type(continuous_manifold)                      :: outwards, around, design
-  class(manifold)          , allocatable, target :: beyond, reach, above, turn, disk, wing, mirror, tip, root
+  type(continuous_manifold)                      :: ray, circle, design
+  class(manifold)          , allocatable, target :: reach, turn, disk, wing, mirror, tip, root
   class(field)             , allocatable         :: radius, angle, stream, half_span, lift_multiplier, span_multiplier
   class(field)             , allocatable         :: drag, lift, moment, chord, objective, solution, amount, guess
   class(field)             , allocatable         :: shear, bending, weight, skin, skin_weight, area, longest_multiplier, chord_length
@@ -129,12 +129,10 @@ program lifting_wing
 
   ! The quarter of the disk, the wing on its edge and the line of the
   ! slit outside the wing
-  radius = outwards % coordinate('radius')
-  beyond = outwards % slice(outwards % inequality(-radius))
-  reach  = beyond % slice(beyond % inequality(radius - 1.0_dp))
-  angle  = around % coordinate('angle')
-  above  = around % slice(around % inequality(-angle))
-  turn   = above % slice(above % inequality(angle - quarter_turn))
+  radius = ray % coordinate('radius')
+  reach  = ray % slice(ray % inequality(-radius) + ray % inequality(radius - 1.0_dp))
+  angle  = circle % coordinate('angle')
+  turn   = circle % slice(circle % inequality(-angle) + circle % inequality(angle - quarter_turn))
   disk   = reach * turn
   wing   = disk % slice(radius - 1.0_dp)
   mirror = disk % slice(angle)

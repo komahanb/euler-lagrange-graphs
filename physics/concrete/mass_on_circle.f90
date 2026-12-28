@@ -40,7 +40,7 @@ program mass_on_circle
   real(dp)                 , parameter           :: given_design(2) = [9.81_dp, 1.5_dp]   ! the gravity and the radius
   real(dp)                 , parameter           :: increment       = 1.0e-3_dp           ! of the difference in each
   type(continuous_manifold)                      :: time, design
-  class(manifold)          , allocatable, target :: positive, omega, first
+  class(manifold)          , allocatable, target :: omega, first
   class(field)             , allocatable         :: instant, horizontal, height, reaction, gravity, radius, objective, solution, amount
   class(field)             , allocatable         :: lambda_horizontal, lambda_height, lambda_circle, nu_horizontal, nu_height, mu_horizontal, mu_height
   class(field)             , allocatable         :: kappa_gravity, kappa_radius, kinetic, tension, circle, rest
@@ -49,10 +49,9 @@ program mass_on_circle
   real(dp)                                       :: error(3), slope_error(2, 3), slope(2), perturbation(2), values(1)
 
   ! The line of time, and its first instant
-  instant  = time % coordinate('t')
-  positive = time % slice(time % inequality(-instant))
-  omega    = positive % slice(positive % inequality(instant - final_time))
-  first    = omega % slice(instant)
+  instant = time % coordinate('t')
+  omega   = time % slice(time % inequality(-instant) + time % inequality(instant - final_time))
+  first   = omega % slice(instant)
 
   ! The unknowns: the motion, the reaction, the design, the multipliers
   horizontal        = omega % unknown('x')

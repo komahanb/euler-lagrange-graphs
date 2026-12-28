@@ -56,8 +56,8 @@ program cantilever_sheet
   real(dp)                 , parameter           :: volume_fraction = 0.5_dp                      ! of the greatest volume
   real(dp)                 , parameter           :: load            = 0.1_dp                      ! on the upper half
   real(dp)                 , parameter           :: margin(3)       = [1.0_dp, 0.1_dp, 0.01_dp]   ! the weight of the logarithms
-  type(continuous_manifold)                      :: across, upwards, design
-  class(manifold)          , allocatable, target :: ahead, span, above, rise, plane, fixed_end, middle
+  type(continuous_manifold)                      :: axis, depth, design
+  class(manifold)          , allocatable, target :: span, rise, plane, fixed_end, middle
   class(field)             , allocatable         :: x, y, u, v, free, thickness, strain_energy, load_work, distances
   class(field)             , allocatable         :: objective, solution, amount, former, volume_multiplier
   class(lagrangian)        , allocatable         :: laws, problem
@@ -70,12 +70,10 @@ program cantilever_sheet
   reference(:, 3) = [0.157890866_dp, 0.215722070_dp]
 
   ! The upper half of the sheet, its fixed end and its middle
-  x         = across % coordinate('x')
-  ahead     = across % slice(across % inequality(-x))
-  span      = ahead % slice(ahead % inequality(x - length))
-  y         = upwards % coordinate('y')
-  above     = upwards % slice(upwards % inequality(-y))
-  rise      = above % slice(above % inequality(y - half_depth))
+  x         = axis % coordinate('x')
+  span      = axis % slice(axis % inequality(-x) + axis % inequality(x - length))
+  y         = depth % coordinate('y')
+  rise      = depth % slice(depth % inequality(-y) + depth % inequality(y - half_depth))
   plane     = span * rise
   fixed_end = plane % slice(x)
   middle    = plane % slice(y)

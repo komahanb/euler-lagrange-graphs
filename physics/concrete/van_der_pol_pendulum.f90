@@ -43,7 +43,7 @@ program van_der_pol_pendulum
   real(dp)                 , parameter           :: first_angle = -0.6_dp     ! from the lowest point
   real(dp)                 , parameter           :: increment   = 1.0e-3_dp   ! of the difference in b
   type(continuous_manifold)                      :: time, design
-  class(manifold)          , allocatable, target :: positive, omega, first, last
+  class(manifold)          , allocatable, target :: omega, first, last
   class(field)             , allocatable         :: instant, x, y, reaction, duration, x_rate, y_rate, damping, circle, kappa
   class(field)             , allocatable         :: objective, impulse, solution, amount, guess
   class(lagrangian)        , allocatable         :: problem
@@ -51,11 +51,10 @@ program van_der_pol_pendulum
   real(dp)                                       :: exact(3), slope, error(4, 3), values(1)
 
   ! The line of s, and its two ends
-  instant  = time % coordinate('s')
-  positive = time % slice(time % inequality(-instant))
-  omega    = positive % slice(positive % inequality(instant - 1.0_dp))
-  first    = omega % slice(instant)
-  last     = omega % slice(instant - 1.0_dp)
+  instant = time % coordinate('s')
+  omega   = time % slice(time % inequality(-instant) + time % inequality(instant - 1.0_dp))
+  first   = omega % slice(instant)
+  last    = omega % slice(instant - 1.0_dp)
 
   ! The unknowns, and the rates in time
   x        = omega % unknown('x')

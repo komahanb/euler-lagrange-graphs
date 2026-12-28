@@ -250,8 +250,8 @@ program airplane
   real(dp)                 , parameter           :: drag_surface_reference(9, num_surfaces)   = reshape([-0.4438285_dp, 0.9235461_dp, 0.0409201_dp, -0.6570817_dp, 1.1243241_dp, 6.2949559_dp, -2.9380914_dp, 3.2083032_dp, 0.1778073_dp, 0.1067278_dp, 0.5015911_dp, 0.1488442_dp, 0.3777354_dp, 0.5670833_dp, 1.9191272_dp, 0.1036992_dp, 0.3984196_dp, 0.0923023_dp, 0.0495774_dp, 0.3944332_dp, 0.0_dp, 0.3157783_dp, 0.3061493_dp, 1.6278268_dp, 0.0946479_dp, 0.0_dp, 0.0520189_dp, 0.0905748_dp, -0.1811584_dp, 0.0627833_dp, 0.0_dp, 0.1445989_dp, 0.2335022_dp, 0.0495017_dp, 0.0805003_dp, -0.3264883_dp], [9, num_surfaces])                        ! in the order of surface_numbers
   real(dp)                 , parameter           :: skin_body_reference(6, num_bodies)        = reshape([-4.190065_dp, -40.901174_dp, -3.069567_dp, 6.395200_dp, 146.523219_dp, -6.295965_dp, -3.082117_dp, 0.000000_dp, -8.027646_dp, 8.132767_dp, 54.188839_dp, -1.135587_dp], [6, num_bodies])                                                                                                                                                                                                                                                                                                                                                              ! in the order of body_numbers
   real(dp)                 , parameter           :: skin_surface_reference(9, num_surfaces)   = reshape([0.656275_dp, 25.908416_dp, 1.837572_dp, 18.114449_dp, 33.866332_dp, 245.241339_dp, 7.653408_dp, 76.236309_dp, 4.870881_dp, 2.946503_dp, 13.230449_dp, 3.889471_dp, 11.026875_dp, 14.902085_dp, 50.396840_dp, 3.201033_dp, 9.011194_dp, 2.423451_dp, 1.153372_dp, 10.402230_dp, 0.000000_dp, 8.231553_dp, 7.997398_dp, 42.444260_dp, 1.939593_dp, 0.000000_dp, 1.339853_dp, 2.516030_dp, -5.032060_dp, 1.762309_dp, 0.000000_dp, 4.041808_dp, 6.516459_dp, 1.360402_dp, 2.259621_dp, -9.170963_dp], [9, num_surfaces])                                 ! in the order of surface_numbers
-  type(continuous_manifold)                      :: along, across, design
-  class(manifold)          , allocatable, target :: beyond, reach, above, turn, square
+  type(continuous_manifold)                      :: x_line, y_line, design
+  class(manifold)          , allocatable, target :: reach, turn, square
   class(field)             , allocatable         :: x, y, volume, skin, solution, former, guess
   class(lagrangian)        , allocatable         :: laws, problem
   integer                                        :: corner
@@ -296,19 +296,17 @@ program airplane
   real(dp)                               :: flight_values(13), flight_reference(13, num_questions), tolerance(13, num_questions), tip_reference(3, 6:num_questions)
 
   ! The square whose two coordinates cover each part of the airplane
-  x      = along % coordinate('x')
-  beyond = along % slice(along % inequality(-x))
-  reach  = beyond % slice(beyond % inequality(x - 1.0_dp))
-  y      = across % coordinate('y')
-  above  = across % slice(across % inequality(-y))
-  turn   = above % slice(above % inequality(y - 1.0_dp))
+  x      = x_line % coordinate('x')
+  reach  = x_line % slice(x_line % inequality(-x) + x_line % inequality(x - 1.0_dp))
+  y      = y_line % coordinate('y')
+  turn   = y_line % slice(y_line % inequality(-y) + y_line % inequality(y - 1.0_dp))
   square = reach * turn
 
   allocate(square % basis, source = polynomial(0.0_dp, 1.0_dp, 2, 4, 0))
 
   ! The span of a surface in flight: the place is 0 at its root and 1 at
   ! its tip
-  omega        = beyond % slice(beyond % inequality(x - 1.0_dp))
+  omega        = reach
   place        = cosine(quarter_turn * x)
   sine_place   = sine(quarter_turn * x)
   root_section = omega % slice(x - 1.0_dp)
@@ -1228,7 +1226,7 @@ contains
     real(dp) :: growth
     integer  :: entry
 
-    others: do given_airplane = 2, num_airplanes
+    other_airplanes: do given_airplane = 2, num_airplanes
 
        if (allocated(problem)) deallocate(problem)
 
@@ -1253,7 +1251,7 @@ contains
        if (abs(whole_volume / volume_reference(given_airplane) - 1) > 5.0e-4_dp) error stop ' FAIL : the volume of another airplane'
        if (abs(growth / growth_reference(given_airplane) - 1) > 5.0e-4_dp) error stop ' FAIL : the growth of another airplane'
 
-    end do others
+    end do other_airplanes
 
   end subroutine check_airplanes
 
@@ -1653,17 +1651,17 @@ contains
     real(dp)        , intent(in)  :: side                     ! 1 to starboard, -1 to port
     character(len=:), allocatable :: name                     ! of the surface
     integer                       :: largest, step            ! of the sines
-    real(dp)                      :: across                   ! how far to the side the span runs
+    real(dp)                      :: line_side                ! how far to the side the span runs
     class(field)    , allocatable :: rise, incline            ! how far up it runs, and its length across the flight
     class(field)    , allocatable :: normal_side, normal_up   ! the direction of the lift
     class(field)    , allocatable :: chord, narrowing, line_up
     class(field)    , allocatable :: span, wing_span, slope, local_chord, aft, up, angle, resistance, wake, measure
     class(field)    , allocatable :: lift, lift_change, downwash, downwash_change, air_side, air_up, force_aft, force_side, force_up
 
-    name    = trim(surfaces(item))
-    largest = merge(11, 8, is_symmetric(question))
-    step    = merge(2, 1, is_symmetric(question) .or. item == 3)
-    across  = merge(0.0_dp, 1.0_dp, is_upright(item))
+    name      = trim(surfaces(item))
+    largest   = merge(11, 8, is_symmetric(question))
+    step      = merge(2, 1, is_symmetric(question) .or. item == 3)
+    line_side = merge(0.0_dp, 1.0_dp, is_upright(item))
 
     ! The fin runs up, and its lift is to the side
     directions: if (is_upright(item)) then
@@ -1726,9 +1724,9 @@ contains
     measure   = merge(2, 1, is_symmetric(question)) * quarter_turn * span * sine_place
     air_side  = sin(sideslip(question)) - normal_side * downwash
     air_up    = flow_up - normal_up * downwash
-    force_aft = measure * lift * (line_up * air_side - across * air_up)
+    force_aft = measure * lift * (line_up * air_side - line_side * air_up)
 
-    if (item < 3) force_up = measure * lift * (across * flow_aft - side * slope * air_side)
+    if (item < 3) force_up = measure * lift * (line_side * flow_aft - side * slope * air_side)
     if (item == 3) force_up = measure * lift * slope * air_side
 
     call collect(forward, force_aft)
@@ -1746,8 +1744,8 @@ contains
        call circulation_laws % add(sine_place ** 2 * series(name // '_mu_', 0, place, largest, step) * (resistance * lift_change + downwash_change - normal_up * flow_aft))
 
        deallocate(force_aft, force_up)
-       force_aft = measure * (lift_change * (line_up * air_side - across * air_up) - lift * (line_up * normal_side * downwash_change + across * (flow_aft - normal_up * downwash_change)))
-       force_up  = measure * (lift_change * (across * flow_aft - slope * air_side) + lift * (slope * normal_side * downwash_change - across * flow_up))
+       force_aft = measure * (lift_change * (line_up * air_side - line_side * air_up) - lift * (line_up * normal_side * downwash_change + line_side * (flow_aft - normal_up * downwash_change)))
+       force_up  = measure * (lift_change * (line_side * flow_aft - slope * air_side) + lift * (slope * normal_side * downwash_change - line_side * flow_up))
        call collect(forward_slope, force_aft)
        call collect(upward_slope, force_up)
        call collect(pitching_slope, up * force_aft - aft * force_up)
@@ -1759,8 +1757,8 @@ contains
        if (item == 3) force_side = measure * lift * (flow_aft - slope * air_up)
 
        call collect(sideways, force_side)
-       call collect(rolling, side * across * span * place * force_up - up * force_side)
-       call collect(yawing, aft * force_side - side * across * span * place * force_aft)
+       call collect(rolling, side * line_side * span * place * force_up - up * force_side)
+       call collect(yawing, aft * force_side - side * line_side * span * place * force_aft)
 
     end if planes
 

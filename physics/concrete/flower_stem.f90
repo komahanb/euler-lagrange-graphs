@@ -91,7 +91,7 @@ program flower_stem
   real(dp)                 , parameter           :: windy_saving    = 0.351688_dp                                               ! of the first library, with 24 pieces
   real(dp)                 , parameter           :: windy_volume    = 0.924436_dp                                               ! the reference
   type(continuous_manifold)                      :: space, design
-  class(manifold)          , allocatable, target :: beyond, omega, ground, head
+  class(manifold)          , allocatable, target :: omega, ground, head
   class(field)             , allocatable         :: coordinate, place, stretch, area, slope, moment, load, load_factor, mu
   class(field)             , allocatable         :: volume_integral, objective, solution, amount, guess, area_values, radius, free, stress_area, former
   class(lagrangian)        , allocatable         :: stem
@@ -100,8 +100,7 @@ program flower_stem
 
   ! The length of the stem, with its two ends, by the coordinate z
   coordinate = space % coordinate('z')
-  beyond     = space % slice(space % inequality(-coordinate))
-  omega      = beyond % slice(beyond % inequality(coordinate - 1.0_dp))
+  omega      = space % slice(space % inequality(-coordinate) + space % inequality(coordinate - 1.0_dp))
   ground     = omega % slice(coordinate)
   head       = omega % slice(coordinate - 1.0_dp)
   place      = 1.0_dp - (1.0_dp - coordinate) ** 3

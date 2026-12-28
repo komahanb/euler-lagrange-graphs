@@ -39,7 +39,7 @@ program van_der_pol
   real(dp)                 , parameter           :: recorded_energy  = 3.0969362409469_dp   ! J of the first library
   real(dp)                 , parameter           :: recorded_damping = 1.4837523856_dp      ! its damping of least J
   type(continuous_manifold)                      :: time, design
-  class(manifold)          , allocatable, target :: positive, omega, first
+  class(manifold)          , allocatable, target :: omega, first
   class(field)             , allocatable         :: instant, u, damping, lambda, nu, mu, kappa, objective, solution, amount, rest, given_motion
   class(field)             , allocatable         :: second, force, stiffness, lambda_second, lambda_force, nu_second, mu_second, kappa_stiffness, energy_sum
   class(lagrangian)        , allocatable         :: motion, problem
@@ -47,10 +47,9 @@ program van_der_pol
   real(dp)                                       :: error(3), slope_error(3), exact, slope, values(1)
 
   ! The line of time, and its first instant
-  instant  = time % coordinate('t')
-  positive = time % slice(time % inequality(-instant))
-  omega    = positive % slice(positive % inequality(instant - final_time))
-  first    = omega % slice(instant)
+  instant = time % coordinate('t')
+  omega   = time % slice(time % inequality(-instant) + time % inequality(instant - final_time))
+  first   = omega % slice(instant)
 
   ! The unknowns: the motion, the damping, and the multipliers
   u       = omega % unknown('u')

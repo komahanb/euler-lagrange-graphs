@@ -34,17 +34,16 @@ program pais_uhlenbeck
   real(dp)                 , parameter           :: frequency(2) = [1.0_dp, 3.0_dp]    ! a and b
   real(dp)                 , parameter           :: increment    = 1.0e-3_dp           ! of the difference in a and in b
   type(continuous_manifold)                      :: time, design
-  class(manifold)          , allocatable, target :: positive, omega, first
+  class(manifold)          , allocatable, target :: omega, first
   class(field)             , allocatable         :: instant, u, slow_frequency, fast_frequency, lambda, nu_value, nu_slope, nu_curvature, nu_third, kappa_slow, kappa_fast, density, objective, solution, amount
   class(lagrangian)        , allocatable         :: problem
   integer                                        :: degree, level, item
   real(dp)                                       :: error(3), slope_error(2, 3), slope(2), perturbation(2), values(1)
 
   ! The line of time, and its first instant
-  instant  = time % coordinate('t')
-  positive = time % slice(time % inequality(-instant))
-  omega    = positive % slice(positive % inequality(instant - final_time))
-  first    = omega % slice(instant)
+  instant = time % coordinate('t')
+  omega   = time % slice(time % inequality(-instant) + time % inequality(instant - final_time))
+  first   = omega % slice(instant)
 
   ! The unknowns: the motion, the frequencies, and the multipliers
   u              = omega % unknown('u')

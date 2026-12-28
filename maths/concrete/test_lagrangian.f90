@@ -60,12 +60,10 @@ contains
     real(dp)                 , intent(in)         :: last
     integer                  , intent(in)         :: num_cells, degree
     class(manifold)          , allocatable        :: portion
-    class(manifold)          , allocatable        :: positive
     class(field)             , allocatable        :: coordinate
 
     coordinate = whole % coordinate(name)
-    positive   = whole % slice(whole % inequality(-coordinate))
-    portion    = positive % slice(positive % inequality(coordinate - last))
+    portion    = whole % slice(whole % inequality(-coordinate) + whole % inequality(coordinate - last))
     allocate(portion % basis, source = polynomial(0.0_dp, 1.0_dp, num_cells, degree, 0))
 
   end function line

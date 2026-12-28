@@ -56,7 +56,7 @@ program elastic_hypotheses
   real(dp)                 , parameter           :: shear_modulus   = 0.5_dp / (1.0_dp + ratio)                       ! of every body
   character(len=*)         , parameter           :: body_name(3)    = ['plate      ', 'solid      ', 'twisted bar']   ! as printed
   type(continuous_manifold)                      :: length, width, depth, design
-  class(manifold)          , allocatable, target :: ahead, span, sideways, breadth, above, rise, plane, section, volume
+  class(manifold)          , allocatable, target :: span, breadth, rise, plane, section, volume
   class(manifold)          , allocatable, target :: middle_x, middle_y, middle_z, edge_x, edge_y
   class(field)             , allocatable         :: x, y, level, thickness, u, v, deflection, dilatation, stretches, shears, load
   class(field)             , allocatable         :: objective, solution, amount, multiplier, rest
@@ -74,18 +74,15 @@ program elastic_hypotheses
   dilatation_modulus = [ratio / (1.0_dp - ratio ** 2), ratio / (1.0_dp + ratio) / (1.0_dp - 2 * ratio), 0.0_dp]
 
   ! The eighth of the body, and its faces
-  x        = length % coordinate('x')
-  ahead    = length % slice(length % inequality(-x))
-  span     = ahead % slice(ahead % inequality(x - middle))
-  y        = width % coordinate('y')
-  sideways = width % slice(width % inequality(-y))
-  breadth  = sideways % slice(sideways % inequality(y - middle))
-  level    = depth % coordinate('level')
-  above    = depth % slice(depth % inequality(-level))
-  rise     = above % slice(above % inequality(level - middle))
-  plane    = span * breadth
-  section  = breadth * rise
-  volume   = plane * rise
+  x       = length % coordinate('x')
+  span    = length % slice(length % inequality(-x) + length % inequality(x - middle))
+  y       = width % coordinate('y')
+  breadth = width % slice(width % inequality(-y) + width % inequality(y - middle))
+  level   = depth % coordinate('level')
+  rise    = depth % slice(depth % inequality(-level) + depth % inequality(level - middle))
+  plane   = span * breadth
+  section = breadth * rise
+  volume  = plane * rise
 
   allocate(volume % basis, source = polynomial(0.0_dp, 1.0_dp, 1, 4, 0))
 

@@ -62,8 +62,8 @@ program orbiting_satellite
   character(len=*)         , parameter           :: flight_name(4)    = ['round planet', 'flat planet ', 'swing       ', 'least push  ']   ! as printed
   character(len=*)         , parameter           :: differentiated(4) = ['oblateness  ', 'oblateness  ', 'moment      ', 'eccentricity']   ! the design whose derivative is checked
   type(continuous_manifold)                      :: time, design
-  class(manifold)          , allocatable, target :: positive, omega, first, last
-  class(field)             , allocatable         :: instant, x, y, height, oblateness, eccentricity, moment, turn, along, across
+  class(manifold)          , allocatable, target :: omega, first, last
+  class(field)             , allocatable         :: instant, x, y, height, oblateness, eccentricity, moment, turn, axial, lateral
   class(field)             , allocatable         :: distance, squared_speed, density, turn_density, place, force, push, node
   class(field)             , allocatable         :: objective, solution, amount, multiplier, rest
   class(lagrangian)        , allocatable         :: laws, problem
@@ -83,11 +83,10 @@ program orbiting_satellite
   reference(:, 4) = [7.564716509724e-4_dp, -7.500126743e-3_dp]
 
   ! The line of time, with its first and its last instant
-  instant  = time % coordinate('t')
-  positive = time % slice(time % inequality(-instant))
-  omega    = positive % slice(positive % inequality(instant - final_time))
-  first    = omega % slice(instant)
-  last     = omega % slice(instant - final_time)
+  instant = time % coordinate('t')
+  omega   = time % slice(time % inequality(-instant) + time % inequality(instant - final_time))
+  first   = omega % slice(instant)
+  last    = omega % slice(instant - final_time)
 
   allocate(omega % basis, source = polynomial(0.0_dp, final_time, 8, 8, 0))
 
@@ -104,20 +103,20 @@ program orbiting_satellite
   distance      = root(x ** 2 + y ** 2 + height ** 2)
   squared_speed = x % derivative(instant) ** 2 + y % derivative(instant) ** 2 + height % derivative(instant) ** 2
   density       = squared_speed / 2.0_dp + (1.0_dp - oblateness * radius ** 2 * (3.0_dp * height ** 2 / distance ** 2 - 1.0_dp) / (2.0_dp * distance ** 2)) / distance
-  along         = x * cosine(turn) + y * sine(turn)
-  across        = y * cosine(turn) - x * sine(turn)
-  turn_density  = 2.5_dp * turn % derivative(instant) ** 2 / 2.0_dp - 3.0_dp * (along ** 2 + moment * across ** 2) / (2.0_dp * distance ** 5)
+  axial         = x * cosine(turn) + y * sine(turn)
+  lateral       = y * cosine(turn) - x * sine(turn)
+  turn_density  = 2.5_dp * turn % derivative(instant) ** 2 / 2.0_dp - 3.0_dp * (axial ** 2 + moment * lateral ** 2) / (2.0_dp * distance ** 5)
 
   flights: do flight = 1, 4
 
      if (allocated(laws)) deallocate(laws, rest, objective, problem, solution)
 
      ! The designs, each fixed by a law
-     designs: do item = 1, 3
+     numbers: do item = 1, 3
 
         amount = design % unknown(trim(design_name(item))) - design_value(item, flight)
 
-        first_design: if (item == 1) then
+        first_number: if (item == 1) then
 
            laws = design % unknown('kappa_' // trim(design_name(item))) * design % residual(amount)
            rest = design % residual(amount)
@@ -127,9 +126,9 @@ program orbiting_satellite
            call laws % add(design % unknown('kappa_' // trim(design_name(item))) * design % residual(amount))
            call rest % add(design % residual(amount))
 
-        end if first_design
+        end if first_number
 
-     end do designs
+     end do numbers
 
      ! The three coordinates, each with its law and its start. The guess
      ! is the circular orbit

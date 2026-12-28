@@ -50,7 +50,7 @@ program stochastic_van_der_pol
   real(dp)                 , parameter           :: reference(4)  = [3.10463015_dp, 0.06477819_dp, 3.23418653_dp, -0.93321269_dp]   ! the mean, the deviation, the objective and its derivative
   real(dp)                 , parameter           :: least(4)      = [2.96135162_dp, 0.00587948_dp, 2.97311057_dp, 1.50554407_dp]    ! the same three where the objective is least, and e
   type(continuous_manifold)                      :: time, chance, design
-  class(manifold)          , allocatable, target :: positive, duration, above, spread_values, omega, first, last
+  class(manifold)          , allocatable, target :: duration, spread_values, omega, first, last
   class(field)             , allocatable         :: instant, y, u, v, energy, mean, root, damping, kappa, density
   class(field)             , allocatable         :: first_objective, objective, first_solution, solution, amount, rest
   class(lagrangian)        , allocatable         :: laws, first_problem, problem
@@ -60,11 +60,9 @@ program stochastic_van_der_pol
   ! The time and the values of y, their product, and its first and its
   ! last instant
   instant       = time % coordinate('t')
-  positive      = time % slice(time % inequality(-instant))
-  duration      = positive % slice(positive % inequality(instant - final_time))
+  duration      = time % slice(time % inequality(-instant) + time % inequality(instant - final_time))
   y             = chance % coordinate('y')
-  above         = chance % slice(chance % inequality(-reach * scatter - y))
-  spread_values = above % slice(above % inequality(y - reach * scatter))
+  spread_values = chance % slice(chance % inequality(-reach * scatter - y) + chance % inequality(y - reach * scatter))
   omega         = duration * spread_values
   first         = omega % slice(instant)
   last          = omega % slice(instant - final_time)

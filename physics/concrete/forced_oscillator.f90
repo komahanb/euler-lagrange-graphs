@@ -29,17 +29,16 @@ program forced_oscillator
   real(dp)                 , parameter           :: forcing    = 2.5_dp      ! the frequency w
   real(dp)                 , parameter           :: increment  = 1.0e-3_dp   ! of the difference in w
   type(continuous_manifold)                      :: time, design
-  class(manifold)          , allocatable, target :: positive, omega, first
+  class(manifold)          , allocatable, target :: omega, first
   class(field)             , allocatable         :: instant, u, frequency, lambda, nu, mu, kappa, objective, solution, amount
   class(lagrangian)        , allocatable         :: problem
   integer                                        :: choice, degree, level
   real(dp)                                       :: error(3), slope_error(3), slope, values(1)
 
   ! The line of time, and its first instant
-  instant  = time % coordinate('t')
-  positive = time % slice(time % inequality(-instant))
-  omega    = positive % slice(positive % inequality(instant - final_time))
-  first    = omega % slice(instant)
+  instant = time % coordinate('t')
+  omega   = time % slice(time % inequality(-instant) + time % inequality(instant - final_time))
+  first   = omega % slice(instant)
 
   ! The unknowns: the motion, the frequency, and the multipliers
   u         = omega % unknown('u')

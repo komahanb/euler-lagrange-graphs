@@ -60,7 +60,7 @@ program rigid_aircraft
   character(len=*)         , parameter           :: case_name(3)     = ['trim at 50 m/s', 'least thrust  ', 'flight        ']               ! as printed
   real(dp)                 , parameter           :: tolerance        = 1.0e-8_dp                                                            ! of each number, relative
   type(continuous_manifold)                      :: time, design
-  class(manifold)          , allocatable, target :: positive, omega, first
+  class(manifold)          , allocatable, target :: omega, first
   class(field)             , allocatable         :: instant, x, height, pitch, speed, pulse, density, trim_pitch, trim_elevator, trim_thrust
   class(field)             , allocatable         :: forward_load, upward_load, pitching_load, objective, solution, amount, multiplier, rest
   class(lagrangian)        , allocatable         :: laws, problem
@@ -100,10 +100,9 @@ program rigid_aircraft
   reference(:, 3) = [2.039749594081_dp, 0.18128440366_dp]
 
   ! The line of time, and its first instant
-  instant  = time % coordinate('t')
-  positive = time % slice(time % inequality(-instant))
-  omega    = positive % slice(positive % inequality(instant - final_time))
-  first    = omega % slice(instant)
+  instant = time % coordinate('t')
+  omega   = time % slice(time % inequality(-instant) + time % inequality(instant - final_time))
+  first   = omega % slice(instant)
 
   allocate(omega % basis, source = polynomial(0.0_dp, final_time, 8, 7, 0))
 
@@ -196,9 +195,9 @@ contains
   ! The wing has two equal halves, of which one is summed twice.
   !=====================================================================!
 
-  impure subroutine add_load(along, rise, attitude, turning, elevator, thrust)
+  impure subroutine add_load(advance, rise, attitude, turning, elevator, thrust)
 
-    class(field), intent(in)  :: along, rise, attitude, turning, elevator, thrust
+    class(field), intent(in)  :: advance, rise, attitude, turning, elevator, thrust
     real(dp)    , parameter   :: cell_start(4)   = [0.0_dp, 1.0_dp / 3, 0.0_dp, 0.0_dp]                 ! on the span of its surface, from 0 to 1
     real(dp)    , parameter   :: cell_length(4)  = [1.0_dp / 3, 1.0_dp / 6, 1.0_dp, 1.0_dp]             ! on the same span
     real(dp)    , parameter   :: num_equals(4)   = [2.0_dp, 2.0_dp, 1.0_dp, 1.0_dp]                     ! of the cell, by symmetry
@@ -212,8 +211,8 @@ contains
 
     ! The velocity of the mass centre in the axes of the aircraft, the
     ! drag of the fuselage, and the thrust at the height of the engine
-    forward       = cosine(attitude) * along + sine(attitude) * rise
-    upward        = cosine(attitude) * rise - sine(attitude) * along
+    forward       = cosine(attitude) * advance + sine(attitude) * rise
+    upward        = cosine(attitude) * rise - sine(attitude) * advance
     airspeed      = root(forward ** 2 + upward ** 2)
     total_forward = thrust - half_air * fuselage_drag * airspeed * forward
     total_upward  = -half_air * fuselage_drag * airspeed * upward
@@ -272,28 +271,28 @@ contains
   ! smooth between them.
   !=====================================================================!
 
-  pure function section(stations, along) result(place)
+  pure function section(stations, fraction) result(place)
 
-    real(dp), intent(in) :: stations(:, :), along
+    real(dp), intent(in) :: stations(:, :), fraction
     real(dp)             :: place(3, 2), work(3, 3), knot(4)
     integer              :: num_cells, cell
 
     line: if (size(stations, 2) == 2) then
 
        place(:, 2) = stations(:, 2) - stations(:, 1)
-       place(:, 1) = stations(:, 1) + along * place(:, 2)
+       place(:, 1) = stations(:, 1) + fraction * place(:, 2)
        return
 
     end if line
 
     num_cells = size(stations, 2) - 2
-    cell      = min(int(along * num_cells), num_cells - 1)
+    cell      = min(int(fraction * num_cells), num_cells - 1)
     knot      = max(0.0_dp, min(1.0_dp, real([cell - 1, cell, cell + 1, cell + 2], dp) / num_cells))
     work      = stations(:, cell + 1:cell + 3)
 
-    work(:, 1)  = work(:, 1) + (along - knot(1)) / (knot(3) - knot(1)) * (work(:, 2) - work(:, 1))
-    work(:, 2)  = work(:, 2) + (along - knot(2)) / (knot(4) - knot(2)) * (work(:, 3) - work(:, 2))
-    place(:, 1) = work(:, 1) + (along - knot(2)) / (knot(3) - knot(2)) * (work(:, 2) - work(:, 1))
+    work(:, 1)  = work(:, 1) + (fraction - knot(1)) / (knot(3) - knot(1)) * (work(:, 2) - work(:, 1))
+    work(:, 2)  = work(:, 2) + (fraction - knot(2)) / (knot(4) - knot(2)) * (work(:, 3) - work(:, 2))
+    place(:, 1) = work(:, 1) + (fraction - knot(2)) / (knot(3) - knot(2)) * (work(:, 2) - work(:, 1))
     place(:, 2) = 2 * (work(:, 2) - work(:, 1)) / (knot(3) - knot(2))
 
   end function section

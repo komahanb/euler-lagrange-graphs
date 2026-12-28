@@ -65,7 +65,7 @@ program van_der_pol_learner
   real(dp)                 , parameter           :: largest_length  = 3.0_dp                                                      ! the bound on w1 ** 2 + w2 ** 2
   character(len=*)         , parameter           :: learner_name(3) = ['polynomial     ', 'network        ', 'bounded network']   ! as printed
   type(continuous_manifold)                      :: time, design
-  class(manifold)          , allocatable, target :: positive, omega, first
+  class(manifold)          , allocatable, target :: omega, first
   class(field)             , allocatable         :: instant, teacher, teacher_rate, learner, learner_rate, difference
   class(field)             , allocatable         :: objective, law_misfit, fitted, former, solution, amount, rest, bound_multiplier
   class(lagrangian)        , allocatable         :: laws, problem
@@ -84,10 +84,9 @@ program van_der_pol_learner
   reference(:, 3) = [0.01030716487_dp, 0.31507592_dp, 1.7031521_dp, 0.0327832947_dp]
 
   ! The time, and its first instant
-  instant  = time % coordinate('t')
-  positive = time % slice(time % inequality(-instant))
-  omega    = positive % slice(positive % inequality(instant - 6.0_dp))
-  first    = omega % slice(instant)
+  instant = time % coordinate('t')
+  omega   = time % slice(time % inequality(-instant) + time % inequality(instant - 6.0_dp))
+  first   = omega % slice(instant)
 
   allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 12, 5, 0))
 

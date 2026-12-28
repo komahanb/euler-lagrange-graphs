@@ -60,7 +60,7 @@ program airfoil_wake
   real(dp)                 , parameter           :: mobility(2)     = [0.0_dp, 0.5_dp]       ! of the section that is locked, and of the free one
   character(len=*)         , parameter           :: section_name(2) = ['locked', 'free  ']   ! as printed
   type(continuous_manifold)                      :: time, stretch, design
-  class(manifold)          , allocatable, target :: positive, duration, beyond, wake, omega, first, edge, start
+  class(manifold)          , allocatable, target :: duration, wake, omega, first, edge, start
   class(field)             , allocatable         :: instant, share, shed, circulation, plunge, velocity, speed, upwash, inflow
   class(field)             , allocatable         :: objective, solution, amount, multiplier, rest
   class(lagrangian)        , allocatable         :: laws, problem
@@ -73,11 +73,9 @@ program airfoil_wake
 
   ! The time and the wake, their product, its first instant and its edge
   instant  = time % coordinate('t')
-  positive = time % slice(time % inequality(-instant))
-  duration = positive % slice(positive % inequality(instant - 4.0_dp))
+  duration = time % slice(time % inequality(-instant) + time % inequality(instant - 4.0_dp))
   share    = stretch % coordinate('share')
-  beyond   = stretch % slice(stretch % inequality(-share))
-  wake     = beyond % slice(beyond % inequality(share - 1.0_dp))
+  wake     = stretch % slice(stretch % inequality(-share) + stretch % inequality(share - 1.0_dp))
   omega    = duration * wake
   first    = omega % slice(instant)
   edge     = omega % slice(share)

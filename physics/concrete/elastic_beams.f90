@@ -67,8 +67,8 @@ program elastic_beams
   character(len=*)         , parameter           :: beam_name(3)    = ['Rayleigh  ', 'Timoshenko', 'on a hub  ']   ! as printed
   real(dp)                 , parameter           :: design_value(3) = [1.0_dp, 1.0_dp, 3.0_dp]                     ! of the design of each beam
   type(continuous_manifold)                      :: time, space, thickness, design
-  class(manifold)          , allocatable, target :: positive, duration, beyond, span, above, section, plane, material, first, left, right, hub_start
-  class(field)             , allocatable         :: instant, x, y, deflection, velocity, turn, spin, angle, rate, variable, shape, density, work, across
+  class(manifold)          , allocatable, target :: duration, span, section, plane, material, first, left, right, hub_start
+  class(field)             , allocatable         :: instant, x, y, deflection, velocity, turn, spin, angle, rate, variable, shape, density, work, normal_velocity
   class(field)             , allocatable         :: objective, solution, amount, multiplier, rest
   class(lagrangian)        , allocatable         :: laws, problem
   integer                                        :: beam
@@ -81,14 +81,11 @@ program elastic_beams
 
   ! The time, the beam and its section, and their products
   instant   = time % coordinate('t')
-  positive  = time % slice(time % inequality(-instant))
-  duration  = positive % slice(positive % inequality(instant - 2.0_dp))
+  duration  = time % slice(time % inequality(-instant) + time % inequality(instant - 2.0_dp))
   x         = space % coordinate('x')
-  beyond    = space % slice(space % inequality(-x))
-  span      = beyond % slice(beyond % inequality(x - length))
+  span      = space % slice(space % inequality(-x) + space % inequality(x - length))
   y         = thickness % coordinate('y')
-  above     = thickness % slice(thickness % inequality(-y - depth / 2))
-  section   = above % slice(above % inequality(y - depth / 2))
+  section   = thickness % slice(thickness % inequality(-y - depth / 2) + thickness % inequality(y - depth / 2))
   plane     = duration * span
   material  = plane * section
   first     = plane % slice(instant)
@@ -151,8 +148,8 @@ program elastic_beams
      case (3)
 
         ! The velocity across the blade, and along it by the turn of w
-        across = velocity + rate * (radius + x)
-        density = blade_mass * (across * (deflection % derivative(instant) + angle % derivative(instant) * (radius + x)) - across ** 2 / 2.0_dp &
+        normal_velocity = velocity + rate * (radius + x)
+        density = blade_mass * (normal_velocity * (deflection % derivative(instant) + angle % derivative(instant) * (radius + x)) - normal_velocity ** 2 / 2.0_dp &
              & + deflection ** 2 * (rate * angle % derivative(instant) - rate ** 2 / 2.0_dp)) - blade_stiffness * deflection % derivative(x, x) ** 2 / 2.0_dp &
              & + (variable * (rate * angle % derivative(instant) - rate ** 2 / 2.0_dp) - spring * angle ** 2 / 2.0_dp &
              & + 5.0_dp * sine(half_turn / 2 * instant) ** 2 * angle) / length
@@ -169,14 +166,14 @@ program elastic_beams
      end select statement
 
      ! The guess of a beam on its supports, and the objective
-     supported: if (beam < 3) then
+     supports: if (beam < 3) then
 
         call rest % add(plane % residual(deflection - shape * cosine(instant)))
         objective = integral(deflection ** 2 / (2 * depth), material)
 
      else
         objective = integral(deflection ** 2 / 2.0_dp, plane)
-     end if supported
+     end if supports
 
      problem  = objective + laws
      solution = problem % unknowns()

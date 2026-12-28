@@ -35,8 +35,8 @@
 ! stress are functions of free fields:
 !
 !      thickness = 0.5 + exp(extra),
-!      stress / limit = 1 - exp(above) on one face,
-!      stress / limit = 1 - exp(below) on the other.
+!      stress / limit = 1 - exp(upper_reserve) on one face,
+!      stress / limit = 1 - exp(lower_reserve) on the other.
 !
 ! The three fields are the logarithms of the distances from the bounds.
 ! A margin times their integral is taken off the mass, and is lowered
@@ -91,9 +91,9 @@ program rotor_blade
   real(dp)                 , parameter           :: margin(5)       = [1.0_dp, 0.3_dp, 0.1_dp, 0.03_dp, 0.01_dp]   ! of its bounds
   real(dp)                 , parameter           :: least_mass      = 4.1699_dp                                    ! the reference, in kg
   type(continuous_manifold)                      :: space, design
-  class(manifold)          , allocatable, target :: beyond, span, hub, tip
+  class(manifold)          , allocatable, target :: span, hub, tip
   class(field)             , allocatable         :: radius, place, tension, deflection, slope, moment, shear, thrust_sum, power_sum, pitch, peak
-  class(field)             , allocatable         :: thickness, weight, angle, lift, pulled, bent, extra, above, below
+  class(field)             , allocatable         :: thickness, weight, angle, lift, pulled, bent, extra, upper_reserve, lower_reserve
   class(field)             , allocatable         :: mass, objective, solution, rest, former
   class(lagrangian)        , allocatable         :: laws, problem
   character(len=1)                               :: number                                                         ! of the design, in its name
@@ -102,8 +102,7 @@ program rotor_blade
 
   ! The blade, and its two ends
   radius = space % coordinate('r')
-  beyond = space % slice(space % inequality(hub_radius - radius))
-  span   = beyond % slice(beyond % inequality(radius - tip_radius))
+  span   = space % slice(space % inequality(hub_radius - radius) + space % inequality(radius - tip_radius))
   hub    = span % slice(radius - hub_radius)
   tip    = span % slice(radius - tip_radius)
   place  = (radius - hub_radius) / length
@@ -122,9 +121,9 @@ program rotor_blade
   pitch      = design % unknown('pitch')
   peak       = design % unknown('peak')
 
-  extra = span % unknown('extra')
-  above = span % unknown('above')
-  below = span % unknown('below')
+  extra         = span % unknown('extra')
+  upper_reserve = span % unknown('upper_reserve')
+  lower_reserve = span % unknown('lower_reserve')
 
   ! The given taper, and then the blade of the least mass
   blades: do blade = 1, 2
@@ -195,11 +194,11 @@ program rotor_blade
      else
 
         ! Both faces within the limit, with the margin lowered in steps
-        call laws % add(span % unknown('lambda_above') * span % residual(1.0_dp - pulled - bent - exponential(above)))
-        call laws % add(span % unknown('lambda_below') * span % residual(1.0_dp - pulled + bent - exponential(below)))
+        call laws % add(span % unknown('lambda_upper_reserve') * span % residual(1.0_dp - pulled - bent - exponential(upper_reserve)))
+        call laws % add(span % unknown('lambda_lower_reserve') * span % residual(1.0_dp - pulled + bent - exponential(lower_reserve)))
 
         allocate(former, source = design % residual(pitch - 0.127_dp) + span % residual(tension - 1.4_dp * (1.0_dp - place ** 2)) &
-             & + span % residual(extra - 1.0_dp + place) + span % residual(above + 1.0_dp) + span % residual(below + 0.7_dp))
+             & + span % residual(extra - 1.0_dp + place) + span % residual(upper_reserve + 1.0_dp) + span % residual(lower_reserve + 0.7_dp))
 
         margins: do level = 1, size(margin)
 
@@ -207,7 +206,7 @@ program rotor_blade
 
            deallocate(problem, solution)
 
-           objective = integral(weight - margin(level) * (extra + above + below), span)
+           objective = integral(weight - margin(level) * (extra + upper_reserve + lower_reserve), span)
            problem   = objective + laws
            solution  = problem % unknowns()
            call problem % minimize(solution, guess = former)
@@ -222,7 +221,7 @@ program rotor_blade
 
         ! How far the stress of a face is from its field
         deallocate(objective)
-        objective            = integral((1.0_dp - pulled - bent - exponential(above)) ** 8 / length, span)
+        objective            = integral((1.0_dp - pulled - bent - exponential(upper_reserve)) ** 8 / length, span)
         rest                 = objective % value(solution)
         stationary_values(2) = sum(rest % values()) ** 0.125_dp
         print '(a, f9.6, a, es9.2)', ' the mass over the least', stationary_values(1) / least_mass, '   the stress from its field, over the limit', stationary_values(2)

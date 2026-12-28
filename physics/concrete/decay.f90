@@ -25,7 +25,7 @@ program decay
   implicit none
 
   type(continuous_manifold), target              :: time, design, space
-  class(manifold)          , allocatable, target :: positive, omega, first, points, half, breadth, plate, factor, last, ends, empty, start
+  class(manifold)          , allocatable, target :: omega, first, points, half, breadth, plate, factor, last, ends, empty, start
   class(field)             , allocatable         :: instant, u, decay_rate, lambda, nu, kappa, objective, solution, amount, action, guess, length, one, height, support, area
   class(lagrangian)        , allocatable         :: problem, nodal_problem, bounded_problem
   type(newton)                                   :: solver
@@ -37,10 +37,9 @@ program decay
   allocate(gmres :: solver % solver)
 
   ! The line of time from 0 to 1, and its first instant
-  instant  = time % coordinate('t')
-  positive = time % slice(time % inequality(-instant))
-  omega    = positive % slice(positive % inequality(instant - 1.0_dp))
-  first    = omega % slice(instant)
+  instant = time % coordinate('t')
+  omega   = time % slice(time % inequality(-instant) + time % inequality(instant - 1.0_dp))
+  first   = omega % slice(instant)
 
   ! The unknowns: the state, the design, and a multiplier for each law
   u          = omega % unknown('u')
@@ -180,8 +179,7 @@ program decay
   ! the line of the place x is two, and that of their product is two
   length     = space % coordinate('x')
   one        = 0.0_dp * instant + 1.0_dp
-  half       = space % slice(space % inequality(-length))
-  breadth    = half % slice(half % inequality(length - 2.0_dp))
+  breadth    = space % slice(space % inequality(-length) + space % inequality(length - 2.0_dp))
   plate      = omega * breadth
   factor     = plate / breadth
   measure(1) = breadth % inner_product(one, one)
@@ -209,7 +207,8 @@ program decay
   half       = omega % slice(omega % inequality(instant - 2.0_dp) + omega % inequality(instant - 1.0_dp))
   ends       = half % boundary()
   measure(2) = ends % inner_product(guess, one)
-  ends       = positive % boundary()
+  half       = time % slice(time % inequality(-instant))
+  ends       = half % boundary()
   measure(3) = ends % inner_product(one, one)
 
   if (maxval(abs(measure - [0.5_dp, 0.5_dp, -1.0_dp])) > 1.0e-14_dp) error stop ' FAIL : the boundary of a line'
@@ -246,7 +245,7 @@ program decay
   ! The decay from -1 below an upper bound: a force k holds u at -1/2,
   ! and is zero below it. So k is the larger of 0 and k + u + 1/2, and
   ! u reaches the bound at log(2)
-  half    = positive % slice(positive % inequality(instant - 2.0_dp))
+  half    = time % slice(time % inequality(-instant) + time % inequality(instant - 2.0_dp))
   start   = half % slice(instant)
   height  = half % unknown('u')
   support = half % unknown('k')
