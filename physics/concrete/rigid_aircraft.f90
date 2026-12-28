@@ -1,34 +1,45 @@
 !=====================================================================!
-! The flight of a rigid aircraft in the vertical plane. The aircraft is
-! a light one of 611 kg, with a wing, a tailplane, a fin and a
-! fuselage, and the numbers are those of the first library.
+! The flight of a rigid aircraft in space. The aircraft is a light one
+! of 611 kg, with a wing, a tailplane, a fin and a fuselage, and the
+! numbers are those of the first library.
+!
+! Its motion has six coordinates: the place of the mass centre forward,
+! to the side and up, and the roll, the pitch and the yaw. The yaw turns
+! first and the roll last. A positive pitch lifts the nose, and a
+! positive yaw turns it to port.
 !
 ! The air's load is a sum over strips of the three surfaces. A strip
-! moves at the velocity of its own point, so the damping of the pitch
-! follows. Its lift has the angle of attack and the deflection of the
-! elevator, and its drag grows with the square of the lift. The air
-! along the span does no work on it, so its speed is that of the air
-! along the chord and along the normal.
+! moves at the velocity of its own point, so the damping of the three
+! rotations follows. Its lift has the angle of attack and the deflection
+! of its control: the ailerons on the wing, the elevator on the
+! tailplane and the rudder on the fin. Its drag grows with the square of
+! the lift. The air along the span does no work on it, so its speed is
+! that of the air along the chord and along the normal.
 !
-! The density of the action, for a unit of mass, is the kinetic energy
-! less the potential energy, and the load is added to its partials. The
-! same load states the trim: at the start nothing accelerates, which
-! fixes the pitch, the elevator and the thrust. There are three cases:
+! The multipliers of the six laws are the rates of a virtual motion. The
+! power of every load in that motion is one sum, and its partial in a
+! multiplier is the load of that coordinate, so no force is turned to
+! the ground. The law of a coordinate is the partial of the kinetic
+! energy and that load, for a unit of mass. The same power states the
+! trim: at the start nothing accelerates, which fixes the pitch, the
+! elevator and the thrust. There are three cases:
 !
 !      1  the trim at 50 m/s, and the derivative of its thrust;
 !      2  the same with the speed free, so the least thrust;
-!      3  the flight of 4 s from the trim at 50 m/s, where the elevator
-!         moves by 0.02 sin(pi t)^2 in the first second.
+!      3  the flight of 4 s from the trim at 50 m/s. In the first second
+!         the elevator moves by 0.02 sin(pi t)^2, and the ailerons and
+!         the rudder by 0.05 sin(pi t)^2.
 !
-! The objective of the last is the integral of the square of the climb
-! by 2. Its derivative in the speed passes through the trim, since the
-! trim and the flight are in one Lagrangian. A missing acceleration
-! along the flight costs the mass times as much thrust, so the guess of
-! its price is minus the mass.
+! The objective of the last is the integral, by 2, of the square of the
+! climb and of the square of the path to the side. Its
+! derivative in the speed passes through the trim, since the trim and
+! the flight are in one Lagrangian. A missing acceleration along the
+! flight costs the mass times as much thrust, so the guess of its
+! multiplier is minus the mass.
 !
-! The references are a separate computation, by a method of Runge and
-! Kutta of order 8. The first library has the trim -8.98999e-3 rad,
-! 5.014535e-2 rad and 732.28302 N.
+! The references are a separate computation by the laws of Newton and
+! Euler, by a method of Runge and Kutta of order 8. The first library
+! has the trim -8.98999e-3 rad, 5.014535e-2 rad and 732.28302 N.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -44,29 +55,32 @@ program rigid_aircraft
 
   implicit none
 
-  real(dp)                 , parameter           :: half_turn        = acos(-1.0_dp)                                                        ! pi
-  real(dp)                 , parameter           :: final_time       = 4.0_dp                                                               ! of the flight, in s
-  real(dp)                 , parameter           :: initial_speed    = 50.0_dp                                                              ! in m/s
-  real(dp)                 , parameter           :: gravity          = 9.81_dp                                                              ! in m/s^2
-  real(dp)                 , parameter           :: mass             = 611.480249761943_dp                                                  ! of the skins and of the engine, the pilot and the fuel, in kg
-  real(dp)                 , parameter           :: mass_centre(3)   = [-0.29729950724942_dp, 0.0_dp, 0.03564277027484_dp]                  ! in m, forward, to port and up
-  real(dp)                 , parameter           :: pitch_inertia    = 1528.208150845291_dp / mass                                          ! about the centre of mass, for a unit of mass
-  real(dp)                 , parameter           :: half_air         = 1.225_dp / (2 * mass)                                                ! half the density of the air, for a unit of mass
-  real(dp)                 , parameter           :: profile_drag     = 0.01_dp                                                              ! of every section
-  real(dp)                 , parameter           :: fuselage_drag    = 0.25_dp                                                              ! its area, in m^2
-  real(dp)                 , parameter           :: aspect_ratio(3)  = [7.733938447152497_dp, 4.435391063432676_dp, 1.551113360323887_dp]   ! of the wing, the tailplane and the fin
-  real(dp)                 , parameter           :: section_angle(3) = [0.035_dp, 0.0_dp, 0.0_dp]                                           ! at which the lift is zero, with its sign changed
-  real(dp)                 , parameter           :: effectiveness(3) = [0.0_dp, 0.5_dp, 0.0_dp]                                             ! of the elevator, on the lift of each
-  character(len=*)         , parameter           :: case_name(3)     = ['trim at 50 m/s', 'least thrust  ', 'flight        ']               ! as printed
-  real(dp)                 , parameter           :: tolerance        = 1.0e-8_dp                                                            ! of each number, relative
+  real(dp)                 , parameter           :: half_turn          = acos(-1.0_dp)                                                                             ! pi
+  real(dp)                 , parameter           :: final_time         = 4.0_dp                                                                                    ! of the flight, in s
+  real(dp)                 , parameter           :: initial_speed      = 50.0_dp                                                                                   ! in m/s
+  real(dp)                 , parameter           :: gravity            = 9.81_dp                                                                                   ! in m/s^2
+  real(dp)                 , parameter           :: mass               = 611.480249761943_dp                                                                       ! of the skins and of the engine, the pilot and the fuel, in kg
+  real(dp)                 , parameter           :: engine_place(3)    = [1.3_dp, 0.0_dp, 0.0_dp]                                                                  ! in m, forward, to port and up
+  real(dp)                 , parameter           :: mass_centre(3)     = [-0.29729950724942_dp, 0.0_dp, 0.03564277027484_dp]                                       ! in m, forward, to port and up
+  real(dp)                 , parameter           :: inertia(4)         = [918.49737398236_dp, 1528.208150845291_dp, 2396.1130161215_dp, 66.7355737219_dp] / mass   ! about the axes forward, to port and up, and the product of the first and the last, for a unit of mass
+  real(dp)                 , parameter           :: half_air           = 1.225_dp / (2 * mass)                                                                     ! half the density of the air, for a unit of mass
+  real(dp)                 , parameter           :: profile_drag       = 0.01_dp                                                                                   ! of every section
+  real(dp)                 , parameter           :: fuselage_drag      = 0.25_dp                                                                                   ! its area, in m^2
+  real(dp)                 , parameter           :: aspect_ratio(3)    = [7.733938447152497_dp, 4.435391063432676_dp, 1.551113360323887_dp]                        ! of the wing, the tailplane and the fin
+  real(dp)                 , parameter           :: section_angle(3)   = [0.035_dp, 0.0_dp, 0.0_dp]                                                                ! at which the lift is zero, with its sign changed
+  real(dp)                 , parameter           :: effectiveness(3)   = [0.15_dp, 0.5_dp, 0.5_dp]                                                                 ! of the ailerons, the elevator and the rudder, on the lift of each
+  character(len=*)         , parameter           :: coordinate_name(6) = ['x     ', 'side  ', 'height', 'roll  ', 'pitch ', 'yaw   ']                              ! of the motion
+  character(len=*)         , parameter           :: case_name(3)       = ['trim at 50 m/s ', 'least thrust   ', 'flight in space']                                 ! as printed
+  real(dp)                 , parameter           :: tolerance          = 1.0e-8_dp                                                                                 ! of each number, relative
   type(continuous_manifold)                      :: time, design
   class(manifold)          , allocatable, target :: omega, first
-  class(field)             , allocatable         :: instant, x, height, pitch, speed, pulse, density, trim_pitch, trim_elevator, trim_thrust
-  class(field)             , allocatable         :: forward_load, upward_load, pitching_load, objective, solution, amount, multiplier, rest
+  class(field)             , allocatable         :: instant, speed, pulse, density, power, trim_pitch, trim_elevator, trim_thrust
+  class(field)             , allocatable         :: objective, solution, amount, multiplier, rest
   class(lagrangian)        , allocatable         :: laws, problem
   real(dp)                                       :: leading(3, 5, 3), trailing(3, 5, 3), reference(2, 3), stationary_values(2)
   integer                                        :: num_stations(3)
-  integer                                        :: item
+  integer                                        :: item, coordinate
+  logical                                        :: is_flying
 
   num_stations = [5, 3, 2]
 
@@ -97,39 +111,46 @@ program rigid_aircraft
   ! speed, and the objective of the flight and its derivative
   reference(:, 1) = [732.283134662_dp, 21.8276726464_dp]
   reference(:, 2) = [489.1134555225_dp, 30.9471738712_dp]
-  reference(:, 3) = [2.039749594081_dp, 0.18128440366_dp]
+  reference(:, 3) = [4.896990735968_dp, 0.31610788505_dp]
 
   ! The line of time, and its first instant
   instant = time % coordinate('t')
   omega   = time % slice(time % inequality(-instant) + time % inequality(instant - final_time))
   first   = omega % slice(instant)
 
-  allocate(omega % basis, source = polynomial(0.0_dp, final_time, 8, 7, 0))
+  allocate(omega % basis, source = polynomial(0.0_dp, final_time, 4, 11, 0))
 
-  ! The unknowns: the motion, the speed at the start, and the trim, with
-  ! the thrust for a unit of mass
-  x             = omega % unknown('x')
-  height        = omega % unknown('height')
-  pitch         = omega % unknown('pitch')
+  ! The numbers: the speed at the start, and the trim, with the thrust
+  ! for a unit of mass
   speed         = design % unknown('speed')
   trim_pitch    = design % unknown('trim_pitch')
   trim_elevator = design % unknown('trim_elevator')
   trim_thrust   = design % unknown('trim_thrust')
+  pulse         = (1.0_dp - heaviside(instant - 1.0_dp)) * sine(half_turn * instant) ** 2
 
-  density = (x % derivative(instant) ** 2 + height % derivative(instant) ** 2 + pitch_inertia * pitch % derivative(instant) ** 2) / 2.0_dp - gravity * height
-  pulse   = 0.02_dp * (1.0_dp - heaviside(instant - 1.0_dp)) * sine(half_turn * instant) ** 2
+  ! The kinetic energy for a unit of mass
+  is_flying = .true.
+  density   = inertia(4) * component(4, .false.) * component(6, .false.)
+
+  energies: do item = 1, 3
+
+     call density % add(rate(trim(coordinate_name(item)), .false.) ** 2 / 2.0_dp)
+     call density % add(inertia(item) / 2.0_dp * component(item + 3, .false.) ** 2)
+
+  end do energies
 
   cases: do item = 1, 3
 
-     if (allocated(laws)) deallocate(laws, rest, objective, problem, solution)
+     if (allocated(laws)) deallocate(laws, rest, objective, problem, solution, power)
 
      ! The trim: nothing accelerates at the start
-     call add_load(speed, 0.0_dp * speed, trim_pitch, 0.0_dp * speed, trim_elevator, trim_thrust)
-     laws = design % unknown('forward_price') * design % residual(forward_load) &
-          & + design % unknown('upward_price') * design % residual(upward_load - gravity) &
-          & + design % unknown('pitching_price') * design % residual(pitching_load)
-     rest = design % residual(speed - merge(30.0_dp, initial_speed, item == 2)) + design % residual(trim_thrust - 1.2_dp) &
-          & + design % residual(design % unknown('forward_price') + mass)
+     is_flying = .false.
+     power     = virtual_power(0.0_dp * speed, trim_elevator, 0.0_dp * speed)
+     laws      = design % unknown('kappa_x') * design % residual(power % partial(design % unknown('kappa_x'))) &
+          &    + design % unknown('kappa_height') * design % residual(power % partial(design % unknown('kappa_height'))) &
+          &    + design % unknown('kappa_pitch') * design % residual(power % partial(design % unknown('kappa_pitch')))
+     rest      = design % residual(speed - merge(30.0_dp, initial_speed, item == 2)) + design % residual(trim_thrust - 1.2_dp) &
+          &    + design % residual(design % unknown('kappa_x') + mass)
 
      if (item /= 2) call laws % add(design % unknown('kappa') * design % residual(speed - initial_speed))
 
@@ -138,12 +159,16 @@ program rigid_aircraft
         objective = integral(mass * trim_thrust / final_time, omega)
      else
 
-        call add_load(x % derivative(instant), height % derivative(instant), pitch, pitch % derivative(instant), trim_elevator + pulse, trim_thrust)
-        call add_motion('x', forward_load, 0.0_dp * speed, speed)
-        call add_motion('height', upward_load, 0.0_dp * speed, 0.0_dp * speed)
-        call add_motion('pitch', pitching_load, trim_pitch, 0.0_dp * speed)
-        call rest % add(omega % residual(x - initial_speed * instant))
-        objective = integral(height ** 2 / 2.0_dp, omega)
+        is_flying = .true.
+        deallocate(power)
+        power     = virtual_power(0.05_dp * pulse, trim_elevator + 0.02_dp * pulse, 0.05_dp * pulse)
+        objective = integral((omega % unknown('height') ** 2 + omega % unknown('side') ** 2) / 2.0_dp, omega)
+
+        coordinates: do coordinate = 1, 6
+           call add_motion(trim(coordinate_name(coordinate)))
+        end do coordinates
+
+        call rest % add(omega % residual(omega % unknown('x') - initial_speed * instant))
 
      end if motion
 
@@ -172,56 +197,157 @@ contains
 
   !=====================================================================!
   ! Adds the law of one coordinate of the motion, the partial of the
-  ! action with its load, and its two values at the first instant.
+  ! kinetic energy with its load, and its start from the trim.
   !=====================================================================!
 
-  impure subroutine add_motion(name, load, start, rate)
+  impure subroutine add_motion(name)
 
     character(len=*), intent(in)  :: name
-    class(field)    , intent(in)  :: load, start, rate
-    class(field)    , allocatable :: place
+    class(field)    , allocatable :: state, load, start, start_rate
 
-    place = omega % unknown(name)
-    call laws % add(omega % unknown('lambda_' // name) * omega % residual(density % partial(place) + load) &
-         & + first % unknown('nu_' // name) * first % residual(place - start) &
-         & + first % unknown('mu_' // name) * first % residual(place % derivative(instant) - rate))
+    state      = omega % unknown(name)
+    load       = power % partial(rate(name, .true.))
+    is_flying  = .false.
+    start      = angle(name)
+    start_rate = rate(name, .false.)
+    is_flying  = .true.
+
+    call laws % add(omega % unknown('lambda_' // name) * omega % residual(density % partial(state) + load) &
+         & + first % unknown('nu_' // name) * first % residual(state - start) &
+         & + first % unknown('mu_' // name) * first % residual(state % derivative(instant) - start_rate))
 
   end subroutine add_motion
 
   !=====================================================================!
-  ! The load of the air and of the engine for a unit of mass: forward
-  ! and upward on the ground, and the moment that lifts the nose. The
-  ! aircraft moves along the ground and rises, at a pitch that turns.
-  ! The wing has two equal halves, of which one is summed twice.
+  ! A coordinate of the motion, in the flight or in the trim.
   !=====================================================================!
 
-  impure subroutine add_load(advance, rise, attitude, turning, elevator, thrust)
+  impure function angle(name) result(amount)
 
-    class(field), intent(in)  :: advance, rise, attitude, turning, elevator, thrust
-    real(dp)    , parameter   :: cell_start(4)   = [0.0_dp, 1.0_dp / 3, 0.0_dp, 0.0_dp]                 ! on the span of its surface, from 0 to 1
-    real(dp)    , parameter   :: cell_length(4)  = [1.0_dp / 3, 1.0_dp / 6, 1.0_dp, 1.0_dp]             ! on the same span
-    real(dp)    , parameter   :: num_equals(4)   = [2.0_dp, 2.0_dp, 1.0_dp, 1.0_dp]                     ! of the cell, by symmetry
-    real(dp)    , parameter   :: gauss_point(3)  = 0.5_dp + sqrt(0.15_dp) * [-1.0_dp, 0.0_dp, 1.0_dp]   ! of a cell
-    real(dp)    , parameter   :: gauss_weight(3) = [5.0_dp, 8.0_dp, 5.0_dp] / 18                        ! of a cell
-    class(field), allocatable :: forward, upward, airspeed, chordwise, normalwise, lift, drag, strip_forward, strip_upward, total_forward, total_upward
-    real(dp)                  :: front(3, 2), back(3, 2), arm(3), span(3), chord(3), normal(3), scale
-    integer                   :: cell, node, surface
+    character(len=*), intent(in)  :: name
+    class(field)    , allocatable :: amount
 
-    if (allocated(forward_load)) deallocate(forward_load, upward_load, pitching_load)
+    values: if (is_flying) then
+       amount = omega % unknown(name)
+    else if (name == 'pitch') then
+       amount = trim_pitch
+    else
+       amount = 0.0_dp * speed
+    end if values
 
-    ! The velocity of the mass centre in the axes of the aircraft, the
-    ! drag of the fuselage, and the thrust at the height of the engine
-    forward       = cosine(attitude) * advance + sine(attitude) * rise
-    upward        = cosine(attitude) * rise - sine(attitude) * advance
-    airspeed      = root(forward ** 2 + upward ** 2)
-    total_forward = thrust - half_air * fuselage_drag * airspeed * forward
-    total_upward  = -half_air * fuselage_drag * airspeed * upward
-    pitching_load = mass_centre(3) * thrust
+  end function angle
 
-    ! Two cells on the half of the wing, and one on each other surface
-    cells: do cell = 1, 4
+  !=====================================================================!
+  ! The rate of a coordinate, in the flight or in the trim. That of the
+  ! virtual motion is the multiplier of the law of the coordinate.
+  !=====================================================================!
 
-       surface = max(1, cell - 1)
+  impure function rate(name, is_virtual) result(amount)
+
+    character(len=*), intent(in)  :: name
+    logical         , intent(in)  :: is_virtual
+    class(field)    , allocatable :: amount, state
+
+    values: if (is_virtual .and. is_flying) then
+       amount = omega % unknown('lambda_' // name)
+    else if (is_virtual) then
+       amount = design % unknown('kappa_' // name)
+    else if (is_flying) then
+
+       state  = omega % unknown(name)
+       amount = state % derivative(instant)
+
+    else
+       amount = merge(1.0_dp, 0.0_dp, name == 'x') * speed
+    end if values
+
+  end function rate
+
+  !=====================================================================!
+  ! A component of the motion in the axes of the aircraft: the velocity
+  ! of the mass centre forward, to port and up, and then the rotation
+  ! about the same three axes.
+  !=====================================================================!
+
+  impure function component(item, is_virtual) result(amount)
+
+    integer     , intent(in)  :: item
+    logical     , intent(in)  :: is_virtual
+    class(field), allocatable :: amount, advance, level, rise
+
+    ! Forward and to the side after the yaw
+    advance = cosine(angle('yaw')) * rate('x', is_virtual) + sine(angle('yaw')) * rate('side', is_virtual)
+    level   = cosine(angle('yaw')) * rate('side', is_virtual) - sine(angle('yaw')) * rate('x', is_virtual)
+    rise    = cosine(angle('pitch')) * rate('height', is_virtual) - sine(angle('pitch')) * advance
+
+    axes: select case (item)
+    case (1)
+       amount = cosine(angle('pitch')) * advance + sine(angle('pitch')) * rate('height', is_virtual)
+    case (2)
+       amount = cosine(angle('roll')) * level + sine(angle('roll')) * rise
+    case (3)
+       amount = cosine(angle('roll')) * rise - sine(angle('roll')) * level
+    case (4)
+       amount = rate('roll', is_virtual) + sine(angle('pitch')) * rate('yaw', is_virtual)
+    case (5)
+       amount = sine(angle('roll')) * cosine(angle('pitch')) * rate('yaw', is_virtual) - cosine(angle('roll')) * rate('pitch', is_virtual)
+    case (6)
+       amount = cosine(angle('roll')) * cosine(angle('pitch')) * rate('yaw', is_virtual) + sine(angle('roll')) * rate('pitch', is_virtual)
+    end select axes
+
+  end function component
+
+  !=====================================================================!
+  ! The velocity along a direction of a point at an arm from the mass
+  ! centre.
+  !=====================================================================!
+
+  impure function velocity(arm, direction, is_virtual) result(total)
+
+    real(dp)    , intent(in)  :: arm(3), direction(3)
+    logical     , intent(in)  :: is_virtual
+    class(field), allocatable :: total
+    real(dp)                  :: factor(6)
+    integer                   :: item
+
+    factor = [direction, cross(arm, direction)]
+    total  = factor(1) * component(1, is_virtual)
+
+    others: do item = 2, 6
+       if (abs(factor(item)) > 0.0_dp) call total % add(factor(item) * component(item, is_virtual))
+    end do others
+
+  end function velocity
+
+  !=====================================================================!
+  ! The power of the air, the engine and the weight in the virtual
+  ! motion, for a unit of mass, by the angles of the three controls.
+  !=====================================================================!
+
+  impure function virtual_power(ailerons, elevator, rudder) result(total)
+
+    class(field), intent(in)  :: ailerons, elevator, rudder
+    real(dp)    , parameter   :: cell_start(6)   = [0.0_dp, 1.0_dp / 3, 0.5_dp, 2.0_dp / 3, 0.0_dp, 0.0_dp]           ! on the span of its surface, from 0 to 1
+    real(dp)    , parameter   :: cell_length(6)  = [1.0_dp / 3, 1.0_dp / 6, 1.0_dp / 6, 1.0_dp / 3, 1.0_dp, 1.0_dp]   ! on the same span
+    real(dp)    , parameter   :: gauss_point(3)  = 0.5_dp + sqrt(0.15_dp) * [-1.0_dp, 0.0_dp, 1.0_dp]                 ! of a cell
+    real(dp)    , parameter   :: gauss_weight(3) = [5.0_dp, 8.0_dp, 5.0_dp] / 18                                      ! of a cell
+    class(field), allocatable :: total, airspeed, chordwise, normalwise, virtual_chordwise, virtual_normalwise, lift, drag
+    real(dp)                  :: front(3, 2), back(3, 2), arm(3), span(3), chord(3), normal(3), scale, slope
+    integer                   :: cell, node, surface, item
+
+    ! The thrust at the engine, the weight, and the drag of the fuselage
+    total    = trim_thrust * velocity(engine_place - mass_centre, [1.0_dp, 0.0_dp, 0.0_dp], .true.) - gravity * rate('height', .true.)
+    airspeed = root(rate('x', .false.) ** 2 + rate('side', .false.) ** 2 + rate('height', .false.) ** 2)
+
+    directions: do item = 1, 3
+       call total % add(-half_air * fuselage_drag * airspeed * rate(trim(coordinate_name(item)), .false.) * rate(trim(coordinate_name(item)), .true.))
+    end do directions
+
+    ! Four cells on the wing, and one on each other surface
+    cells: do cell = 1, 6
+
+       surface = max(1, cell - 3)
+       slope   = 2 * half_turn / (1.0_dp + 2 / aspect_ratio(surface))
 
        strips: do node = 1, 3
 
@@ -232,38 +358,39 @@ contains
           arm    = 0.75_dp * front(:, 1) + 0.25_dp * back(:, 1) - mass_centre
           span   = 0.75_dp * front(:, 2) + 0.25_dp * back(:, 2)
           chord  = back(:, 1) - front(:, 1)
-          scale  = half_air * norm2(chord) * norm2(span) * num_equals(cell) * cell_length(cell) * gauss_weight(node)
+          scale  = half_air * norm2(chord) * norm2(span) * cell_length(cell) * gauss_weight(node)
           span   = span / norm2(span)
           normal = cross(span, chord)
           normal = normal / norm2(normal)
           chord  = cross(normal, span)
 
-          ! The velocity of its point, along the chord and the normal
-          chordwise  = chord(1) * (forward - arm(3) * turning) + chord(3) * (upward + arm(1) * turning)
-          normalwise = normal(1) * (forward - arm(3) * turning) + normal(3) * (upward + arm(1) * turning)
-
           if (allocated(airspeed)) deallocate(airspeed)
+          if (allocated(lift))     deallocate(lift, drag, chordwise, normalwise, virtual_chordwise, virtual_normalwise)
 
-          airspeed = root(chordwise ** 2 + normalwise ** 2)
+          ! The velocity of its point, along the chord and the normal
+          chordwise          = velocity(arm, chord, .false.)
+          normalwise         = velocity(arm, normal, .false.)
+          virtual_chordwise  = velocity(arm, chord, .true.)
+          virtual_normalwise = velocity(arm, normal, .true.)
+          airspeed           = root(chordwise ** 2 + normalwise ** 2)
 
-          ! The coefficients, and the force at a right angle to the
-          ! velocity and against it
-          lift          = 2 * half_turn / (1.0_dp + 2 / aspect_ratio(surface)) * (section_angle(surface) + effectiveness(surface) * elevator - normalwise / airspeed)
-          drag          = profile_drag + lift ** 2 / (0.8_dp * half_turn * aspect_ratio(surface))
-          strip_forward = scale * airspeed * (lift * (chord(1) * normalwise - normal(1) * chordwise) - drag * (chord(1) * chordwise + normal(1) * normalwise))
-          strip_upward  = scale * airspeed * (lift * (chord(3) * normalwise - normal(3) * chordwise) - drag * (chord(3) * chordwise + normal(3) * normalwise))
-          call total_forward % add(strip_forward)
-          call total_upward % add(strip_upward)
-          call pitching_load % add(arm(1) * strip_upward - arm(3) * strip_forward)
+          ! The coefficients of the lift and of the drag
+          lift = slope * (section_angle(surface) - normalwise / airspeed)
+
+          if (surface == 1) call lift % add(slope * effectiveness(surface) * sign(1.0_dp, arm(2)) * ailerons)
+          if (surface == 2) call lift % add(slope * effectiveness(surface) * elevator)
+          if (surface == 3) call lift % add(slope * effectiveness(surface) * rudder)
+
+          drag = profile_drag + lift ** 2 / (0.8_dp * half_turn * aspect_ratio(surface))
+
+          ! The lift is normal to the velocity, and the drag against it
+          call total % add(scale * airspeed * (lift * (normalwise * virtual_chordwise - chordwise * virtual_normalwise) &
+               & - drag * (chordwise * virtual_chordwise + normalwise * virtual_normalwise)))
 
        end do strips
     end do cells
 
-    ! From the axes of the aircraft to those of the ground
-    forward_load = cosine(attitude) * total_forward - sine(attitude) * total_upward
-    upward_load  = sine(attitude) * total_forward + cosine(attitude) * total_upward
-
-  end subroutine add_load
+  end function virtual_power
 
   !=====================================================================!
   ! A point of an edge and its derivative along the span: a line through
