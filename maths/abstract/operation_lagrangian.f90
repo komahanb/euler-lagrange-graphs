@@ -426,7 +426,9 @@ contains
   ! Adds to the Lagrangian. The sum of two Lagrangians is their
   ! assembly: the objectives are added, and the laws of both apply. A
   ! field that both read is one field. Any other field is added to the
-  ! objective. An empty Lagrangian takes the manifold of what is added.
+  ! objective. The order of the statement does not matter: a Lagrangian
+  ! has the manifold of its objective, and that of its first law until
+  ! it has one.
   !=====================================================================!
 
   impure subroutine lagrangian_add(this, other)
@@ -465,7 +467,10 @@ contains
     objectives: if (allocated(this % objective)) then
        call this % objective % add(objective)
     else
+
        allocate(this % objective, source = objective)
+       this % manifold => objective % manifold
+
     end if objectives
 
   end subroutine add_objective
@@ -649,14 +654,14 @@ contains
     if (is_restriction)       problem % constraints = this % constraints % restriction(omega)
     if (.not. is_restriction) problem % constraints = this % constraints % prolongation(omega)
 
-    problem % manifold => omega
-
     objective: if (allocated(this % objective)) then
 
        if (is_restriction)       call problem % add(this % objective % restriction(omega))
        if (.not. is_restriction) call problem % add(this % objective % prolongation(omega))
 
     end if objective
+
+    problem % manifold => omega
 
     call move_alloc(problem, mapped)
 
