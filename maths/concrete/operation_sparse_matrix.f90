@@ -338,7 +338,7 @@ contains
     class(sparse_matrix), intent(inout) :: this
     logical             , intent(out)   :: singular
     integer             , allocatable   :: place(:)   ! the pivot of each row, zero before it has one
-    integer                             :: stack(this % num_rows), next(this % num_rows), reached(this % num_rows)
+    integer                             :: stack(this % num_rows), next(this % num_rows), last(this % num_rows), reached(this % num_rows)
     integer                             :: mark(this % num_rows)
     real(dp)                            :: column_values(this % num_rows), largest, size_of_column
     integer                             :: item, entry, row, column, top, depth, num_lower, num_upper, pivot_row
@@ -393,12 +393,13 @@ contains
           stack(1)       = this % row(entry)
           mark(stack(1)) = item
           next(1)        = start_of(stack(1))
+          last(1)        = finish_of(stack(1))
 
           descent: do while (depth > 0)
 
              row = 0
 
-             children: do while (next(depth) <= finish_of(stack(depth)))
+             children: do while (next(depth) <= last(depth))
 
                 row         = this % lower_row(next(depth))
                 next(depth) = next(depth) + 1
@@ -415,6 +416,7 @@ contains
                 stack(depth) = row
                 mark(row)    = item
                 next(depth)  = start_of(row)
+                last(depth)  = finish_of(row)
 
              else
 
