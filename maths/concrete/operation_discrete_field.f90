@@ -115,15 +115,25 @@ module operation_discrete_field
 contains
 
   !=====================================================================!
-  ! Adds another field to this discrete field.
+  ! Adds another field to this discrete field: point after point. A
+  ! continuous field is restricted onto the points first.
   !=====================================================================!
 
-  impure subroutine discrete_add(this, other)
+  recursive impure subroutine discrete_add(this, other)
 
     class(discrete_field), intent(inout) :: this
     class(field)         , intent(in)    :: other
 
-    error stop 'discrete_add: its body is not written yet; the interface states only its contract'
+    select type (other)
+    class is (discrete_field)
+
+       if (size(this % numbers) /= size(other % numbers)) error stop 'discrete_add: the two fields are on two sets of points'
+
+       this % numbers = this % numbers + other % numbers
+
+    class default
+       call this % add(other % restriction(this % manifold))
+    end select
 
   end subroutine discrete_add
 
@@ -136,7 +146,7 @@ contains
     class(discrete_field), intent(inout) :: this
     real(dp)             , intent(in)    :: factor
 
-    error stop 'discrete_multiply: its body is not written yet; the interface states only its contract'
+    this % numbers = factor * this % numbers
 
   end subroutine discrete_multiply
 
@@ -260,9 +270,7 @@ contains
     class(discrete_field), intent(in)  :: this
     real(dp)             , allocatable :: values(:)
 
-    allocate(values(0))
-
-    error stop 'discrete_values: its body is not written yet; the interface states only its contract'
+    values = this % numbers
 
   end function discrete_values
 

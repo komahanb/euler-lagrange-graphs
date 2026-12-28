@@ -39,9 +39,11 @@ contains
 
              total % assembly = omega % assembly
 
-             associate (first => omega % assembly % line(:size(omega % assembly % coordinate)) % first, &
-                  &     last  => omega % assembly % line(:size(omega % assembly % coordinate)) % last)
-               call total % assembly % add_term(integrand % formula, pack(omega % assembly % coordinate, first == last), pack(first, first == last))
+             if (.not. allocated(total % assembly % coordinate)) allocate(total % assembly % coordinate(0))
+
+             associate (first => omega % assembly % line(:size(total % assembly % coordinate)) % first, &
+                  &     last  => omega % assembly % line(:size(total % assembly % coordinate)) % last)
+               call total % assembly % add_term(integrand % formula, pack(total % assembly % coordinate, first == last), pack(first, first == last))
              end associate
 
           end select

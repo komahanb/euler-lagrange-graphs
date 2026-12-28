@@ -23,8 +23,8 @@
 ! partitioner and the cost model read. It names no hardware.
 !
 ! The Lagrangian, the minimizer and the partitioner name each other (L
-! % minimize(z, M, P)), so they share one module. The body of minimize
-! names the solvers, which name the Lagrangian, so it is in a
+! % minimize(z, M, P, guess)), so they share one module. The body of
+! minimize names the solvers, which name the Lagrangian, so it is in a
 ! submodule, operation_lagrangian_minimization.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
@@ -327,13 +327,20 @@ module operation_lagrangian
      !----------------------------------------------------------------!
      ! Interface for the minimization of L from z, with M and P when
      ! present; its body is in operation_lagrangian_minimization.
+     !
+     ! guess gives the values that the minimization starts from. It is
+     ! a field: the laws that the unknowns meet at the start, as omega
+     ! % residual(u - f), with f a formula or the output of a network;
+     ! or a solution found before, continuous or at points. An unknown
+     ! that the laws do not read keeps its values in z.
      !----------------------------------------------------------------!
 
-     module impure subroutine minimize(this, z, M, P)
+     module impure subroutine minimize(this, z, M, P, guess)
        class(lagrangian) , intent(in)            :: this
        class(field)      , intent(inout), target :: z
        class(minimizer)  , intent(in), optional  :: M
        class(partitioner), intent(in), optional  :: P
+       class(field)      , intent(in), optional  :: guess
      end subroutine minimize
 
      !----------------------------------------------------------------!

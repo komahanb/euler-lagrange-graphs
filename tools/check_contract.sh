@@ -68,7 +68,7 @@ compile maths/concrete operation_lagrangian_partition graph_structure
 compile maths/concrete operation_least_time operation_dense operation_sparse operation_machine \
         operation_sparse_matrix operation_continuous_field
 compile maths/concrete operation_lagrangian_minimization operation_machine operation_least_time \
-        operation_newton operation_minimum_cut
+        operation_newton operation_minimum_cut operation_continuous_field operation_discrete_field operation_sparse_matrix
 echo " PASS : a concretion names no other, except those listed here"
 
 # The main programs and the tests read everything

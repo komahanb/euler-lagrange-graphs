@@ -28,7 +28,7 @@ program mass_on_circle
 
   use iso_fortran_env           , only : dp => real64
   use operation_field           , only : field, manifold
-  use operation_continuous_field, only : continuous_field, continuous_manifold
+  use operation_continuous_field, only : continuous_manifold
   use operation_field_functions , only : integral
   use operation_polynomial      , only : polynomial
   use operation_lagrangian      , only : lagrangian, assignment(=)
@@ -43,9 +43,9 @@ program mass_on_circle
   class(manifold)          , allocatable, target :: positive, omega, first
   class(field)             , allocatable         :: instant, horizontal, height, reaction, gravity, radius, objective, z, amount
   class(field)             , allocatable         :: lambda_horizontal, lambda_height, lambda_circle, nu_horizontal, nu_height, mu_horizontal, mu_height
-  class(field)             , allocatable         :: kappa_gravity, kappa_radius, kinetic, tension, circle
+  class(field)             , allocatable         :: kappa_gravity, kappa_radius, kinetic, tension, circle, rest
   class(lagrangian)        , allocatable         :: body, closure, L
-  integer                                        :: level, item, number_range(2), degree
+  integer                                        :: level, item, degree
   real(dp)                                       :: error(3), slope_error(2, 3), slope(2), perturbation(2), values(1)
 
   ! The line of time, and its first instant
@@ -82,6 +82,10 @@ program mass_on_circle
   circle  = (horizontal ** 2 + height ** 2 - radius ** 2) / 2.0_dp
   closure = tension + lambda_circle * omega % residual(circle % derivative(instant, instant))
 
+  ! The first guess is the mass at rest where it starts, at all times
+  rest = omega % residual(horizontal - given_design(2) * sin(first_angle)) + omega % residual(height + given_design(2) * cos(first_angle)) &
+       & + omega % residual(reaction - given_design(1) * cos(first_angle) / given_design(2))
+
   objective = kinetic + tension
   L         = body + closure + kappa_gravity * design % residual(gravity - given_design(1)) + kappa_radius * design % residual(radius - given_design(2))
 
@@ -103,22 +107,7 @@ program mass_on_circle
         allocate(omega % basis, source = polynomial(0.0_dp, final_time, 4 * 2 ** level, degree, 0))
         z = L % unknowns()
 
-        ! The minimization starts from the mass at rest where it is
-        select type (z)
-        class is (continuous_field)
-
-           number_range                                 = z % assembly % numbers('x(t)')
-           z % numbers(number_range(1):number_range(2)) = given_design(2) * sin(first_angle)
-           z % numbers(number_range(1) + 1:number_range(2):degree - 1) = 0.0_dp
-           number_range                                 = z % assembly % numbers('y(t)')
-           z % numbers(number_range(1):number_range(2)) = -given_design(2) * cos(first_angle)
-           z % numbers(number_range(1) + 1:number_range(2):degree - 1) = 0.0_dp
-           number_range                                 = z % assembly % numbers('m(t)')
-           z % numbers(number_range(1):number_range(2)) = given_design(1) * cos(first_angle) / given_design(2)
-
-        end select
-
-        call L % minimize(z)
+        call L % minimize(z, guess = rest)
 
         amount = objective % value(z)
         values = amount % values()
@@ -140,6 +129,14 @@ program mass_on_circle
           & .and. [error(3), slope_error(:, 3)] > 5.0e-9_dp)) error stop ' FAIL : the orders of the mass on a circle'
 
   end do degrees
+
+  ! From the solution itself the numbers stay as they are
+  amount = L % unknowns()
+  call L % minimize(amount, guess = z)
+  call amount % multiply(-1.0_dp)
+  call amount % add(z)
+
+  if (maxval(abs(amount % values())) > 1.0e-7_dp * maxval(abs(z % values()))) error stop ' FAIL : the guess from a solution'
 
   print '(a)', ' PASS : the mass on a circle by the contract'
 

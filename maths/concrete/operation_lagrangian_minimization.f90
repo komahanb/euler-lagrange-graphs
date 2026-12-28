@@ -30,30 +30,41 @@
 
 submodule (operation_lagrangian) operation_lagrangian_minimization
 
-  use operation_machine    , only : machine
-  use operation_least_time , only : least_time
-  use operation_newton     , only : newton
-  use operation_minimum_cut, only : minimum_cut
+  use operation_machine         , only : machine
+  use operation_least_time      , only : least_time
+  use operation_newton          , only : newton
+  use operation_minimum_cut     , only : minimum_cut
+  use operation_field_functions , only : integral
+  use operation_continuous_field, only : continuous_field
+  use operation_discrete_field  , only : discrete_field
+  use operation_sparse_matrix   , only : sparse_matrix
 
   implicit none
 
 contains
 
   !=====================================================================!
-  ! The minimization of L from z, with M and P when present, and the
-  ! only loop over enrichments: a minimization, then one enrichment,
-  ! for as long as the estimate falls.
+  ! The minimization of L from z, or from guess when present, with M
+  ! and P when present, and the only loop over enrichments: a
+  ! minimization, then one enrichment, for as long as the estimate
+  ! falls.
   !=====================================================================!
 
-  module impure subroutine minimize(this, z, M, P)
+  module impure subroutine minimize(this, z, M, P, guess)
 
-    class(lagrangian) , intent(in)            :: this
-    class(field)      , intent(inout), target :: z
-    class(minimizer)  , intent(in), optional  :: M
-    class(partitioner), intent(in), optional  :: P
-    type(machine)                             :: hardware
-    class(partitioner), allocatable           :: partitioning
-    real(dp)                                  :: previous
+    class(lagrangian)  , intent(in)            :: this
+    class(field)       , intent(inout), target :: z
+    class(minimizer)   , intent(in), optional  :: M
+    class(partitioner) , intent(in), optional  :: P
+    class(field)       , intent(in), optional  :: guess
+    type(machine)                              :: hardware
+    class(partitioner) , allocatable           :: partitioning
+    class(field)       , allocatable           :: distance, start
+    type(sparse_matrix)                        :: matrix
+    real(dp)           , allocatable           :: partial(:)
+    real(dp)                                   :: previous, value
+    integer                                    :: item
+    logical                                    :: singular
 
     ! The partitioner: P, or the minimum cut
     choose_partitioner: if (present(P)) then
@@ -61,6 +72,71 @@ contains
     else
        allocate(minimum_cut :: partitioning)
     end if choose_partitioner
+
+    ! The values that guess gives, on either side: add takes a field of
+    ! the other side onto the manifold of z. As laws, the values are
+    ! those where the integral of half the squares of the equations is
+    ! least. That is quadratic in z, so one step of Newton gives them
+    guessed: if (present(guess)) then
+
+       allocate(start, source = guess)
+
+       select type (guess)
+       class is (residual)
+
+          deallocate(start)
+          allocate(start, source = z)
+
+          select type (z)
+          class is (discrete_field)
+
+             deallocate(start)
+             allocate(start, source = z % prolongation(z % origin % manifold))
+
+          end select
+
+          select type (start)
+          class is (continuous_field)
+
+             allocate(distance, source = start)
+
+             select type (distance)
+             class is (continuous_field)
+
+                deallocate(distance % numbers, distance % assembly % term)
+
+                laws: do item = 1, size(guess % laws)
+
+                   if (guess % laws(item) % inequality) error stop 'minimize: a guess is made of equations'
+
+                   call distance % add(integral(guess % laws(item) % equation ** 2 / 2.0_dp, guess % laws(item) % slice))
+
+                end do laws
+
+                allocate(partial(size(start % numbers)))
+                call distance % assembly % evaluate(start % numbers, value, partial, matrix)
+
+             end select
+
+             unread: do item = 1, size(partial)
+                if (all(matrix % row(:matrix % num_entries) /= item)) call matrix % add([item], [item], reshape([1.0_dp], [1, 1]))
+             end do unread
+
+             call matrix % complete()
+             call matrix % factor(singular)
+
+             if (singular) error stop 'minimize: the guess does not determine every unknown that it reads'
+
+             start % numbers = start % numbers - matrix % solve(partial)
+
+          end select
+
+       end select
+
+       call z % multiply(0.0_dp)
+       call z % add(start)
+
+    end if guessed
 
     previous = huge(1.0_dp)
 

@@ -96,10 +96,10 @@ contains
   !=====================================================================!
   ! Adds another field to this continuous field: the numbers of two
   ! fields of unknowns, or the formulas and the integrals of two
-  ! expressions.
+  ! expressions. A discrete field is prolonged first.
   !=====================================================================!
 
-  impure subroutine continuous_add(this, other)
+  recursive impure subroutine continuous_add(this, other)
 
     class(continuous_field), intent(inout) :: this
     class(field)           , intent(in)    :: other
@@ -129,7 +129,7 @@ contains
           call this % formula % combine(ADDITION, other % formula)
        end if formulas
 
-       integrals: if (.not. allocated(this % assembly % term)) then
+       integrals: if (.not. allocated(this % assembly % coordinate)) then
           this % assembly = other % assembly
        else if (allocated(other % assembly % term)) then
 
@@ -154,9 +154,11 @@ contains
 
        end if integrals
 
+    class is (discrete_field)
+       call this % add(other % prolongation(this % manifold))
     class default
 
-       error stop 'continuous_add: only a continuous field is added to one'
+       error stop 'continuous_add: only a field is added to a continuous one'
 
     end select
 
@@ -175,8 +177,16 @@ contains
 
     call constant % append_number(factor)
 
-    if (allocated(this % numbers))   this % numbers = factor * this % numbers
-    if (this % formula % root /= 0)  call this % formula % combine(MULTIPLICATION, constant)
+    ! A field of numbers has the terms of its Lagrangian besides, which
+    ! are not its own
+    numbered: if (allocated(this % numbers)) then
+
+       this % numbers = factor * this % numbers
+       return
+
+    end if numbered
+
+    if (this % formula % root /= 0) call this % formula % combine(MULTIPLICATION, constant)
     if (.not. allocated(this % assembly % term)) return
 
     terms: do item = 1, size(this % assembly % term)
@@ -352,12 +362,11 @@ contains
 
   impure function continuous_value(this, z) result(value)
 
-    class(continuous_field)  , intent(in)  :: this
-    class(field)             , intent(in)  :: z
-    class(field)             , allocatable :: value
-    type(lagrangian_assembly)              :: assembly
-    real(dp)                               :: number
-    integer                                :: item, num_axes, range(2)
+    class(continuous_field), intent(in)  :: this
+    class(field)           , intent(in)  :: z
+    class(field)           , allocatable :: value
+    real(dp)                             :: number
+    integer                              :: range(2)
 
     allocate(value, mold = this)
     value % manifold => this % manifold
@@ -372,22 +381,13 @@ contains
 
              if (this % formula % root /= 0) error stop 'continuous_value: that of an integral and a formula together is not written yet'
 
-             assembly = z % assembly
+             ! The terms of this field, on the bases of z
+             value % assembly = z % assembly
 
-             if (allocated(assembly % term)) deallocate(assembly % term)
+             if (allocated(value % assembly % term)) deallocate(value % assembly % term)
 
-             num_axes = size(this % assembly % coordinate)
-
-             terms: do item = 1, size(this % assembly % term)
-
-                associate (term => this % assembly % term(item))
-                  call assembly % add_term(term % integrand, pack(this % assembly % coordinate, term % fixed(:num_axes)), &
-                       & pack(term % at(:num_axes), term % fixed(:num_axes)))
-                end associate
-
-             end do terms
-
-             call assembly % evaluate(z % numbers, number)
+             call value % add(this)
+             call value % assembly % evaluate(z % numbers, number)
              value % numbers = [number]
 
           else
@@ -429,7 +429,8 @@ contains
   ! Restricts this continuous field onto omega: the value of each
   ! unknown at its own points of omega. A function of the polynomial
   ! family is one at its own point, so on its own points the values are
-  ! the numbers.
+  ! the numbers. On a smoother basis the numbers of a point are the
+  ! value there and its derivatives.
   !=====================================================================!
 
   impure function continuous_restriction(this, omega) result(mapped)

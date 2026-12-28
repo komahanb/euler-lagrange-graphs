@@ -25,8 +25,8 @@ program decay
   implicit none
 
   type(continuous_manifold)                      :: time, design
-  class(manifold)          , allocatable, target :: positive, omega, first
-  class(field)             , allocatable         :: instant, u, decay_rate, lambda, nu, kappa, objective, z, amount
+  class(manifold)          , allocatable, target :: positive, omega, first, points
+  class(field)             , allocatable         :: instant, u, decay_rate, lambda, nu, kappa, objective, z, amount, guess
   class(lagrangian)        , allocatable         :: L
   type(newton)                                   :: solver
   integer                                        :: degree, level
@@ -88,13 +88,35 @@ program decay
   ! The same, with nothing chosen but the basis it starts on
   deallocate(omega % basis)
   allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 16, 3, 0))
-  z = L % unknowns()
+  points = omega % basis % unisolvent_points()
+  z      = L % unknowns()
   call L % minimize(z)
   amount = objective % value(z)
   values = amount % values()
   print '(a, 2es10.2)', ' by L % minimize(z), the error of J and its estimate', abs(values(1) - exact), z % outcome % estimate
 
   if (abs(values(1) - exact) > 1.1_dp * error(3)) error stop ' FAIL : the default minimization of decay'
+
+  ! The guess from the solution, and from its values at the points
+  sides: do level = 1, 2
+
+     guess = z
+
+     if (level == 2) guess = z % restriction(points)
+
+     amount = L % unknowns()
+     call L % minimize(amount, guess = guess)
+     call amount % multiply(-1.0_dp)
+     call amount % add(guess)
+
+     if (maxval(abs(amount % values())) > 1.0e-12_dp) error stop ' FAIL : the guess, continuous or discrete'
+
+  end do sides
+
+  ! A continuous field added to a discrete one
+  call guess % add(z)
+
+  if (maxval(abs(guess % values() - 2 * z % values())) > 0.0_dp) error stop ' FAIL : the sum on the points'
 
   print '(a)', ' PASS : decay by the contract'
 
