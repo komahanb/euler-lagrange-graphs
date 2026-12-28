@@ -77,7 +77,7 @@ contains
     ! the other side onto the manifold of z. As laws, the values are
     ! those where the integral of half the squares of the equations is
     ! least. That is quadratic in z, so one step of Newton gives them
-    guessed: if (present(guess)) then
+    first_values: if (present(guess)) then
 
        allocate(start, source = guess)
 
@@ -118,9 +118,9 @@ contains
 
              end select
 
-             unread: do item = 1, size(partial)
+             unit_diagonal: do item = 1, size(partial)
                 if (all(matrix % row(:matrix % num_entries) /= item)) call matrix % add([item], [item], reshape([1.0_dp], [1, 1]))
-             end do unread
+             end do unit_diagonal
 
              call matrix % complete()
              call matrix % factor(singular)
@@ -136,7 +136,7 @@ contains
        call z % multiply(0.0_dp)
        call z % add(start)
 
-    end if guessed
+    end if first_values
 
     previous = huge(1.0_dp)
 

@@ -1499,13 +1499,13 @@ contains
        num_present = size(this % laws)
        allocate(laws(num_present + size(other % laws)))
 
-       present_laws: do number = 1, num_present
+       own_laws: do number = 1, num_present
           laws(number) = this % laws(number)
-       end do present_laws
+       end do own_laws
 
-       added_laws: do number = 1, size(other % laws)
+       other_laws: do number = 1, size(other % laws)
           laws(num_present + number) = other % laws(number)
-       end do added_laws
+       end do other_laws
 
        call move_alloc(laws, this % laws)
 
@@ -1570,15 +1570,15 @@ contains
 
        if (size(this % laws) /= size(other % laws)) error stop 'residual: the laws are as many on both sides'
 
-       matching: do number = 1, size(this % laws)
+       equation_pairs: do number = 1, size(this % laws)
           call this % laws(number) % equation % multiply_field(other % laws(number) % equation)
-       end do matching
+       end do equation_pairs
 
     class default
 
-       every: do number = 1, size(this % laws)
+       equations: do number = 1, size(this % laws)
           call this % laws(number) % equation % multiply_field(other)
-       end do every
+       end do equations
 
     end select
 
@@ -1602,15 +1602,15 @@ contains
 
        if (size(this % laws) /= size(other % laws)) error stop 'residual: the laws are as many on both sides'
 
-       matching: do number = 1, size(this % laws)
+       equation_pairs: do number = 1, size(this % laws)
           call this % laws(number) % equation % divide_field(other % laws(number) % equation)
-       end do matching
+       end do equation_pairs
 
     class default
 
-       every: do number = 1, size(this % laws)
+       equations: do number = 1, size(this % laws)
           call this % laws(number) % equation % divide_field(other)
-       end do every
+       end do equations
 
     end select
 
@@ -1666,13 +1666,13 @@ contains
     select type (derivative)
     class is (residual)
 
-       every: do number = 1, size(this % laws)
+       equations: do number = 1, size(this % laws)
 
           deallocate(derivative % laws(number) % equation)
           allocate(derivative % laws(number) % equation, &
                & source = this % laws(number) % equation % derivative(first, second, third, fourth))
 
-       end do every
+       end do equations
 
     end select
 
@@ -1695,12 +1695,12 @@ contains
     select type (g)
     class is (residual)
 
-       every: do number = 1, size(this % laws)
+       equations: do number = 1, size(this % laws)
 
           deallocate(g % laws(number) % equation)
           allocate(g % laws(number) % equation, source = this % laws(number) % equation % partial(z))
 
-       end do every
+       end do equations
 
     end select
 
@@ -1730,7 +1730,7 @@ contains
     select type (product)
     class is (residual)
 
-       every: do number = 1, size(this % laws)
+       equations: do number = 1, size(this % laws)
 
           deallocate(product % laws(number) % equation)
 
@@ -1742,7 +1742,7 @@ contains
              allocate(product % laws(number) % equation, source = this % laws(number) % equation % dot(other))
           end select
 
-       end do every
+       end do equations
 
     end select
 
@@ -1765,12 +1765,12 @@ contains
     select type (value)
     class is (residual)
 
-       every: do number = 1, size(this % laws)
+       equations: do number = 1, size(this % laws)
 
           deallocate(value % laws(number) % equation)
           allocate(value % laws(number) % equation, source = this % laws(number) % equation % value(z))
 
-       end do every
+       end do equations
 
     end select
 
@@ -1788,9 +1788,9 @@ contains
 
     allocate(values(0))
 
-    every: do number = 1, size(this % laws)
+    equations: do number = 1, size(this % laws)
        values = [values, this % laws(number) % equation % values()]
-    end do every
+    end do equations
 
   end function residual_values
 

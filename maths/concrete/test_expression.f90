@@ -46,7 +46,7 @@ program test_expression
   step = 1.0e-5_dp
   error = 0.0_dp
 
-  each: do item = 1, size(variables)
+  differences: do item = 1, size(variables)
 
      points(:, item) = points(:, item) + step
      call formula % evaluate(points, above, upper)
@@ -57,7 +57,7 @@ program test_expression
      error(2)        = max(error(2), maxval(abs((upper - lower) / (2 * step) - hessian(:, :, item))))
      error(3)        = max(error(3), maxval(abs(hessian(:, :, item) - hessian(:, item, :))))
 
-  end do each
+  end do differences
 
   print '(a, i0, a, i0)', ' nodes ', formula % num_nodes, ', variables ', size(variables)
   print '(a, 3es10.2)'  , ' gradient, hessian, symmetry: ', error
@@ -81,11 +81,11 @@ program test_expression
      width = expression()
      call width % append_number(0.3_dp)
 
-     larger: if (item == HEAVISIDE) then
+     tested_function: if (item == HEAVISIDE) then
         call formula % combine(GREATER, width)
      else
         call formula % transform(item)
-     end if larger
+     end if tested_function
 
      state = formula
      call state % differentiate('x')

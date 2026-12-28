@@ -110,7 +110,7 @@ contains
 
        if (.not. associated(this % manifold)) this % manifold => other % manifold
 
-       numbered: if (allocated(this % numbers) .and. allocated(other % numbers)) then
+       numbers: if (allocated(this % numbers) .and. allocated(other % numbers)) then
 
           if (size(this % numbers) /= size(other % numbers)) error stop 'continuous_add: the two fields are on two bases'
 
@@ -121,7 +121,7 @@ contains
 
           error stop 'continuous_add: the numbers of unknowns and an expression are not added'
 
-       end if numbered
+       end if numbers
 
        formulas: if (this % formula % root == 0) then
           this % formula = other % formula
@@ -179,12 +179,12 @@ contains
 
     ! A field of numbers has the terms of its Lagrangian besides, which
     ! are not its own
-    numbered: if (allocated(this % numbers)) then
+    numbers: if (allocated(this % numbers)) then
 
        this % numbers = factor * this % numbers
        return
 
-    end if numbered
+    end if numbers
 
     if (this % formula % root /= 0) call this % formula % combine(MULTIPLICATION, constant)
     if (.not. allocated(this % assembly % term)) return
@@ -209,11 +209,11 @@ contains
 
     call constant % append_number(value)
 
-    empty: if (this % formula % root == 0) then
+    formulas: if (this % formula % root == 0) then
        this % formula = constant
     else
        call this % formula % combine(ADDITION, constant)
-    end if empty
+    end if formulas
 
   end subroutine continuous_add_constant
 
@@ -377,7 +377,7 @@ contains
        select type (value)
        class is (continuous_field)
 
-          kind_of_field: if (allocated(this % assembly % term)) then
+          field_kind: if (allocated(this % assembly % term)) then
 
              if (this % formula % root /= 0) error stop 'continuous_value: that of an integral and a formula together is not written yet'
 
@@ -398,7 +398,7 @@ contains
              range           = z % assembly % numbers(this % formula % unknown_name(this % formula % root))
              value % numbers = z % numbers(range(1):range(2))
 
-          end if kind_of_field
+          end if field_kind
 
        end select
 
@@ -507,12 +507,12 @@ contains
        select type (right)
        class is (continuous_field)
 
-          integrated: if (left % integrated .or. right % integrated) then
+          number_product: if (left % integrated .or. right % integrated) then
 
              product = dot_product(left % numbers, right % numbers)
              return
 
-          end if integrated
+          end if number_product
 
           ! The integral of u v is the partial, along v, of the integral
           ! of u ** 2 / 2
@@ -599,7 +599,7 @@ contains
 
     arguments = ''
 
-    bounded: if (allocated(this % assembly % coordinate)) then
+    coordinates: if (allocated(this % assembly % coordinate)) then
 
        axes: do direction = 1, size(this % assembly % coordinate)
 
@@ -616,7 +616,7 @@ contains
 
        end do axes
 
-    end if bounded
+    end if coordinates
 
     allocate(continuous_field :: unknown)
     unknown % manifold => this
@@ -738,12 +738,12 @@ contains
           if (allocated(slice % assembly % coordinate)) &
                & direction = findloc(slice % assembly % coordinate == formula % unknown_name(variable(1)), .true., dim = 1)
 
-          new_line: if (direction == 0) then
+          line_entry: if (direction == 0) then
 
              call slice % assembly % add_coordinate(formula % unknown_name(variable(1)), -huge(1.0_dp), huge(1.0_dp), 1)
              direction = size(slice % assembly % coordinate)
 
-          end if new_line
+          end if line_entry
 
           associate (line => slice % assembly % line(direction))
 

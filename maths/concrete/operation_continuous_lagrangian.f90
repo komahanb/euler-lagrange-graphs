@@ -153,9 +153,9 @@ contains
 
                      if (line % first == line % last) cycle axes
 
-                     known: if (allocated(z % assembly % coordinate)) then
+                     coordinates: if (allocated(z % assembly % coordinate)) then
                         if (any(z % assembly % coordinate == region % coordinate(direction))) cycle axes
-                     end if known
+                     end if coordinates
 
                      call z % assembly % add_coordinate(region % coordinate(direction), line % first, line % last, family % num_cells)
 
@@ -187,25 +187,25 @@ contains
 
                 variable = formula(item) % variables()
 
-                each_read: do place = 1, size(variable)
+                variables: do place = 1, size(variable)
 
-                   if (formula(item) % node(1, variable(place)) == COORDINATE) cycle each_read
+                   if (formula(item) % node(1, variable(place)) == COORDINATE) cycle variables
 
                    name   = formula(item) % unknown_name(variable(place))
                    order  = formula(item) % orders(variable(place), z % assembly % coordinate)
                    serial = findloc(reads == name, .true., dim = 1)
 
-                   first_read: if (serial == 0) then
+                   unknown_entry: if (serial == 0) then
 
                       reads   = [reads, name]
                       serial  = size(reads)
                       highest = reshape([highest, order], [num_axes, serial])
 
-                   end if first_read
+                   end if unknown_entry
 
                    highest(:, serial) = max(highest(:, serial), order)
 
-                end do each_read
+                end do variables
              end do readers
 
              ! Each law fixes the unknown that it differentiates
@@ -250,9 +250,9 @@ contains
              ! that no law does, as a constraint fixes its reaction.
              ! That one takes the basis of the highest derivative in
              ! the laws that read it
-             remaining: do item = 1, num_laws
+             remaining_laws: do item = 1, num_laws
 
-                if (fixed(item) /= '') cycle remaining
+                if (fixed(item) /= '') cycle remaining_laws
 
                 serial = findloc([(all(fixed /= reads(place)) .and. index(reads(place), '()') == 0, place = 1, size(reads))], .true., dim = 1)
 
@@ -273,7 +273,7 @@ contains
                 unknown_degree(:, serial)     = unknown_degree(:, serial) - order
                 unknown_continuity(:, serial) = max(order - 1, 0) - order
 
-             end do remaining
+             end do remaining_laws
 
              variable = multiplier % variables()
 
@@ -560,11 +560,11 @@ contains
                     allocate(finer_numbers(stride, fine % number_of_basis_functions(), size(given_numbers, 3)))
 
                     cells: do cell = 1, fine % num_cells
-                       others: do point = 1, size(given_numbers, 3)
+                       other_axes: do point = 1, size(given_numbers, 3)
                           finer_numbers(:, fine % first_function(cell):fine % first_function(cell) + fine % degree, point) = &
                                & matmul(given_numbers(:, coarse % first_function(cell):coarse % first_function(cell) + coarse % degree, point), &
                                &        transpose(transfer))
-                       end do others
+                       end do other_axes
                     end do cells
 
                     unknown_numbers = reshape(finer_numbers, [size(finer_numbers)])

@@ -50,7 +50,7 @@ program test_kernels
      matrix % num_rows = width * width + width
 
      lines: do column = 1, width
-        places_on_line: do row = 1, width
+        line_places: do row = 1, width
 
            item = (column - 1) * width + row
            call matrix % add([item], [item], reshape([4.0_dp], [1, 1]))
@@ -58,7 +58,7 @@ program test_kernels
            if (row < width)    call couple(item, item + 1, -1.0_dp)
            if (column < width) call couple(item, item + width, -1.0_dp)
 
-        end do places_on_line
+        end do line_places
 
         law = width * width + column
         call couple((column - 1) * width + 1, law, 1.0_dp)

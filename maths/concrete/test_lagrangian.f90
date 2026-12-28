@@ -184,13 +184,13 @@ contains
     design                  = unknown_field('s()')
     misfit                  = state
 
-    fitted: if (free) then
+    exponential_target: if (free) then
 
        target = joined(number(-2.0_dp), PRODUCT, coordinate_field('t'))
        call target % transform(EXPONENTIAL)
        misfit = joined(state, SUM, joined(number(-1.0_dp), PRODUCT, target))
 
-    end if fitted
+    end if exponential_target
 
     call misfit % raise(2.0_dp)
     integral = lagrangian

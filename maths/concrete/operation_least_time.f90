@@ -775,7 +775,7 @@ contains
 
           if (num_entries == 0) cycle block_rows
 
-          filled: if (allocated(this % matrix(a, b) % matrix)) then
+          matrix_demand: if (allocated(this % matrix(a, b) % matrix)) then
 
              block          = this % matrix(a, b) % matrix % demand(extent(structure, a), extent(structure, b), num_entries)
              demand % bytes = demand % bytes + block % bytes
@@ -785,7 +785,7 @@ contains
              demand % bytes = huge(1.0_dp)
              return
 
-          end if filled
+          end if matrix_demand
 
        end do block_rows
     end do block_columns
@@ -942,12 +942,12 @@ contains
   ! nested while a round lowers the least time.
   !=====================================================================!
 
-  recursive impure function choice(this, L, z) result(chosen)
+  recursive impure function choice(this, L, z) result(fastest_solver)
 
     class(least_time)   , intent(in)  :: this
     class(lagrangian)   , intent(in)  :: L
     class(field)        , intent(in)  :: z
-    class(linear_solver), allocatable :: chosen
+    class(linear_solver), allocatable :: fastest_solver
     type(direct)                      :: factored
     type(gauss_seidel)                :: sweep
     type(gmres)                       :: krylov
@@ -976,7 +976,7 @@ contains
     ! the least time
     rounds: do
 
-       if (.not. allocated(chosen)) exit
+       if (.not. allocated(fastest_solver)) exit
 
        previous = least
        call nest(factored)
@@ -990,7 +990,7 @@ contains
 
     end do rounds
 
-    if (.not. allocated(chosen)) error stop 'least_time: the memory model admits no solver'
+    if (.not. allocated(fastest_solver)) error stop 'least_time: the memory model admits no solver'
 
   contains
 
@@ -1004,7 +1004,7 @@ contains
       class(linear_solver), allocatable :: nested
 
       allocate(nested, source = candidate)
-      allocate(nested % inner, source = chosen)
+      allocate(nested % inner, source = fastest_solver)
       call consider(nested)
 
     end subroutine nest
@@ -1026,7 +1026,7 @@ contains
       if (seconds >= least) return
 
       least = seconds
-      call move_alloc(trial, chosen)
+      call move_alloc(trial, fastest_solver)
 
     end subroutine consider
 

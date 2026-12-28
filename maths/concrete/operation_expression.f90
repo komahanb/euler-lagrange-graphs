@@ -204,7 +204,7 @@ contains
     constants = this % node(1, [left, right]) == CONSTANT
     numbers   = this % number([left, right])
 
-    simplest: if (operation == SUM .and. constants(1) .and. numbers(1) == 0.0_dp) then
+    identities: if (operation == SUM .and. constants(1) .and. numbers(1) == 0.0_dp) then
        place = right
     else if (operation == SUM .and. constants(2) .and. numbers(2) == 0.0_dp) then
        place = left
@@ -220,7 +220,7 @@ contains
        call this % append(CONSTANT, 0, 0, numbers(1) * numbers(2), place)
     else
        call this % append(operation, left, right, 0.0_dp, place)
-    end if simplest
+    end if identities
 
   end subroutine append_operator
 
@@ -487,13 +487,13 @@ contains
        inner = this % node(2, variable)
        last  = this % node(3, variable)
 
-       repeated: if (lgt(this % name(last), this % name(along))) then
+       derivative_order: if (lgt(this % name(last), this % name(along))) then
 
           call this % append_slope(inner, along, inner)
           call this % append(DERIVATIVE, inner, last, 0.0_dp, place)
           return
 
-       end if repeated
+       end if derivative_order
 
     end if order
 
@@ -685,9 +685,9 @@ contains
 
     value = forward(:, this % root)
 
-    each: do column = 1, size(place)
+    gradient_columns: do column = 1, size(place)
        gradient(:, column) = adjoint(:, place(column))
-    end do each
+    end do gradient_columns
 
     if (.not. present(hessian)) return
 
@@ -785,7 +785,7 @@ contains
 
          exponent = this % number(item)
 
-         whole: if (exponent == anint(exponent) .and. abs(exponent) < 100.0_dp) then
+         integer_exponent: if (exponent == anint(exponent) .and. abs(exponent) < 100.0_dp) then
 
             f     = u ** nint(exponent)
             slope = exponent * u ** (nint(exponent) - 1)
@@ -799,7 +799,7 @@ contains
             slope = exponent * u ** (exponent - 1.0_dp)
             bend  = exponent * (exponent - 1.0_dp) * u ** (exponent - 2.0_dp)
 
-         end if whole
+         end if integer_exponent
 
       case (SINE)
 

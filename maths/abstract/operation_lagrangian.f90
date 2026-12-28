@@ -453,11 +453,11 @@ contains
     class(lagrangian), intent(inout) :: this
     class(field)     , intent(in)    :: objective
 
-    accumulation: if (allocated(this % J)) then
+    objectives: if (allocated(this % J)) then
        call this % J % add(objective)
     else
        allocate(this % J, source = objective)
-    end if accumulation
+    end if objectives
 
   end subroutine add_objective
 
@@ -476,7 +476,7 @@ contains
 
     if (.not. allocated(other % r)) return
 
-    joined: if (allocated(this % r)) then
+    constraints: if (allocated(this % r)) then
 
        call this % r % add(other % r)
        call this % lambda % add(other % lambda)
@@ -486,7 +486,7 @@ contains
        allocate(this % r, source = other % r)
        allocate(this % lambda, source = other % lambda)
 
-    end if joined
+    end if constraints
 
   end subroutine join_laws
 

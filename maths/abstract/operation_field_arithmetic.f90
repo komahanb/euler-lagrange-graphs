@@ -135,11 +135,11 @@ contains
 
     allocate(quotient, source = left)
 
-    scaled: if (is_law(left) .or. is_lagrangian(left)) then
+    divisor: if (is_law(left) .or. is_lagrangian(left)) then
        call quotient % multiply(1.0_dp / right)
     else
        call quotient % divide_field(constant_field(left, right))
-    end if scaled
+    end if divisor
 
   end function field_real_quotient
 

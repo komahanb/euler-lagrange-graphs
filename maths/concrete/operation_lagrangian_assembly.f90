@@ -208,13 +208,13 @@ contains
 
     portion: if (present(fixed)) then
 
-       each: do item = 1, size(fixed)
+       fixed_axes: do item = 1, size(fixed)
 
           direction = findloc(this % coordinate == fixed(item), .true., dim = 1)
           terms(num_present + 1) % fixed(direction) = .true.
           terms(num_present + 1) % at(direction)    = at(item)
 
-       end do each
+       end do fixed_axes
 
     end if portion
 
@@ -294,11 +294,11 @@ contains
 
          associate (name => term % integrand % unknown_name(variable(row)))
 
-           kind_of: if (term % integrand % node(1, variable(row)) == COORDINATE) then
+           variable_kind: if (term % integrand % node(1, variable(row)) == COORDINATE) then
               reads(row) = -findloc(this % coordinate == name, .true., dim = 1)
            else
               reads(row) = findloc(this % unknown % name == name, .true., dim = 1)
-           end if kind_of
+           end if variable_kind
 
          end associate
 
@@ -384,14 +384,14 @@ contains
 
       end do values
 
-      second: if (present(second_partials)) then
+      evaluation: if (present(second_partials)) then
 
          allocate(h(size(weights), size(reads), size(reads)))
          call term % integrand % evaluate(x, v, g, h)
 
       else
          call term % integrand % evaluate(x, v, g)
-      end if second
+      end if evaluation
 
       value = value + sum(weights * v)
 
@@ -448,24 +448,24 @@ contains
 
       axes: do direction = 1, size(this % coordinate)
 
-         repeated: if (term % fixed(direction)) then
+         fixed_axis: if (term % fixed(direction)) then
 
             points(:, direction) = term % at(direction)
             cycle axes
 
-         end if repeated
+         end if fixed_axis
 
          associate (line => this % line(direction))
 
            length = (line % last - line % first) / line % num_cells
 
-           each: do point = 1, num_all
+           stations: do point = 1, num_all
 
               station                  = mod((point - 1) / repeat, this % num_points) + 1
               points(point, direction) = line % first + length * (cell(direction) - 1 + 0.5_dp * (station_place(station) + 1.0_dp))
               weights(point)           = weights(point) * 0.5_dp * length * station_weight(station)
 
-           end do each
+           end do stations
 
          end associate
 

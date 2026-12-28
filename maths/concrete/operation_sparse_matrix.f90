@@ -87,14 +87,14 @@ contains
 
     item = this % num_entries
 
-    each: do column = 1, size(columns)
+    block_columns: do column = 1, size(columns)
 
        this % row(item + 1:item + size(rows))    = rows
        this % column(item + 1:item + size(rows)) = columns(column)
        this % weight(item + 1:item + size(rows)) = weights(:, column)
        item = item + size(rows)
 
-    end do each
+    end do block_columns
 
     this % num_entries = item
 
@@ -123,16 +123,16 @@ contains
 
     entries: do item = 1, size(place)
 
-       repeated: if (num_summed > 0) then
+       previous_entry: if (num_summed > 0) then
 
-          same: if (this % row(item) == this % row(num_summed) .and. this % column(item) == this % column(num_summed)) then
+          duplicate: if (this % row(item) == this % row(num_summed) .and. this % column(item) == this % column(num_summed)) then
 
              this % weight(num_summed) = this % weight(num_summed) + this % weight(item)
              cycle entries
 
-          end if same
+          end if duplicate
 
-       end if repeated
+       end if previous_entry
 
        num_summed                = num_summed + 1
        this % row(num_summed)    = this % row(item)
@@ -289,7 +289,7 @@ contains
              end do neighbours
 
              ! Those of least neighbours first
-             sorted: do item = opening + 1, tail
+             insertions: do item = opening + 1, tail
 
                 least  = next(item)
                 column = item - 1
@@ -305,18 +305,18 @@ contains
 
                 next(column + 1) = least
 
-             end do sorted
+             end do insertions
 
              current = current + 1
 
           end do queue
 
-          again: if (trial == 1) then
+          next_start: if (trial == 1) then
 
              start                   = next(tail)
              placed(next(head:tail)) = .false.
 
-          end if again
+          end if next_start
 
        end do ends
 
@@ -341,7 +341,7 @@ contains
     integer                             :: stack(this % num_rows), next(this % num_rows), reached(this % num_rows)
     integer                             :: mark(this % num_rows)
     real(dp)                            :: x(this % num_rows), largest, size_of_column
-    integer                             :: item, entry, row, column, top, depth, num_lower, num_upper, chosen
+    integer                             :: item, entry, row, column, top, depth, num_lower, num_upper, pivot_row
 
     call this % order_columns()
 
@@ -409,7 +409,7 @@ contains
 
              end do children
 
-             down: if (row > 0) then
+             child: if (row > 0) then
 
                 depth        = depth + 1
                 stack(depth) = row
@@ -422,7 +422,7 @@ contains
                 reached(top) = stack(depth)
                 depth        = depth - 1
 
-             end if down
+             end if child
 
           end do descent
        end do pattern
@@ -454,30 +454,30 @@ contains
 
        ! The pivot: the largest entry of the rows without one, or the
        ! diagonal when it is not much smaller, which keeps the order
-       largest = 0.0_dp
-       chosen  = 0
+       largest   = 0.0_dp
+       pivot_row = 0
 
        pivots: do entry = top, this % num_rows
 
           row = reached(entry)
 
-          pivotless: if (place(row) == 0 .and. abs(x(row)) > largest) then
+          candidate: if (place(row) == 0 .and. abs(x(row)) > largest) then
 
-             largest = abs(x(row))
-             chosen  = row
+             largest   = abs(x(row))
+             pivot_row = row
 
-          end if pivotless
+          end if candidate
 
        end do pivots
 
-       greater: if (chosen == 0 .or. largest <= epsilon(1.0_dp) * size_of_column) then
+       singularity: if (pivot_row == 0 .or. largest <= epsilon(1.0_dp) * size_of_column) then
 
           singular = .true.
           return
 
-       end if greater
+       end if singularity
 
-       if (mark(column) == item .and. place(column) == 0 .and. abs(x(column)) >= 0.1_dp * largest) chosen = column
+       if (mark(column) == item .and. place(column) == 0 .and. abs(x(column)) >= 0.1_dp * largest) pivot_row = column
 
        if (num_lower + this % num_rows > size(this % lower)) call grow(this % lower_row, this % lower, 2 * num_lower + this % num_rows)
        if (num_upper + this % num_rows > size(this % upper)) call grow(this % upper_row, this % upper, 2 * num_upper + this % num_rows)
@@ -492,11 +492,11 @@ contains
              this % upper_row(num_upper) = place(row)
              this % upper(num_upper)     = x(row)
 
-          else if (row /= chosen .and. x(row) /= 0.0_dp) then
+          else if (row /= pivot_row .and. x(row) /= 0.0_dp) then
 
              num_lower                   = num_lower + 1
              this % lower_row(num_lower) = row
-             this % lower(num_lower)     = x(row) / x(chosen)
+             this % lower(num_lower)     = x(row) / x(pivot_row)
 
           end if side
 
@@ -505,9 +505,9 @@ contains
        ! The pivot is the last entry of its column of the upper factor
        num_upper                   = num_upper + 1
        this % upper_row(num_upper) = item
-       this % upper(num_upper)     = x(chosen)
-       this % pivot(item)          = chosen
-       place(chosen)               = item
+       this % upper(num_upper)     = x(pivot_row)
+       this % pivot(item)          = pivot_row
+       place(pivot_row)            = item
        this % lower_first(item + 1) = num_lower + 1
        this % upper_first(item + 1) = num_upper + 1
        x(reached(top:)) = 0.0_dp
@@ -583,9 +583,9 @@ contains
 
        z(item) = y(this % pivot(item))
 
-       below: do entry = this % lower_first(item), this % lower_first(item + 1) - 1
+       lower_entries: do entry = this % lower_first(item), this % lower_first(item + 1) - 1
           y(this % lower_row(entry)) = y(this % lower_row(entry)) - this % lower(entry) * z(item)
-       end do below
+       end do lower_entries
     end do forward
 
     backward: do item = this % num_rows, 1, -1
@@ -593,9 +593,9 @@ contains
        entry   = this % upper_first(item + 1) - 1
        z(item) = z(item) / this % upper(entry)
 
-       above: do entry = this % upper_first(item), this % upper_first(item + 1) - 2
+       upper_entries: do entry = this % upper_first(item), this % upper_first(item + 1) - 2
           z(this % upper_row(entry)) = z(this % upper_row(entry)) - this % upper(entry) * z(item)
-       end do above
+       end do upper_entries
     end do backward
 
     x(this % order) = z

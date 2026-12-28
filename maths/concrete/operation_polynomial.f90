@@ -165,7 +165,7 @@ contains
     integer                         :: column, item, level
     logical                         :: singular
 
-    smoother: if (this % continuity > 0) then
+    smooth_basis: if (this % continuity > 0) then
 
        if (this % degree < 2 * this % continuity + 1) error stop 'polynomial: the degree is below twice the continuity plus one'
 
@@ -200,7 +200,7 @@ contains
 
        return
 
-    end if smoother
+    end if smooth_basis
 
     length = (this % last - this % first) / this % num_cells
     place  = 2.0_dp * ((points - this % first) / length - (cell - 1)) - 1.0_dp
@@ -250,7 +250,7 @@ contains
 
     if (present(lobatto)) ends = lobatto .and. num_points > 1
 
-    each: do item = 1, num_points
+    roots: do item = 1, num_points
 
        guess: if (ends) then
           place = -cos(pi * (item - 1) / (num_points - 1))
@@ -262,13 +262,13 @@ contains
 
           call legendre(merge(num_points - 1, num_points, ends), place, height, slope, curvature)
 
-          zero: if (.not. ends) then
+          correction: if (.not. ends) then
              change = height / slope
           else if (item == 1 .or. item == num_points) then
              change = 0.0_dp
           else
              change = slope / curvature
-          end if zero
+          end if correction
 
           place = place - change
 
@@ -285,7 +285,7 @@ contains
           weights(item) = 2.0_dp / ((1.0_dp - place ** 2) * slope ** 2)
        end if weight
 
-    end do each
+    end do roots
 
   end subroutine quadrature
 
