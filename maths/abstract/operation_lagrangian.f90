@@ -95,6 +95,7 @@ module operation_lagrangian
      procedure, non_overridable :: value          => lagrangian_value            ! the objective and each term, at the values of the solution
      procedure, non_overridable :: values         => lagrangian_values           ! the number of the objective
      procedure, non_overridable :: provide_values => lagrangian_provide_values   ! those of its minimum
+     procedure, private         :: map            => lagrangian_map              ! restricted or prolonged
      procedure, private         :: add_objective
      procedure, private         :: join_laws
 
@@ -623,9 +624,46 @@ contains
   end function lagrangian_slope
 
   !=====================================================================!
-  ! Restricts the Lagrangian onto omega. The restriction keeps the
+  ! Restricts or prolongs the Lagrangian onto omega. Both maps keep the
   ! operators, so it is that of the objective, of each law and of each
   ! multiplier.
+  !=====================================================================!
+
+  impure function lagrangian_map(this, omega, is_restriction) result(mapped)
+
+    class(lagrangian), intent(in)         :: this
+    class(manifold)  , intent(in), target :: omega
+    logical          , intent(in)         :: is_restriction
+    class(field)     , allocatable        :: mapped
+    class(field)     , allocatable        :: multipliers
+    class(lagrangian), allocatable        :: problem
+
+    if (.not. allocated(this % constraints)) error stop 'lagrangian_map: that of an objective without laws is not written yet'
+
+    ! A Lagrangian of the kind of omega, with every law and multiplier
+    if (is_restriction)       allocate(multipliers, source = this % lambda % restriction(omega))
+    if (.not. is_restriction) allocate(multipliers, source = this % lambda % prolongation(omega))
+
+    problem = multipliers * omega % residual(multipliers)
+
+    if (is_restriction)       problem % constraints = this % constraints % restriction(omega)
+    if (.not. is_restriction) problem % constraints = this % constraints % prolongation(omega)
+
+    problem % manifold => omega
+
+    objective: if (allocated(this % objective)) then
+
+       if (is_restriction)       call problem % add(this % objective % restriction(omega))
+       if (.not. is_restriction) call problem % add(this % objective % prolongation(omega))
+
+    end if objective
+
+    call move_alloc(problem, mapped)
+
+  end function lagrangian_map
+
+  !=====================================================================!
+  ! Restricts the Lagrangian onto omega.
   !=====================================================================!
 
   impure function lagrangian_restriction(this, omega) result(mapped)
@@ -633,27 +671,13 @@ contains
     class(lagrangian), intent(in)         :: this
     class(manifold)  , intent(in), target :: omega
     class(field)     , allocatable        :: mapped
-    class(field)     , allocatable        :: multipliers
-    class(lagrangian), allocatable        :: problem
 
-    if (.not. allocated(this % constraints)) error stop 'lagrangian_restriction: that of an objective without laws is not written yet'
-
-    ! A Lagrangian of the kind of omega, with every law and multiplier
-    allocate(multipliers, source = this % lambda % restriction(omega))
-    problem               = multipliers * omega % residual(multipliers)
-    problem % constraints = this % constraints % restriction(omega)
-    problem % manifold => omega
-
-    if (allocated(this % objective)) call problem % add(this % objective % restriction(omega))
-
-    call move_alloc(problem, mapped)
+    allocate(mapped, source = this % map(omega, is_restriction = .true.))
 
   end function lagrangian_restriction
 
   !=====================================================================!
-  ! Prolongs the Lagrangian onto omega. The prolongation keeps the
-  ! operators, so it is that of the objective, of each law and of each
-  ! multiplier.
+  ! Prolongs the Lagrangian onto omega.
   !=====================================================================!
 
   impure function lagrangian_prolongation(this, omega) result(mapped)
@@ -661,20 +685,8 @@ contains
     class(lagrangian), intent(in)         :: this
     class(manifold)  , intent(in), target :: omega
     class(field)     , allocatable        :: mapped
-    class(field)     , allocatable        :: multipliers
-    class(lagrangian), allocatable        :: problem
 
-    if (.not. allocated(this % constraints)) error stop 'lagrangian_prolongation: that of an objective without laws is not written yet'
-
-    ! A Lagrangian of the kind of omega, with every law and multiplier
-    allocate(multipliers, source = this % lambda % prolongation(omega))
-    problem               = multipliers * omega % residual(multipliers)
-    problem % constraints = this % constraints % prolongation(omega)
-    problem % manifold => omega
-
-    if (allocated(this % objective)) call problem % add(this % objective % prolongation(omega))
-
-    call move_alloc(problem, mapped)
+    allocate(mapped, source = this % map(omega, is_restriction = .false.))
 
   end function lagrangian_prolongation
 

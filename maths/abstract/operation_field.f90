@@ -486,6 +486,7 @@ module operation_field
      procedure, non_overridable :: values       => residual_values         ! the equations, one after another
      procedure, non_overridable :: restriction  => residual_restriction    ! each law, on omega
      procedure, non_overridable :: prolongation => residual_prolongation   ! each law, on omega
+     procedure, private         :: map          => residual_map            ! each law restricted or prolonged
 
   end type residual
 
@@ -2027,8 +2028,43 @@ contains
   end function residual_values
 
   !=====================================================================!
-  ! Restricts each law onto omega: its equation, on the slice of omega
-  ! where the law applies. The residual is of the kind of omega.
+  ! Restricts or prolongs each law onto omega: its equation, on the
+  ! slice of omega where the law applies. The residual is of the kind of
+  ! omega.
+  !=====================================================================!
+
+  impure function residual_map(this, omega, is_restriction) result(mapped)
+
+    class(residual), intent(in)         :: this
+    class(manifold), intent(in), target :: omega
+    logical        , intent(in)         :: is_restriction
+    class(field)   , allocatable        :: mapped
+    class(field)   , allocatable        :: equation
+    class(residual), allocatable        :: law
+    integer                             :: item
+
+    laws: do item = 1, size(this % laws)
+
+       if (allocated(equation)) deallocate(equation)
+       if (allocated(law))      deallocate(law)
+
+       ! A law of the kind of omega, where this law applies
+       if (is_restriction)       allocate(equation, source = this % laws(item) % equation % restriction(omega))
+       if (.not. is_restriction) allocate(equation, source = this % laws(item) % equation % prolongation(omega))
+
+       allocate(law, source = omega % residual(equation))
+       call law % construct(equation, this % laws(item) % slice)
+       law % laws(1) % inequality = this % laws(item) % inequality
+
+       if (item == 1) allocate(mapped, source = law)
+       if (item > 1)  call mapped % add(law)
+
+    end do laws
+
+  end function residual_map
+
+  !=====================================================================!
+  ! Restricts each law onto omega.
   !=====================================================================!
 
   impure function residual_restriction(this, omega) result(mapped)
@@ -2036,31 +2072,13 @@ contains
     class(residual), intent(in)         :: this
     class(manifold), intent(in), target :: omega
     class(field)   , allocatable        :: mapped
-    class(field)   , allocatable        :: equation
-    class(residual), allocatable        :: law
-    integer                             :: item
 
-    laws: do item = 1, size(this % laws)
-
-       if (allocated(equation)) deallocate(equation)
-       if (allocated(law))      deallocate(law)
-
-       ! A law of the kind of omega, where this law applies
-       allocate(equation, source = this % laws(item) % equation % restriction(omega))
-       allocate(law, source = omega % residual(equation))
-       call law % construct(equation, this % laws(item) % slice)
-       law % laws(1) % inequality = this % laws(item) % inequality
-
-       if (item == 1) allocate(mapped, source = law)
-       if (item > 1)  call mapped % add(law)
-
-    end do laws
+    allocate(mapped, source = this % map(omega, is_restriction = .true.))
 
   end function residual_restriction
 
   !=====================================================================!
-  ! Prolongs each law onto omega: its equation, on the slice of omega
-  ! where the law applies. The residual is of the kind of omega.
+  ! Prolongs each law onto omega.
   !=====================================================================!
 
   impure function residual_prolongation(this, omega) result(mapped)
@@ -2068,25 +2086,8 @@ contains
     class(residual), intent(in)         :: this
     class(manifold), intent(in), target :: omega
     class(field)   , allocatable        :: mapped
-    class(field)   , allocatable        :: equation
-    class(residual), allocatable        :: law
-    integer                             :: item
 
-    laws: do item = 1, size(this % laws)
-
-       if (allocated(equation)) deallocate(equation)
-       if (allocated(law))      deallocate(law)
-
-       ! A law of the kind of omega, where this law applies
-       allocate(equation, source = this % laws(item) % equation % prolongation(omega))
-       allocate(law, source = omega % residual(equation))
-       call law % construct(equation, this % laws(item) % slice)
-       law % laws(1) % inequality = this % laws(item) % inequality
-
-       if (item == 1) allocate(mapped, source = law)
-       if (item > 1)  call mapped % add(law)
-
-    end do laws
+    allocate(mapped, source = this % map(omega, is_restriction = .false.))
 
   end function residual_prolongation
 

@@ -26,16 +26,35 @@ module operation_discrete_lagrangian
 
   type, extends(lagrangian) :: discrete_lagrangian
    contains
-     procedure :: unknowns               => discrete_unknowns
-     procedure :: partial                => discrete_partial
-     procedure :: second_partial         => discrete_second_partial
-     procedure :: block_entries          => discrete_block_entries
-     procedure :: preconditioner_entries => discrete_preconditioner_entries
-     procedure :: estimate               => discrete_estimate
-     procedure :: structure              => discrete_structure
+     procedure          :: unknowns               => discrete_unknowns
+     procedure          :: partial                => discrete_partial
+     procedure          :: second_partial         => discrete_second_partial
+     procedure          :: block_entries          => discrete_block_entries
+     procedure          :: preconditioner_entries => discrete_preconditioner_entries
+     procedure          :: estimate               => discrete_estimate
+     procedure          :: structure              => discrete_structure
+     procedure, private :: origin                 => discrete_origin   ! the Lagrangian that this one was restricted from
   end type discrete_lagrangian
 
 contains
+
+  !=====================================================================!
+  ! The Lagrangian that this one was restricted from: it, prolonged onto
+  ! the manifold that its points are on. Each fact that the discrete
+  ! Lagrangian states is that of this one.
+  !=====================================================================!
+
+  impure function discrete_origin(this) result(problem)
+
+    class(discrete_lagrangian), intent(in)  :: this
+    class(lagrangian)         , allocatable :: problem
+
+    select type (lambda => this % lambda)
+    class is (discrete_field)
+       problem = this % prolongation(lambda % origin % manifold)
+    end select
+
+  end function discrete_origin
 
   !=====================================================================!
   ! The unknowns of the discrete Lagrangian: those of the continuous
@@ -48,14 +67,9 @@ contains
     class(field)              , allocatable :: solution, whole_solution
     class(lagrangian)         , allocatable :: problem
 
-    select type (lambda => this % lambda)
-    class is (discrete_field)
-
-       problem = this % prolongation(lambda % origin % manifold)
-       allocate(whole_solution, source = problem % unknowns())
-       allocate(solution, source = whole_solution % restriction(this % manifold))
-
-    end select
+    problem = this % origin()
+    allocate(whole_solution, source = problem % unknowns())
+    allocate(solution, source = whole_solution % restriction(this % manifold))
 
   end function discrete_unknowns
 
@@ -69,22 +83,10 @@ contains
     class(field)              , intent(in)  :: solution
     class(field)              , allocatable :: gradient, whole_gradient
     class(lagrangian)         , allocatable :: problem
-    class(manifold)           , pointer     :: omega
 
-    select type (solution)
-    class is (discrete_field)
-
-       ! The continuous Lagrangian, and the solution on its basis
-       omega => solution % origin % manifold
-       problem = this % prolongation(omega)
-       allocate(whole_gradient, source = problem % partial(solution % prolongation(omega)))
-       allocate(gradient, source = whole_gradient % restriction(this % manifold))
-
-    class default
-
-       error stop 'discrete_lagrangian: its solution is a discrete field'
-
-    end select
+    problem = this % origin()
+    allocate(whole_gradient, source = problem % partial(solution % prolongation(problem % manifold)))
+    allocate(gradient, source = whole_gradient % restriction(this % manifold))
 
   end function discrete_partial
 
@@ -99,22 +101,10 @@ contains
     class(field)              , intent(in)  :: solution, direction
     class(field)              , allocatable :: action, whole_action
     class(lagrangian)         , allocatable :: problem
-    class(manifold)           , pointer     :: omega
 
-    select type (solution)
-    class is (discrete_field)
-
-       ! The continuous Lagrangian, and the solution on its basis
-       omega => solution % origin % manifold
-       problem = this % prolongation(omega)
-       allocate(whole_action, source = problem % second_partial(solution % prolongation(omega), direction % prolongation(omega)))
-       allocate(action, source = whole_action % restriction(this % manifold))
-
-    class default
-
-       error stop 'discrete_lagrangian: its solution is a discrete field'
-
-    end select
+    problem = this % origin()
+    allocate(whole_action, source = problem % second_partial(solution % prolongation(problem % manifold), direction % prolongation(problem % manifold)))
+    allocate(action, source = whole_action % restriction(this % manifold))
 
   end function discrete_second_partial
 
@@ -130,21 +120,9 @@ contains
     integer                   , intent(in)    :: row_block, column_block
     class(matrix)             , intent(inout) :: block
     class(lagrangian)         , allocatable   :: problem
-    class(manifold)           , pointer       :: omega
 
-    select type (solution)
-    class is (discrete_field)
-
-       ! The continuous Lagrangian, and the solution on its basis
-       omega => solution % origin % manifold
-       problem = this % prolongation(omega)
-       call problem % block_entries(solution % prolongation(omega), row_block, column_block, block)
-
-    class default
-
-       error stop 'discrete_lagrangian: its solution is a discrete field'
-
-    end select
+    problem = this % origin()
+    call problem % block_entries(solution % prolongation(problem % manifold), row_block, column_block, block)
 
   end subroutine discrete_block_entries
 
@@ -160,21 +138,9 @@ contains
     integer                   , intent(in)    :: row_block, column_block
     class(matrix)             , intent(inout) :: block
     class(lagrangian)         , allocatable   :: problem
-    class(manifold)           , pointer       :: omega
 
-    select type (solution)
-    class is (discrete_field)
-
-       ! The continuous Lagrangian, and the solution on its basis
-       omega => solution % origin % manifold
-       problem = this % prolongation(omega)
-       call problem % preconditioner_entries(solution % prolongation(omega), row_block, column_block, block)
-
-    class default
-
-       error stop 'discrete_lagrangian: its solution is a discrete field'
-
-    end select
+    problem = this % origin()
+    call problem % preconditioner_entries(solution % prolongation(problem % manifold), row_block, column_block, block)
 
   end subroutine discrete_preconditioner_entries
 
@@ -189,23 +155,9 @@ contains
     class(field)              , intent(in)  :: solution
     real(dp)                                :: estimate
     class(lagrangian)         , allocatable :: problem
-    class(manifold)           , pointer     :: omega
 
-    estimate = 0.0_dp
-
-    select type (solution)
-    class is (discrete_field)
-
-       ! The continuous Lagrangian, and the solution on its basis
-       omega => solution % origin % manifold
-       problem  = this % prolongation(omega)
-       estimate = problem % estimate(solution % prolongation(omega))
-
-    class default
-
-       error stop 'discrete_lagrangian: its solution is a discrete field'
-
-    end select
+    problem  = this % origin()
+    estimate = problem % estimate(solution % prolongation(problem % manifold))
 
   end function discrete_estimate
 
@@ -221,13 +173,8 @@ contains
     class(incidence_graph)    , allocatable :: structure
     class(lagrangian)         , allocatable :: problem
 
-    select type (lambda => this % lambda)
-    class is (discrete_field)
-
-       problem = this % prolongation(lambda % origin % manifold)
-       allocate(structure, source = problem % structure())
-
-    end select
+    problem = this % origin()
+    allocate(structure, source = problem % structure())
 
   end function discrete_structure
 
