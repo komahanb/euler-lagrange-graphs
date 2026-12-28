@@ -8,7 +8,8 @@
 program test_expression
 
   use iso_fortran_env     , only : dp => real64
-  use operation_expression, only : expression, UNKNOWN, COORDINATE, PRODUCT, SUM, QUOTIENT, SINE, ROOT, EXPONENTIAL
+  use operation_expression, only : expression, UNKNOWN, COORDINATE, PRODUCT, SUM, QUOTIENT, SINE, ROOT, EXPONENTIAL, &
+       & GREATER, HEAVISIDE, NORMALIZED_COSH
 
   implicit none
 
@@ -16,7 +17,7 @@ program test_expression
   real(dp)        , allocatable :: points(:,:), gradient(:,:), hessian(:,:,:), upper(:,:), lower(:,:)
   real(dp)                      :: value(2), above(2), below(2), step, error(3)
   integer         , allocatable :: variables(:)
-  integer                       :: item
+  integer                       :: item, side
 
   ! (sin(u w) + sqrt(u) / w) exp(-x), along x and then t
   call state % append_leaf(UNKNOWN, 'u(t,x)')
@@ -64,5 +65,61 @@ program test_expression
   if (error(1) > 1.0e-7_dp .or. error(2) > 1.0e-7_dp .or. error(3) > 1.0e-12_dp) error stop ' FAIL : the expression'
 
   print '(a)', ' PASS : the derivatives of an expression'
+
+  ! Each function f(x ** 2 / 2), its slope along x against a difference,
+  ! and the slope of that; the greater is that of x ** 2 / 2 and 3/10
+  error = 0.0_dp
+
+  functions: do item = SINE, NORMALIZED_COSH
+
+     formula = expression()
+     call formula % append_leaf(COORDINATE, 'x')
+     call formula % raise(2.0_dp)
+     state = expression()
+     call state % append_number(0.5_dp)
+     call formula % combine(PRODUCT, state)
+     width = expression()
+     call width % append_number(0.3_dp)
+
+     larger: if (item == HEAVISIDE) then
+        call formula % combine(GREATER, width)
+     else
+        call formula % transform(item)
+     end if larger
+
+     state = formula
+     call state % differentiate('x')
+     width = state
+     call width % differentiate('x')
+
+     places: do side = 1, 2
+
+        call formula % evaluate(reshape([0.6_dp, 0.9_dp] + step, [2, 1]), above)
+        call formula % evaluate(reshape([0.6_dp, 0.9_dp] - step, [2, 1]), below)
+        call state % evaluate(reshape([0.6_dp, 0.9_dp], [2, 1]), value)
+        error(side) = max(error(side), maxval(abs((above - below) / (2 * step) - value)))
+        formula = state
+        state   = width
+
+     end do places
+  end do functions
+
+  print '(a, 2es10.2)', ' each function, its slope and the slope of that: ', error(:2)
+
+  if (any(error(:2) > 1.0e-8_dp)) error stop ' FAIL : a function of an expression'
+
+  ! The normalized cosine where its quotient cancels, and a step
+  formula = expression()
+  call formula % append_leaf(COORDINATE, 'x')
+  state = formula
+  call formula % transform(NORMALIZED_COSH)
+  call state % transform(HEAVISIDE)
+  call formula % evaluate(reshape([0.0_dp, 30.0_dp], [2, 1]), value)
+  call state % evaluate(reshape([0.0_dp, 30.0_dp], [2, 1]), above)
+
+  if (abs(value(1) - 1) > 1.0e-15_dp .or. abs(value(2) * 450 / (cosh(30.0_dp) - 1) - 1) > 1.0e-14_dp .or. any(above /= [0, 1])) &
+       & error stop ' FAIL : the normalized hyperbolic cosine, or the step'
+
+  print '(a)', ' PASS : the functions of an expression'
 
 end program test_expression

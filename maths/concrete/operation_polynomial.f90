@@ -1,17 +1,22 @@
 !=====================================================================!
 ! Module for the piecewise polynomials on a line. The line from a to b
 ! is made of cells of equal length, and on each cell a function is a
-! polynomial of one degree. The functions are continuous from cell to
-! cell, or not, so one type has the bases of the finite elements, of
-! the finite volumes (degree zero), and of the time schemes that are
-! equal to them.
+! polynomial of one degree. The functions of continuity k join k
+! derivatives from cell to cell: k = -1 joins nothing, k = 0 the values,
+! and k = 1 the slopes too. So one type has the bases of the finite
+! elements, of the finite volumes (degree zero), and of the time schemes
+! that are equal to them.
 !
-!      continuous, degree 2, two cells        1--2--3--4--5
-!      not continuous, degree 1, two cells    1-----2 3-----4.
+!      continuity  0, degree 2, two cells     1--2--3--4--5
+!      continuity -1, degree 1, two cells     1-----2 3-----4.
 !
-! A function is equal to one at its own node and to zero at the others
-! of its cell. The nodes are the points of Gauss and Lobatto, or, for
-! functions that are not continuous, the points of Gauss.
+! For k at most zero a function is equal to one at its own node and to
+! zero at the others of its cell. The nodes are the points of Gauss and
+! Lobatto, or, for k = -1, the points of Gauss. For a higher k the
+! numbers of a cell are the derivatives up to k at its first end, each
+! times the length of the cell to its order, then the values at inner
+! points of Gauss, then the derivatives at its last end. That takes a
+! degree of at least 2 k + 1.
 !
 ! A basis states one thing alone: at a point of a cell, the values of
 ! the functions of that cell, or of a derivative of them. Every law, in
@@ -25,6 +30,7 @@ module operation_polynomial
   use iso_fortran_env         , only : dp => real64, int64
   use operation_field         , only : basis, manifold, field
   use operation_discrete_field, only : discrete_manifold, nodal
+  use operation_sparse_matrix , only : sparse_matrix
 
   implicit none
 
@@ -41,7 +47,7 @@ module operation_polynomial
      real(dp) :: last       = 1.0_dp   ! where the line ends
      integer  :: num_cells  = 1        ! of equal length
      integer  :: degree     = 1        ! of the functions on each cell
-     logical  :: continuous = .true.   ! from cell to cell
+     integer  :: continuity = 0        ! the derivatives that join from cell to cell; -1 for none
 
    contains
 
@@ -67,11 +73,7 @@ contains
     class(polynomial), intent(in) :: this
     integer(int64)                :: number_of_basis_functions
 
-    shared: if (this % continuous) then
-       number_of_basis_functions = this % num_cells * this % degree + 1
-    else
-       number_of_basis_functions = this % num_cells * (this % degree + 1)
-    end if shared
+    number_of_basis_functions = this % num_cells * (this % degree - this % continuity) + this % continuity + 1
 
   end function number_of_basis_functions
 
@@ -85,7 +87,7 @@ contains
     class(polynomial), intent(in) :: this
     integer          , intent(in) :: cell
 
-    first_function = (cell - 1) * merge(this % degree, this % degree + 1, this % continuous) + 1
+    first_function = (cell - 1) * (this % degree - this % continuity) + 1
 
   end function first_function
 
@@ -113,7 +115,7 @@ contains
     real(dp)                      :: nodes(this % degree + 1)
     real(dp)                      :: weights(this % degree + 1)
 
-    call quadrature(nodes, weights, lobatto = this % continuous)
+    call quadrature(nodes, weights, lobatto = this % continuity >= 0)
 
   end function cell_nodes
 
@@ -127,6 +129,8 @@ contains
     real(dp)                      :: nodes(this % number_of_basis_functions())
     real(dp)                      :: length
     integer                       :: element, item
+
+    if (this % continuity > 0) error stop 'nodes: the numbers of a smoother basis are not all values at nodes'
 
     length = (this % last - this % first) / this % num_cells
 
@@ -143,18 +147,60 @@ contains
   ! The derivative of an order of each function of a cell, at points of
   ! that cell: a row for each point, a column for each function. Each
   ! function is the product of its linear factors, which are multiplied
-  ! one by one with all their derivatives.
+  ! one by one with all their derivatives. The functions of a higher
+  ! continuity are sums of those: a number of the cell, read on each of
+  ! them, gives a row of a matrix, whose inverse has the sums.
   !=====================================================================!
 
-  pure function derivative(this, cell, points, order)
+  recursive pure function derivative(this, cell, points, order)
 
-    class(polynomial), intent(in) :: this
-    integer          , intent(in) :: cell, order
-    real(dp)         , intent(in) :: points(:)
-    real(dp)                      :: derivative(size(points), this % degree + 1)
-    real(dp)                      :: node(this % degree + 1), place(size(points)), product_slope(size(points), 0:order)
-    real(dp)                      :: length
-    integer                       :: column, item, level
+    class(polynomial)  , intent(in) :: this
+    integer            , intent(in) :: cell, order
+    real(dp)           , intent(in) :: points(:)
+    real(dp)                        :: derivative(size(points), this % degree + 1)
+    real(dp)                        :: node(this % degree + 1), place(size(points)), product_slope(size(points), 0:order)
+    real(dp)                        :: length, sums(this % degree + 1, this % degree + 1), weight(this % degree - 2 * this % continuity - 1)
+    type(polynomial)                :: nodal_basis, unit
+    type(sparse_matrix)             :: inverse
+    integer                         :: column, item, level
+    logical                         :: singular
+
+    smoother: if (this % continuity > 0) then
+
+       if (this % degree < 2 * this % continuity + 1) error stop 'polynomial: the degree is below twice the continuity plus one'
+
+       nodal_basis              = this
+       nodal_basis % continuity = 0
+       unit                     = polynomial(0.0_dp, 1.0_dp, 1, this % degree, 0)
+
+       associate (num_joined => this % continuity + 1)
+
+         ends: do level = 0, this % continuity
+
+            sums(level + 1:level + 1, :)                                                 = unit % derivative(1, [0.0_dp], level)
+            sums(this % degree + 1 - this % continuity + level:this % degree + 1 - this % continuity + level, :) = unit % derivative(1, [1.0_dp], level)
+
+         end do ends
+
+         call quadrature(node(num_joined + 1:this % degree + 1 - num_joined), weight)
+         sums(num_joined + 1:this % degree + 1 - num_joined, :) = &
+              & unit % derivative(1, 0.5_dp * (node(num_joined + 1:this % degree + 1 - num_joined) + 1.0_dp), 0)
+
+       end associate
+
+       inverse % num_rows = this % degree + 1
+       call inverse % add([(item, item = 1, this % degree + 1)], [(item, item = 1, this % degree + 1)], transpose(sums))
+       call inverse % complete()
+       call inverse % factor(singular)
+       derivative = nodal_basis % derivative(cell, points, order)
+
+       combinations: do item = 1, size(points)
+          derivative(item, :) = inverse % solve(derivative(item, :))
+       end do combinations
+
+       return
+
+    end if smoother
 
     length = (this % last - this % first) / this % num_cells
     place  = 2.0_dp * ((points - this % first) / length - (cell - 1)) - 1.0_dp

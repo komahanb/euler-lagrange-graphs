@@ -10,7 +10,9 @@
 ! lambda * r is written as it is read.
 !
 ! The Lagrangian extends field and is declared after it, so the bodies
-! that name it are in this submodule.
+! that name it are in this submodule. That of the product makes a
+! Lagrangian of the kind of the law, so it is with the concretions, in
+! operation_field_product.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -70,40 +72,6 @@ contains
     allocate(difference, source = left % field_sum(negative))
 
   end function field_difference
-
-  !=====================================================================!
-  ! f * g: a field times a law, in either order, is the term of the law
-  ! with the field as its multiplier. Any other product is a copy of f,
-  ! multiplied by g; a Lagrangian is the one that is copied.
-  !=====================================================================!
-
-  module impure function field_product(left, right) result(product)
-
-    class(field), intent(in)  :: left, right
-    class(field), allocatable :: product
-
-    term: if (is_law(left) .neqv. is_law(right)) then
-
-       if (is_lagrangian(left) .or. is_lagrangian(right)) &
-            & error stop 'field_product: a law joins a Lagrangian with its multiplier, as L + lambda * r'
-
-       error stop 'field_product: the term of a law is not written yet; the interface states only its contract'
-
-    end if term
-
-    copied: if (is_lagrangian(right) .and. .not. is_lagrangian(left)) then
-
-       allocate(product, source = right)
-       call product % multiply_field(left)
-
-    else
-
-       allocate(product, source = left)
-       call product % multiply_field(right)
-
-    end if copied
-
-  end function field_product
 
   !=====================================================================!
   ! f * A, for a slice A: the term of the law that A satisfies, with f

@@ -28,7 +28,7 @@ program test_kernels
   print '(a, 2es9.1)', ' the points of Gauss, and of Lobatto', error(1:2)
 
   ! x**5 is in a basis of degree 5, with its derivatives
-  basis     = polynomial(1.0_dp, 3.0_dp, 4, 5, .true.)
+  basis     = polynomial(1.0_dp, 3.0_dp, 4, 5, 0)
   node      = basis % nodes()
   places    = [1.6_dp, 1.75_dp, 1.9_dp]
   cell      = basis % cell(places(2))

@@ -172,12 +172,12 @@ contains
     integer                                :: range(2)
 
     call lagrangian % add_coordinate('t', 0.0_dp, 1.0_dp, num_cells)
-    call lagrangian % add_unknown('u(t)', degree, .true.)
-    call lagrangian % add_unknown('lambda(t)', degree - 1, .false.)
-    call lagrangian % add_unknown('nu()', 0, .false.)
-    call lagrangian % add_unknown('s()', 0, .false.)
+    call lagrangian % add_unknown('u(t)', [degree], [0])
+    call lagrangian % add_unknown('lambda(t)', [degree - 1], [-1])
+    call lagrangian % add_unknown('nu()', [0], [-1])
+    call lagrangian % add_unknown('s()', [0], [-1])
 
-    if (.not. free) call lagrangian % add_unknown('kappa()', 0, .false.)
+    if (.not. free) call lagrangian % add_unknown('kappa()', [0], [-1])
 
     lagrangian % num_points = degree + 1
     state                   = unknown_field('u(t)')
@@ -231,14 +231,14 @@ contains
     integer                                :: range(2)
 
     call lagrangian % add_coordinate('t', 0.0_dp, 4.0_dp, num_cells)
-    call lagrangian % add_unknown('u(t)', degree, .true.)
-    call lagrangian % add_unknown('v(t)', degree, .true.)
-    call lagrangian % add_unknown('a(t)', degree - 1, .false.)
-    call lagrangian % add_unknown('b(t)', degree - 1, .false.)
-    call lagrangian % add_unknown('c()', 0, .false.)
-    call lagrangian % add_unknown('d()', 0, .false.)
-    call lagrangian % add_unknown('mu()', 0, .false.)
-    call lagrangian % add_unknown('kappa()', 0, .false.)
+    call lagrangian % add_unknown('u(t)', [degree], [0])
+    call lagrangian % add_unknown('v(t)', [degree], [0])
+    call lagrangian % add_unknown('a(t)', [degree - 1], [-1])
+    call lagrangian % add_unknown('b(t)', [degree - 1], [-1])
+    call lagrangian % add_unknown('c()', [0], [-1])
+    call lagrangian % add_unknown('d()', [0], [-1])
+    call lagrangian % add_unknown('mu()', [0], [-1])
+    call lagrangian % add_unknown('kappa()', [0], [-1])
 
     lagrangian % num_points = degree + 2
     state                   = unknown_field('u(t)')
@@ -287,8 +287,8 @@ contains
 
     call lagrangian % add_coordinate('x', 0.0_dp, 1.0_dp, num_cells)
     call lagrangian % add_coordinate('y', 0.0_dp, 1.0_dp, num_cells)
-    call lagrangian % add_unknown('u(x,y)', degree, .true.)
-    call lagrangian % add_unknown('nu(y)', degree, .true.)
+    call lagrangian % add_unknown('u(x,y)', [degree, degree], [0, 0])
+    call lagrangian % add_unknown('nu(y)', [degree, degree], [0, 0])
 
     lagrangian % num_points = degree + 3
     height                  = unknown_field('u(x,y)')

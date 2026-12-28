@@ -14,9 +14,9 @@ module operation_continuous_lagrangian
   use graph_incidence              , only : incidence_graph
   use graph_structure              , only : structure
   use operation_expression         , only : expression, NAME_LENGTH, UNKNOWN, COORDINATE, PRODUCT
-  use operation_polynomial         , only : polynomial
+  use operation_polynomial         , only : polynomial, quadrature
   use operation_sparse_matrix      , only : sparse_matrix
-  use operation_lagrangian_assembly, only : lagrangian_assembly
+  use operation_lagrangian_assembly, only : lagrangian_assembly, NUM_AXES
   use operation_continuous_field   , only : continuous_manifold, continuous_field
 
   implicit none
@@ -73,11 +73,15 @@ contains
   ! every other unknown in the order it is read. z has the bases of its
   ! unknowns and the terms of L, and every number is zero.
   !
-  ! The multiplier of a law that differentiates its state along a
-  ! coordinate takes the basis of that derivative: its degree is lower
-  ! by the order, and it is not continuous. So a law has as many numbers
-  ! as the state it fixes, less those that its boundary fixes. With the
-  ! basis of the state itself it would have more, and no solution.
+  ! An unknown that is differentiated k times along a coordinate joins
+  ! k - 1 derivatives from cell to cell, since the k-th would otherwise
+  ! have a jump that no law reads; its degree is that of the family, or
+  ! 2 k - 1 when that is higher. The multiplier of a law takes the basis
+  ! of the derivative that the law has of the unknown it fixes: its
+  ! degree and its continuity are lower by the order. So a law has as
+  ! many numbers as the state it fixes, less those that its boundary
+  ! fixes. With the basis of the state itself it would have more, and no
+  ! solution.
   !=====================================================================!
 
   impure function continuous_unknowns(this) result(z)
@@ -90,8 +94,10 @@ contains
     character(len=NAME_LENGTH)                :: name
     character(len=NAME_LENGTH)  , allocatable :: fixed(:)
     integer                     , allocatable :: variable(:)
+    character(len=NAME_LENGTH)  , allocatable :: reads(:)
+    integer                     , allocatable :: highest(:,:), order(:), law_order(:,:)
     logical                     , allocatable :: point(:)
-    integer                                   :: item, place, direction, part, order, highest, extent, widest, num_laws, num_terms
+    integer                                   :: item, place, direction, part, serial, extent, widest, num_laws, num_terms, num_axes
 
     if (.not. (allocated(this % J) .and. allocated(this % r))) error stop 'unknowns: only an objective with laws is written yet'
 
@@ -167,11 +173,43 @@ contains
 
              if (size(multiplier % variables()) /= num_laws) error stop 'unknowns: each law has a multiplier of its own'
 
-             pairs: do item = 1, num_laws
+             if (.not. allocated(z % assembly % coordinate)) allocate(z % assembly % coordinate(0))
+
+             num_axes = size(z % assembly % coordinate)
+             allocate(reads(0), highest(num_axes, 0), order(num_axes), law_order(num_axes, num_laws))
+
+             ! Every unknown but the multipliers, and the highest
+             ! order of its derivatives along each coordinate
+             readers: do item = 1, size(formula)
 
                 variable = formula(item) % variables()
-                order    = 0
-                extent   = -1
+
+                each_read: do place = 1, size(variable)
+
+                   if (formula(item) % node(1, variable(place)) == COORDINATE) cycle each_read
+
+                   name   = formula(item) % unknown_name(variable(place))
+                   order  = formula(item) % orders(variable(place), z % assembly % coordinate)
+                   serial = findloc(reads == name, .true., dim = 1)
+
+                   first_read: if (serial == 0) then
+
+                      reads   = [reads, name]
+                      serial  = size(reads)
+                      highest = reshape([highest, order], [num_axes, serial])
+
+                   end if first_read
+
+                   highest(:, serial) = max(highest(:, serial), order)
+
+                end do each_read
+             end do readers
+
+             pairs: do item = 1, num_laws
+
+                variable           = formula(item) % variables()
+                law_order(:, item) = 0
+                extent             = -1
 
                 ! The law fixes the unknown that it differentiates most,
                 ! or the one of most coordinates among equals
@@ -179,23 +217,22 @@ contains
 
                    if (formula(item) % node(1, variable(place)) == COORDINATE) cycle derivatives
 
-                   name    = formula(item) % unknown_name(variable(place))
-                   highest = sum(formula(item) % orders(variable(place), z % assembly % coordinate))
-                   widest  = count([(index(name(index(name, '('):), trim(z % assembly % coordinate(direction))) > 0, &
-                        &            direction = 1, size(z % assembly % coordinate))])
+                   name   = formula(item) % unknown_name(variable(place))
+                   order  = formula(item) % orders(variable(place), z % assembly % coordinate)
+                   widest = count([(index(name(index(name, '('):), trim(z % assembly % coordinate(direction))) > 0, direction = 1, num_axes)])
 
-                   if (highest < order .or. (highest == order .and. widest <= extent)) cycle derivatives
+                   if (sum(order) < sum(law_order(:, item)) .or. (sum(order) == sum(law_order(:, item)) .and. widest <= extent)) cycle derivatives
 
-                   order       = highest
-                   extent      = widest
-                   fixed(item) = name
+                   law_order(:, item) = order
+                   extent             = widest
+                   fixed(item)        = name
 
                 end do derivatives
 
-                if (order > family % degree) error stop 'unknowns: the degree of the basis is below the order of a law'
-
                 variable = multiplier % variables()
-                call z % assembly % add_unknown(multiplier % unknown_name(variable(item)), family % degree - order, order == 0)
+                serial   = findloc(reads == fixed(item), .true., dim = 1)
+                call z % assembly % add_unknown(multiplier % unknown_name(variable(item)), &
+                     & max(family % degree, 2 * highest(:, serial) - 1) - law_order(:, item), max(highest(:, serial) - 1, 0) - law_order(:, item))
 
              end do pairs
 
@@ -203,33 +240,23 @@ contains
 
              ! The states, which the laws fix, and then the design
              blocks: do part = STATES, DESIGN
-                readers: do item = 1, size(formula)
+                unknowns: do item = 1, size(reads)
 
-                   variable = formula(item) % variables()
+                   if (any(fixed == reads(item)) .neqv. part == STATES) cycle unknowns
 
-                   reads: do place = 1, size(variable)
+                   call z % assembly % add_unknown(reads(item), max(family % degree, 2 * highest(:, item) - 1), max(highest(:, item) - 1, 0))
+                   z % block = [z % block, part]
 
-                      if (formula(item) % node(1, variable(place)) == COORDINATE) cycle reads
-
-                      name = formula(item) % unknown_name(variable(place))
-
-                      if (any(z % assembly % unknown % name == name)) cycle reads
-                      if (any(fixed == name) .neqv. part == STATES)   cycle reads
-
-                      call z % assembly % add_unknown(name, family % degree, .true.)
-                      z % block = [z % block, part]
-
-                   end do reads
-                end do readers
+                end do unknowns
              end do blocks
 
              ! The terms: the integrals, and each law with its
              ! multiplier on its slice, a coordinate at a point fixed
              integrals: do item = 1, num_terms
 
-                associate (term => J % assembly % term(item), num_axes => size(J % assembly % coordinate))
-                  call z % assembly % add_term(term % integrand, pack(J % assembly % coordinate, term % fixed(:num_axes)), &
-                       & pack(term % at(:num_axes), term % fixed(:num_axes)))
+                associate (term => J % assembly % term(item), axes_of_term => size(J % assembly % coordinate))
+                  call z % assembly % add_term(term % integrand, pack(J % assembly % coordinate, term % fixed(:axes_of_term)), &
+                       & pack(term % at(:axes_of_term), term % fixed(:axes_of_term)))
                 end associate
 
              end do integrals
@@ -261,7 +288,7 @@ contains
 
              end do laws
 
-             z % assembly % num_points = family % degree + 1
+             z % assembly % num_points = max(family % degree, 2 * maxval([highest, 0]) - 1) + 1
              allocate(z % numbers(z % assembly % num_numbers), source = 0.0_dp)
 
           class default
@@ -421,10 +448,11 @@ contains
     class(field)                , intent(in)  :: z
     real(dp)                                  :: estimate
     type(lagrangian_assembly)                 :: assembly
-    type(sparse_matrix)                       :: matrix
-    real(dp)                    , allocatable :: numbers(:), partial(:), node(:)
+    type(sparse_matrix)                       :: matrix, values
+    real(dp)                    , allocatable :: numbers(:), partial(:), place(:), weight(:), transfer(:,:)
+    real(dp)                    , allocatable :: unknown_numbers(:), given_numbers(:,:,:), finer_numbers(:,:,:)
     real(dp)                                  :: value, change(0:1), rounding(0:1)
-    integer                                   :: raised, item, direction, point, cell, start
+    integer                                   :: raised, item, direction, point, cell, stride
     logical                                   :: singular
 
     change   = 0.0_dp
@@ -448,27 +476,56 @@ contains
                finer % basis % degree = given % basis % degree + raised
                assembly % num_numbers = assembly % num_numbers + finer % num_functions()
 
-               number_alone: if (.not. any(given % argument)) then
+               ! Along each coordinate in turn, the numbers of the
+               ! finer basis that have the same values. All cells are
+               ! equal, so those of the first cell tell the others
+               unknown_numbers = z % numbers(given % first + 1:given % first + given % num_functions())
+               stride          = 1
 
-                  numbers = [numbers, z % numbers(given % first + 1)]
-                  cycle unknowns
+               axes: do direction = 1, NUM_AXES
 
-               end if number_alone
+                  if (.not. given % argument(direction)) cycle axes
 
-               if (count(given % argument) > 1) error stop 'estimate: that of an unknown of several coordinates is not written yet'
+                  associate (coarse => given % basis(direction), fine => finer % basis(direction))
 
-               direction = findloc(given % argument, .true., dim = 1)
-               node      = finer % basis(direction) % nodes()
+                    place  = [(0.0_dp, point = 0, fine % degree)]
+                    weight = place
+                    call quadrature(place, weight)
+                    place             = fine % first + 0.5_dp * (place + 1.0_dp) * (fine % last - fine % first) / fine % num_cells
+                    values            = sparse_matrix()
+                    values % num_rows = size(place)
+                    call values % add([(point, point = 1, size(place))], [(point, point = 1, size(place))], fine % derivative(1, place, 0))
+                    call values % complete()
+                    call values % factor(singular)
+                    transfer = coarse % derivative(1, place, 0)
 
-               ! The value of the unknown at each finer node
-               points: do point = 1, size(node)
+                    functions: do point = 1, size(transfer, 2)
+                       transfer(:, point) = values % solve(transfer(:, point))
+                    end do functions
 
-                  cell  = given % basis(direction) % cell(node(point))
-                  start = given % first + given % basis(direction) % first_function(cell)
-                  numbers = [numbers, matmul(given % basis(direction) % derivative(cell, node(point:point), 0), &
-                       &                     z % numbers(start:start + given % basis(direction) % degree))]
+                    given_numbers = reshape(unknown_numbers, [stride, int(coarse % number_of_basis_functions()), &
+                         &                                 size(unknown_numbers) / stride / int(coarse % number_of_basis_functions())])
 
-               end do points
+                    if (allocated(finer_numbers)) deallocate(finer_numbers)
+
+                    allocate(finer_numbers(stride, fine % number_of_basis_functions(), size(given_numbers, 3)))
+
+                    cells: do cell = 1, fine % num_cells
+                       others: do point = 1, size(given_numbers, 3)
+                          finer_numbers(:, fine % first_function(cell):fine % first_function(cell) + fine % degree, point) = &
+                               & matmul(given_numbers(:, coarse % first_function(cell):coarse % first_function(cell) + coarse % degree, point), &
+                               &        transpose(transfer))
+                       end do others
+                    end do cells
+
+                    unknown_numbers = reshape(finer_numbers, [size(finer_numbers)])
+                    stride          = stride * int(fine % number_of_basis_functions())
+
+                  end associate
+
+               end do axes
+
+               numbers = [numbers, unknown_numbers]
 
              end associate
 

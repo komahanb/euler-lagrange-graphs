@@ -13,26 +13,24 @@
 
 program decay
 
-  use iso_fortran_env                , only : dp => real64
-  use operation_field                , only : field, manifold
-  use operation_continuous_field     , only : continuous_manifold
-  use operation_field_functions      , only : integral
-  use operation_polynomial           , only : polynomial
-  use operation_lagrangian           , only : lagrangian, assignment(=)
-  use operation_continuous_lagrangian, only : continuous_lagrangian
-  use operation_newton               , only : newton
-  use operation_least_time           , only : gmres
+  use iso_fortran_env           , only : dp => real64
+  use operation_field           , only : field, manifold
+  use operation_continuous_field, only : continuous_manifold
+  use operation_field_functions , only : integral
+  use operation_polynomial      , only : polynomial
+  use operation_lagrangian      , only : lagrangian, assignment(=)
+  use operation_newton          , only : newton
+  use operation_least_time      , only : gmres
 
   implicit none
 
-  type(continuous_manifold)                        :: time, design
-  type(continuous_lagrangian)                      :: motion, start, rate
-  class(manifold)            , allocatable, target :: positive, omega, first
-  class(field)               , allocatable         :: instant, u, decay_rate, lambda, nu, kappa, objective, z, amount
-  class(lagrangian)          , allocatable         :: L
-  type(newton)                                     :: solver
-  integer                                          :: degree, level
-  real(dp)                                         :: error(3), slope_error(3), estimate(3), exact, slope, order(2), values(1)
+  type(continuous_manifold)                      :: time, design
+  class(manifold)          , allocatable, target :: positive, omega, first
+  class(field)             , allocatable         :: instant, u, decay_rate, lambda, nu, kappa, objective, z, amount
+  class(lagrangian)        , allocatable         :: L
+  type(newton)                                   :: solver
+  integer                                        :: degree, level
+  real(dp)                                       :: error(3), slope_error(3), estimate(3), exact, slope, order(2), values(1)
 
   exact = (1 - exp(-4.0_dp)) / 4
   slope = exp(-4.0_dp) / 2 - (1 - exp(-4.0_dp)) / 8
@@ -53,10 +51,8 @@ program decay
 
   ! The Lagrangian: the objective, and each law with its multiplier
   objective = integral(u ** 2, omega)
-  call motion % construct(omega % residual(u % derivative(instant) + decay_rate * u), lambda)
-  call start % construct(first % residual(u - 1.0_dp), nu)
-  call rate % construct(design % residual(decay_rate - 2.0_dp), kappa)
-  L = objective + motion + start + rate
+  L = objective + lambda * omega % residual(u % derivative(instant) + decay_rate * u) &
+       & + nu * first % residual(u - 1.0_dp) + kappa * design % residual(decay_rate - 2.0_dp)
 
   print '(a)', ' decay by the contract, the errors of J and of dJ/ds, and the estimate of the error of J'
 
@@ -65,7 +61,7 @@ program decay
 
         if (allocated(omega % basis)) deallocate(omega % basis)
 
-        allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 2 ** (level + 1), degree, .true.))
+        allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 2 ** (level + 1), degree, 0))
 
         z = L % unknowns()
         call solver % minimize(L, z)
@@ -91,7 +87,7 @@ program decay
 
   ! The same, with nothing chosen but the basis it starts on
   deallocate(omega % basis)
-  allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 16, 3, .true.))
+  allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 16, 3, 0))
   z = L % unknowns()
   call L % minimize(z)
   amount = objective % value(z)

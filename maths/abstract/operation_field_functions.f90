@@ -32,7 +32,8 @@ module operation_field_functions
      !----------------------------------------------------------------!
      ! Interface for the integral of integrand over omega, or over any
      ! portion of it; its body is in operation_field_integral, since it
-     ! reads the kind of the field.
+     ! reads the kind of the field. Those of the functions are in
+     ! operation_elementary_functions.
      !----------------------------------------------------------------!
 
      module impure function integral(integrand, omega) result(total)
@@ -41,129 +42,92 @@ module operation_field_functions
        class(field)   , allocatable        :: total
      end function integral
 
+     !----------------------------------------------------------------!
+     ! Interface for the sine of angle at each point.
+     !----------------------------------------------------------------!
+
+     module impure function sin(angle) result(sine)
+       class(field), intent(in)  :: angle
+       class(field), allocatable :: sine
+     end function sin
+
+     !----------------------------------------------------------------!
+     ! Interface for the cosine of angle at each point.
+     !----------------------------------------------------------------!
+
+     module impure function cos(angle) result(cosine)
+       class(field), intent(in)  :: angle
+       class(field), allocatable :: cosine
+     end function cos
+
+     !----------------------------------------------------------------!
+     ! Interface for the exponential of exponent at each point.
+     !----------------------------------------------------------------!
+
+     module impure function exp(exponent) result(power)
+       class(field), intent(in)  :: exponent
+       class(field), allocatable :: power
+     end function exp
+
+     !----------------------------------------------------------------!
+     ! Interface for the natural logarithm of argument at each point.
+     !----------------------------------------------------------------!
+
+     module impure function log(argument) result(logarithm)
+       class(field), intent(in)  :: argument
+       class(field), allocatable :: logarithm
+     end function log
+
+     !----------------------------------------------------------------!
+     ! Interface for the hyperbolic tangent of argument at each point.
+     !----------------------------------------------------------------!
+
+     module impure function tanh(argument) result(tangent)
+       class(field), intent(in)  :: argument
+       class(field), allocatable :: tangent
+     end function tanh
+
+     !----------------------------------------------------------------!
+     ! Interface for the square root of square at each point.
+     !----------------------------------------------------------------!
+
+     module impure function sqrt(square) result(root)
+       class(field), intent(in)  :: square
+       class(field), allocatable :: root
+     end function sqrt
+
+     !----------------------------------------------------------------!
+     ! Interface for the larger of bound and argument at each point.
+     !----------------------------------------------------------------!
+
+     module impure function max(bound, argument) result(larger)
+       real(dp)    , intent(in)  :: bound
+       class(field), intent(in)  :: argument
+       class(field), allocatable :: larger
+     end function max
+
+     !----------------------------------------------------------------!
+     ! Interface for the unit step of argument at each point: one where
+     ! it is positive, and zero elsewhere. A step of an unknown stops
+     ! the program.
+     !----------------------------------------------------------------!
+
+     module impure function heaviside(argument) result(step)
+       class(field), intent(in)  :: argument
+       class(field), allocatable :: step
+     end function heaviside
+
+     !----------------------------------------------------------------!
+     ! Interface for the normalized hyperbolic cosine at each point,
+     ! 2 (cosh(argument) - 1) / argument ** 2, one where argument is
+     ! zero.
+     !----------------------------------------------------------------!
+
+     module impure function normalized_cosh(argument) result(ratio)
+       class(field), intent(in)  :: argument
+       class(field), allocatable :: ratio
+     end function normalized_cosh
+
   end interface
-
-contains
-
-  !=====================================================================!
-  ! The sine of angle at each point.
-  !=====================================================================!
-
-  impure function sin(angle) result(sine)
-
-    class(field), intent(in)  :: angle
-    class(field), allocatable :: sine
-
-    error stop 'sin: its body is not written yet; the interface states only its contract'
-
-  end function sin
-
-  !=====================================================================!
-  ! The cosine of angle at each point.
-  !=====================================================================!
-
-  impure function cos(angle) result(cosine)
-
-    class(field), intent(in)  :: angle
-    class(field), allocatable :: cosine
-
-    error stop 'cos: its body is not written yet; the interface states only its contract'
-
-  end function cos
-
-  !=====================================================================!
-  ! The exponential of exponent at each point.
-  !=====================================================================!
-
-  impure function exp(exponent) result(power)
-
-    class(field), intent(in)  :: exponent
-    class(field), allocatable :: power
-
-    error stop 'exp: its body is not written yet; the interface states only its contract'
-
-  end function exp
-
-  !=====================================================================!
-  ! The natural logarithm of argument at each point.
-  !=====================================================================!
-
-  impure function log(argument) result(logarithm)
-
-    class(field), intent(in)  :: argument
-    class(field), allocatable :: logarithm
-
-    error stop 'log: its body is not written yet; the interface states only its contract'
-
-  end function log
-
-  !=====================================================================!
-  ! The hyperbolic tangent of argument at each point.
-  !=====================================================================!
-
-  impure function tanh(argument) result(tangent)
-
-    class(field), intent(in)  :: argument
-    class(field), allocatable :: tangent
-
-    error stop 'tanh: its body is not written yet; the interface states only its contract'
-
-  end function tanh
-
-  !=====================================================================!
-  ! The square root of square at each point.
-  !=====================================================================!
-
-  impure function sqrt(square) result(root)
-
-    class(field), intent(in)  :: square
-    class(field), allocatable :: root
-
-    error stop 'sqrt: its body is not written yet; the interface states only its contract'
-
-  end function sqrt
-
-  !=====================================================================!
-  ! The larger of bound and argument at each point.
-  !=====================================================================!
-
-  impure function max(bound, argument) result(larger)
-
-    real(dp)    , intent(in)  :: bound
-    class(field), intent(in)  :: argument
-    class(field), allocatable :: larger
-
-    error stop 'max: its body is not written yet; the interface states only its contract'
-
-  end function max
-
-  !=====================================================================!
-  ! The unit step of argument at each point: one where it is positive,
-  ! and zero elsewhere. A step of a state or of a multiplier stops the
-  ! program.
-  !=====================================================================!
-
-  impure function heaviside(argument) result(step)
-
-    class(field), intent(in)  :: argument
-    class(field), allocatable :: step
-
-    error stop 'heaviside: its body is not written yet; the interface states only its contract'
-
-  end function heaviside
-
-  !=====================================================================!
-  ! The normalized hyperbolic cosine at each point, 2 (cosh(argument) -
-  ! 1) / argument ** 2, which is one where argument is zero.
-  !=====================================================================!
-
-  impure function normalized_cosh(argument) result(ratio)
-
-    class(field), intent(in)  :: argument
-    class(field), allocatable :: ratio
-
-    error stop 'normalized_cosh: its body is not written yet; the interface states only its contract'
-
-  end function normalized_cosh
 
 end module operation_field_functions

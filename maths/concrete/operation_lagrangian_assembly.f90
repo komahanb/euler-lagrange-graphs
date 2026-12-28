@@ -86,7 +86,7 @@ module operation_lagrangian_assembly
    contains
 
      procedure :: add_coordinate   ! its line, and the cells on it
-     procedure :: add_unknown      ! its name, and its degree
+     procedure :: add_unknown      ! its name, its degrees and its continuities
      procedure :: add_term         ! an expression, and where it applies
      procedure :: numbers          ! the first and the last number of an unknown
      procedure :: evaluate         ! L, and its first and second partials in z
@@ -130,21 +130,21 @@ contains
     if (.not. allocated(this % coordinate)) allocate(this % coordinate(0))
 
     this % coordinate                    = [this % coordinate, added]
-    this % line(size(this % coordinate)) = polynomial(first, last, num_cells, 1, .true.)
+    this % line(size(this % coordinate)) = polynomial(first, last, num_cells, 1, 0)
 
   end subroutine add_coordinate
 
   !=====================================================================!
   ! Adds an unknown, whose arguments are coordinates added before it.
-  ! Its degree is the same along each of them.
+  ! Its degree and its continuity are given along every coordinate, and
+  ! those along a coordinate that is no argument are not read.
   !=====================================================================!
 
-  pure subroutine add_unknown(this, name, degree, continuous)
+  pure subroutine add_unknown(this, name, degree, continuity)
 
     class(lagrangian_assembly), intent(inout) :: this
     character(len=*)          , intent(in)    :: name
-    integer                   , intent(in)    :: degree
-    logical                   , intent(in)    :: continuous
+    integer                   , intent(in)    :: degree(:), continuity(:)
     type(unknown_basis)       , allocatable   :: unknowns(:)
     integer                                   :: direction, num_present
 
@@ -169,8 +169,8 @@ contains
               &                             index(name, ',' // trim(this % coordinate(direction)) // ')') > 0 .or. &
               &                             index(name, '(' // trim(this % coordinate(direction)) // ')') > 0
          added % basis(direction)              = this % line(direction)
-         added % basis(direction) % degree     = degree
-         added % basis(direction) % continuous = continuous
+         added % basis(direction) % degree     = degree(direction)
+         added % basis(direction) % continuity = continuity(direction)
 
       end do axes
 

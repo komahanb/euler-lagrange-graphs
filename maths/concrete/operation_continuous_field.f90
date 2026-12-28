@@ -331,6 +331,7 @@ contains
 
   !=====================================================================!
   ! The dot product of this continuous field with other at each point.
+  ! Each has one component, so it is their product.
   !=====================================================================!
 
   impure function continuous_dot(this, other) result(product)
@@ -339,7 +340,8 @@ contains
     class(field)           , intent(in)  :: other
     class(field)           , allocatable :: product
 
-    error stop 'continuous_dot: its body is not written yet; the interface states only its contract'
+    allocate(product, source = this)
+    call product % multiply_field(other)
 
   end function continuous_dot
 

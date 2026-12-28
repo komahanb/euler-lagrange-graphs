@@ -35,27 +35,29 @@ module operation_expression
   private
   public :: expression, NAME_LENGTH
   public :: CONSTANT, COORDINATE, UNKNOWN, DERIVATIVE, SUM, PRODUCT, QUOTIENT, POWER
-  public :: SINE, COSINE, EXPONENTIAL, LOGARITHM, TANGENT, ROOT, GREATER
+  public :: SINE, COSINE, EXPONENTIAL, LOGARITHM, TANGENT, ROOT, GREATER, HEAVISIDE, NORMALIZED_COSH
 
   integer, parameter :: NAME_LENGTH = 32   ! of a coordinate or an unknown
 
   ! The operations: first the variables and the constants, then the
   ! operators, then the functions of one operand
-  integer, parameter :: CONSTANT    = 1    ! its number
-  integer, parameter :: COORDINATE  = 2    ! left is its name
-  integer, parameter :: UNKNOWN     = 3    ! left is its name
-  integer, parameter :: DERIVATIVE  = 4    ! left is a node, right a name
-  integer, parameter :: SUM         = 5    ! left + right
-  integer, parameter :: PRODUCT     = 6    ! left * right
-  integer, parameter :: QUOTIENT    = 7    ! left / right
-  integer, parameter :: GREATER     = 8    ! the greater of two
-  integer, parameter :: POWER       = 9    ! left to its number
-  integer, parameter :: SINE        = 10   ! of the left operand
-  integer, parameter :: COSINE      = 11   ! of the left operand
-  integer, parameter :: EXPONENTIAL = 12   ! of the left operand
-  integer, parameter :: LOGARITHM   = 13   ! the natural one
-  integer, parameter :: TANGENT     = 14   ! the hyperbolic one
-  integer, parameter :: ROOT        = 15   ! the square root
+  integer, parameter :: CONSTANT        = 1    ! its number
+  integer, parameter :: COORDINATE      = 2    ! left is its name
+  integer, parameter :: UNKNOWN         = 3    ! left is its name
+  integer, parameter :: DERIVATIVE      = 4    ! left is a node, right a name
+  integer, parameter :: SUM             = 5    ! left + right
+  integer, parameter :: PRODUCT         = 6    ! left * right
+  integer, parameter :: QUOTIENT        = 7    ! left / right
+  integer, parameter :: GREATER         = 8    ! the greater of two
+  integer, parameter :: POWER           = 9    ! left to its number
+  integer, parameter :: SINE            = 10   ! of the left operand
+  integer, parameter :: COSINE          = 11   ! of the left operand
+  integer, parameter :: EXPONENTIAL     = 12   ! of the left operand
+  integer, parameter :: LOGARITHM       = 13   ! the natural one
+  integer, parameter :: TANGENT         = 14   ! the hyperbolic one
+  integer, parameter :: ROOT            = 15   ! the square root
+  integer, parameter :: HEAVISIDE       = 16   ! one where the left operand is positive, else zero
+  integer, parameter :: NORMALIZED_COSH = 17   ! 2 (cosh(x) - 1) / x ** 2, or its derivative of the order in its number
 
   !=====================================================================!
   ! Type that models an expression: its nodes, and the root, the node
@@ -333,7 +335,7 @@ contains
     impure subroutine chain_rule(item)
 
       integer, intent(in) :: item
-      integer             :: left, right, first, second
+      integer             :: left, right, first, second, change, step
 
       left  = this % node(2, item)
       right = this % node(3, item)
@@ -371,6 +373,20 @@ contains
          call negated(second)
          call this % append_operator(SUM, first, second, first)
          call this % append_operator(QUOTIENT, first, right, slope(item))
+
+      case (GREATER)
+
+         ! That of the left one, and where the right one is greater its
+         ! difference besides
+         step = left
+         call negated(step)
+         call this % append_operator(SUM, right, step, step)
+         call this % append(HEAVISIDE, step, 0, 0.0_dp, step)
+         change = first
+         call negated(change)
+         call this % append_operator(SUM, second, change, change)
+         call this % append_operator(PRODUCT, step, change, change)
+         call this % append_operator(SUM, first, change, slope(item))
 
       case default
 
@@ -425,10 +441,10 @@ contains
          call this % append(CONSTANT, 0, 0, 0.5_dp, other)
          call this % append_operator(QUOTIENT, other, item, place)
 
-      case default
-
-         error stop 'differentiate: the greater of two has no slope where they are equal; it is not written yet'
-
+      case (HEAVISIDE)
+         call this % append(CONSTANT, 0, 0, 0.0_dp, place)
+      case (NORMALIZED_COSH)
+         call this % append(NORMALIZED_COSH, operand, 0, this % number(item) + 1.0_dp, place)
       end select
 
     end subroutine function_slope
@@ -760,8 +776,9 @@ contains
       real(dp), intent(in)            :: u(:)
       real(dp), intent(out)           :: f(:)
       real(dp), intent(out), optional :: first(:), second(:)
-      real(dp)                        :: exponent
+      real(dp)                        :: exponent, factor, change, series(0:2)
       real(dp)                        :: slope(size(u)), bend(size(u))
+      integer                         :: point, order, term
 
       select case (this % node(1, item))
       case (POWER)
@@ -819,6 +836,50 @@ contains
          f     = sqrt(u)
          slope = 0.5_dp / f
          bend  = -0.5_dp * slope / u
+
+      case (HEAVISIDE)
+
+         f     = merge(1.0_dp, 0.0_dp, u > 0.0_dp)
+         slope = 0.0_dp
+         bend  = 0.0_dp
+
+      case (NORMALIZED_COSH)
+
+         ! The derivative of order m is the sum over i, of the parity of
+         ! m, of 2 x ** i / (i! (m + i + 1) (m + i + 2)). All terms have
+         ! one sign, so nothing cancels, near zero or away from it
+         each_point: do point = 1, size(u)
+
+            series = 0.0_dp
+
+            derivatives: do order = 0, 2
+
+               associate (level => nint(this % number(item)) + order, argument => u(point))
+
+                 term   = mod(level, 2)
+                 factor = merge(argument, 1.0_dp, term == 1)
+
+                 terms: do
+
+                    change        = 2.0_dp * factor / (real(level + term + 1, dp) * real(level + term + 2, dp))
+                    series(order) = series(order) + change
+
+                    if (term > abs(argument) .and. abs(change) <= epsilon(1.0_dp) * abs(series(order))) exit terms
+
+                    factor = factor * (argument / (term + 1)) * (argument / (term + 2))
+                    term   = term + 2
+
+                 end do terms
+
+               end associate
+
+            end do derivatives
+
+            f(point)     = series(0)
+            slope(point) = series(1)
+            bend(point)  = series(2)
+
+         end do each_point
 
       end select
 
