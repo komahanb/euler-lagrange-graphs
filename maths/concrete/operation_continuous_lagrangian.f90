@@ -61,7 +61,7 @@ contains
     class(field)                , allocatable :: unknowns
     type(continuous_field)      , allocatable :: solution
     type(expression)            , allocatable :: formula(:)
-    type(expression)                          :: multiplier, multiplied
+    type(expression)                          :: multiplier, multiplied, squared
     type(lagrangian_assembly)                 :: region
     character(len=NAME_LENGTH)                :: name
     character(len=NAME_LENGTH)  , allocatable :: fixed(:)
@@ -69,6 +69,7 @@ contains
     character(len=NAME_LENGTH)  , allocatable :: reads(:)
     integer                     , allocatable :: highest(:,:), order(:), law_order(:,:)
     integer                     , allocatable :: unknown_degree(:,:), unknown_continuity(:,:)
+    integer                     , allocatable :: degree(:), continuity(:), serials(:), read_orders(:,:)
     logical                     , allocatable :: point(:), whole(:)
     integer                                   :: item, place, direction, part, serial, level, extent, widest, num_laws, num_terms, num_axes
 
@@ -98,8 +99,6 @@ contains
              region = objective % assembly
 
              law_region: if (item <= num_laws) then
-
-                if (this % constraints % laws(item) % inequality) error stop 'unknowns: an inequality is not written yet'
 
                 select type (slice => this % constraints % laws(item) % slice)
                 class is (continuous_manifold)
@@ -187,6 +186,9 @@ contains
           levels: do level = maxval([sum(highest, dim = 1), 0]), 0, -1
              pairs: do item = 1, num_laws
 
+                ! An inequality fixes no unknown
+                if (this % constraints % laws(item) % inequality) cycle pairs
+
                 variable = formula(item) % variables()
                 variable = pack(variable, formula(item) % node(1, variable) /= COORDINATE)
 
@@ -228,7 +230,7 @@ contains
           ! the laws that read it
           remaining_laws: do item = 1, num_laws
 
-             if (fixed(item) /= '') cycle remaining_laws
+             if (fixed(item) /= '' .or. this % constraints % laws(item) % inequality) cycle remaining_laws
 
              serial = findloc([(all(fixed /= reads(place)) .and. index(reads(place), '()') == 0, place = 1, size(reads))], .true., dim = 1)
 
@@ -251,13 +253,79 @@ contains
 
           end do remaining_laws
 
+          ! A law that gives an unknown as the derivative of another, as
+          ! a velocity, joins their bases along the other coordinates.
+          ! A chain of such laws is as long as their number at most
+          chains: do level = 1, num_laws
+             joined_bases: do item = 1, num_laws
+
+                if (this % constraints % laws(item) % inequality .or. .not. whole(item)) cycle joined_bases
+
+                variable    = formula(item) % variables()
+                variable    = pack(variable, formula(item) % node(1, variable) /= COORDINATE)
+                serials     = [(findloc(reads == formula(item) % unknown_name(variable(place)), .true., dim = 1), place = 1, size(variable))]
+                read_orders = reshape([(formula(item) % orders(variable(place), solution % assembly % coordinate), place = 1, size(variable))], [num_axes, size(variable)])
+
+                if (all(read_orders == 0)) cycle joined_bases
+
+                joined_axes: do direction = 1, num_axes
+
+                   if (any(read_orders(direction, :) > 0)) cycle joined_axes
+
+                   unknown_degree(direction, serials)     = maxval(unknown_degree(direction, serials))
+                   unknown_continuity(direction, serials) = maxval(unknown_continuity(direction, serials))
+
+                end do joined_axes
+             end do joined_bases
+          end do chains
+
           variable = multiplier % variables()
 
           multiplier_bases: do item = 1, num_laws
 
-             serial = findloc(reads == fixed(item), .true., dim = 1)
-             call solution % assembly % add_unknown(multiplier % unknown_name(variable(item)), &
-                  & unknown_degree(:, serial) - law_order(:, item), unknown_continuity(:, serial) - law_order(:, item))
+             ! An inequality is a condition on the design alone, and its
+             ! multiplier is a number, whose degree nothing reads
+             design_condition: if (this % constraints % laws(item) % inequality) then
+
+                order = formula(item) % variables()
+
+                if (any([(index(formula(item) % unknown_name(order(place)), '()') == 0, place = 1, size(order))])) &
+                     & error stop 'unknowns: an inequality that reads a state or a coordinate is not written yet'
+                if (index(multiplier % unknown_name(variable(item)), '()') == 0) error stop 'unknowns: the multiplier of an inequality is a number'
+
+                call solution % assembly % add_unknown(multiplier % unknown_name(variable(item)), spread(0, 1, num_axes), spread(0, 1, num_axes))
+                cycle multiplier_bases
+
+             end if design_condition
+
+             ! Along a coordinate, the basis of the highest derivative
+             ! that the law has there, of the unknown it fixes, or
+             ! of another that has a higher one
+             serial     = findloc(reads == fixed(item), .true., dim = 1)
+             order      = law_order(:, item)
+             degree     = unknown_degree(:, serial) - order
+             continuity = unknown_continuity(:, serial) - order
+             serials    = formula(item) % variables()
+
+             law_variables: do place = 1, size(serials)
+
+                if (formula(item) % node(1, serials(place)) == COORDINATE) cycle law_variables
+
+                serial      = findloc(reads == formula(item) % unknown_name(serials(place)), .true., dim = 1)
+                read_orders = reshape(formula(item) % orders(serials(place), solution % assembly % coordinate), [num_axes, 1])
+
+                law_axes: do direction = 1, num_axes
+
+                   if (read_orders(direction, 1) <= order(direction)) cycle law_axes
+
+                   order(direction)      = read_orders(direction, 1)
+                   degree(direction)     = unknown_degree(direction, serial) - order(direction)
+                   continuity(direction) = unknown_continuity(direction, serial) - order(direction)
+
+                end do law_axes
+             end do law_variables
+
+             call solution % assembly % add_unknown(multiplier % unknown_name(variable(item)), degree, continuity)
 
           end do multiplier_bases
 
@@ -285,7 +353,27 @@ contains
 
              multiplied = expression()
              call multiplied % append_leaf(UNKNOWN, multiplier % unknown_name(variable(item)))
-             call multiplied % combine(PRODUCT, formula(item))
+
+             ! The term of an inequality g <= 0 is half of
+             ! max(0, mu + g) ** 2 - mu ** 2. It is stationary in mu
+             ! where the larger of 0 and mu + g is mu: mu is at least
+             ! zero, g at most zero, and one of the two is zero. In the
+             ! design its partial is that of mu g
+             law_term: if (this % constraints % laws(item) % inequality) then
+
+                squared = multiplied
+                call multiplied % transform(ADDITION, other = formula(item))
+                call multiplied % transform(GREATER, number = 0.0_dp)
+                call multiplied % raise(2.0_dp)
+                call squared % raise(2.0_dp)
+                call squared % transform(PRODUCT, number = -1.0_dp)
+                call multiplied % combine(ADDITION, squared)
+                call multiplied % transform(PRODUCT, number = 0.5_dp)
+
+             else
+                call multiplied % combine(PRODUCT, formula(item))
+             end if law_term
+
              region = lagrangian_assembly()
 
              select type (slice => this % constraints % laws(item) % slice)

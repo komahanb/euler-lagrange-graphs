@@ -273,6 +273,29 @@ program decay
 
   if (measure(3) > 2.0e-5_dp .or. measure(3) > 2 * solution % outcome % estimate) error stop ' FAIL : the decay below an upper bound'
 
+  ! The speed e of a line u = 1 + e t that is nearest to 1 + t: 1 when
+  ! e is at most 2, and the bound 1/2 when e is at most that. There the
+  ! multiplier is 1/6, the rate at which the objective, which is
+  ! (e - 1) ** 2 / 6, falls as the bound is raised
+  deallocate(omega % basis)
+  allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 4, 2, 0))
+  area = integral((u - 1.0_dp - instant) ** 2 / 2.0_dp, omega)
+
+  speed_bounds: do level = 1, 2
+
+     bounded_problem = area + lambda * omega % residual(u % derivative(instant) - decay_rate) + nu * first % residual(u - 1.0_dp) &
+          & + kappa * design % inequality(decay_rate - 2.0_dp / level ** 2)
+     solution = bounded_problem % unknowns()
+     call bounded_problem % minimize(solution, guess = omega % residual(u - 1.0_dp) + design % residual(decay_rate - 3.0_dp))
+     amount       = decay_rate % value(solution)
+     measure(1:1) = amount % values()
+     amount       = kappa % value(solution)
+     measure(2:2) = amount % values()
+
+     if (any(abs(measure(:2) - merge([1.0_dp, 0.0_dp], [0.5_dp, 1.0_dp / 6], level == 1)) > 1.0e-12_dp)) error stop ' FAIL : the inequality on the design'
+
+  end do speed_bounds
+
   print '(a)', ' PASS : decay by the contract'
 
 end program decay

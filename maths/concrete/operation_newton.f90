@@ -67,6 +67,17 @@ contains
        solution_size = sqrt(solution % manifold % inner_product(solution, solution))
        length        = 1.0_dp
 
+       ! The error after a step is the square of that before, so with a
+       ! step below the root of rounding the solution is stationary
+       stationary: if (step_size <= sqrt(epsilon(1.0_dp)) * solution_size) then
+
+          call solution % add(increment)
+          gradient                          = problem % partial(solution)
+          solution % outcome % stationarity = sqrt(gradient % manifold % inner_product(gradient, gradient))
+          return
+
+       end if stationary
+
        halvings: do
 
           trial = solution
@@ -78,17 +89,8 @@ contains
           call increment % multiply(0.5_dp)
           length = 0.5_dp * length
 
-          ! No step along the increment makes the partial fall. The
-          ! error after a step is the square of that before, so the
-          ! solution is stationary to rounding when the whole step is
-          ! below the root of rounding. Otherwise the method fails
-          floor: if (length < sqrt(epsilon(1.0_dp))) then
-
-             if (step_size <= sqrt(epsilon(1.0_dp)) * solution_size) return
-
-             error stop 'newton: no step makes the partial of L fall, and the solution is not stationary'
-
-          end if floor
+          if (length < sqrt(epsilon(1.0_dp))) &
+               & error stop 'newton: no step makes the partial of L fall, and the solution is not stationary'
 
        end do halvings
 
@@ -97,7 +99,13 @@ contains
        ! Stop when the error of the iteration is below the error of the
        ! discretization. Both are read only where the full step makes
        ! the partial fall: far from the solution neither is an error.
-       ! Nor is an estimate that is larger than the objective
+       ! Nor is an estimate that is larger than the objective. An
+       ! inequality has to hold whatever the objective loses by it, so
+       ! with one the steps go on until the solution is stationary
+       bounded: if (allocated(problem % constraints)) then
+          if (any(problem % constraints % laws % inequality)) cycle steps
+       end if bounded
+
        if (length < 1.0_dp) cycle steps
        if (change > solution % outcome % estimate) cycle steps
 
