@@ -22,9 +22,9 @@ program front_end
 
   implicit none
 
-  type(continuous_manifold)                        :: time, design
+  type(continuous_manifold)  , target              :: time, design
   type(continuous_lagrangian)                      :: physics
-  class(manifold)            , allocatable, target :: whole, omega, omega_h, first, last, weights
+  class(manifold)            , allocatable, target :: whole, omega, omega_h, first, last
   class(lagrangian)          , allocatable         :: problem, nodal_problem
   class(residual)            , allocatable         :: motion, start, activation
   class(field)               , allocatable         :: instant, final, u, act, weight, lambda, nu, mu, kappa, misfit
@@ -58,9 +58,8 @@ program front_end
   ! The network, written by the operators: its misfit is in the
   ! objective, and its activation is a law with its multiplier. act,
   ! which the activation fixes, is a state; weight, an unknown of the
-  ! factor design that no law fixes, is the design
-  weights    = omega % design()
-  weight     = weights % unknown('weight')
+  ! manifold design that no law fixes, is the design
+  weight     = design % unknown('weight')
   act        = omega % unknown('act')
   mu         = omega % unknown('mu')
   activation = omega % residual(act - tanh(weight * u))

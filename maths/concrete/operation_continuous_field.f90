@@ -78,9 +78,6 @@ module operation_continuous_field
      procedure :: boundary              => continuous_boundary
      procedure :: wireframe             => continuous_wireframe
      procedure :: structure             => continuous_structure
-     procedure :: time                  => continuous_time
-     procedure :: space                 => continuous_space
-     procedure :: design                => continuous_design
      procedure :: sum                   => continuous_sum
      procedure :: negative              => continuous_negative
      procedure :: product               => continuous_product
@@ -640,46 +637,6 @@ contains
     call move_alloc(symbol, unknown)
 
   end function continuous_unknown
-
-  !=====================================================================!
-  ! The factor time of the continuous manifold: the instants.
-  !=====================================================================!
-
-  impure function continuous_time(this) result(factor)
-
-    class(continuous_manifold), intent(in)  :: this
-    class(manifold)           , allocatable :: factor
-
-    error stop 'continuous_time: its body is not written yet; the interface states only its contract'
-
-  end function continuous_time
-
-  !=====================================================================!
-  ! The factor space of the continuous manifold: the places.
-  !=====================================================================!
-
-  impure function continuous_space(this) result(factor)
-
-    class(continuous_manifold), intent(in)  :: this
-    class(manifold)           , allocatable :: factor
-
-    error stop 'continuous_space: its body is not written yet; the interface states only its contract'
-
-  end function continuous_space
-
-  !=====================================================================!
-  ! The factor design of the continuous manifold: the values of the
-  ! design variables.
-  !=====================================================================!
-
-  impure function continuous_design(this) result(factor)
-
-    class(continuous_manifold), intent(in)  :: this
-    class(manifold)           , allocatable :: factor
-
-    error stop 'continuous_design: its body is not written yet; the interface states only its contract'
-
-  end function continuous_design
 
   !=====================================================================!
   ! The slice of the continuous manifold by an equation, or by each law

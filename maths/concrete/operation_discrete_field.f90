@@ -77,9 +77,6 @@ module operation_discrete_field
      procedure :: boundary              => discrete_boundary
      procedure :: wireframe             => discrete_wireframe
      procedure :: structure             => discrete_structure
-     procedure :: time                  => discrete_time
-     procedure :: space                 => discrete_space
-     procedure :: design                => discrete_design
      procedure :: sum                   => discrete_sum
      procedure :: negative              => discrete_negative
      procedure :: product               => discrete_product
@@ -447,46 +444,6 @@ contains
     error stop 'discrete_unknown: its body is not written yet; the interface states only its contract'
 
   end function discrete_unknown
-
-  !=====================================================================!
-  ! The factor time of the discrete manifold: the instants.
-  !=====================================================================!
-
-  impure function discrete_time(this) result(factor)
-
-    class(discrete_manifold), intent(in)  :: this
-    class(manifold)         , allocatable :: factor
-
-    error stop 'discrete_time: its body is not written yet; the interface states only its contract'
-
-  end function discrete_time
-
-  !=====================================================================!
-  ! The factor space of the discrete manifold: the places.
-  !=====================================================================!
-
-  impure function discrete_space(this) result(factor)
-
-    class(discrete_manifold), intent(in)  :: this
-    class(manifold)         , allocatable :: factor
-
-    error stop 'discrete_space: its body is not written yet; the interface states only its contract'
-
-  end function discrete_space
-
-  !=====================================================================!
-  ! The factor design of the discrete manifold: the values of the design
-  ! variables.
-  !=====================================================================!
-
-  impure function discrete_design(this) result(factor)
-
-    class(discrete_manifold), intent(in)  :: this
-    class(manifold)         , allocatable :: factor
-
-    error stop 'discrete_design: its body is not written yet; the interface states only its contract'
-
-  end function discrete_design
 
   !=====================================================================!
   ! The slice of the discrete manifold by an equation:

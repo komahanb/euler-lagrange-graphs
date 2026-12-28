@@ -286,15 +286,12 @@ module operation_field
      procedure(law_interface)       , deferred :: residual                            ! the law that an equation is zero here
      procedure                                 :: inequality => manifold_inequality   ! the law that it is at most zero here
 
-     ! The portions of the manifold, and its factors
+     ! The portions of the manifold
      procedure(slice_interface)          , deferred :: slice             ! the points that satisfy an equation
      procedure(parametrization_interface), deferred :: parametrization   ! the points at given coordinates
      procedure(portion_interface)        , deferred :: boundary          ! where the manifold ends
      procedure(portion_interface)        , deferred :: wireframe         ! where its pieces end and meet
      procedure(structure_interface)      , deferred :: structure         ! which pieces meet where
-     procedure(factor_interface)         , deferred :: time              ! the factor of the instants
-     procedure(factor_interface)         , deferred :: space             ! the factor of the places
-     procedure(factor_interface)         , deferred :: design            ! the factor of the design variables
 
      ! The manifolds made of others
      procedure(manifold_interface), deferred        :: sum
@@ -717,23 +714,6 @@ module operation_field
        class(incidence_graph), allocatable :: structure
 
      end function structure_interface
-
-     !----------------------------------------------------------------!
-     ! Interface for a factor of the manifold: time, whose points are
-     ! the instants, space, whose points are the places, or design,
-     ! whose points are the values of the design variables. The manifold
-     ! is their product, in the order in which it was written. A
-     ! manifold without that factor stops the program.
-     !----------------------------------------------------------------!
-
-     impure function factor_interface(this) result(factor)
-
-       import :: manifold
-
-       class(manifold), intent(in)  :: this
-       class(manifold), allocatable :: factor
-
-     end function factor_interface
 
      !----------------------------------------------------------------!
      ! Interface for the component of the unit normal along a
