@@ -200,6 +200,12 @@ program decay
 
   if (maxval(abs(measure - [0.5_dp, 0.5_dp, 0.0_dp])) > 1.0e-14_dp) error stop ' FAIL : the sum and the negative of manifolds'
 
+  ! The inner product does not depend on the units of its two fields
+  measure(1) = omega % inner_product(guess, guess)
+  measure(2) = omega % inner_product(1.0e6_dp * guess, 1.0e-6_dp * guess)
+
+  if (abs(measure(2) - measure(1)) > 1.0e-14_dp) error stop ' FAIL : the inner product in other units'
+
   ! The boundary of omega is its last instant less its first one. A law
   ! that ends nothing changes nothing, and a half line has one end
   ends       = omega % boundary()

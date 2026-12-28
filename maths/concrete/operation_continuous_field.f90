@@ -672,8 +672,8 @@ contains
   !
   ! The points of the quadrature are doubled until the integral of two
   ! formulas does not change. The change is measured by the integral, or
-  ! by that of the mean of the squares of the two where this is larger,
-  ! since the integral can be near zero.
+  ! by the product of the lengths of the two where this is larger, since
+  ! the integral can be near zero.
   !=====================================================================!
 
   impure function continuous_inner_product(this, left, right) result(product)
@@ -681,10 +681,10 @@ contains
     class(continuous_manifold), intent(in)  :: this
     class(field)              , intent(in)  :: left, right
     real(dp)                                :: product
-    type(continuous_field)                  :: total, mean_square, integrand, solution
+    type(continuous_field)                  :: total, left_square, right_square, integrand, solution
     type(expression)                        :: half
     real(dp)                  , allocatable :: partial(:)
-    real(dp)                                :: before, size_of_squares
+    real(dp)                                :: before, square(2)
     integer                                 :: item
 
     product = 0.0_dp
@@ -702,7 +702,8 @@ contains
              ! A formula of coordinates alone, read at a solution that
              ! has no unknown
              call total % add(this % integral(left * right))
-             call mean_square % add(this % integral((left ** 2 + right ** 2) / 2.0_dp))
+             call left_square % add(this % integral(left ** 2))
+             call right_square % add(this % integral(right ** 2))
              allocate(solution % integrand(0), solution % portion(0), solution % numbers(0))
              call total % evaluate(solution, product)
 
@@ -711,9 +712,10 @@ contains
                 before                = product
                 solution % num_points = 2 * solution % num_points
                 call total % evaluate(solution, product)
-                call mean_square % evaluate(solution, size_of_squares)
+                call left_square % evaluate(solution, square(1))
+                call right_square % evaluate(solution, square(2))
 
-                if (abs(product - before) <= 16.0_dp * epsilon(1.0_dp) * max(abs(product), abs(size_of_squares))) exit refinements
+                if (abs(product - before) <= 16.0_dp * epsilon(1.0_dp) * max(abs(product), sqrt(abs(square(1) * square(2))))) exit refinements
                 if (solution % num_points > 64) error stop 'continuous_inner_product: the quadrature does not settle'
 
              end do refinements
