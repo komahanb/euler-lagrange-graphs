@@ -1,11 +1,11 @@
 !=====================================================================!
 ! An airplane in steady flight, held by its wing, its tail and its fin,
-! with both engines or with one, and the place of the wing and the span
-! of the tail for the least drag. The numbers are those of the plain
-! airplane of the first library, which flies at 150 m/s. The place runs
-! aft from the nose, lengths are in m, and a span is that of one side.
-! Forces are divided by the density of the air times the square of the
-! speed.
+! with both engines or with one, with a rigid wing or one that bends,
+! and the place of the wing and the span of the tail for the least
+! drag. The numbers are those of the plain airplane of the first
+! library, which flies at 150 m/s. The place runs aft from the nose,
+! lengths are in m, and a span is that of one side. Forces are divided
+! by the density of the air times the square of the speed.
 !
 ! Each surface is a lifting line. At the place cos(q) of its span, from
 ! 1 at the starboard tip to -1 at the port tip, its circulation is a sum
@@ -26,9 +26,9 @@
 !
 ! Here cosine is that of the sweep. The elevator turns the whole tail,
 ! the ailerons turn the outer wing, one side up and the other down, and
-! the rudder adds half its angle to the fin.
-! The l_m are numbers, and so the law has one multiplier for each: it
-! is stated times a sum of the same sines, summed along the span.
+! the rudder adds half its angle to the fin. The l_m are numbers, and so
+! the law has one multiplier for each: it is stated times a sum of the
+! same sines, summed along the span.
 !
 ! The forces of the air, of the friction, of the weight and of the
 ! engines add to zero, and so do their moments. In a symmetric flight
@@ -41,7 +41,20 @@
 ! with the angle of attack. It gives the stability: how far the lift of
 ! such a change acts behind the centre of the mass, over the mean chord.
 !
-! Six questions are asked of the one statement:
+! The wing that bends is a beam of its own skin, 6 mm thick, held in the
+! middle of the airplane, with its axis at 3/8 of the chord. The shear,
+! the moment and the torque are summed from the tip, and from them the
+! angles from the middle:
+!
+!      moment = bending stiffness tilt',
+!      torque = twisting stiffness twist'.
+!
+! The lift is ahead of the axis and turns the sections up. A wing that
+! runs aft turns them down where it bends up. Both change the lift that
+! bends it, and all is found at once. The load is that on the wing
+! before it bends, and the deflections are small.
+!
+! Seven questions are asked of the one statement:
 !
 !      1  the drag of the given airplane, and its derivatives by the
 !         places and the spans of the surfaces;
@@ -52,7 +65,8 @@
 !      5  the place of the wing at which the stability is 0.2, with a
 !         span of the tail of 3 m;
 !      6  the place of the wing and the span of the tail of the least
-!         drag, with a stability of at least 0.2.
+!         drag, with a stability of at least 0.2;
+!      7  the first, with the wing that bends.
 !
 ! The sixth starts from the fifth. From the first Newton found no
 ! solution. The first library asks for a stability of 0.05. With that
@@ -65,9 +79,11 @@
 !
 ! The references are a separate computation, with 60 and 120 sines whose
 ! law holds at as many places, and a sequence of quadratic problems for
-! the last question. With the few sines here the drag, the attack, the
+! the sixth question. With the few sines here the drag, the attack, the
 ! thrust and the shapes are within 0.2 per cent of it, the other angles
-! within 6e-4 radians and the derivatives within 4 per cent.
+! within 6e-4 radians and the derivatives within 4 per cent. For the
+! wing that bends it sums the load on 20000 parts of the span, and turns
+! the sections and finds the lift again until both agree.
 !
 ! The fuselage gives friction and weight and no lift. Not included are
 ! the pylons, the skin of the engines, the round tips of the surfaces
@@ -109,27 +125,34 @@ program airplane_balance
   character(len=4)         , parameter           :: names(3)                    = ['wing', 'tail', 'fin ']                                                   ! of the surfaces
   character(len=10)        , parameter           :: numbers(5)                  = ['wing_front', 'tail_front', 'wing_span ', 'tail_span ', 'fin_span  ']     ! of the shape
   character(len=8)         , parameter           :: balance(6)                  = ['attack  ', 'elevator', 'thrust  ', 'bank    ', 'aileron ', 'rudder  ']   ! the unknowns of the balance
-  integer                  , parameter           :: num_questions               = 6                                                                          ! asked below
-  logical                  , parameter           :: is_symmetric(num_questions) = [.true., .false., .false., .false., .true., .true.]                        ! about the middle
-  real(dp)                 , parameter           :: thrust_arm(num_questions)   = [0.0_dp, engines(3), 0.0_dp, engines(3), 0.0_dp, 0.0_dp]                   ! of the engines that run, to port
-  real(dp)                 , parameter           :: sideslip(num_questions)     = [0.0_dp, 0.0_dp, quarter_turn / 18, 0.0_dp, 0.0_dp, 0.0_dp]                ! in radians
+  integer                  , parameter           :: num_questions               = 7                                                                          ! asked below
+  logical                  , parameter           :: is_symmetric(num_questions) = [.true., .false., .false., .false., .true., .true., .true.]                ! about the middle
+  real(dp)                 , parameter           :: thrust_arm(num_questions)   = [0.0_dp, engines(3), 0.0_dp, engines(3), 0.0_dp, 0.0_dp, 0.0_dp]           ! of the engines that run, to port
+  real(dp)                 , parameter           :: sideslip(num_questions)     = [0.0_dp, 0.0_dp, quarter_turn / 18, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp]        ! in radians
+  logical                  , parameter           :: is_elastic(num_questions)   = [.false., .false., .false., .false., .false., .false., .true.]             ! the wing
+  real(dp)                 , parameter           :: stiffness                   = 6.0e-3_dp * 70.0e9_dp / pressure                                           ! the modulus of Young times the thickness of the skin
+  real(dp)                 , parameter           :: poisson                     = 0.33_dp                                                                    ! the ratio of the skin
+  real(dp)                 , parameter           :: torsion_ratio               = 64 * (1.0_dp + poisson) / (40 * quarter_turn ** 2)                         ! the stiffness that bends over that which twists
+  real(dp)                 , parameter           :: thickness                   = 0.2_dp                                                                     ! of a section of the wing, over its chord
   type(continuous_manifold)                      :: along, design
-  class(manifold)          , allocatable, target :: beyond, omega
+  class(manifold)          , allocatable, target :: beyond, omega, root_section, tip_section
   class(field)             , allocatable         :: x, place, sine_place, attack, elevator, thrust, mass, mass_aft, mass_up, forward_change, upward_change, pitching_change
   class(field)             , allocatable         :: flow_aft, flow_up, weight_aft, weight_side, weight_up
   class(field)             , allocatable         :: skin, skin_aft, skin_up, forward, sideways, upward, rolling, pitching, yawing, forward_slope, upward_slope, pitching_slope, circulation_laws
-  class(field)             , allocatable         :: drag, density, stability, number, amount, guess, solution, given_solution
-  class(lagrangian)        , allocatable         :: problem
+  class(field)             , allocatable         :: drag, density, stability, number, amount, guess, solution, given_solution, tip_deflection, tip_twist
+  class(lagrangian)        , allocatable         :: problem, beam_laws
   integer                                        :: question, item, entry
   logical                                        :: is_free(5, num_questions)
   real(dp)                                       :: shape(5, num_questions), found(12), reference(12, num_questions), tolerance(12, num_questions)
 
   ! The span of a surface: the place is 0 at its root and 1 at its tip
-  x          = along % coordinate('x')
-  beyond     = along % slice(along % inequality(-x))
-  omega      = beyond % slice(beyond % inequality(x - 1.0_dp))
-  place      = cosine(quarter_turn * x)
-  sine_place = sine(quarter_turn * x)
+  x            = along % coordinate('x')
+  beyond       = along % slice(along % inequality(-x))
+  omega        = beyond % slice(beyond % inequality(x - 1.0_dp))
+  place        = cosine(quarter_turn * x)
+  sine_place   = sine(quarter_turn * x)
+  root_section = omega % slice(x - 1.0_dp)
+  tip_section  = omega % slice(x)
 
   allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 2, 6, 0))
 
@@ -149,7 +172,7 @@ program airplane_balance
 
   ! The shape of each question, and the numbers that it leaves free
   shape         = spread([11.4_dp, 30.2_dp, 17.0_dp, 6.2_dp, 7.0_dp], 2, num_questions)
-  shape(4, 5:)  = 3.0_dp
+  shape(4, 5:6) = 3.0_dp
   is_free       = .false.
   is_free(5, 4) = .true.
   is_free(1, 5) = .true.
@@ -176,6 +199,7 @@ program airplane_balance
   reference(:, 4) = [34.40641329_dp, 0.08488164_dp, -0.03093989_dp, 1.70522142_dp, -0.02344033_dp, 0.00353458_dp, 0.05000000_dp, 11.4000000_dp, 30.2000000_dp, 17.0000000_dp, 6.2000000_dp, 4.8610684_dp]
   reference(:, 5) = [33.42601549_dp, 0.08854970_dp, -0.06367141_dp, 1.65716013_dp, 0.00000000_dp, 0.00000000_dp, 0.00000000_dp, 12.1099821_dp, 30.2000000_dp, 17.0000000_dp, 3.0000000_dp, 7.0000000_dp]
   reference(:, 6) = [33.37990495_dp, 0.08898344_dp, -0.07609255_dp, 1.65493799_dp, 0.00000000_dp, 0.00000000_dp, 0.00000000_dp, 12.1842083_dp, 30.2000000_dp, 17.0000000_dp, 2.6557292_dp, 7.0000000_dp]
+  reference(:, 7) = [35.15140574_dp, 0.09105590_dp, -0.02973161_dp, 1.74309304_dp, 0.0_dp, 0.0_dp, 0.0_dp, -0.6310094_dp, -0.0127903_dp, -0.6521501_dp, 0.3337028_dp, 0.3200917_dp]
 
   ! What is allowed of each: of the drag, the attack, the thrust and
   ! the shape a part, of the other angles and of the derivatives a value
@@ -183,6 +207,7 @@ program airplane_balance
   tolerance(3, :)   = 6.0e-4_dp
   tolerance(5:7, :) = 6.0e-4_dp
   tolerance(8:, :3) = 1.5e-2_dp
+  tolerance(8:, 7)  = 1.5e-2_dp
 
   questions: do question = 1, num_questions
 
@@ -204,6 +229,7 @@ program airplane_balance
      if (question == 4) call problem % add(design % unknown('rudder_multiplier') * design % residual(design % unknown('rudder') - given_rudder))
      if (question == 5) call problem % add(design % unknown('stability_multiplier') * design % residual(stability))
      if (question == 6) call problem % add(design % unknown('stability_multiplier') * design % inequality(stability))
+     if (is_elastic(question)) call problem % add(beam_laws)
 
      solution = problem % unknowns()
      call problem % minimize(solution, guess = guess)
@@ -215,8 +241,8 @@ program airplane_balance
 
      deallocate(guess)
 
-     if (question == 4) allocate(guess, source = given_solution)
-     if (question /= 4) allocate(guess, source = solution)
+     if (question == 4 .or. question == 6) allocate(guess, source = given_solution)
+     if (question /= 4 .and. question /= 6) allocate(guess, source = solution)
 
      deallocate(problem, solution, density, drag)
 
@@ -366,7 +392,10 @@ contains
     ! The controls, and the wake of the wing at the tail
     controls: select case (item)
     case (1)
+
        if (.not. is_symmetric(question)) call angle % add(side * design % unknown('aileron') * place ** 2 * (1.5_dp - place))
+       if (is_elastic(question)) call add_beam(span, slope, local_chord, lift, angle)
+
     case (2)
 
        wing_span = design % unknown('wing_span')
@@ -427,14 +456,70 @@ contains
   end subroutine add_lift
 
   !=====================================================================!
+  ! States the laws of the wing as a beam of its own skin, held in the
+  ! middle of the airplane, and adds to the angle of each section what
+  ! the beam turns it. The deflections are small, and the load is that
+  ! on the wing before it bends.
+  !=====================================================================!
+
+  impure subroutine add_beam(span, slope, local_chord, lift, angle)
+
+    class(field), intent(in)    :: span          ! of the wing
+    class(field), intent(in)    :: slope         ! how far aft the line of the lift runs
+    class(field), intent(in)    :: local_chord   ! of each section
+    class(field), intent(in)    :: lift          ! the circulation
+    class(field), intent(inout) :: angle         ! of each section to the air
+    class(field), allocatable   :: aft_run, length, measure, stretch, bending, air, load, shear, moment, torque, tilt, twist
+
+    ! The axis, at 3/8 of the chord, and the stiffness that bends
+    aft_run = sweep(1) * span - 0.375_dp * chord(1) * (1.0_dp - taper(1))
+    length  = root(aft_run ** 2 + (incline(1) * span) ** 2)
+    bending = stiffness * thickness ** 2 / 10 * local_chord ** 3 * span / length
+    stretch = quarter_turn * sine_place * length
+    measure = quarter_turn * sine_place * span
+
+    ! The load along the normal: the air, less the weight of two skins
+    air  = lift * (incline(1) * flow_aft - rise(1) / incline(1) * slope * flow_up)
+    load = air - 2 * skin_mass * gravity / incline(1) * local_chord * flow_aft
+
+    shear  = omega % unknown('shear')
+    moment = omega % unknown('moment')
+    torque = omega % unknown('torque')
+    tilt   = omega % unknown('tilt')
+    twist  = omega % unknown('twist')
+
+    ! From the tip, where x is 0: the load, summed
+    beam_laws = omega % unknown('lambda_shear') * omega % residual(shear % derivative(x) - measure * load) &
+         & + omega % unknown('lambda_moment') * omega % residual(moment % derivative(x) - stretch * shear) &
+         & + omega % unknown('lambda_torque') * omega % residual(torque % derivative(x) - measure * air * local_chord / 8.0_dp * span / length)
+    call beam_laws % add(tip_section % unknown('tip_shear') * tip_section % residual(shear))
+    call beam_laws % add(tip_section % unknown('tip_moment') * tip_section % residual(moment))
+    call beam_laws % add(tip_section % unknown('tip_torque') * tip_section % residual(torque))
+
+    ! From the middle, where x is 1: the angles
+    call beam_laws % add(omega % unknown('lambda_tilt') * omega % residual(tilt % derivative(x) + stretch * moment / bending))
+    call beam_laws % add(omega % unknown('lambda_twist') * omega % residual(twist % derivative(x) + torsion_ratio * stretch * torque / bending))
+    call beam_laws % add(root_section % unknown('root_tilt') * root_section % residual(tilt))
+    call beam_laws % add(root_section % unknown('root_twist') * root_section % residual(twist))
+
+    tip_deflection = integral(stretch * tilt, omega)
+    tip_twist      = integral(torsion_ratio * stretch * torque / bending, omega)
+
+    ! A wing that runs aft turns down where it bends up
+    call angle % add(span / length * twist - aft_run / length * tilt)
+
+  end subroutine add_beam
+
+  !=====================================================================!
   ! Prints the answer to a question, and stops where it is not that of
   ! the reference.
   !=====================================================================!
 
   impure subroutine report()
 
-    integer :: item
-    logical :: is_given   ! the shape, so that the derivatives of the drag are asked
+    integer  :: item
+    logical  :: is_given   ! the shape, so that the derivatives of the drag are asked
+    real(dp) :: tip(2)     ! its rise in m and its turn in radians
 
     is_given = .not. any(is_free(:, question))
     found    = 0.0_dp
@@ -459,6 +544,19 @@ contains
     print '(a, i0, a, f13.8, a, 3f12.8)', ' question ', question, '   drag', found(1), '   attack, elevator and thrust', found(2:4)
     print '(a, 3f12.8)', '   bank, aileron and rudder    ', found(5:7)
     print '(a, 5f14.8)', merge('   the derivatives of the drag ', '   the places and the spans    ', is_given), found(8:)
+
+    ! How far the tip of the wing goes up, and how much it turns
+    deflections: if (is_elastic(question)) then
+
+       amount = tip_deflection % value(solution)
+       tip(1) = sum(amount % values())
+       amount = tip_twist % value(solution)
+       tip(2) = sum(amount % values())
+       print '(a, 2f12.8)', '   the tip of the wing goes up and turns by', tip
+
+       if (any(abs(tip / [0.47943389_dp, 0.00403516_dp] - 1) > 1.0e-2_dp)) error stop ' FAIL : the bending of the wing'
+
+    end if deflections
 
     if (any(abs(found - reference(:, question)) > tolerance(:, question))) error stop ' FAIL : the balance of the airplane'
 
