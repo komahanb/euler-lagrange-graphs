@@ -16,7 +16,7 @@
 !
 ! The laws of the blade are one statement, that the work in a virtual
 ! motion is zero over a turn. The work has the inertia, the tension of
-! the turning blade, its pull on a section that is section_twist, the
+! the turning blade, its pull on a section that is twisted, the
 ! stiffnesses, the mass centre of a section away from its axis, and the
 ! air. The rate of every motion, integrated over the turn, is zero, so
 ! the motion repeats. The azimuth is zero where the blade is aft.
@@ -33,8 +33,7 @@
 ! as given, and the lift has no mean moment on the hub about its two
 ! axes. Two questions are asked, and they differ by one law:
 !
-!  the mean power of a blade that is section_twist by -8 degrees from
-! the
+!      the mean power of a blade that is twisted by -8 degrees from the
 !          axis to the tip, and its derivatives in the speed of the
 !          flight and in that twist;
 !      the pitch at every place of the airfoil that needs the least

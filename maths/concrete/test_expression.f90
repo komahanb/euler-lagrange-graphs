@@ -1,7 +1,7 @@
 !=====================================================================!
 ! Tests of the expression: its gradient and its hessian against
 ! differences, after two derivatives along coordinates; its functions;
-! and its partials of the fifth and the sixth order.
+! its partials of the fifth and the sixth order; and its names.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -172,5 +172,17 @@ program test_expression
   if (any(error(:2) > 1.0e-11_dp)) error stop ' FAIL : a higher partial of an expression'
 
   print '(a)', ' PASS : the higher partials of an expression'
+
+  ! Two unknowns whose names differ after 32 letters stay two
+  state = expression()
+  width = expression()
+  call state % append_leaf(UNKNOWN, 'virtual_deflection_of_the_airfoil(azimuth,place)')
+  call width % append_leaf(UNKNOWN, 'virtual_deflection_of_the_airfoil(azimuth,level)')
+  formula = state
+  call formula % combine(PRODUCT, width)
+
+  if (size(formula % variables()) /= 2) error stop ' FAIL : the long names of an expression'
+
+  print '(a)', ' PASS : the long names of an expression'
 
 end program test_expression
