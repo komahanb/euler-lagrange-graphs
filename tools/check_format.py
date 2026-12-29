@@ -498,9 +498,9 @@ def list_names(line):
     names = strip_comment(line).split('::', 1)[1]
     found, depth, current = [], 0, ''
     for ch in names:
-        if ch == '(':
+        if ch in '([':
             depth += 1
-        elif ch == ')':
+        elif ch in ')]':
             depth -= 1
         elif ch == ',' and depth == 0:
             found.append(current)
