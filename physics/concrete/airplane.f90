@@ -1261,6 +1261,8 @@ contains
     class(field)     , allocatable :: axial, height, law, slope_aft, slope_sideways, slope_up, unit
     class(lagrangian), allocatable :: unit_law
     character(len=17)              :: former_numbers(size(field_numbers))
+    integer                        :: body      ! the host, or 0 for a wing
+    real(dp)                       :: station   ! along the body, from 0 at the nose to 1 at the end
 
     ! The numbers are given ones here, and not fields
     former_numbers = field_numbers
@@ -1274,6 +1276,18 @@ contains
     call unit_law % add(integral(omega % field('unit'), omega))
     unit   = unit_law % fields()
     amount = total(integral(law, omega), unit)
+
+    ! A round body has no point beyond its two ends, whatever its
+    ! expression is there
+    body = findloc(bodies, joint_host(part), 1)
+
+    ends: if (body > 0) then
+
+       station = (total(integral(axial, omega), unit) - given_bodies(1, body)) / given_bodies(4, body)
+
+       if (abs(station - 0.5_dp) > 0.5_dp) amount = max(amount, abs(station - 0.5_dp) - 0.5_dp)
+
+    end if ends
 
   end function host_law
 
