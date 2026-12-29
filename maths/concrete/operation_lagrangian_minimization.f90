@@ -45,18 +45,28 @@ contains
   ! long as the estimate falls.
   !=====================================================================!
 
-  recursive module impure subroutine minimize(this, solution, given_minimizer, given_partitioner, guess)
+  recursive module impure subroutine minimize(this, solution, given_minimizer, given_partitioner, guess, given_network)
 
-    class(lagrangian) , intent(in)            :: this
-    class(field)      , intent(inout), target :: solution
-    class(minimizer)  , intent(in), optional  :: given_minimizer
-    class(partitioner), intent(in), optional  :: given_partitioner
-    class(field)      , intent(in), optional  :: guess
-    type(machine)                             :: hardware
-    type(minimum_cut)                         :: default_partitioner
-    class(minimizer)  , allocatable           :: basis_minimizer
-    type(memory)                              :: demand
-    real(dp)                                  :: previous_estimate
+    class(lagrangian) , intent(in)              :: this
+    class(field)      , intent(inout), target   :: solution
+    class(minimizer)  , intent(in), optional    :: given_minimizer
+    class(partitioner), intent(in), optional    :: given_partitioner
+    class(field)      , intent(in), optional    :: guess
+    class(network)    , intent(inout), optional :: given_network
+    type(machine)                               :: hardware
+    type(minimum_cut)                           :: default_partitioner
+    class(minimizer)  , allocatable             :: basis_minimizer
+    type(memory)                                :: demand
+    real(dp)                                    :: previous_estimate
+
+    ! A network beside the problem is added to it, and the sum is
+    ! minimized here
+    learner: if (present(given_network)) then
+
+       call given_network % minimize(this, solution, given_minimizer, given_partitioner, guess)
+       return
+
+    end if learner
 
     if (present(guess)) call guess % provide_values(solution)
 

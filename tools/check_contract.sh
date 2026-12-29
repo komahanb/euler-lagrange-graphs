@@ -32,7 +32,7 @@ compile() {
 mkdir -p "$build/maths/abstract"
 for file in graph_incidence operation_cost operation_memory operation_field \
             operation_matrix operation_hardware operation_lagrangian \
-            operation_field_arithmetic operation_field_functions operation_linear_solver; do
+            operation_network operation_field_arithmetic operation_field_functions operation_linear_solver; do
     $compiler -J "$build/maths/abstract" -c "$here/maths/abstract/$file.f90" -o "$build/$file.o"
 done
 echo " PASS : maths/abstract compiles alone"
@@ -57,6 +57,7 @@ compile maths/concrete operation_continuous_lagrangian operation_continuous_fiel
         operation_polynomial operation_sparse graph_structure
 compile maths/concrete operation_lagrangian_fields operation_continuous_lagrangian operation_continuous_field \
         operation_expression operation_polynomial
+compile maths/concrete operation_network_units operation_continuous_field operation_expression operation_polynomial
 
 # The bodies that make a concretion for an abstraction
 compile maths/concrete operation_discrete_field_prolongation operation_discrete_field operation_continuous_field

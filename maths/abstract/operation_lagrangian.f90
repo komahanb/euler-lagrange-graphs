@@ -1,13 +1,13 @@
 !=====================================================================!
 ! Module for the Lagrangian, problem = objective + <lambda,
-! constraints>, and for the two abstractions that act on it and that it
-! names: the minimizer and the partitioner. A Lagrangian is a scalar
-! field. It is composed of terms: construct makes the term of one law
-! and its multiplier, a Lagrangian by itself, and lambda * constraints
-! is that term written by the operator. The objective and the terms are
-! added into one Lagrangian, problem = objective + lambda *
-! constraints. The sum of two Lagrangians is their assembly, with their
-! shared fields identified.
+! constraints>, and for the three abstractions that act on it and that
+! it names: the minimizer, the partitioner and the network, which learns
+! the solutions. A Lagrangian is a scalar field. It is composed of
+! terms: construct makes the term of one law and its multiplier, a
+! Lagrangian by itself, and lambda * constraints is that term written by
+! the operator. The objective and the terms are added into one
+! Lagrangian, problem = objective + lambda * constraints. The sum of two
+! Lagrangians is their assembly, with their shared fields identified.
 !
 ! The terms are the only statement; the blocks are deduced, and nothing
 ! is flagged. The law of a term fixes one field. The multiplier is
@@ -22,11 +22,12 @@
 ! error, and the structure of its second partials, which the
 ! partitioner and the cost model read. It names no hardware.
 !
-! The Lagrangian, the minimizer and the partitioner name each other
-! (problem % minimize(solution, given_minimizer, given_partitioner,
-! guess)), so they share one module. The body of minimize names the
-! solvers, which name the Lagrangian, so it is in a submodule,
-! operation_lagrangian_minimization.
+! The Lagrangian, the minimizer, the partitioner and the network name
+! each other (problem % minimize(solution, given_minimizer,
+! given_partitioner, guess, given_network)), so they share one module.
+! The body of minimize names the solvers, which name the Lagrangian, so
+! it is in a submodule, operation_lagrangian_minimization. The bodies of
+! the network are in operation_network.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -44,7 +45,7 @@ module operation_lagrangian
   implicit none
 
   private
-  public :: lagrangian, minimizer, partitioner, MULTIPLIERS, FIXED, FREE, entries_interface
+  public :: lagrangian, minimizer, partitioner, network, MULTIPLIERS, FIXED, FREE, entries_interface
   public :: assignment(=)
 
   ! The three blocks of the fields, treated alike
@@ -144,6 +145,64 @@ module operation_lagrangian
      procedure                  , non_overridable :: partition
 
   end type partitioner
+
+  !=====================================================================!
+  ! Type that models a network, which learns the solutions of a family
+  ! of problems, such as one motion at several dampings, and gives each
+  ! problem its first guess. It learns beside the problem: the two are
+  ! Lagrangians, added into one and minimized together.
+  !
+  !      output = sum of weight * unit
+  !      joined = problem - integral(response * unit * state)
+  !             + response * (unit_products * weight - state_products).
+  !
+  ! The output is that of one state, a field that the laws of the
+  ! problem fix. Its law is that it equals the state against each unit,
+  ! over this problem and all before it, so the weights fit all of the
+  ! solutions by least squares. The products are what the network keeps
+  ! of the problems before. The response is the multiplier of a weight.
+  ! Nothing in the problem reads a weight, so each response is zero, and
+  ! no value and no derivative of the problem changes.
+  !
+  ! The guess is the solution before, and the change of the output from
+  ! the inputs of that problem to those of this one. How a state changes
+  ! with n inputs is told by n + 1 solutions, so until then the guess is
+  ! the solution before alone.
+  !
+  ! Its inputs are the coordinates of the problem and the numbers that
+  ! the laws of the problem give, such as a damping. Another kind of
+  ! network extends this one, and states its own inputs and units.
+  !=====================================================================!
+
+  type :: network
+
+     integer                        :: num_units     = 10    ! of each output
+     integer                        :: num_solutions = 0     ! that it has learned
+     class(residual)  , allocatable :: states                ! the fields that it learns, each on its manifold
+     character(len=64), allocatable :: input_name(:)         ! of the numbers that the laws of the problem give
+     real(dp)         , allocatable :: input_number(:)       ! their values in this problem
+     real(dp)         , allocatable :: input_scale(:)        ! their values in the first problem
+     class(manifold)  , allocatable :: weight_manifold       ! without a coordinate, since a weight is a number
+     class(field)     , allocatable :: solution              ! the last one that it learned
+     real(dp)         , allocatable :: weights(:,:)          ! of each unit, for each state
+     real(dp)         , allocatable :: unit_products(:,:)    ! of its units with each other, summed over the problems
+     real(dp)         , allocatable :: state_products(:,:)   ! of its units with each state, summed over the problems
+
+   contains
+
+     procedure                  :: connect        ! reads the states and the inputs of a problem
+     procedure                  :: unit           ! one of its units, a field
+     procedure, non_overridable :: position       ! of a unit, along one of the directions that they fill
+     procedure, non_overridable :: weight_field   ! of one unit for one state, or its multiplier
+     procedure, non_overridable :: output         ! the sum of the units, for one state
+     procedure, non_overridable :: add_products   ! of its units, at the inputs of a problem
+     procedure, non_overridable :: add_laws       ! its own, to the Lagrangian of a problem
+     procedure, non_overridable :: outputs        ! one a state
+     procedure, non_overridable :: add_change     ! of the outputs, to a solution
+     procedure, non_overridable :: learn          ! the weights and the products at a solution
+     procedure, non_overridable :: minimize => network_minimize
+
+  end type network
 
   abstract interface
 
@@ -341,15 +400,141 @@ module operation_lagrangian
      ! % residual(u - f), with f a formula or the output of a network;
      ! or a solution found before, continuous or at points. A field
      ! that the laws do not read keeps its values in the solution.
+     !
+     ! given_network learns the solution beside the problem. guess is
+     ! read for its first problem alone, since it gives the first guess
+     ! of every other.
      !----------------------------------------------------------------!
 
-     recursive module impure subroutine minimize(this, solution, given_minimizer, given_partitioner, guess)
-       class(lagrangian) , intent(in)            :: this
-       class(field)      , intent(inout), target :: solution
-       class(minimizer)  , intent(in), optional  :: given_minimizer
-       class(partitioner), intent(in), optional  :: given_partitioner
-       class(field)      , intent(in), optional  :: guess
+     recursive module impure subroutine minimize(this, solution, given_minimizer, given_partitioner, guess, given_network)
+       class(lagrangian) , intent(in)              :: this
+       class(field)      , intent(inout), target   :: solution
+       class(minimizer)  , intent(in)   , optional :: given_minimizer
+       class(partitioner), intent(in)   , optional :: given_partitioner
+       class(field)      , intent(in)   , optional :: guess
+       class(network)    , intent(inout), optional :: given_network
      end subroutine minimize
+
+     !----------------------------------------------------------------!
+     ! Interface for what the network reads in the problem: the states,
+     ! and the numbers that its laws give; its body and those of the
+     ! units are in operation_network_units, since they read the kind of
+     ! the fields.
+     !----------------------------------------------------------------!
+
+     module impure subroutine connect(this, problem, solution)
+       class(network)   , intent(inout) :: this
+       class(lagrangian), intent(in)    :: problem
+       class(field)     , intent(inout) :: solution
+     end subroutine connect
+
+     !----------------------------------------------------------------!
+     ! Interface for one unit of the network, a field on the manifold of
+     ! the states.
+     !----------------------------------------------------------------!
+
+     module impure function unit(this, item) result(response)
+       class(network), intent(in)  :: this
+       integer       , intent(in)  :: item
+       class(field)  , allocatable :: response
+     end function unit
+
+     !----------------------------------------------------------------!
+     ! Interface for the position of a unit along one of the directions
+     ! that the units fill evenly, from 0 to 1.
+     !----------------------------------------------------------------!
+
+     module pure function position(this, item, direction, num_directions)
+       class(network), intent(in) :: this
+       integer       , intent(in) :: item, direction, num_directions
+       real(dp)                   :: position
+     end function position
+
+     !----------------------------------------------------------------!
+     ! Interface for the field of this name of one unit for one state:
+     ! its weight, or the multiplier of the weight, its response.
+     !----------------------------------------------------------------!
+
+     module impure function weight_field(this, name, item, state) result(quantity)
+       class(network)  , intent(in), target :: this
+       character(len=*), intent(in)         :: name
+       integer         , intent(in)         :: item, state
+       class(field)    , allocatable        :: quantity
+     end function weight_field
+
+     !----------------------------------------------------------------!
+     ! Interface for the output for one state: the units, each times its
+     ! field of this name, or its weight as learned without a name.
+     !----------------------------------------------------------------!
+
+     module impure function output(this, state, name) result(response)
+       class(network)  , intent(in), target   :: this
+       integer         , intent(in)           :: state
+       character(len=*), intent(in), optional :: name
+       class(field)    , allocatable          :: response
+     end function output
+
+     !----------------------------------------------------------------!
+     ! Interface for the products of the units at the inputs of this
+     ! problem, added to those of the problems before.
+     !----------------------------------------------------------------!
+
+     module impure subroutine add_products(this, solution)
+       class(network), intent(inout), target :: this
+       class(field)  , intent(in)            :: solution
+     end subroutine add_products
+
+     !----------------------------------------------------------------!
+     ! Interface for the laws of the network, added to the problem.
+     !----------------------------------------------------------------!
+
+     module impure subroutine add_laws(this, problem)
+       class(network)   , intent(in), target :: this
+       class(lagrangian), intent(inout)      :: problem
+     end subroutine add_laws
+
+     !----------------------------------------------------------------!
+     ! Interface for the outputs, one a state.
+     !----------------------------------------------------------------!
+
+     module impure function outputs(this) result(laws)
+       class(network) , intent(in), target :: this
+       class(residual), allocatable        :: laws
+     end function outputs
+
+     !----------------------------------------------------------------!
+     ! Interface for the change of the outputs from the former ones,
+     ! added to the states of the solution.
+     !----------------------------------------------------------------!
+
+     module impure subroutine add_change(this, solution, former_outputs)
+       class(network) , intent(in), target :: this
+       class(field)   , intent(inout)      :: solution
+       class(residual), intent(in), target :: former_outputs
+     end subroutine add_change
+
+     !----------------------------------------------------------------!
+     ! Interface for learning a solution, which has the weights.
+     !----------------------------------------------------------------!
+
+     module impure subroutine learn(this, solution)
+       class(network), intent(inout), target :: this
+       class(field)  , intent(in)            :: solution
+     end subroutine learn
+
+     !----------------------------------------------------------------!
+     ! Interface for the minimization of a problem with the network
+     ! beside it.
+     !----------------------------------------------------------------!
+
+     recursive module impure subroutine network_minimize(this, problem, solution, given_minimizer, given_partitioner, guess)
+       class(network)    , intent(inout)        :: this
+       class(lagrangian) , intent(in)           :: problem
+       class(field)      , intent(inout)        :: solution
+       class(minimizer)  , intent(in), optional :: given_minimizer
+       class(partitioner), intent(in), optional :: given_partitioner
+       class(field)      , intent(in), optional :: guess
+     end subroutine network_minimize
 
      !----------------------------------------------------------------!
      ! Interface for the problem with its part relation; its body is in
