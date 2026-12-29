@@ -75,6 +75,10 @@ compile maths/concrete operation_lagrangian_minimization operation_machine opera
         operation_newton operation_minimum_cut
 echo " PASS : a concretion names no other, except those listed here"
 
+# The link between a program and the page that runs it
+mkdir -p "$build/telemetry"
+$compiler -fcoarray=single -J "$build/telemetry" -c "$here/telemetry/telemetry_link.f90" -o "$build/telemetry_link.o"
+
 # The main programs and the tests read everything
 everything="$(find "$build" -mindepth 1 -maxdepth 1 -type d ! -name maths -printf '-I%p ')-I$build/maths/abstract"
 objects="$(find "$build" -maxdepth 1 -name '*.o')"

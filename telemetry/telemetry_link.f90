@@ -57,15 +57,15 @@
 !      call link % put('t', t)
 !      call link % send()
 !
-! The module uses the precision of src alone. Programs of physics/ and
-! of engineering/ use it.
+! The module uses nothing else. Programs of physics/ and of
+! engineering/ use it.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
 
 module telemetry_link
 
-  use util_precision, only : dp
+  use iso_fortran_env, only : dp => real64
 
   implicit none
 
