@@ -132,12 +132,12 @@
 ! such a change acts behind the centre of the mass, over the mean chord.
 !
 ! The wing that bends is its own skin on ribs, clamped in the middle of
-! the airplane. The ribs run along the flight. Each keeps its section,
-! which goes up and turns, and each point of the skin moves along the
-! span by itself. So neither an axis nor a stiffness of the section is
-! given. The skin has a strain across the ribs and a shear, and no
-! stress along the ribs. The laws are one statement on the work in a
-! virtual movement, that of the multipliers:
+! the airplane. The ribs run along the flight and are square to the
+! wing. Each keeps its section, which goes up and turns, and each point
+! of the skin moves along the span by itself. So neither an axis nor a
+! stiffness of the section is given. The skin has a strain across the
+! ribs and a shear, and no stress along the ribs. The laws are one
+! statement on the work in a virtual movement, that of the multipliers:
 !
 !      sum over the skin of thickness (stress virtual strain)
 !          = the load times the virtual movement.
@@ -262,25 +262,28 @@
 !
 ! That of the flight takes the skin of these triangles and 50 sines
 ! whose law holds at as many places. For a wing that bends it cuts both
-! skins of the wing in space into flat triangles. With the few sines
-! here the drag, the attack, the thrust and the shapes are within 0.2
+! skins of the wing in space into flat triangles, on the same ribs. With
+! the few sines here the drag, the attack and the thrust are within 0.2
 ! per cent of it, the other angles within 6e-4 radians times the load
 ! factor, and each derivative within 1.2 per cent of the largest one of
-! its part. The rise of the tip is within 1 per cent, the turn of the
-! tip within 2.5 and the largest stress within 1.5. This stress is
+! its part. The rise and the turn of the tip are within 1 part in 1,000
+! where the shape is given. In the ninth flight each finds its own
+! shape: the span is within 0.3 per cent, the skin within 0.6 and the
+! rise within 0.4. The largest stress is within 1.3 per cent. It is
 ! looked for at 16 places of the span and 19 around the section. With
 ! four times as many each way that of the blended wing is within 0.05
 ! per cent.
 !
-! The most of the first two differences is the dihedral. Here the wing
-! is laid flat along it, and one skin is computed. For a wing without
-! dihedral the two agree to 4 parts in 10,000.
+! That the ribs are square to the wing is assumed too. On vertical ribs
+! the tip of the plain airplane turns 2 per cent more, and that of the
+! long wing 0.49 degrees in place of 0.31.
 !
 ! It searches the eleventh shape by itself, by quadratic programs from
 ! near the shape here, and ends within 1 mm of the span and of the
 ! length and within 1 N of the drag. The sweep ends at 0.837 in place of
-! 0.839, since the drag hardly changes by it, and the elevator 2e-4
-! radians apart.
+! 0.839, since the drag hardly changes by it, and the elevator 3e-4
+! radians apart. So the rise and the turn of the tip differ by 0.4 per
+! cent there.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -468,19 +471,19 @@ program airplane
   flight_reference(:, 3)  = [34.78827878_dp, 0.08541514_dp, -0.03241744_dp, 1.72422563_dp, -0.02219947_dp, 0.00441678_dp, 0.02971466_dp, -0.44529524_dp, 0.10732155_dp, -0.65999283_dp, 0.37939694_dp, 0.29483208_dp, 0.76266765_dp]
   flight_reference(:, 4)  = [34.18944487_dp, 0.08549202_dp, -0.0349045_dp, 1.69455654_dp, -0.02313941_dp, 0.00348886_dp, 0.05_dp, 11.4_dp, 30.2_dp, 17.0_dp, 6.2_dp, 4.81225302_dp, 6.0_dp]
   flight_reference(:, 5)  = [33.23757356_dp, 0.08888419_dp, -0.07576402_dp, 1.64786678_dp, 0.0_dp, 0.0_dp, 0.0_dp, 12.10815059_dp, 30.2_dp, 17.0_dp, 2.66061336_dp, 7.0_dp, 6.0_dp]
-  flight_reference(:, 6)  = [35.09911_dp, 0.0950968_dp, -0.0339055_dp, 1.7411567_dp, 0.0_dp, 0.0_dp, 0.0_dp, -0.638241_dp, 0.103781_dp, -0.624338_dp, 0.350638_dp, 0.326605_dp, 0.720332_dp]
-  flight_reference(:, 7)  = [90.8942887_dp, 0.238816367_dp, -0.0827513784_dp, 4.6197205_dp, 0.0_dp, 0.0_dp, 0.0_dp, -4.22439122_dp, 0.166074776_dp, -6.53691796_dp, 0.404194888_dp, 0.72033409_dp, 4.37395023_dp]
-  flight_reference(:, 8)  = [35.2542901_dp, 0.0957829743_dp, -0.0340163197_dp, 1.75565008_dp, -0.00572182821_dp, 0.0410310043_dp, -0.171405534_dp, -0.650234574_dp, 0.103858694_dp, -0.62907865_dp, 0.357691057_dp, 0.327372288_dp, 0.726127523_dp]
-  flight_reference(:, 9)  = [35.4463953_dp, 0.0910711677_dp, -0.0408184966_dp, 1.75772346_dp, 0.0_dp, 0.0_dp, 0.0_dp, 11.4_dp, 30.2_dp, 19.3912171_dp, 6.2_dp, 7.0_dp, 8.22899406_dp]
-  flight_reference(:, 10) = [59.763273576_dp, 0.024893579_dp, 0.038849646_dp, 2.952187443_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.8162125_dp, 2.0729148_dp, 0.6364957_dp, 2.6855783_dp, 14.2061152_dp, 0.6069298_dp]
-  flight_reference(:, 11) = [52.217009_dp, 0.03210553_dp, 0.01774195_dp, 2.57994727_dp, 0.0_dp, 0.0_dp, 0.0_dp, 26.963013_dp, 6.0_dp, 35.622503_dp, 7.635421_dp, 0.26_dp, 2.0_dp]
-  tip_reference(:, 1, 6)  = [0.4876056_dp, -0.019625_dp, 1.13_dp]
-  tip_reference(:, 1, 7)  = [1.1835678_dp, -0.0476354_dp, 2.7327444_dp]
-  tip_reference(:, 1, 8)  = [0.5025722_dp, -0.0203874_dp, 1.1304823_dp]
-  tip_reference(:, 2, 8)  = [0.4701889_dp, -0.0187509_dp, 1.1198740_dp]
-  tip_reference(:, 1, 9)  = [0.5681699_dp, -0.0197528_dp, 1.0_dp]
-  tip_reference(:, 1, 10) = [0.3818454_dp, -0.0092371_dp, 0.4719938_dp]
-  tip_reference(:, 1, 11) = [0.8457182_dp, -0.0324332_dp, 0.9265369_dp]
+  flight_reference(:, 6)  = [35.0929518_dp, 0.0950289168_dp, -0.0339408685_dp, 1.74083968_dp, 0.0_dp, 0.0_dp, 0.0_dp, -0.636144728_dp, 0.103847874_dp, -0.625406289_dp, 0.350863966_dp, 0.326477301_dp, 0.721124839_dp]
+  flight_reference(:, 7)  = [90.8604638_dp, 0.238649795_dp, -0.0828422125_dp, 4.61781415_dp, 0.0_dp, 0.0_dp, 0.0_dp, -4.2114115_dp, 0.166542467_dp, -6.54318644_dp, 0.405684377_dp, 0.719566352_dp, 4.37847347_dp]
+  flight_reference(:, 8)  = [35.2481243_dp, 0.0957154426_dp, -0.0340516637_dp, 1.75533164_dp, -0.00572528779_dp, 0.0410252546_dp, -0.171396839_dp, -0.648144634_dp, 0.103926216_dp, -0.630154877_dp, 0.357918954_dp, 0.32724349_dp, 0.726923248_dp]
+  flight_reference(:, 9)  = [35.4436889_dp, 0.091042146_dp, -0.0407972642_dp, 1.75758459_dp, 0.0_dp, 0.0_dp, 0.0_dp, 11.4_dp, 30.2_dp, 19.3704636_dp, 6.2_dp, 7.0_dp, 8.2238058_dp]
+  flight_reference(:, 10) = [59.76353974_dp, 0.02489797_dp, 0.03879882_dp, 2.95220091_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.816249_dp, 2.0727962_dp, 0.636525_dp, 2.6855416_dp, 14.2060718_dp, 0.6069266_dp]
+  flight_reference(:, 11) = [52.21765725_dp, 0.03211197_dp, 0.01766179_dp, 2.57997983_dp, 0.0_dp, 0.0_dp, 0.0_dp, 26.963013_dp, 6.0_dp, 35.622503_dp, 7.635421_dp, 0.26_dp, 2.0_dp]
+  tip_reference(:, 1, 6)  = [0.489409028_dp, -0.0192401406_dp, 1.1292_dp]
+  tip_reference(:, 1, 7)  = [1.18801643_dp, -0.0467043219_dp, 2.73272277_dp]
+  tip_reference(:, 1, 8)  = [0.504427496_dp, -0.0199898113_dp, 1.13034522_dp]
+  tip_reference(:, 2, 8)  = [0.471979699_dp, -0.0183831787_dp, 1.11976346_dp]
+  tip_reference(:, 1, 9)  = [0.568998028_dp, -0.01927417_dp, 1.0_dp]
+  tip_reference(:, 1, 10) = [0.38221438_dp, -0.00919914_dp, 0.47304734_dp]
+  tip_reference(:, 1, 11) = [0.84753065_dp, -0.03233078_dp, 0.93015157_dp]
 
   ! What is allowed of each: of the drag, the attack, the thrust and the
   ! shape a part, of the other angles and of the derivatives a value,
@@ -2550,7 +2553,7 @@ contains
        tip  = [integral_value(omega % field('rise' // half), tip_section), integral_value(omega % field('twist' // half), tip_section), maxval(section_stress(half))]
        print '(a, 3f12.8)', merge('   the tip goes up and turns by, and the stress', '   the same of the port half                   ', item == 1), tip
 
-       if (any(abs(tip / tip_reference(:, item, question) - 1) > [1.0e-2_dp, 2.5e-2_dp, 1.5e-2_dp])) error stop ' FAIL : the bending of the wing'
+       if (any(abs(tip / tip_reference(:, item, question) - 1) > [5.0e-3_dp, 5.0e-3_dp, 1.5e-2_dp])) error stop ' FAIL : the bending of the wing'
 
     end do deflections
 
