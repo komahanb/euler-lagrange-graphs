@@ -1,8 +1,9 @@
 !=====================================================================!
 ! The stream of a perfect gas past a section, at a speed below that of
-! sound. The gas has no viscosity and no rotation, so its velocity is
-! the gradient of a potential. The first sections are elliptic, without
-! a lift. The last ones are those of a wing, with a sharp tail.
+! sound. The gas has no rotation, so its velocity is the gradient of a
+! potential, and no viscosity but in the last flow. The first sections
+! are elliptic, without a lift. Those after them are of a wing, with a
+! sharp tail. The last flow has a shock.
 !
 ! The integral of the pressure over the plane is stationary at the
 ! flow, by the rule of Bateman, in every change of the potential. The
@@ -87,6 +88,32 @@
 ! the program's own numbers to 5 digits, so these are the errors of the
 ! cells. With the degree 10 those are 1 and 5 per cent.
 !
+! In the last flow the stream at the Mach number 0.83 passes an ellipse
+! of 12 per cent. Beside it the gas reaches 1.25 times the speed of
+! sound, and comes back below it by a shock, near nine tenths of the
+! length. Without a viscosity the equation has no smooth flow there. So
+! the gas resists the change of its volume, by the number viscosity,
+! and its temperature is lowered by the divergence of the velocity:
+!
+!      1 + 0.2 M ** 2 (1 - q ** 2 + 2 viscosity divergence).
+!
+! The divergence is one more field, by one more law. The drag is the
+! integral of the pressure along the section, less the part that the
+! viscosity takes. It is 0.01053, and by its derivative in the viscosity
+! 0.0063 of it remains without one: that is the drag of the shock.
+! Smaller viscosities give 0.0066.
+!
+! The mass and the total energy are kept across this shock, and so is
+! the entropy, while the momentum is not, where in a true shock the
+! entropy grows. The two agree while the shock is weak, up to about 1.3
+! times the speed of sound. A stronger one is too strong here, and lies
+! too far back. The angle is a function of the coordinate station, by
+! which the points are close together near the shock.
+!
+! The references of this flow are the same statement on a finer mesh in
+! a separate program. They test the cells and the derivatives, not the
+! model of the shock. The four numbers are right to 1 per cent.
+!
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
 
@@ -95,7 +122,7 @@ program gas_stream
   use iso_fortran_env           , only : dp => real64
   use operation_field           , only : field, manifold
   use operation_continuous_field, only : continuous_manifold
-  use operation_field_functions , only : integral, sine => sin, cosine => cos, root => sqrt
+  use operation_field_functions , only : integral, sine => sin, cosine => cos, root => sqrt, exponential => exp
   use operation_polynomial      , only : polynomial
   use operation_lagrangian      , only : lagrangian, assignment(=)
 
@@ -112,7 +139,7 @@ program gas_stream
   class(manifold)          , allocatable, target :: reach, quarter, omega, middle, crest, plane, surface
   class(field)             , allocatable         :: nearness, angle, change, mach, slenderness, radial, circular, stretch, excess, ellipse_pressure, top_speed
   class(field)             , allocatable         :: objective, solution, rest
-  class(field)             , allocatable         :: thickness, camber, attack, circulation, scale, stream_cosine, stream_sine, section_x, section_y, lambda, conservation
+  class(field)             , allocatable         :: thickness, camber, attack, circulation, scale, stream_cosine, stream_sine, section_x, section_y, lambda, lambda_tail, station, conservation
   class(field)             , allocatable         :: lift, wing_pressure, x_slope, y_slope
   class(lagrangian)        , allocatable         :: problem
   integer                                        :: flow
@@ -149,7 +176,7 @@ program gas_stream
 
   ! The plane about the section over that about the circle, and the
   ! square of the speed less 1, over nearness ** 2 and with that ratio
-  stretch = 1.0_dp - 2.0_dp * slenderness * cosine(2.0_dp * angle) * nearness ** 2 + slenderness ** 2 * nearness ** 4
+  stretch = elliptic_stretch()
   excess  = 2.0_dp * (cosine(angle) * radial - sine(angle) * circular) + 2.0_dp * slenderness * cosine(2.0_dp * angle) &
        &  + nearness ** 2 * (radial ** 2 + circular ** 2 - slenderness ** 2)
 
@@ -190,10 +217,23 @@ program gas_stream
   end do flows
 
   call test_wings()
+  call test_shock()
 
   print '(a)', ' PASS : the stream of a gas past a section by the contract'
 
 contains
+
+  !=====================================================================!
+  ! The plane about the ellipse over that about the circle.
+  !=====================================================================!
+
+  impure function elliptic_stretch() result(ratio)
+
+    class(field), allocatable :: ratio
+
+    ratio = 1.0_dp - 2.0_dp * slenderness * cosine(2.0_dp * angle) * nearness ** 2 + slenderness ** 2 * nearness ** 4
+
+  end function elliptic_stretch
 
   !=====================================================================!
   ! The temperature of the gas over that of the stream, where the square
@@ -278,19 +318,20 @@ contains
   end subroutine state_section
 
   !=====================================================================!
-  ! States the flow about the wing: the square of its speed, and the
+  ! States the flow about a section: the square of its speed, and the
   ! conservation of the mass. The flux beside that of the flow of
   ! constant density that leaves the tail smoothly is taken against the
-  ! gradient of the multiplier.
+  ! gradient of the multiplier. A gas may resist the change of its
+  ! volume; its temperature is then that of a higher speed.
   !=====================================================================!
 
-  impure subroutine state_flow()
+  impure subroutine state_flow(resistance)
 
-    class(field), allocatable :: wind_cosine, wind_sine, smooth_radial, smooth_circular, turning, density_rise, radial_flux, circular_flux, multiplier
+    class(field), intent(in) , optional :: resistance
+    class(field), allocatable           :: wind_cosine, wind_sine, smooth_radial, smooth_circular, turning, density_rise, radial_flux, circular_flux, multiplier
 
-    change      = plane % field('change')
-    lambda      = plane % field('lambda')
-    circulation = design % field('circulation')
+    change = plane % field('change')
+    lambda = plane % field('lambda')
 
     ! The smooth flow, along the ray and across it
     wind_cosine     = cosine(angle) * stream_cosine + sine(angle) * stream_sine
@@ -305,14 +346,17 @@ contains
     circular = 2.0_dp * nearness * stream_sine - nearness * circulation * turning + nearness ** 2 * change % derivative(angle)
 
     ! The square of the speed less 1, and the density less 1
-    excess       = ((smooth_radial + radial) ** 2 + (smooth_circular + circular) ** 2) / stretch - 1.0_dp
+    excess = ((smooth_radial + radial) ** 2 + (smooth_circular + circular) ** 2) / stretch - 1.0_dp
+
+    if (present(resistance)) call excess % add(-2.0_dp * resistance)
+
     density_rise = root(temperature(excess)) ** 5 - 1.0_dp
 
     radial_flux   = density_rise * (smooth_radial + radial) + radial
     circular_flux = density_rise * (smooth_circular + circular) + circular
-    multiplier    = lambda - design % field('lambda_tail') * (2.0_dp * sine(angle) / (1.0_dp - 2.0_dp * nearness * cosine(angle) + nearness ** 2))
+    multiplier    = lambda - lambda_tail * (2.0_dp * sine(angle) / (1.0_dp - 2.0_dp * nearness * cosine(angle) + nearness ** 2))
 
-    conservation = integral((circular_flux * multiplier % derivative(angle) - radial_flux * (multiplier + nearness * multiplier % derivative(nearness))) / nearness, plane)
+    conservation = integral((circular_flux * multiplier % derivative(angle) - radial_flux * (multiplier + nearness * multiplier % derivative(nearness))) / nearness * angle % derivative(station), plane)
 
   end subroutine state_flow
 
@@ -333,6 +377,10 @@ contains
     surface = plane % slice(nearness - 1.0_dp)
 
     allocate(plane % basis, source = polynomial(0.0_dp, 1.0_dp, 2, 6, 0))
+
+    station     = angle
+    circulation = design % field('circulation')
+    lambda_tail = design % field('lambda_tail')
 
     call state_section()
     call state_flow()
@@ -479,5 +527,93 @@ contains
     call test_pressure(given_lift, 2.0e-2_dp)
 
   end subroutine test_elastic_wing
+
+  !=====================================================================!
+  ! Tests an ellipse in a stream so fast that the gas passes the speed
+  ! of sound beside it, and comes back below it by a shock: its drag,
+  ! and the derivatives of the drag in the three designs. The laws are
+  ! solved first, at a viscosity made smaller in steps, each solution
+  ! the first guess of the next. Then the drag is added.
+  !=====================================================================!
+
+  impure subroutine test_shock()
+
+    real(dp)       , parameter   :: shock_mach        = 0.83_dp                                     ! of the stream
+    real(dp)       , parameter   :: shock_slenderness = 0.786_dp                                    ! a section of 12 per cent
+    real(dp)       , parameter   :: path(3)           = [0.1_dp, 0.04_dp, 0.02_dp]                  ! the viscosities
+    real(dp)       , parameter   :: place             = 0.72_dp                                     ! the angle near the shock, about which the points are close
+    real(dp)       , parameter   :: width             = 0.15_dp                                     ! of the angles where they are
+    real(dp)       , parameter   :: first_station     = -asinh(place / width)                       ! that of the tail, at the angle 0
+    real(dp)       , parameter   :: last_station      = asinh((2 * quarter_turn - place) / width)   ! that of the nose, at the angle pi
+    class(manifold), allocatable :: layer, upper
+    class(field)   , allocatable :: viscosity, divergence, mu, resistance, drag
+    integer                      :: step
+
+    ! The upper half of the plane, from the tail to the nose. The angle
+    ! is a function of the station
+    station = turn % coordinate('station')
+    layer   = reach
+    upper   = turn % slice(turn % inequality(first_station - station) + turn % inequality(station - last_station))
+    angle   = place + width / 2.0_dp * (exponential(station) - exponential(-station))
+
+    allocate(layer % basis, source = polynomial(0.0_dp, 1.0_dp, 1, 8, 0))
+    allocate(upper % basis, source = polynomial(0.0_dp, 1.0_dp, 6, 7, 0))
+
+    plane   = layer * upper
+    surface = plane % slice(nearness - 1.0_dp)
+
+    ! The stream comes along the ellipse, and does not turn round it
+    circulation   = 0.0_dp * nearness
+    lambda_tail   = 0.0_dp * nearness
+    stream_sine   = 0.0_dp * nearness
+    stream_cosine = 1.0_dp + 0.0_dp * nearness
+    stretch       = elliptic_stretch()
+
+    ! The divergence of the velocity over nearness ** 3
+    viscosity  = design % field('viscosity')
+    divergence = plane % field('divergence')
+    mu         = plane % field('mu')
+    resistance = viscosity * nearness ** 3 * divergence
+
+    call state_flow(resistance)
+
+    drag = integral((1.0_dp - slenderness) / (1.0_dp + slenderness) * (-2.0_dp) * cosine(angle) &
+         &        * (pressure(excess) - root(temperature(excess)) ** 5 * resistance) * angle % derivative(station), surface)
+
+    steps: do step = 1, size(path)
+
+       deallocate(problem)
+
+       problem = design % field('kappa_mach') * design % residual(shock_mach - mach) &
+            &  + design % field('kappa_slenderness') * design % residual(shock_slenderness - slenderness) &
+            &  + design % field('kappa_viscosity') * design % residual(path(step) - viscosity)
+       call problem % add(conservation)
+       call problem % add(integral((stretch * divergence * mu + (circular * mu % derivative(angle) / nearness - radial * mu % derivative(nearness)) / nearness) &
+            &                      * angle % derivative(station), plane))
+
+       first: if (step == 1) then
+
+          deallocate(rest)
+          allocate(rest, source = design % residual(mach - shock_mach) + design % residual(slenderness - shock_slenderness) &
+               &                + design % residual(viscosity - path(1)))
+
+       end if first
+
+       call solve_wing()
+
+    end do steps
+
+    ! The drag, whose derivatives are the multipliers
+    call problem % add(drag)
+    call solve_wing()
+
+    print '(a, 3f8.4)', ' a stream past an ellipse with a shock, the Mach number, the slenderness and the viscosity', shock_mach, shock_slenderness, path(3)
+
+    call test_quantity('the drag', drag, 0.0105365_dp, 5.0e-5_dp)
+    call test_quantity('its derivative in the Mach number', design % field('kappa_mach'), 0.700353_dp, 1.0e-2_dp)
+    call test_quantity('its derivative in the slenderness', design % field('kappa_slenderness'), -0.428985_dp, 1.0e-2_dp)
+    call test_quantity('its derivative in the viscosity', design % field('kappa_viscosity'), 0.214772_dp, 5.0e-3_dp)
+
+  end subroutine test_shock
 
 end program gas_stream
