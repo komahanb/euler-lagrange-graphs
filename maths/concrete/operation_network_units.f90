@@ -17,7 +17,7 @@ submodule (operation_lagrangian) operation_network_units
 
   use graph_incidence           , only : GRAPH_SIDE_A
   use operation_field_functions , only : tanh
-  use operation_expression      , only : FIELD_NODE => FIELD
+  use operation_expression      , only : NAME_LENGTH, FIELD_NODE => FIELD
   use operation_continuous_field, only : continuous_field, continuous_manifold, continuous_residual
 
   implicit none
@@ -32,24 +32,23 @@ contains
 
   module impure subroutine connect(this, problem, solution)
 
-    class(network)        , intent(inout) :: this
-    class(lagrangian)     , intent(in)    :: problem
-    class(field)          , intent(inout) :: solution
-    class(residual)       , allocatable   :: given
-    class(residual)       , pointer       :: law
-    class(incidence_graph), allocatable   :: graph
-    class(field)          , allocatable   :: whole
-    type(continuous_field)                :: state
-    character(len=64)     , allocatable   :: names(:)
-    character(len=64)                     :: arguments
-    integer               , allocatable   :: variable(:)
-    integer                               :: item, range(2)
+    class(network)            , intent(inout) :: this
+    class(lagrangian)         , intent(in)    :: problem
+    class(field)              , intent(inout) :: solution
+    class(residual)           , allocatable   :: given
+    class(residual)           , pointer       :: law
+    class(incidence_graph)    , allocatable   :: graph
+    class(field)              , allocatable   :: whole
+    type(continuous_field)                    :: state
+    character(len=NAME_LENGTH), allocatable   :: names(:), input_name(:)
+    character(len=NAME_LENGTH)                :: arguments
+    integer                   , allocatable   :: variable(:)
+    integer                                   :: item, range(2)
 
     if (allocated(this % states))          deallocate(this % states)
     if (allocated(this % weight_manifold)) deallocate(this % weight_manifold)
-    if (allocated(this % input_name))      deallocate(this % input_name)
 
-    allocate(this % input_name(0))
+    allocate(input_name(0))
     allocate(this % weight_manifold, mold = problem % manifold)
 
     ! The numbers that the laws give
@@ -68,7 +67,7 @@ contains
           if (equation % formula % node(1, variable(1)) /= FIELD_NODE) cycle laws
           if (index(equation % formula % leaf_name(variable(1)), '()') == 0) cycle laws
 
-          this % input_name = [this % input_name, equation % formula % leaf_name(variable(1))]
+          input_name = [input_name, equation % formula % leaf_name(variable(1))]
 
        end select
 
@@ -86,12 +85,16 @@ contains
 
        this % input_number = [real(dp) ::]
 
-       numbers: do item = 1, size(this % input_name)
+       numbers: do item = 1, size(input_name)
 
-          range               = solution % number_range(findloc(names == this % input_name(item), .true., dim = 1))
+          range               = solution % number_range(findloc(names == input_name(item), .true., dim = 1))
           this % input_number = [this % input_number, solution % numbers(range(1))]
 
        end do numbers
+
+       later_problem: if (allocated(this % input_scale)) then
+          if (size(this % input_scale) /= size(this % input_number)) error stop 'network: the laws of the problems of a family give the same numbers'
+       end if later_problem
 
        if (.not. allocated(this % input_scale)) this % input_scale = merge(this % input_number, 1.0_dp, abs(this % input_number) > 0.0_dp)
 

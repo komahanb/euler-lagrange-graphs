@@ -149,8 +149,8 @@ module operation_lagrangian
   !=====================================================================!
   ! Type that models a network, which learns the solutions of a family
   ! of problems, such as one motion at several dampings, and gives each
-  ! problem its first guess. It learns beside the problem: the two are
-  ! Lagrangians, added into one and minimized together.
+  ! problem its first guess. It learns beside the problem: its laws are
+  ! added to the Lagrangian of the problem, and the sum is minimized.
   !
   !      output = sum of weight * unit
   !      joined = problem - integral(response * unit * state)
@@ -176,17 +176,17 @@ module operation_lagrangian
 
   type :: network
 
-     integer                        :: num_units     = 10    ! of each output
-     integer                        :: num_solutions = 0     ! that it has learned
-     class(residual)  , allocatable :: states                ! the fields that it learns, each on its manifold
-     character(len=64), allocatable :: input_name(:)         ! of the numbers that the laws of the problem give
-     real(dp)         , allocatable :: input_number(:)       ! their values in this problem
-     real(dp)         , allocatable :: input_scale(:)        ! their values in the first problem
-     class(manifold)  , allocatable :: weight_manifold       ! without a coordinate, since a weight is a number
-     class(field)     , allocatable :: solution              ! the last one that it learned
-     real(dp)         , allocatable :: weights(:,:)          ! of each unit, for each state
-     real(dp)         , allocatable :: unit_products(:,:)    ! of its units with each other, summed over the problems
-     real(dp)         , allocatable :: state_products(:,:)   ! of its units with each state, summed over the problems
+     integer                      :: num_units     = 10          ! of each output
+     integer                      :: num_solutions = 0           ! that it has learned
+     real(dp)                     :: least_product = 1.0e-6_dp   ! of a unit with itself, so that two nearly alike are told apart
+     class(residual), allocatable :: states                      ! the fields that it learns, each on its manifold
+     real(dp)       , allocatable :: input_number(:)             ! that the laws of this problem give, such as a damping
+     real(dp)       , allocatable :: input_scale(:)              ! the same numbers in the first problem
+     class(manifold), allocatable :: weight_manifold             ! without a coordinate, since a weight is a number
+     class(field)   , allocatable :: solution                    ! the last one that it learned
+     real(dp)       , allocatable :: weights(:,:)                ! of each unit, for each state
+     real(dp)       , allocatable :: unit_products(:,:)          ! of its units with each other, summed over the problems
+     real(dp)       , allocatable :: state_products(:,:)         ! of its units with each state, summed over the problems
 
    contains
 

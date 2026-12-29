@@ -24,9 +24,13 @@
 ! From rest the eight motions take 638 steps of Newton and 12 s, from
 ! the solution before 152 steps and 2.6 s, and with the network 96 steps
 ! and 5 s. The first motion takes 33 of them, since nothing is learned
-! yet, and the last three 5 each. A step with ten weights costs more, so
-! a network saves time only where a step is dear, and it is not the
+! yet, and the last three 5 each. So the network has the fewest steps,
+! and the solution before the least time, since a step with ten weights
+! costs more. A family of streams of a gas (gas_stream) takes 3 or 4
+! steps from any start, so a network gained nothing there. It is not the
 ! default.
+!
+! The two oscillators have a network too, which learns three fields.
 !
 ! The references are an integration by the method of Runge and Kutta
 ! over many short times, and the numbers that the programs of the
@@ -55,7 +59,7 @@ program van_der_pol
   real(dp)                 , parameter           :: recorded_damping = 1.4837523856_dp                                                    ! its damping of least J
   real(dp)                 , parameter           :: dampings(8)      = [0.5_dp, 2.7_dp, 1.3_dp, 3.5_dp, 2.1_dp, 0.8_dp, 3.0_dp, 1.6_dp]   ! e of the family
   type(continuous_manifold)                      :: time, design
-  type(network)                                  :: learner
+  type(network)                                  :: learner, spring_learner
   class(manifold)          , allocatable, target :: omega, first
   class(field)             , allocatable         :: instant, u, damping, lambda, nu, mu, kappa, objective, solution, rest, given_motion, difference
   class(field)             , allocatable         :: second, force, stiffness, lambda_second, lambda_force, nu_second, mu_second, kappa_stiffness, energy_sum
@@ -65,7 +69,7 @@ program van_der_pol
   logical                                        :: is_learning                                                                           ! whether the network is beside the motion
   real(dp)                                       :: final_time                                                                            ! where the line of time ends
   real(dp)                                       :: error(3), slope_error(3), exact, slope, least_damping, distance
-  real(dp)                                       :: slopes(size(dampings), 2)                                                             ! dJ/de of the family, from rest and with the network
+  real(dp)                                       :: slopes(size(dampings), 2)                                                             ! dJ/de of the family, from the solution before and with the network
 
   call state_motion(2.0_dp)
 
@@ -139,7 +143,8 @@ program van_der_pol
        & + design % residual(stiffness - given_stiffness)
 
   solution = problem % fields()
-  call problem % minimize(solution, guess = rest)
+  call problem % minimize(solution, guess = rest, given_network = spring_learner)
+  call test_weights(spring_learner)
 
   exact = energy(given_damping, given_stiffness, start)
   slope = (8 * (energy(given_damping, given_stiffness + increment, start) - energy(given_damping, given_stiffness - increment, start)) &
@@ -177,6 +182,9 @@ program van_der_pol
 
         if (is_learning)       call problem % minimize(solution, guess = given_motion, given_network = learner)
         if (.not. is_learning) call problem % minimize(solution, guess = given_motion)
+
+        ! The law of the weights, where one motion alone is learned
+        if (is_learning .and. member == 1) call test_weights(learner)
 
         exact = energy(dampings(member), 0.0_dp, [start(1), 0.0_dp])
         error(1)              = abs(total(objective) - exact)
@@ -250,6 +258,48 @@ contains
     total  = sum(amount % values())
 
   end function total
+
+  !=====================================================================!
+  ! Tests the law of the weights of a network that learned this solution
+  ! alone: against each unit, its output is each state that it learned.
+  !=====================================================================!
+
+  impure subroutine test_weights(tested)
+
+    type(network), intent(in), target :: tested
+    class(field) , allocatable        :: distance_field, response, product
+    real(dp)                          :: largest_error
+    integer                           :: state, item
+
+    largest_error = 0.0_dp
+
+    states: do state = 1, tested % states % num_laws()
+
+       response = tested % output(state)
+
+       associate (law => tested % states % law(state))
+
+         if (allocated(distance_field)) deallocate(distance_field)
+
+         distance_field = response - law % equation
+       end associate
+
+       units: do item = 1, tested % num_units
+
+          if (allocated(product)) deallocate(product)
+
+          response      = tested % unit(item)
+          product       = response * distance_field
+          largest_error = max(largest_error, abs(total(integral(product, omega)) + tested % least_product * tested % weights(item, state)))
+
+       end do units
+    end do states
+
+    print '(a, i2, a, es10.2)', ' the law of the weights of a network,', tested % states % num_laws(), ' states, its largest error', largest_error
+
+    if (largest_error > 1.0e-10_dp) error stop ' FAIL : the law of the weights'
+
+  end subroutine test_weights
 
   !=====================================================================!
   ! The objective of two oscillators joined by a spring, by the method

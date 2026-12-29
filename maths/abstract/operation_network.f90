@@ -124,10 +124,10 @@ contains
 
        allocate(this % unit_products(this % num_units, this % num_units), this % state_products(this % num_units, this % states % num_laws()), source = 0.0_dp)
 
-       ! A small part of each weight, so that two units that are nearly
-       ! alike do not make the law of the weights singular
+       ! Two units that are nearly alike do not make the law of the
+       ! weights singular
        units: do item = 1, this % num_units
-          this % unit_products(item, item) = 1.0e-6_dp
+          this % unit_products(item, item) = this % least_product
        end do units
 
     end if first_problem
