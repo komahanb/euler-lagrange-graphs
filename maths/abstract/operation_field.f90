@@ -568,9 +568,11 @@ module operation_field
 
      !----------------------------------------------------------------!
      ! Interface for the region of this manifold, by all its laws, one
-     ! after another. When second_factor is given, the laws from that
-     ! one on are those of the second factor of a product, whose
-     ! coordinates are not those of the first.
+     ! after another. When second_factor is given, the last laws are
+     ! those of this second factor of a product, whose coordinates are
+     ! not those of the first. A factor that has a basis keeps it along
+     ! its coordinates, so the basis of a product is the product of
+     ! the bases.
      !
      ! When end_law is given, the region is the end that this law gives
      ! to that of the others. The orientation is then that of the end:
@@ -584,7 +586,8 @@ module operation_field
        import :: manifold
 
        class(manifold), intent(inout), target   :: this
-       integer        , intent(in)   , optional :: second_factor, end_law
+       class(manifold), intent(in)   , optional :: second_factor
+       integer        , intent(in)   , optional :: end_law
 
      end subroutine bound_interface
 
@@ -1275,20 +1278,16 @@ contains
   !=====================================================================!
   ! The product of two manifolds, in this order: the points that satisfy
   ! the laws of both, along the coordinates of the first and then those
-  ! of the second. The orientation is the product of the two.
+  ! of the second. The orientation is the product of the two, and so is
+  ! the basis: each factor keeps its own along its coordinates.
   !=====================================================================!
 
   impure function manifold_product(this, other) result(product)
 
     class(manifold), intent(in)  :: this, other
     class(manifold), allocatable :: product
-    integer                      :: num_laws
 
     if (allocated(this % joined) .or. allocated(other % joined)) error stop 'manifold_product: that of a sum is not written yet'
-
-    num_laws = 0
-
-    if (allocated(this % laws)) num_laws = this % laws % num_laws()
 
     allocate(product, source = this)
     product % orientation = this % orientation * other % orientation
@@ -1299,7 +1298,7 @@ contains
        allocate(product % laws, source = other % laws)
     end if second_factor
 
-    call product % bound(second_factor = num_laws + 1)
+    call product % bound(second_factor = other)
 
   end function manifold_product
 

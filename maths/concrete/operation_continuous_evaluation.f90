@@ -71,8 +71,8 @@ contains
 
     !===================================================================!
     ! Adds the integral of one formula over its portion, cell after
-    ! cell. The cells along a coordinate are as many as those of the
-    ! basis that the solution is on.
+    ! cell. The cells along a coordinate are those of the fields that
+    ! the formula reads there.
     !===================================================================!
 
     pure subroutine add(integrand, portion, is_read, value, partial, second_partials)
@@ -88,19 +88,9 @@ contains
       real(dp)                 , allocatable             :: derivatives(:,:,:)
       integer                  , allocatable             :: place(:,:)
       integer                                            :: cell(size(portion % axis)), count(size(portion % axis))
-      integer                                            :: direction, row, serial, num_arguments
+      integer                                            :: direction, row, serial, num_arguments, num_cells
 
-      line = portion % line
-
-      family: if (associated(solution % manifold)) then
-
-         select type (basis => solution % manifold % basis)
-         class is (polynomial)
-            line % num_cells = basis % num_cells
-         end select
-
-      end if family
-
+      line          = portion % line
       variable      = integrand % variables()
       num_arguments = maxval([(size(solution % portion(row) % axis), row = 1, size(solution % portion))])
       allocate(orders(size(line), size(variable)), reads(size(variable)), place(num_arguments, size(variable)))
@@ -133,6 +123,7 @@ contains
                    associate (whole => own % line(direction), along => line(place(direction, row)))
 
                      if (along % first == along % last) cycle arguments
+                     if (along % num_cells == 0) along % num_cells = whole % num_cells
                      if (along % first /= whole % first .or. along % last /= whole % last .or. along % num_cells /= whole % num_cells) &
                           & error stop 'continuous_evaluate: a field read on a part of its line is not written yet'
 
@@ -148,6 +139,21 @@ contains
          orders(:, row) = integrand % orders(variable(row), portion % axis)
 
       end do variables
+
+      ! Along a coordinate that no field of the formula has, the cells
+      ! are those of the basis, or one cell where there is no basis
+      num_cells = 1
+
+      family: if (associated(solution % manifold)) then
+
+         select type (basis => solution % manifold % basis)
+         class is (polynomial)
+            num_cells = basis % num_cells
+         end select
+
+      end if family
+
+      line % num_cells = merge(num_cells, line % num_cells, line % num_cells == 0)
 
       count = merge(1, line % num_cells, line % first == line % last)
 

@@ -66,7 +66,7 @@ contains
 
        ! The degree and the continuity of every field but the
        ! multipliers
-       degree     = max(family % degree, 2 * highest - 1)
+       degree     = max(spread(box % line % degree, 2, size(names)), 2 * highest - 1)
        continuity = max(highest - 1, 0)
 
        call lower_reactions()
@@ -77,7 +77,7 @@ contains
        call add_block(FIXED)
        call add_block(FREE)
 
-       solution % num_points = max(family % degree, 2 * maxval([highest, 0]) - 1) + 1
+       solution % num_points = max(maxval([family % degree, box % line % degree]), 2 * maxval([highest, 0]) - 1) + 1
 
     end if statement
 
@@ -177,22 +177,25 @@ contains
 
     !===================================================================!
     ! Adds the coordinates of a portion that the box does not have, on
-    ! the cells of the family.
+    ! the family of the basis. A line that has a family keeps it.
     !===================================================================!
 
     impure subroutine add_axes(portion)
 
       class(continuous_manifold), intent(in) :: portion
-      integer                                :: direction
+      integer                                :: direction, place
 
       axes: do direction = 1, size(portion % axis)
 
          associate (line => portion % line(direction))
 
            if (line % first == line % last) cycle axes
-           if (any(box % axis == portion % axis(direction))) cycle axes
 
-           call box % add_coordinate(portion % axis(direction), line % first, line % last, family % num_cells)
+           place = findloc(box % axis == portion % axis(direction), .true., dim = 1)
+
+           if (place == 0) call box % add_coordinate(portion % axis(direction), line % first, line % last, family)
+           if (place == 0) place = size(box % axis)
+           if (line % num_cells > 0) box % line(place) = line
 
          end associate
 
@@ -509,7 +512,7 @@ contains
          last = last + 1
 
          associate (line => box % line(direction))
-           call portion % add_coordinate(box % axis(direction), line % first, line % last, line % num_cells)
+           call portion % add_coordinate(box % axis(direction), line % first, line % last, line)
          end associate
 
          portion % line(last) % degree     = degree(direction, item)

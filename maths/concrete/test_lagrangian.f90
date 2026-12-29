@@ -25,7 +25,7 @@ program test_lagrangian
 
   degrees: do degree = 1, 4
      levels: do level = 1, 3
-        error(level) = membrane_error(degree, 2 ** level)
+        error(level) = membrane_error([degree, degree], [2 ** level, 2 ** level])
      end do levels
 
      order = log(error(2) / error(3)) / log(2.0_dp)
@@ -35,10 +35,21 @@ program test_lagrangian
 
   end do degrees
 
-  error(1) = design_error()
-  print '(a, es10.2)', ' the rate of decay found from s = 1, its error', error(1)
+  ! The height turns twice as fast along y as along x, so half as many
+  ! cells along x are enough, and so is one degree less where the cells
+  ! along x are fine
+  error(1) = membrane_error([3, 3], [8, 8])
+  error(2) = membrane_error([3, 3], [4, 8])
+  error(3) = membrane_error([2, 3], [16, 4])
+  print '(a, 3es10.2)', ' with other cells and another degree along x', error
 
-  if (error(1) > 1.0e-8_dp) error stop ' FAIL : the design of decay'
+  if (error(2) > 2.0_dp * error(1))                       error stop ' FAIL : the cells of each factor'
+  if (error(3) > 2.0_dp * membrane_error([3, 3], [4, 4])) error stop ' FAIL : the degree of each factor'
+
+  error(:2) = [design_error(.false.), design_error(.true.)]
+  print '(a, 2es10.2)', ' the rate of decay from s = 1, by the time and by its logarithm, its error', error(:2)
+
+  if (maxval(error(:2)) > 1.0e-8_dp) error stop ' FAIL : the design of decay'
 
   error(1) = two_lines_error()
   print '(a, es10.2)', ' the sum of integrals over two lines, its error', error(1)
@@ -76,17 +87,15 @@ contains
 
   impure real(dp) function membrane_error(degree, num_cells) result(error)
 
-    integer                  , intent(in)          :: degree, num_cells
+    integer                  , intent(in)          :: degree(2), num_cells(2)   ! along x and along y
     type(continuous_manifold), target              :: space
     class(manifold)          , allocatable, target :: breadth, depth, square, edge
     class(field)             , allocatable         :: x, y, height, reaction, load, solution, difference, square_error
     class(lagrangian)        , allocatable         :: problem
 
-    breadth = line(space, 'x', 1.0_dp, num_cells, degree)
-    depth   = line(space, 'y', 1.0_dp, num_cells, degree)
+    breadth = line(space, 'x', 1.0_dp, num_cells(1), degree(1))
+    depth   = line(space, 'y', 1.0_dp, num_cells(2), degree(2))
     square  = breadth * depth
-
-    if (.not. allocated(square % basis)) allocate(square % basis, source = polynomial(0.0_dp, 1.0_dp, num_cells, degree, 0))
 
     x        = square % coordinate('x')
     y        = square % coordinate('y')
@@ -106,24 +115,30 @@ contains
 
   !=====================================================================!
   ! Decay, u' + s u = 0 from u(0) = 1, whose rate s is found by the
-  ! least square of u - exp(-2 t): the error of s.
+  ! least square of u - exp(-2 t): the error of s. The coordinate is the
+  ! time t, or the logarithm of 1 + t, along which t is a function.
   !=====================================================================!
 
-  impure real(dp) function design_error() result(error)
+  impure real(dp) function design_error(is_logarithm) result(error)
 
+    logical                  , intent(in)          :: is_logarithm
     type(continuous_manifold), target              :: time, design
     class(manifold)          , allocatable, target :: omega, first
-    class(field)             , allocatable         :: instant, state, rate, lambda, nu, solution, rate_value
+    class(field)             , allocatable         :: stage, instant, state, rate, lambda, nu, solution, rate_value
     class(residual)          , allocatable         :: guess
     class(lagrangian)        , allocatable         :: problem
 
-    omega   = line(time, 't', 1.0_dp, 16, 3)
-    instant = omega % coordinate('t')
-    first   = omega % slice(instant)
-    state   = omega % field('u')
-    rate    = design % field('s')
-    lambda  = omega % field('lambda')
-    nu      = first % field('nu')
+    omega = line(time, 't', merge(log(2.0_dp), 1.0_dp, is_logarithm), 16, 3)
+    stage = omega % coordinate('t')
+    first = omega % slice(stage)
+
+    if (is_logarithm)       allocate(instant, source = exponential(stage) - 1.0_dp)
+    if (.not. is_logarithm) allocate(instant, source = stage)
+
+    state  = omega % field('u')
+    rate   = design % field('s')
+    lambda = omega % field('lambda')
+    nu     = first % field('nu')
     problem  = integral((state - exponential(-2.0_dp * instant)) ** 2, omega) &
          &   + lambda * omega % residual(state % derivative(instant) + rate * state) + nu * first % residual(state - 1.0_dp)
     guess    = omega % residual(state - 1.0_dp) + design % residual(rate - 1.0_dp)

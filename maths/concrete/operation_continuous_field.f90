@@ -30,10 +30,10 @@ module operation_continuous_field
   type, extends(manifold) :: continuous_manifold
 
      character(len=NAME_LENGTH), allocatable :: axis(:)   ! the names of its coordinates
-     type(polynomial)          , allocatable :: line(:)   ! its cells along each coordinate, or one point
+     type(polynomial)          , allocatable :: line(:)   ! its cells along each coordinate, or one point; no cells where its basis gives them
 
    contains
-     procedure :: add_coordinate   => continuous_add_coordinate   ! its name, its line, and the cells on it
+     procedure :: add_coordinate   => continuous_add_coordinate   ! its name, its line, and the family on it
      procedure :: inner_product    => continuous_inner_product
      procedure :: portion_integral => continuous_integral
      procedure :: coordinate       => continuous_coordinate
@@ -203,23 +203,28 @@ contains
   end function continuous_number_range
 
   !=====================================================================!
-  ! Adds a coordinate: the line from first to last, in equal cells.
+  ! Adds a coordinate: the line from first to last, in the equal cells
+  ! of a family.
   !=====================================================================!
 
-  pure subroutine continuous_add_coordinate(this, name, first, last, num_cells)
+  pure subroutine continuous_add_coordinate(this, name, first, last, family)
 
     class(continuous_manifold), intent(inout) :: this
     character(len=*)          , intent(in)    :: name
     real(dp)                  , intent(in)    :: first, last
-    integer                   , intent(in)    :: num_cells
+    type(polynomial)          , intent(in)    :: family
+    type(polynomial)                          :: line
     character(len=NAME_LENGTH)                :: added
 
-    added = name
+    added        = name
+    line         = family
+    line % first = first
+    line % last  = last
 
     if (.not. allocated(this % axis)) allocate(this % axis(0), this % line(0))
 
     this % axis = [this % axis, added]
-    this % line = [this % line, polynomial(first, last, num_cells, 1, 0)]
+    this % line = [this % line, line]
 
   end subroutine continuous_add_coordinate
 
@@ -371,7 +376,8 @@ contains
   end subroutine continuous_transform
 
   !=====================================================================!
-  ! The derivative of a continuous field along a coordinate.
+  ! The derivative of a continuous field along a coordinate, or along a
+  ! function of one coordinate, by the rule of the chain.
   !=====================================================================!
 
   impure function continuous_slope(this, coordinate) result(slope)
@@ -379,7 +385,8 @@ contains
     class(continuous_field), intent(in)  :: this
     class(field)           , intent(in)  :: coordinate
     class(field)           , allocatable :: slope
-    type(continuous_field) , allocatable :: differentiated
+    type(continuous_field) , allocatable :: differentiated, stretch
+    integer                , allocatable :: variable(:)
 
     if (this % formula % root == 0) error stop 'continuous_slope: only that of a formula is written yet'
 
@@ -388,14 +395,21 @@ contains
 
        if (coordinate % formula % root == 0) error stop 'continuous_slope: a derivative is taken along a coordinate'
 
-       associate (node => coordinate % formula % node(:, coordinate % formula % root))
+       variable = coordinate % formula % variables()
 
-         if (node(1) /= COORDINATE_NODE) error stop 'continuous_slope: a derivative is taken along a coordinate'
+       if (size(variable) /= 1) error stop 'continuous_slope: a derivative is taken along a function of one coordinate'
+       if (coordinate % formula % node(1, variable(1)) /= COORDINATE_NODE) error stop 'continuous_slope: a derivative is taken along a coordinate'
 
-         allocate(differentiated, source = this)
-         call differentiated % formula % differentiate(coordinate % formula % name(node(2)))
+       allocate(differentiated, source = this)
+       call differentiated % formula % differentiate(coordinate % formula % leaf_name(variable(1)))
 
-       end associate
+       chain: if (coordinate % formula % root /= variable(1)) then
+
+          allocate(stretch, source = coordinate)
+          call stretch % formula % differentiate(coordinate % formula % leaf_name(variable(1)))
+          call differentiated % divide_field(stretch)
+
+       end if chain
 
     end select
 
@@ -821,19 +835,27 @@ contains
   ! a line for each coordinate. Each equation is linear in one
   ! coordinate: where it is zero is a point of the line of that
   ! coordinate, and where it is at most zero is the part of the line on
-  ! one side.
+  ! one side. The cells that a line has are kept.
   !=====================================================================!
 
   impure subroutine continuous_bound(this, second_factor, end_law)
 
     class(continuous_manifold), intent(inout), target   :: this
-    integer                   , intent(in)   , optional :: second_factor, end_law
+    class(manifold)           , intent(in)   , optional :: second_factor
+    integer                   , intent(in)   , optional :: end_law
+    type(continuous_manifold)                           :: given   ! the coordinates before, with those of the second factor
     class(residual)           , pointer                 :: law
     type(expression)                                    :: formula
+    type(polynomial)                                    :: family
     integer                   , allocatable             :: variable(:)
-    integer                                             :: item, step, direction, num_coordinates, num_laws, end_item
+    integer                                             :: item, step, direction, place, num_coordinates, num_laws, second_law, end_item
     real(dp)                                            :: height(3), root
     logical                                             :: upper
+
+    allocate(given % axis(0), given % line(0))
+    call read_families(this)
+
+    if (present(second_factor)) call read_families(second_factor)
 
     if (allocated(this % axis)) deallocate(this % axis, this % line)
 
@@ -844,7 +866,12 @@ contains
     if (.not. allocated(this % laws)) return
 
     allocate(this % axis(0), this % line(0))
-    num_laws = this % laws % num_laws()
+    num_laws   = this % laws % num_laws()
+    second_law = num_laws + 1
+
+    factors: if (present(second_factor)) then
+       if (allocated(second_factor % laws)) second_law = second_law - second_factor % laws % num_laws()
+    end if factors
 
     ! Each law in order, and the one that gives an end after the others
     laws: do step = 1, num_laws + merge(1, 0, end_item > 0)
@@ -852,9 +879,7 @@ contains
        item = merge(step, end_item, step <= num_laws)
        law => this % laws % law(item)
 
-       factors: if (present(second_factor)) then
-          if (item == second_factor) num_coordinates = size(this % axis)
-       end if factors
+       if (item == second_law) num_coordinates = size(this % axis)
 
        select type (equation => law % equation)
        class is (continuous_field)
@@ -870,8 +895,18 @@ contains
        direction = findloc(this % axis == formula % leaf_name(variable(1)), .true., dim = 1)
 
        if (direction > 0 .and. direction <= num_coordinates) error stop 'continuous_bound: two factors have no coordinate in common'
-       if (direction == 0) call this % add_coordinate(formula % leaf_name(variable(1)), -huge(1.0_dp), huge(1.0_dp), 1)
-       if (direction == 0) direction = size(this % axis)
+
+       addition: if (direction == 0) then
+
+          place  = findloc(given % axis == formula % leaf_name(variable(1)), .true., dim = 1)
+          family = polynomial(num_cells = 0)
+
+          if (place > 0) family = given % line(place)
+
+          call this % add_coordinate(formula % leaf_name(variable(1)), -huge(1.0_dp), huge(1.0_dp), family)
+          direction = size(this % axis)
+
+       end if addition
 
        ! The equation at three points of the line, which tell where it
        ! is zero and whether it is linear
@@ -913,6 +948,45 @@ contains
        end associate
 
     end do laws
+
+  contains
+
+    !===================================================================!
+    ! Reads the coordinates of a manifold, each with its family. The
+    ! basis of a factor is the family of each coordinate that has none
+    ! of its own.
+    !===================================================================!
+
+    impure subroutine read_families(factor)
+
+      class(manifold), intent(in) :: factor
+      integer                     :: direction
+
+      select type (factor)
+      class is (continuous_manifold)
+
+         if (.not. allocated(factor % axis)) return
+
+         coordinates: do direction = 1, size(factor % axis)
+
+            family = factor % line(direction)
+
+            own_basis: if (family % num_cells == 0 .and. present(second_factor) .and. allocated(factor % basis)) then
+
+               select type (basis => factor % basis)
+               class is (polynomial)
+                  family = basis
+               end select
+
+            end if own_basis
+
+            call given % add_coordinate(factor % axis(direction), family % first, family % last, family)
+
+         end do coordinates
+
+      end select
+
+    end subroutine read_families
 
   end subroutine continuous_bound
 

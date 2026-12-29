@@ -517,12 +517,28 @@ contains
   impure subroutine discrete_bound(this, second_factor, end_law)
 
     class(discrete_manifold), intent(inout), target   :: this
-    integer                 , intent(in)   , optional :: second_factor, end_law
+    class(manifold)         , intent(in)   , optional :: second_factor
+    integer                 , intent(in)   , optional :: end_law
 
     if (allocated(this % laws)) this % origin % laws = this % laws % prolongation(this % origin)
 
     this % origin % orientation = this % orientation
-    call this % origin % bound(second_factor, end_law)
+
+    factors: if (.not. present(second_factor)) then
+       call this % origin % bound(end_law = end_law)
+    else
+
+       select type (second_factor)
+       class is (discrete_manifold)
+          call this % origin % bound(second_factor % origin)
+       class default
+
+          error stop 'discrete_bound: that of points and a continuous manifold is not written yet'
+
+       end select
+
+    end if factors
+
     this % orientation          = this % origin % orientation
     this % origin % orientation = 1
 
