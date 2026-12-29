@@ -73,11 +73,18 @@
 ! of the thickness of a section, the relief of the wing by the weight of
 ! its engines, and the deformation of the wing in the stability.
 !
+! The space of a blended wing body has two meshes, that of the air
+! around its wing and that of the inside of the wing. Each is a box of
+! cells whose corners are functions of the numbers, so the mesh follows
+! the design and has its derivatives. The laws of the flight are on the
+! span and do not use these cells.
+!
 ! The setup is entries name=value, which --describe writes for a page:
 !
 !      airplane_geometry_lagrangian airplane=plain cells=16
 !      airplane_geometry_lagrangian airplane=plain changes="18 20"
 !      airplane_geometry_lagrangian task=minimize bounds=long
+!      airplane_geometry_lagrangian airplane=blended mesh_cells=16
 !      airplane_geometry_lagrangian aerodynamics=lifting_line
 !      airplane_geometry_lagrangian aerodynamics=lifting_line &
 !           structure=beam task=least_drag.
@@ -103,7 +110,7 @@ module airplane_geometry
   implicit none
 
   private
-  public :: component, round_body, lifting_surface, fuselage, wing, tail, fin, engine, pylon, joint, geometry, airplane, section
+  public :: component, round_body, lifting_surface, fuselage, wing, tail, fin, engine, pylon, joint, geometry, airplane, section, block
 
   ! Half a turn
   real(dp), parameter :: pi = acos(-1.0_dp)
@@ -435,6 +442,42 @@ module airplane_geometry
      procedure, private :: add_joint              => airplane_add_joint
 
   end type airplane
+
+  !===================================================================!
+  ! Type that models a block: a box of cells mapped onto the air around
+  ! a wing, or onto the inside of the wing. The coordinates x, y and z
+  ! of the box are fractions between 0 and 1: x runs around a section,
+  ! y along the span, and z away from the skin or through the wing.
+  !
+  !      air:    X = (1 - s) skin(x, y) + s boundary(x, y)
+  !              s = (exp(4 z) - 1) / (exp(4) - 1)
+  !      inside: X = the point of the wing at the fraction 2 z - 1 of
+  !              its half thickness.
+  !
+  ! The boundary is one half of an ellipsoid whose middle follows the
+  ! middle of the chord of the wing, also outside its tip. The volume of
+  ! a cell is the determinant of the derivatives of X by x, y and z,
+  ! times the size of the cell in the box, and it is above zero where
+  ! the cell is not folded.
+  !===================================================================!
+
+  type :: block
+
+     character(len=:)         , allocatable :: name               ! air or inside
+     type(wing)                             :: wing               ! whose space has the mesh
+     type(continuous_manifold)              :: omega              ! the box, times the design
+     type(continuous_field)                 :: position(3)        ! x, y and z of a point
+     type(continuous_field)                 :: determinant        ! of the derivatives of the position
+     integer                                :: num_cells(3) = 0   ! along x, y and z of the box
+
+   contains
+
+     procedure          :: construct  => block_construct
+     procedure          :: send       => block_send
+     procedure, private :: discretize => block_discretize
+     procedure, private :: solve      => block_solve
+
+  end type block
 
 contains
 
@@ -2161,6 +2204,210 @@ contains
     call link % put(name, values % value(:size(values % value, 1) / 2, 1))
 
   end subroutine airplane_send_field
+
+  !===================================================================!
+  ! Constructs the air around a wing or its inside, with a number of
+  ! cells along the span.
+  !===================================================================!
+
+  impure subroutine block_construct(this, name, surface, num_cells)
+
+    class(block)          , intent(inout) :: this
+    character(len=*)      , intent(in)    :: name
+    type(wing)            , intent(in)    :: surface
+    integer               , intent(in)    :: num_cells
+    type(surface_point)                   :: point
+    type(section)                         :: middle
+    type(continuous_field)                :: one
+    type(continuous_field)                :: angle
+    type(continuous_field)                :: latitude
+    type(continuous_field)                :: distance
+    type(continuous_field)                :: boundary_distance
+    type(continuous_field)                :: fraction
+    type(continuous_field)                :: boundary(3)
+    type(continuous_field)                :: slopes(3, 3)
+    integer                               :: entry
+
+    this % name = name
+    this % wing = surface
+
+    if (allocated(this % wing % number)) deallocate(this % wing % number)
+
+    this % omega = continuous_manifold(time = interval(0.0_dp, 1.0_dp), space = region('box'), design = this % wing % design())
+
+    call this % wing % connect(this % omega)
+
+    one      = 1.0_dp + 0.0_dp * this % omega % coordinate('x')
+    latitude = pi / 2.0_dp * this % omega % coordinate('y')
+    distance = this % wing % number(4) * sin(latitude)
+
+    kinds: if (name == 'air') then
+
+       this % num_cells = [2 * num_cells, num_cells, num_cells]
+       angle            = pi * (this % omega % coordinate('x') - 0.5_dp)
+       point            = this % wing % point(angle, distance, one)
+       this % position  = [point % axial, distance, point % lateral]
+
+       ! The boundary: its half axes are 2.5 lengths of the body, 2.5
+       ! spans and 2 spans
+       boundary_distance = 2.5_dp * distance
+       middle            = this % wing % section(boundary_distance)
+
+       angle       = 2.0_dp * pi * this % omega % coordinate('x')
+       boundary(1) = middle % front + middle % chord / 2.0_dp + 2.5_dp * this % wing % number(10) * cos(angle) * cos(latitude)
+       boundary(2) = boundary_distance
+       boundary(3) = middle % level - 2.0_dp * this % wing % number(4) * sin(angle) * cos(latitude)
+       fraction    = (exp(4.0_dp * this % omega % coordinate('z')) - 1.0_dp) / (exp(4.0_dp) - 1.0_dp)
+
+       layers: do entry = 1, 3
+          this % position(entry) = (1.0_dp - fraction) * this % position(entry) + fraction * boundary(entry)
+       end do layers
+
+    else
+
+       this % num_cells = [num_cells, num_cells, 4]
+       angle            = pi / 2.0_dp * this % omega % coordinate('x')
+       point            = this % wing % point(angle, distance, 2.0_dp * this % omega % coordinate('z') - 1.0_dp)
+       this % position  = [point % axial, distance, point % lateral]
+
+    end if kinds
+
+    derivatives: do entry = 1, 3
+
+       slopes(entry, 1) = this % position(entry) % partial(this % omega % coordinate('x'))
+       slopes(entry, 2) = this % position(entry) % partial(this % omega % coordinate('y'))
+       slopes(entry, 3) = this % position(entry) % partial(this % omega % coordinate('z'))
+
+    end do derivatives
+
+    this % determinant = slopes(1, 1) * (slopes(2, 2) * slopes(3, 3) - slopes(2, 3) * slopes(3, 2)) &
+         &             - slopes(1, 2) * (slopes(2, 1) * slopes(3, 3) - slopes(2, 3) * slopes(3, 1)) &
+         &             + slopes(1, 3) * (slopes(2, 1) * slopes(3, 2) - slopes(2, 2) * slopes(3, 1))
+
+  end subroutine block_construct
+
+  !===================================================================!
+  ! The cells of the box between two corners.
+  !===================================================================!
+
+  impure function block_discretize(this, lower, upper, num_cells) result(omega_h)
+
+    class(block)           , intent(in) :: this
+    real(dp)               , intent(in) :: lower(3)
+    real(dp)               , intent(in) :: upper(3)
+    integer                , intent(in) :: num_cells(3)
+    type(discrete_manifold)             :: omega_h
+
+    omega_h = this % omega % discretize(time = points(2), scheme = chain([dirk(2), dirk(2)], from = [1, 2]), &
+         &                              space = mesh(lower, upper, num_cells), design = expansion(order = 0), &
+         &                              method = finite_volume(order = 2))
+
+  end function block_discretize
+
+  !===================================================================!
+  ! Solves the laws that give a list of unknowns the values of fields,
+  ! with the integral of the last of them over the box as objective.
+  !===================================================================!
+
+  impure subroutine block_solve(this, names, values, omega_h, solution)
+
+    class(block)               , intent(inout) :: this
+    character(len=*)           , intent(in)    :: names(:)
+    type(continuous_field)     , intent(in)    :: values(:)
+    type(discrete_manifold)    , intent(in)    :: omega_h
+    type(discrete_field)       , intent(out)   :: solution
+    type(continuous_lagrangian)                :: L
+    type(discrete_lagrangian)                  :: Lh
+    type(continuous_residual)                  :: value_laws
+    type(continuous_residual)                  :: design_laws
+    type(continuous_field)     , allocatable   :: laws(:)
+    type(continuous_field)                     :: unknown
+    type(parameter)            , allocatable   :: design(:)   ! the numbers
+    integer                                    :: entry
+
+    design = this % wing % design()
+
+    allocate(laws(size(names)))
+
+    unknowns: do entry = 1, size(names)
+
+       unknown     = this % omega % unknown(trim(names(entry)))
+       laws(entry) = unknown - values(entry)
+
+    end do unknowns
+
+    value_laws = continuous_residual(this % omega, laws)
+    design_laws = continuous_residual(this % omega % design(), [(this % omega % coordinate(design(entry) % name) &
+         &                                                     - design(entry) % value, entry = 1, size(design))])
+
+    L = integral(unknown, over = this % omega) &
+         & + value_laws % multiplier('lambda') * value_laws + design_laws % multiplier('kappa') * design_laws
+    Lh = restriction(L, onto = omega_h)
+
+    call Lh % minimize(solution, from = restriction(continuous_field(this % omega, [(0.0_dp, entry = 1, size(names))]), onto = omega_h))
+
+  end subroutine block_solve
+
+  !===================================================================!
+  ! Sends the mesh to a page: its volume on both sides of the airplane,
+  ! the derivatives of the volume by the numbers of the wing, its least
+  ! cell, how many cells are folded, and its corners. The corners are
+  ! the middles of the cells of a box that is half a cell larger.
+  !===================================================================!
+
+  impure subroutine block_send(this, link)
+
+    class(block)        , intent(in)    :: this
+    type(downlink)      , intent(inout) :: link
+    type(block)                         :: volumes
+    type(block)                         :: corners
+    type(discrete_field)                :: solution
+    type(discrete_field)                :: values
+    type(discrete_field)                :: multipliers
+    type(parameter)     , allocatable   :: design(:)   ! the numbers
+    real(dp)                            :: half(3)
+    integer                             :: entry
+
+    volumes = this
+    corners = this
+    design  = this % wing % design()
+    half    = 0.5_dp / this % num_cells
+
+    call volumes % solve(['determinant'], [this % determinant], &
+         &               this % discretize([0.0_dp, 0.0_dp, 0.0_dp], [1.0_dp, 1.0_dp, 1.0_dp], this % num_cells), solution)
+
+    values      = solution % fields(['determinant'])
+    multipliers = solution % fields(['kappa'])
+
+    associate (cells => values % value(:product(this % num_cells), 1) / product(this % num_cells))
+
+      call link % begin('block')
+      call link % put('name', this % name)
+      call link % put('around', this % num_cells(1))
+      call link % put('along', this % num_cells(2))
+      call link % put('layers', this % num_cells(3))
+      call link % put('volume', 2.0_dp * sum(cells))
+      call link % put('least_cell', minval(cells))
+      call link % put('folded', count(cells <= 0.0_dp))
+      call link % put('numbers', design % name)
+      call link % put('derivatives', [(-2.0_dp * multipliers % value(1, entry), entry = 1, size(design))])
+
+    end associate
+
+    call corners % solve([character(len=8) :: 'corner_x', 'corner_y', 'corner_z'], this % position, &
+         &               this % discretize(-half, 1.0_dp + half, this % num_cells + 1), solution)
+
+    coordinates: do entry = 1, 3
+
+       values = solution % fields([character(len=8) :: 'corner_' // achar(iachar('x') + entry - 1)])
+
+       call link % put(achar(iachar('x') + entry - 1), values % value(:product(this % num_cells + 1), 1))
+
+    end do coordinates
+
+    call link % send()
+
+  end subroutine block_send
 
 end module airplane_geometry
 
@@ -4415,7 +4662,7 @@ program airplane_geometry_lagrangian
   use operation_manifold, only : parameter
   use operation_field   , only : continuous_field, discrete_field
   use telemetry_link    , only : command, downlink
-  use airplane_geometry , only : airplane, geometry
+  use airplane_geometry , only : airplane, geometry, block
   use airplane_physics  , only : flight
 
   implicit none
@@ -4424,13 +4671,17 @@ program airplane_geometry_lagrangian
   integer, parameter :: MOST_STAGES = 8
 
   ! The names of the airplanes
-  character(len=7)      , parameter   :: NAMES(5) = [character(len=7) :: 'plain', 'long', 'swept', 'wide', 'blended']
+  character(len=7), parameter :: NAMES(5) = [character(len=7) :: 'plain', 'long', 'swept', 'wide', 'blended']
+
+  ! The two meshes of a wing
+  character(len=6)      , parameter   :: MESH_NAMES(2) = [character(len=6) :: 'air', 'inside']
   type(command)                       :: setup
   type(downlink)                      :: link
   type(airplane)                      :: bound_airplane
   type(airplane)        , allocatable :: shape            ! the airplane
   type(parameter)       , allocatable :: design(:)        ! the numbers
   type(parameter)       , allocatable :: first(:)         ! the numbers at the start
+  type(block)                         :: space_block      ! a mesh of the air, or of the inside
   type(parameter)       , allocatable :: last(:)          ! the numbers that are the last bounds
   type(parameter)       , allocatable :: target(:)        ! the numbers that are the bounds of a stage
   type(parameter)       , allocatable :: previous(:)      ! those of the stage before it
@@ -4452,6 +4703,7 @@ program airplane_geometry_lagrangian
   character(len=:)      , allocatable :: bounds
   logical                             :: flies
   integer                             :: num_cells
+  integer                             :: num_mesh_cells
   integer                             :: num_stages
   integer                             :: stage
   integer                             :: choice
@@ -4469,15 +4721,18 @@ program airplane_geometry_lagrangian
   call setup % declare('bounds', 'airplane', 'plain', NAMES, 'the airplane whose numbers are the bounds of the constraints, with &
        &the changes where it is also the first one. blended goes with blended alone', applies = 'task=minimize')
   call setup % declare('cells', 'discretization', 8, 'the cells along the span of a skin, half those around it', low = 4)
+  call setup % declare('mesh_cells', 'discretization', 0, 'the cells along the span in the mesh of the air and of the inside of a &
+       &blended wing body, without its fins, engines and pylons; 0 for no mesh', low = 0, high = 32)
   call trip % declare(setup)
   call setup % receive('airplane_geometry_lagrangian')
 
-  name      = trim(setup % word('airplane'))
-  bounds    = trim(setup % word('bounds'))
-  num_cells = setup % whole('cells')
-  changes   = setup % points('changes')
-  flies     = setup % word('aerodynamics') /= 'none'
-  numbers   = [parameter('skin_thickness', setup % number('skin_thickness')), parameter('payload_place', setup % number('payload_place'))]
+  name           = trim(setup % word('airplane'))
+  bounds         = trim(setup % word('bounds'))
+  num_cells      = setup % whole('cells')
+  num_mesh_cells = setup % whole('mesh_cells')
+  changes        = setup % points('changes')
+  flies          = setup % word('aerodynamics') /= 'none'
+  numbers        = [parameter('skin_thickness', setup % number('skin_thickness')), parameter('payload_place', setup % number('payload_place'))]
 
   call link % open('airplane_geometry_lagrangian.jsonl')
   call setup % send(link)
@@ -4714,6 +4969,20 @@ program airplane_geometry_lagrangian
 
   call shape % send_geometries(link, solution)
   call shape % send_motions(link, solution)
+
+  ! The mesh of the air around the wing and that of its inside
+  meshes: if (num_mesh_cells > 0) then
+
+     if (name /= 'blended') error stop 'airplane_geometry_lagrangian: mesh_cells goes with blended alone'
+
+     sides: do entry = 1, size(MESH_NAMES)
+
+        call space_block % construct(trim(MESH_NAMES(entry)), shape % wing, num_mesh_cells)
+        call space_block % send(link)
+
+     end do sides
+
+  end if meshes
 
   call link % begin('difference')
   call link % put('adjoint_tangent', maxval(abs(adjoint - tangent), 1))

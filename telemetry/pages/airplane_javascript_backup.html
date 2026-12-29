@@ -1,0 +1,2093 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Airplane as a manifold</title>
+<meta name="claude:search" content="An interactive three-dimensional airplane and a blended wing body, each made of components stated by equations. Turn it, change the span, sweep, chord and other numbers with sliders, switch between volume, skin, wireframe and points, cut slices, and read how fast the volume and the skin change with each number. A geometry explorer with a short note on implicit surfaces, meshes, Gauss's theorem, adjoint and tangent shape derivatives, and the air around the airplane as a mesh.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400&family=Manrope:wght@500;700;800&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+:root {
+  color-scheme: light;
+  --bg: #fbfbfa; --panel: #f1f2f0; --ink: #17181a; --ink-2: #4a4c50; --ink-3: #6b6d72; --rule: #dcdedb;
+  --outward: #2a78d6; --inward: #eb6834; --slice: #15976a; --inside: #8ccfb3;
+  --stage: #eceeed; --metal: #c6ced6; --shadow: #dfe2e1;
+  --display: "Manrope", "Segoe UI", system-ui, sans-serif;
+  --body: "Newsreader", Georgia, "Times New Roman", serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #151617; --panel: #1e2022; --ink: #eceeed; --ink-2: #c0c3c4; --ink-3: #9a9ea1; --rule: #33363a;
+    --outward: #3987e5; --inward: #d95926; --slice: #1fae7c; --inside: #1d6e52;
+    --stage: #1e2022; --metal: #a3adb6; --shadow: #17191a;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #151617; --panel: #1e2022; --ink: #eceeed; --ink-2: #c0c3c4; --ink-3: #9a9ea1; --rule: #33363a;
+  --outward: #3987e5; --inward: #d95926; --slice: #1fae7c; --inside: #1d6e52;
+  --stage: #1e2022; --metal: #a3adb6; --shadow: #17191a;
+}
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 1.12rem/1.6 var(--body); padding: 2.2rem max(16px, env(safe-area-inset-right, 0px)) 4rem max(16px, env(safe-area-inset-left, 0px)); overflow-x: clip; }
+main { max-width: 78rem; margin: 0 auto; }
+h1, h2 { font-family: var(--display); font-weight: 800; line-height: 1.2; letter-spacing: -0.01em; text-wrap: balance; }
+h1 { font-size: clamp(2rem, 5vw, 3rem); margin: 0.3rem 0 0.7rem; }
+h2 { font-size: 1.45rem; margin: 3rem 0 0.6rem; }
+p { margin: 0.7rem 0; }
+.kicker { font: 700 0.86rem/1.4 var(--display); color: var(--ink-3); }
+.lede { font-size: 1.24rem; color: var(--ink-2); }
+.note { font-size: 1rem; color: var(--ink-2); }
+.law { font: 400 1.02rem/1.6 var(--mono); background: var(--panel); border-radius: 8px; padding: 0.7rem 0.9rem; margin: 0.9rem 0 0.3rem; overflow-x: auto; white-space: nowrap; }
+.law sup { font-size: 0.72em; line-height: 0; }
+code { font-family: var(--mono); font-size: 0.9em; }
+.finding { border-left: 3px solid var(--ink); padding: 0.1rem 0 0.1rem 1rem; margin: 1.3rem 0; }
+.finding b { font-family: var(--display); font-weight: 700; }
+.live { font-variant-numeric: tabular-nums; white-space: nowrap; }
+ul { padding-left: 1.2rem; margin: 0.6rem 0; }
+li { margin: 0.45rem 0; }
+details { margin: 2.6rem 0 0; border-top: 1px solid var(--rule); padding-top: 1rem; }
+summary { cursor: pointer; font: 700 1rem/1.5 var(--display); min-height: 44px; display: flex; align-items: center; }
+summary::before { content: "+"; width: 1.2em; }
+details[open] summary::before { content: "−"; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font: 500 0.88rem/1.4 var(--display); font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 0.5rem 0.4rem; border-bottom: 1px solid var(--rule); }
+th:first-child, td:first-child { text-align: left; }
+.laws { min-width: 40rem; } .defs { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.15rem 1.4rem; margin: 0.5rem 0 1.1rem; font-size: 1rem; line-height: 1.5; color: var(--ink-2); }
+.defs dt { font: 400 0.92rem/1.6 var(--mono); color: var(--ink); max-width: 15rem; }
+.defs dd { margin: 0; }
+main code { font: 400 0.86em/1.5 var(--mono); } .laws td:nth-child(3) { white-space: nowrap; } .laws th, .laws td { text-align: left; vertical-align: top; }
+.law sub, .laws sub, .laws sup { font-size: 0.72em; line-height: 0; }
+th { color: var(--ink-3); font-weight: 700; vertical-align: bottom; }
+
+/* the airplane and its controls */
+.bench { width: min(78rem, 100vw - 32px); margin: 1.7rem 0 1rem calc(50% - min(39rem, 50vw - 16px)); display: grid; grid-template-columns: minmax(0, 1fr) 20.5rem; gap: 1.4rem; align-items: start; font-family: var(--display); font-weight: 500; font-size: 0.92rem; line-height: 1.4; }
+.stage { position: relative; background: var(--stage); border-radius: 12px; overflow: hidden; }
+canvas { display: block; width: 100%; height: clamp(300px, 56vh, 560px); touch-action: pan-y; cursor: grab; outline-offset: -3px; }
+canvas:active { cursor: grabbing; }
+button { font: 700 0.88rem/1.2 var(--display); color: var(--ink-2); background: none; border: 1px solid var(--rule); border-radius: 8px; min-height: 44px; padding: 0.3rem 0.8rem; cursor: pointer; }
+button:hover { color: var(--ink); border-color: var(--ink-3); }
+button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+:focus-visible { outline: 2px solid var(--outward); outline-offset: 2px; }
+.over { position: absolute; display: flex; gap: 6px; }
+.over button { background: var(--bg); min-width: 44px; }
+.over button[aria-pressed="true"] { background: var(--ink); }
+.shapes { top: 10px; left: 10px; right: 10px; flex-wrap: wrap; }
+.parts button[hidden] { display: none; }
+.views { bottom: 10px; right: 10px; }
+.portions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+.portions button { text-align: left; padding: 0.55rem 0.8rem; min-height: 60px; }
+.portions span { display: block; font: 800 1.18rem/1.25 var(--display); color: var(--ink); font-variant-numeric: tabular-nums; margin-top: 2px; }
+.portions small { display: block; font: 500 0.8rem/1.35 var(--display); color: var(--ink-3); font-variant-numeric: tabular-nums; margin-top: 2px; }
+.portions button[aria-pressed="true"] small { color: var(--bg); }
+.portions button[aria-pressed="true"] span { color: var(--bg); }
+.legend { display: flex; flex-wrap: wrap; gap: 0.3rem 1.3rem; align-items: baseline; margin: 0.8rem 0 0; color: var(--ink-2); min-height: 3.1em; }
+.legend b { color: var(--ink); font-variant-numeric: tabular-nums; }
+.legend i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 6px; }
+.legend.off i { opacity: 0.25; }
+.head { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-top: 1.1rem; }
+.head strong { font-weight: 800; margin-right: auto; }
+.head button { padding: 0.3rem 0.7rem; }
+#chart { display: block; width: 100%; height: 132px; margin-top: 4px; touch-action: pan-y; cursor: ew-resize; }
+#chart text { font: 500 12px var(--display); fill: var(--ink-3); font-variant-numeric: tabular-nums; }
+#chart .grid { stroke: var(--rule); fill: none; }
+#chart .base { stroke: var(--ink-3); }
+#chart .line { stroke: var(--slice); stroke-width: 2; fill: none; stroke-linejoin: round; }
+#chart .wash { fill: var(--slice); opacity: 0.12; }
+#chart .cursor { stroke: var(--ink); stroke-width: 1; }
+#chart circle { fill: var(--slice); stroke: var(--bg); stroke-width: 2; }
+#place { margin-left: 24px; width: calc(100% - 24px); }
+.said { color: var(--ink-2); margin: 0.2rem 0 0; }
+.said b { color: var(--ink); font-variant-numeric: tabular-nums; }
+.parts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-bottom: 0.7rem; }
+.row { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; padding: 7px 10px 3px; border-radius: 8px; border: 1px solid transparent; cursor: pointer; }
+.row.chosen { background: var(--panel); border-color: var(--rule); }
+.row label { cursor: pointer; }
+.row output { font-weight: 800; font-variant-numeric: tabular-nums; }
+.row input { grid-column: 1 / -1; }
+.row .rate { grid-column: 1 / -1; font-size: 0.82rem; color: var(--ink-3); font-variant-numeric: tabular-nums; margin-top: -3px; padding-bottom: 4px; }
+.row.chosen .rate { color: var(--ink); }
+input[type="range"] { appearance: none; -webkit-appearance: none; width: 100%; height: 30px; margin: 0; background: none; cursor: pointer; font-size: 16px; }
+input[type="range"]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: var(--rule); }
+input[type="range"]::-moz-range-track { height: 4px; border-radius: 2px; background: var(--rule); }
+input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; margin-top: -8px; border-radius: 50%; background: var(--ink); border: 3px solid var(--bg); box-shadow: 0 0 0 1px var(--ink-3); }
+input[type="range"]::-moz-range-thumb { width: 15px; height: 15px; border-radius: 50%; background: var(--ink); border: 3px solid var(--bg); box-shadow: 0 0 0 1px var(--ink-3); }
+.more { border-top: 1px solid var(--rule); margin-top: 0.6rem; padding: 0.5rem 10px 0; }
+.check { display: flex; gap: 10px; align-items: center; min-height: 44px; cursor: pointer; }
+.check input { width: 20px; height: 20px; margin: 0; accent-color: var(--ink); }
+#probe { position: absolute; visibility: hidden; }
+#no-view { position: absolute; inset: 40% 10% auto; text-align: center; color: var(--ink-2); }
+@media (max-width: 1000px) {
+  .bench { display: block; }
+  .bench > div { display: contents; }
+  .stage { position: sticky; top: 0; z-index: 2; border-radius: 0 0 12px 12px; }
+  .parts { margin-top: 1.6rem; }
+  canvas { height: clamp(250px, 42vh, 420px); }
+  #sliders > div:not([hidden]) { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 0 1rem; }
+  .parts { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  body { font-size: 1.06rem; padding-top: 1.4rem; }
+  .parts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .portions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .over { gap: 4px; }
+  .over button { font-size: 0.82rem; padding: 0.2rem 0.55rem; }
+  .shapes { right: 10px; flex-wrap: nowrap; overflow-x: auto; }
+  .shapes button { flex: none; }
+  .law { font-size: 0.84rem; }
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div class="kicker">Documentation of the code · five airplanes</div>
+  <h1>An Airplane as a Manifold</h1>
+  <p class="lede">This page documents four programs that state five airplanes by laws, cut them, measure them and differentiate the measures. The first program runs here. Each section names the function or the file that it describes.</p>
+</header>
+
+<section class="bench" aria-label="The airplane and its numbers">
+  <div>
+    <div class="stage">
+      <canvas id="view" tabindex="0" role="img" aria-label="The airplane in three dimensions. The arrow keys turn it, plus and minus change the distance."></canvas>
+      <div class="over shapes" role="group" aria-label="Five airplanes">
+        <button id="shape-plain" aria-pressed="true">Plain</button>
+        <button id="shape-long" aria-pressed="false">Long wing</button>
+        <button id="shape-swept" aria-pressed="false">Swept wing</button>
+        <button id="shape-wide" aria-pressed="false">Wide body</button>
+        <button id="shape-blended" aria-pressed="false">Blended wing body</button>
+      </div>
+      <div class="over views" role="group" aria-label="The view">
+        <button id="view-corner">Corner</button>
+        <button id="view-above">Above</button>
+        <button id="view-side">Side</button>
+        <button id="view-front">Front</button>
+        <button id="nearer" aria-label="Nearer">+</button>
+        <button id="farther" aria-label="Farther">−</button>
+      </div>
+      <p id="no-view" hidden>This browser does not draw in three dimensions. The numbers below still follow the sliders.</p>
+    </div>
+    <div class="portions" role="group" aria-label="The portion that is shown">
+      <button id="portion-volume" aria-pressed="false">Volume<span id="m-volume"></span><small id="d-volume"></small></button>
+      <button id="portion-skin" aria-pressed="true">Skin<span id="m-skin"></span><small id="d-skin"></small></button>
+      <button id="portion-wireframe" aria-pressed="false">Wireframe<span id="m-wireframe"></span></button>
+      <button id="portion-points" aria-pressed="false">Points<span id="m-points"></span><small>a count, not a measure of size</small></button>
+    </div>
+    <div class="legend" id="legend">
+      <span><b id="legend-name"></b>, <span id="legend-unit"></span>:</span>
+      <span><i style="background:var(--outward)"></i>outward <b id="legend-out"></b></span>
+      <span><i style="background:var(--inward)"></i>inward <b id="legend-back"></b></span>
+      <span>from two more airplanes, cut anew: <b id="legend-check"></b></span>
+    </div>
+    <div class="head" role="group" aria-label="The direction of the slices">
+      <strong>Area of the slice, in m²</strong>
+      <button id="axis-0" aria-pressed="true">Along the body</button>
+      <button id="axis-1" aria-pressed="false">Along the span</button>
+      <button id="axis-2" aria-pressed="false">By height</button>
+    </div>
+    <svg id="chart" role="img" aria-label="The area of the slice at each place along the chosen direction"></svg>
+    <input type="range" id="place" min="0" max="36" step="0.05" aria-label="Place of the slice">
+    <p class="said">At <b id="slice-place"></b> the slice has an area of <b id="slice-area"></b> and an outline of <b id="slice-line"></b>.</p>
+  </div>
+  <div>
+    <div class="parts" role="group" aria-label="The component">
+      <button id="part-fuselage">Fuselage</button>
+      <button id="part-wing">Wing</button>
+      <button id="part-tail">Tail</button>
+      <button id="part-fin">Fin</button>
+      <button id="part-engine">Engines</button>
+      <button id="part-pylon">Pylons</button>
+      <button id="part-body">Body</button>
+      <button id="part-fins">Fins</button>
+      <button id="part-engines">Engines</button>
+      <button id="part-pylons">Pylons</button>
+    </div>
+    <div id="sliders"></div>
+    <div class="more">
+      <label class="check"><input type="checkbox" id="motion" checked>Colour the skin by its motion</label>
+      <div class="row" style="padding-inline:0;cursor:default"><label for="fine">Pieces of the skin</label><output id="pieces" for="fine"></output><input type="range" id="fine" min="1" max="6" step="1" value="4"></div>
+    </div>
+  </div>
+</section>
+<p class="note">Drag the airplane to turn it, and select a component to see its numbers. The colour shows how the skin moves when the chosen number grows: <b style="color:var(--outward)">blue</b> where it moves outward, <b style="color:var(--inward)">orange</b> where it moves inward. Under each slider are the changes of the volume and of the skin, and they include whatever follows that number: on the first four airplanes the engines hang from the wing, and the tail and the fin stay at the end of the body.</p>
+
+<h2>1. The programs</h2>
+<div class="scroll"><table class="laws">
+<thead><tr><th>Program</th><th>What it computes</th><th>Airplanes</th></tr></thead>
+<tbody>
+<tr><td>this page</td><td>skin, volume, wireframe, slices, and the derivatives of volume and skin</td><td>all five</td></tr>
+<tr><td><code>run_design.f90</code></td><td>volume and skin with their derivatives, on a trial of the library’s new interface</td><td>all five</td></tr>
+<tr><td><code>airplane_lagrangian.f90</code></td><td>the derivatives of volume and skin from Lagrangians, on the library</td><td>blended wing body</td></tr>
+<tr><td><code>run_box.f90</code></td><td>the air as a box minus the airplane, and the law of Laplace in both</td><td>plain, blended wing body</td></tr>
+</tbody></table></div>
+<p class="note">The page does not call the library: the laws and formulas are written again in it. The three Fortran programs are trials and are not in the repository.</p>
+
+<h2>2. The laws of the components</h2>
+<p>All lengths are in metres, and two symbols side by side are multiplied. Three coordinates give a point in the airplane, and they are used on the whole page:</p>
+<dl class="defs"><dt>x</dt><dd>the distance along the airplane, from the front to the back</dd><dt>y</dt><dd>the distance sideways from the plane of symmetry</dd><dt>z</dt><dd>the height</dd></dl>
+<p>A component is the set of points at which one expression is at most zero. There are three kinds. The first is a <b>round body</b>, for the fuselage and the engines:</p>
+<div class="law">(y − d)<sup>2</sup> + (z − h)<sup>2</sup> − R<sup>2</sup> (1 − (1 − s)<sup>n</sup>) (1 − s<sup>m</sup>)<sup>3</sup> ≤ 0</div>
+<dl class="defs"><dt>s</dt><dd>the share of the length behind the nose, (x − front) / length: 0 at the nose, 1 at the end</dd><dt>front, length</dt><dd>the x of the nose, and the length of the body</dd><dt>d</dt><dd>the y of the axis, zero for the fuselage</dd><dt>h</dt><dd>the z of the axis, height + rise s<sup>6</sup></dd><dt>height, rise</dt><dd>the z of the axis at the nose, and how much higher it is at the end</dd><dt>R</dt><dd>the radius</dd><dt>n</dt><dd>the exponent of the nose: a larger one makes it blunter</dd><dt>m</dt><dd>the exponent of the end: a smaller one makes it more slender</dd></dl>
+<p>The second is a <b>lifting surface</b>, for the wing, the tail, the fins and the pylons:</p>
+<div class="law">f<sup>2</sup> − c<sup>2</sup> t<sup>2</sup> s (1 − s)<sup>3</sup> (1 − e<sup>8</sup>) ≤ 0</div>
+<dl class="defs"><dt>e</dt><dd>the share of the span: 0 at the root, 1 at the tip. The span runs along y for a wing and a tail, and along z for a fin and a pylon</dd><dt>c</dt><dd>the chord at e, that is, the length from the leading edge to the trailing edge: chord (1 − (1 − taper) e)</dd><dt>chord, taper</dt><dd>the chord at the root, and the chord at the tip divided by it</dd><dt>s</dt><dd>the share of the chord behind the leading edge: 0 at the leading edge, 1 at the trailing edge. The leading edge is at x = front + sweep span e</dd><dt>front, sweep, span</dt><dd>the x of the leading edge at the root, the slope of that edge, and the length from the root to the tip</dd><dt>f</dt><dd>the distance from the middle surface, along z for a wing and a tail and along y for a fin and a pylon. The middle surface is at level + dihedral span e</dd><dt>level, dihedral</dt><dd>the place of the middle surface at the root, and its slope</dd><dt>t</dt><dd>the number that sets the thickness: the greatest thickness is 0.65 t c</dd></dl>
+<p>The third is the <b>blended wing body</b>. It has the law of a lifting surface, but its leading edge, level, chord and thickness change from those of a body in the middle to those of a wing outside:</p>
+<div class="law">j = exp(−y<sup>2</sup> / w<sup>2</sup>)<br>k = (y<sup>2</sup> + w<sup>2</sup>)<sup>1/2</sup> − w<br>leading edge = front + sweep k + ahead (1 − j)<br>level = level in the middle + dihedral k<br>c = length j + chord (1 − (1 − taper) k / K) (1 − j)<br>t = depth j + thickness (1 − j)</div>
+<dl class="defs"><dt>j</dt><dd>the share of the body at y: 1 in the middle, close to 0 far outside</dd><dt>k</dt><dd>a smooth distance from the middle, and K is its value at the tip</dd><dt>w</dt><dd>the width of the body</dd><dt>front</dt><dd>the x of the leading edge in the middle</dd><dt>length, depth</dt><dd>the chord and the t of the body, in the middle</dd><dt>chord, taper, thickness</dt><dd>the chord, the taper and the t of the wing</dd><dt>ahead</dt><dd>how far the leading edge of the wing is set behind that of the body</dd><dt>sweep, dihedral</dt><dd>the slopes of the leading edge and of the middle surface</dd></dl>
+<p>The airplane is the sum of its components. In <code>run_box.f90</code> each one is the slice of a box by its law, and the slices are added one after another:</p>
+<div class="law">both = solid + box % slice(box % inequality(law))</div>
+<dl class="defs"><dt>box</dt><dd>the box around one half of the airplane</dd><dt>law</dt><dd>the expression of the next component, as a field on the box</dd><dt>inequality</dt><dd>the statement that the expression is at most zero</dd><dt>slice</dt><dd>the part of the box where the statement is true</dd><dt>solid</dt><dd>the sum of the components so far</dd><dt>both</dt><dd>the sum with the next component, which then becomes solid</dd></dl>
+<p>In this page, the function <code>lawOf</code> computes the laws, and also closes each component at its ends:</p>
+<div class="law">law = (a<sup>2</sup> + b<sup>2</sup>)<sup>1/2</sup> − a − b</div>
+<dl class="defs"><dt>a</dt><dd>the expression above with its sign changed, so that it is above zero inside. For a surface it is also divided by c<sup>2</sup></dd><dt>b</dt><dd>a second expression, above zero between the ends of the component: 40 R<sup>2</sup> s (1 − s) for a round body, 1 − e for a wing and a tail, 4 e (1 − e) for a fin and a pylon, and 1 − e<sup>2</sup> for the blended wing body</dd><dt>law</dt><dd>below zero where a and b are both above zero, zero on the skin, and above zero outside</dd></dl>
+<p>The function <code>pointAt</code> gives the points of each skin from two angles, p and q. For a round body:</p>
+<div class="law">s = sin<sup>2</sup> p<br>x = front + length s<br>y = d + R r cos q<br>z = h + R r sin q</div>
+<dl class="defs"><dt>p</dt><dd>the angle along the body: 0 at the nose, a quarter turn at the end</dd><dt>q</dt><dd>the angle around the axis</dd><dt>r</dt><dd>the radius at s as a share of R, the square root of (1 − (1 − s)<sup>n</sup>) (1 − s<sup>m</sup>)<sup>3</sup></dd><dt>s, d, h, R, n, m</dt><dd>as in the law of a round body</dd></dl>
+<p>For a lifting surface and the blended wing body:</p>
+<div class="law">e = sin q<br>x = leading edge + c sin<sup>2</sup> p<br>f = c t sin p cos<sup>3</sup> p (1 − e<sup>8</sup>)<sup>1/2</sup></div>
+<dl class="defs"><dt>p</dt><dd>the angle around the section: below zero on the lower side, above zero on the upper side</dd><dt>q</dt><dd>the angle along the span: 0 at the root, a quarter turn at the tip</dd><dt>e, c, t, f</dt><dd>as in the law of a lifting surface</dd></dl>
+
+<h2>3. The cut skin</h2>
+<p>The function <code>airplane</code> makes one half of the airplane, and the other half is its mirror image. <code>skinOf</code> places a grid of points on the skin of each component and makes two triangles of each piece. <code>cut</code> then takes the law of every other component that is near and keeps the triangles where that law is above zero. A triangle that crosses the other skin is divided at the points where the law is zero. The lines made in this way are the thin black lines in the picture.</p>
+<p>In <code>run_design.f90</code> the same cut is a slice of the manifold:</p>
+<div class="law">next = rest % slice(rest % inequality(-law))</div>
+<dl class="defs"><dt>rest</dt><dd>what is left of the skin so far</dd><dt>law</dt><dd>the law of the other component at the points of rest</dd><dt>inequality(-law)</dt><dd>the statement that −law is at most zero, which is true outside the other component</dd><dt>next</dt><dd>the part of rest outside the other component, which then becomes rest</dd></dl>
+
+<h2>4. The measures</h2>
+<p>The function <code>measure</code> adds over the triangles of the skin, and counts both halves:</p>
+<div class="law">volume = Σ (x − 18) N<sub>x</sub> A<br>skin = Σ A<br>wireframe = Σ B</div>
+<dl class="defs"><dt>Σ</dt><dd>the sum over all triangles of the skin, or over all sides of its pieces for the wireframe</dd><dt>A</dt><dd>the area of a triangle</dd><dt>x</dt><dd>the x of the centre of the triangle</dd><dt>18</dt><dd>the x of the middle of the plain airplane, in metres. The volume does not depend on it, because the skin is closed</dd><dt>N<sub>x</sub></dt><dd>the part along x of the unit normal of the triangle, which points outward</dd><dt>B</dt><dd>the length of a side of a piece</dd></dl>
+<p>The first line gives the volume from the skin alone, by Gauss’s theorem.</p>
+<p>The function <code>sliceAreas</code> cuts the skin at 180 places along the chosen direction and gives the area inside each outline, which is the green curve. For the airplane shown now, <code>measure</code> gives a volume of <b class="live" id="say-volume"></b>. The areas of the 180 slices, each times its thickness, add up to <b class="live"><span id="sum"></span> m³</b>.</p>
+
+<h2>5. The derivatives</h2>
+<p>The function <code>ratesOf</code> gives the derivatives of the volume and of the skin by every number of every component. The volume changes by the motion of the skin along its normal, and the joints add nothing. The skin’s area changes by its stretching and, for each unit of length along a joint, by</p>
+<div class="law">(∂φ/∂i + ∇φ · V) / |∇φ|</div>
+<dl class="defs"><dt>i</dt><dd>the number that changes</dd><dt>φ</dt><dd>the law of the other component at the joint, where the two components meet</dd><dt>∂φ/∂i</dt><dd>the derivative of that law by the number</dd><dt>∇φ</dt><dd>the gradient of that law. In |∇φ|, its length, only the part along the skin is taken</dd><dt>V</dt><dd>the velocity of a point of the skin when the number grows at the rate one</dd><dt>·</dt><dd>the sum of the products of the three parts of two vectors</dd></dl>
+<p>The function <code>pullBack</code> hands these derivatives from each vertex to the two that it was made from, and at last to the numbers. One pass gives the derivatives by all numbers: this is the adjoint. The function <code>speedsOf</code> follows the chosen number forwards to every vertex, which gives the colour on the skin: this is a tangent.</p>
+<p>The function <code>ties</code> gives how every number of the components changes with one slider, and the values under the sliders follow by the chain rule. The page gives no derivative of the wireframe or of a slice.</p>
+<p>The function <code>byDifference</code> makes the check under the picture. It builds two more airplanes, with the chosen number moved to each side by a fiftieth of its slider’s range, and cuts both anew from finer pieces.</p>
+
+<h2 id="lagrangians">6. The Lagrangians</h2>
+<p><code>airplane_lagrangian.f90</code> treats six pieces of the skin one after another, states a Lagrangian for the volume and another for the area of each, and adds the twelve results.</p>
+<p>Each piece is a formula on a square. The numbers of the design are coordinates of the same manifold:</p>
+<div class="law">omega = continuous_manifold(time=interval(0.0_dp, 1.0_dp), space=region('rectangle'), &amp;<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&amp; design=[(parameter(trim(SHORT(reads(m))), VALUES(reads(m))), m = 1, size(reads))])</div>
+<dl class="defs"><dt>omega</dt><dd>the manifold of the piece</dd><dt>time</dt><dd>interval gives one unit of time, during which the piece is at rest. The manifolds of the library have a time</dd><dt>space</dt><dd>region gives the square. Its two coordinates are called u and v in the program, and each runs from 0 to 1</dd><dt>design</dt><dd>the numbers of the design that the piece uses</dd><dt>reads</dt><dd>the positions of those numbers in the list of all 38</dd><dt>m</dt><dd>the counter over reads, and size(reads) is how many there are</dd><dt>SHORT, VALUES</dt><dd>the names and the present values of the 38 numbers</dd><dt>parameter</dt><dd>makes a coordinate from a name and a value. trim removes the blanks after the name</dd><dt>_dp</dt><dd>marks a number in double precision</dd></dl>
+<p>The points of the skin are formulas, so they are not unknowns. The unknown of a piece is the place at which it ends at another component, or a length of its own shape. Its law is an equation that must be zero:</p>
+<div class="scroll"><table class="laws">
+<thead><tr><th>Piece</th><th>Unknown</th><th>Its law, as in the program</th><th>What the law says</th></tr></thead>
+<tbody>
+<tr><td>Body</td><td>y</td><td><code>y - b(3) * sin(g)</code></td><td>y is the distance from the middle that belongs to the angle g</td></tr>
+<tr><td>Fin</td><td>joint</td><td><code>n(2) + n(4) * sin(joint) - z</code></td><td>the fin starts at the skin of the body</td></tr>
+<tr><td>Body under the fin</td><td>joint</td><td><code>n(2) + n(4) * sin(joint) - z</code></td><td>the same, for the points inside the fin</td></tr>
+<tr><td>Pylon</td><td>low, high</td><td><code>n(2) + n(4) * low - z</code><br><code>n(2) + n(4) * high - top</code></td><td>the pylon starts at the skin of the body and ends at the skin of the engine</td></tr>
+<tr><td>Body and engine under the pylon</td><td>low, high</td><td><code>n(2) + n(4) * low - z</code><br><code>n(2) + n(4) * high - top</code></td><td>the same, for the points inside the pylon</td></tr>
+<tr><td>Engine</td><td>r</td><td><code>r - m(5) * sqrt(profile)</code></td><td>r is the radius of the engine at a place along it</td></tr>
+</tbody></table></div>
+<dl class="defs"><dt>b(3)</dt><dd>the third number of the body: its span</dd><dt>g</dt><dd>the angle along the span: 0 in the middle, a quarter turn at the tip</dd><dt>n(2), n(4)</dt><dd>the second and the fourth number of the fin or of the pylon: the z of its root, and its span</dd><dt>joint</dt><dd>the angle along the span at which the fin starts. Its sine is the share of the span</dd><dt>low, high</dt><dd>the shares of the span at which the pylon starts and ends</dd><dt>z</dt><dd>the height of the upper skin of the body, at the x and y of that point of the fin or of the pylon</dd><dt>top</dt><dd>the height of the lower side of the engine, at the x and y of that point of the pylon</dd><dt>m(5)</dt><dd>the fifth number of the engine: its radius. In the program, m is here the list of the numbers of the engine</dd><dt>profile</dt><dd>(1 − (1 − s)<sup>nose</sup>) (1 − s<sup>end</sup>)<sup>3</sup>, where s is the share of the length of the engine behind its nose, and nose and end are its two exponents</dd></dl>
+<p>The Lagrangian is then these lines:</p>
+<div class="law">J = integral(merge_field(volume, area, f), over=omega)<br>L = J + kappa * r_design<br>L = L + r_joint % multiplier('lambda') * r_joint</div>
+<dl class="defs"><dt>J</dt><dd>the volume of the piece, or its area. integral adds a field up over omega</dd><dt>volume, area</dt><dd>the two fields whose integrals over omega are the volume and the area of the piece</dd><dt>f</dt><dd>the measure that is chosen: 1 for the volume, 2 for the area. merge_field returns the field that f chooses</dd><dt>L</dt><dd>the Lagrangian</dd><dt>r_design</dt><dd>the laws that every number of the design equals its present value</dd><dt>kappa</dt><dd>the multipliers of r_design, one for each number</dd><dt>r_joint</dt><dd>the laws of the table above</dd><dt>multiplier('lambda')</dt><dd>the multipliers of r_joint, with the name lambda</dd></dl>
+<p>The library makes L discrete and finds where it is stationary, that is, where its derivative by every unknown and every multiplier is zero. It does so twice. With the numbers held, the derivatives of J are read from the multipliers. This is the adjoint:</p>
+<div class="law">by_adjoint(reads, f) = [(-kappa_h % value(1, m), m = 1, size(reads))]</div>
+<p>With the numbers expanded to first order, they are read from J itself. This is the tangent:</p>
+<div class="law">by_tangent(reads, f) = [(J_h % value(1, 1 + m), m = 1, size(reads))]</div>
+<dl class="defs"><dt>by_adjoint, by_tangent</dt><dd>the derivatives of the measure f by the numbers in reads</dd><dt>kappa_h</dt><dd>the values of kappa that the library found</dd><dt>value(1, m)</dt><dd>the m-th component of a field at its first point</dd><dt>J_h</dt><dd>the values of J that the library found. Component 1 is J, and component 1 + m its derivative by the m-th number</dd><dt>reads, m, f</dt><dd>as above</dd></dl>
+<p>The two agree within 10<sup>−11</sup> for all 38 numbers of the blended wing body. A separate numerical integration, in <code>quadrature.mjs</code>, agrees with them on the derivatives of the volume by 14 numbers of the fins and the pylons.</p>
+
+<h2>7. The box minus the airplane</h2>
+<p><code>run_box.f90</code> makes one half of a box from small cells and cuts it by the laws of the components. It collects the cells inside them in solid, and takes the rest as the air:</p>
+<div class="law">air = box - solid</div>
+<dl class="defs"><dt>box</dt><dd>the box around one half of the airplane</dd><dt>solid</dt><dd>the sum of the components, as in Section 2</dd><dt>air</dt><dd>the part of the box outside them</dd></dl>
+<p>It then measures the volumes and the boundaries. For the blended wing body, on the finer of two meshes:</p>
+<div class="scroll"><table>
+<thead><tr><th></th><th>Box</th><th>Airplane</th><th>Air</th><th>Both added</th></tr></thead>
+<tbody>
+<tr><td>Volume of one half, m³</td><td>49,248.00</td><td>663.29</td><td>48,584.71</td><td>49,248.00</td></tr>
+<tr><td>Boundary of one half, m²</td><td>8,520.00</td><td>942.74</td><td>9,199.36</td><td>8,520.00</td></tr>
+</tbody></table></div>
+<p class="note">In the last column the boundaries of the airplane and of the air are added as manifolds. Their common skin has opposite orientations and cancels, which leaves the walls of the box.</p>
+<p>The module <code>laplace_law.f90</code> then solves the law of Laplace for a field u. Its values on the boundary are given as those of the coordinate x, so the exact solution is u = x everywhere. The greatest error is 7.6 × 10<sup>−11</sup> in the air, on 1,228,914 cells, and 2.2 × 10<sup>−10</sup> in the airplane, on 101,867 cells.</p>
+
+<h2>8. The results compared</h2>
+<p>Volumes are in m³ and skins in m². The page is taken here with finer pieces than those first shown, and the library is <code>run_design.f90</code> at a fine mesh.</p>
+<div class="scroll"><table>
+<thead><tr><th>Airplane</th><th>Volume, page</th><th>Volume, library</th><th>Skin, page</th><th>Skin, library</th></tr></thead>
+<tbody><tr><td>Plain</td><td>413.13</td><td>413.20</td><td>801.66</td><td>801.67</td></tr>
+<tr><td>Long wing</td><td>211.54</td><td>211.56</td><td>716.44</td><td>716.58</td></tr>
+<tr><td>Swept wing</td><td>296.17</td><td>296.22</td><td>789.85</td><td>789.91</td></tr>
+<tr><td>Wide body</td><td>728.87</td><td>728.96</td><td>1,030.58</td><td>1,030.52</td></tr>
+<tr><td>Blended wing body</td><td>1,356.61</td><td>1,357.14</td><td>1,787.34</td><td>1,787.94</td></tr></tbody>
+</table></div>
+<p>The two differ by at most 0.04 per cent. Without the finer mesh, the page itself is smaller by up to 0.24 per cent in volume, because its pieces are larger.</p>
+<p>For the blended wing body, half of the page’s 38 derivatives lie within 0.31 per cent of the Lagrangians' for the volume and within 0.10 per cent for the skin, with the pieces first shown. With pieces eight times smaller these become 0.006 and 0.02 per cent. The largest gap, among derivatives that are not close to zero, is that of the skin by the thickness of the fins, with 17 per cent at first and 5 per cent at the end. The first four airplanes were compared with airplanes cut anew on each side of every number, on finer pieces. Half of their derivatives lie within 0.1 to 0.4 per cent for the volume and within 0.2 to 0.7 per cent for the skin. Between 4 and 11 of the 47 differ by more than 5 per cent: these are close to zero, or belong to components that nearly touch, where the difference is itself rough.</p>
+<p>On the swept wing and the wide body, two components only touch. There the skin has two derivatives by the level and by the dihedral of the pylons, one for each direction of the change.</p>
+<p>The five shapes are drawings, not existing airplanes.</p>
+</main>
+<span id="probe"></span>
+<script>
+(() => {
+'use strict';
+// ---- The components and their numbers
+//
+// There are three kinds of component. A round body serves the fuselage
+// and the engines, a lifting surface the wing, the tail, the fins and the
+// pylons, and a blended wing body is a body and a wing in one surface.
+
+const BODY = ['front', 'side', 'height', 'length', 'radius', 'rise', 'nose', 'end'];
+const SURFACE = ['front', 'root', 'level', 'span', 'chord', 'taper', 'sweep', 'dihedral', 'thickness'];
+const BLEND = ['front', 'level', 'span', 'length', 'width', 'depth', 'ahead', 'chord', 'taper', 'sweep', 'dihedral', 'thickness'];
+const MOST = 12;                            // numbers of a component
+const CONVENTIONAL = [
+  {name: 'fuselage', body: true, half: true, cells: [8, 16]},
+  {name: 'wing', cells: [16, 12]},
+  {name: 'tail', cells: [12, 6]},
+  {name: 'fin', upright: true, half: true, cells: [8, 6]},
+  {name: 'engine', body: true, cells: [10, 10], near: true},
+  {name: 'pylon', upright: true, cells: [10, 3], near: true}
+];
+const BLENDED = [
+  {name: 'body', blend: true, cells: [18, 20]},
+  {name: 'fins', upright: true, cells: [12, 6], near: true},
+  {name: 'engines', body: true, cells: [10, 10], near: true},
+  {name: 'pylons', upright: true, cells: [10, 3], near: true}
+];
+const partsOf = numbers => numbers.body ? BLENDED : CONVENTIONAL;
+const numbersOf = part => part.body ? BODY : part.blend ? BLEND : SURFACE;
+
+const power = (x, k) => {
+  let r = 1;
+  for (; k; k >>= 1, x *= x) if (k & 1) r *= x;
+  return r;
+};
+// a real power, also outside the ends of a body, and its derivative by the exponent
+const raised = (x, k) => Math.pow(Math.abs(x), k);
+const raisedLog = (x, k) => x === 0 ? 0 : raised(x, k) * Math.log(Math.abs(x));
+
+// (a^2 + b^2)^(1/2) - a - b, which is below zero where a and b are both
+// above it, without the difference of two equal numbers where a is small
+const joined = (a, b) => { const r = Math.sqrt(a * a + b * b); return b > 0 ? a * a / (r + b) - a : r - a - b; };
+
+// ---- The sections of a surface at the distance d along its span
+//
+// at has the leading edge, the level, the chord and the thickness there,
+// slope their derivatives along d, and by their derivatives by each
+// number, four for a number.
+
+const at = new Float64Array(4), slope4 = new Float64Array(4), by = new Float64Array(4 * MOST);
+
+function sections(part, n, d, rates) {
+  if (part.blend) {
+    const w2 = n.width * n.width, reach = Math.sqrt(d * d + w2), far = Math.sqrt(n.span * n.span + w2);
+    const distance = reach - n.width, whole = far - n.width, share = Math.exp(-d * d / w2), other = 1 - share;
+    const fall = 1 - (1 - n.taper) * distance / whole, wing = n.chord * fall;
+    at[0] = n.front + n.sweep * distance + n.ahead * other;
+    at[1] = n.level + n.dihedral * distance;
+    at[2] = n.length * share + wing * other;
+    at[3] = n.depth * share + n.thickness * other;
+    if (!rates) return;
+    const tapered = -n.chord * (1 - n.taper) / whole;
+    // what each of the four gains from distance, from share, and from whole
+    const chain = (o, dd, ds, dw) => {
+      by[o] = n.sweep * dd - n.ahead * ds;
+      by[o + 1] = n.dihedral * dd;
+      by[o + 2] = (n.length - wing) * ds + other * tapered * (dd - distance / whole * dw);
+      by[o + 3] = (n.depth - n.thickness) * ds;
+    };
+    by.fill(0);
+    chain(0, d / reach, -2 * d / w2 * share, 0);
+    for (let k = 0; k < 4; k++) slope4[k] = by[k];
+    chain(4 * 4, n.width / reach - 1, 2 * d * d / (w2 * n.width) * share, n.width / far - 1);
+    chain(4 * 2, 0, 0, n.span / far);
+    by[0] = 1; by[1] = by[2] = by[3] = 0;
+    by[5] = 1;
+    by[4 * 3 + 2] = share;
+    by[4 * 5 + 3] = share;
+    by[4 * 6] = other;
+    by[4 * 7 + 2] = fall * other;
+    by[4 * 8 + 2] = n.chord * distance / whole * other;
+    by[4 * 9] = distance;
+    by[4 * 10 + 1] = distance;
+    by[4 * 11 + 3] = other;
+    return;
+  }
+  const e = d / n.span, fall = 1 - (1 - n.taper) * e;
+  at[0] = n.front + n.sweep * d;
+  at[1] = n.level + n.dihedral * d;
+  at[2] = n.chord * fall;
+  at[3] = n.thickness;
+  if (!rates) return;
+  slope4[0] = n.sweep;
+  slope4[1] = n.dihedral;
+  slope4[2] = -n.chord * (1 - n.taper) / n.span;
+  slope4[3] = 0;
+  by.fill(0);
+  by[0] = 1;
+  by[4 * 2 + 1] = 1;
+  by[4 * 3 + 2] = n.chord * (1 - n.taper) * e / n.span;
+  by[4 * 4 + 2] = fall;
+  by[4 * 5 + 2] = n.chord * e;
+  by[4 * 6] = d;
+  by[4 * 7 + 1] = d;
+  by[4 * 8 + 3] = 1;
+}
+
+// ---- The law of a component: at most zero inside it
+//
+// The airplane is symmetric in y, so everything is made for y >= 0 and
+// drawn twice. An upright surface exchanges y and z.
+//
+// The law joins two parts, both positive inside: a, which is zero on the
+// skin, and b, which is zero at the ends. The root of a wing is no end:
+// there it goes on into its mirror image. law gives the law at a
+// point. touch tells whether a ball of radius r about a point is wholly
+// outside the component, 1, wholly inside it, -1, or may meet its skin, 0.
+
+function lawOf(part, n) {
+  if (part.body) {
+    const {front, side, height, length, nose, end, rise} = n, r2 = n.radius * n.radius;
+    const profile = s => power(1 - raised(s, end), 3) * (1 - raised(1 - s, nose));
+    const law = (x, y, z) => {
+      const s = (x - front) / length, dy = y - side, dz = z - height - rise * power(s, 6);
+      const a = r2 * profile(s) - dy * dy - dz * dz, b = 40 * r2 * s * (1 - s);
+      return joined(a, b);
+    };
+    const touch = (x, y, z, r) => {
+      const s = (x - front) / length, w = r / length;
+      if (s < -w || s > 1 + w) return 1;
+      const dy = y - side, dz = z - height - rise * power(Math.max(0, s), 6), d = Math.sqrt(dy * dy + dz * dz);
+      if (d - 1.4 * r > n.radius) return 1;
+      if (s < w || s > 1 - w) return 0;
+      const least = Math.min(profile(s - w), profile(s + w));
+      return d + 1.4 * r < n.radius * Math.sqrt(least) ? -1 : 0;
+    };
+    return {law, touch, wanted: 0.12 * n.radius};
+  }
+  const section = s => s <= 0 || s >= 1 ? 0 : s * (1 - s) * (1 - s) * (1 - s), root = n.root || 0;
+  const law = (x, y, z) => {
+    const d = (part.upright ? z : y) - root, e = d / n.span;
+    sections(part, n, d);
+    const s = (x - at[0]) / at[2], h = ((part.upright ? y : z) - at[1]) / at[2], q = 1 - s;
+    const a = at[3] * at[3] * s * q * q * q * (1 - power(e, 8)) - h * h, b = part.blend ? 1 - e * e : part.upright ? 4 * e * (1 - e) : 1 - e;
+    return joined(a, b);
+  };
+  if (part.blend) {
+    // the four fields of the section rise or fall along the span, so their values at the two ends of the ball bound them
+    const touch = (x, y, z, r) => {
+      if (y - r > n.span) return 1;
+      sections(part, n, Math.max(0, y - r));
+      const [l0, v0, c0, t0] = at;
+      sections(part, n, Math.min(n.span, y + r));
+      const [l1, v1, c1, t1] = at, wide = Math.max(c0, c1), narrow = Math.min(c0, c1);
+      const low = x - r - Math.max(l0, l1), high = x + r - Math.min(l0, l1);
+      if (high < 0 || low > wide) return 1;
+      const from = low / (low > 0 ? wide : narrow), to = high / narrow;
+      const most = from < 0.25 && to > 0.25 ? 0.10547 : Math.max(section(from), section(Math.min(1, to)));
+      const h = Math.abs(z - (v0 + v1) / 2), reach = r + Math.abs(v1 - v0) / 2;
+      if (h - reach > Math.max(t0, t1) * wide * Math.sqrt(most)) return 1;
+      if (y > 0.7 * n.span || low < 0 || to > 1) return 0;
+      return h + reach < 0.95 * Math.min(t0, t1) * narrow * Math.sqrt(Math.min(section(from), section(to))) ? -1 : 0;
+    };
+    return {law, touch, wanted: 0.35};
+  }
+  const {span, chord, taper, sweep, dihedral, thickness} = n;
+  const touch = (x, y, z, r) => {
+    const d = (part.upright ? z : y) - root;
+    if (part.upright && d < -r || d > span + r) return 1;
+    const wide = chord * (1 - (1 - taper) * Math.max(0, d - r) / span);
+    const s = (x - n.front - sweep * d) / wide, w = r * (1 + Math.abs(sweep) + 1 - taper) / wide;
+    if (s < -w || s > 1.2 + w) return 1;
+    const h = Math.abs((part.upright ? y : z) - n.level - dihedral * d) , reach = r * (1 + Math.abs(dihedral));
+    const low = s - w, high = s + w;
+    const most = low < 0.25 && high > 0.25 ? 0.10547 : Math.max(section(low), section(high));
+    if (h - reach > thickness * wide * Math.sqrt(most)) return 1;
+    if (part.upright && d < r || d > 0.7 * span) return 0;
+    const narrow = chord * (1 - (1 - taper) * (d + r) / span);
+    return h + reach < 0.95 * thickness * narrow * Math.sqrt(Math.min(section(low), section(high * wide / narrow))) ? -1 : 0;
+  };
+  return {law, touch, wanted: Math.max(0.06, 0.2 * thickness * chord)};
+}
+
+// ---- The derivatives of a law by the point and by the numbers
+//
+// inner has those of a, whose first three give the normal, and full those
+// of the law: along x, y and z, then by each number.
+
+const inner = new Float64Array(3 + MOST), full = new Float64Array(3 + MOST);
+
+function differentiateLaw(part, n, x, y, z) {
+  let a, b;
+  inner.fill(0);
+  full.fill(0);
+  if (part.body) {
+    const s = (x - n.front) / n.length, q = 1 - s, s5 = power(s, 5), r2 = n.radius * n.radius;
+    const p1 = 1 - raised(q, n.nose), p2 = 1 - raised(s, n.end), p22 = p2 * p2, profile = p1 * p22 * p2;
+    const dy = y - n.side, dz = z - n.height - n.rise * s5 * s;
+    const as = r2 * (n.nose * raised(q, n.nose - 1) * Math.sign(q) * p22 * p2 - 3 * n.end * raised(s, n.end - 1) * Math.sign(s) * p22 * p1) + 12 * dz * n.rise * s5;
+    const bs = 40 * r2 * (1 - 2 * s);
+    a = r2 * profile - dy * dy - dz * dz;
+    b = 40 * r2 * s * q;
+    inner[0] = as / n.length;
+    inner[1] = -2 * dy;
+    inner[2] = -2 * dz;
+    inner[3] = -inner[0];
+    inner[4] = 2 * dy;
+    inner[5] = 2 * dz;
+    inner[6] = -inner[0] * s;
+    inner[7] = 2 * n.radius * profile;
+    inner[8] = 2 * dz * s5 * s;
+    inner[9] = -r2 * raisedLog(q, n.nose) * p22 * p2;
+    inner[10] = -3 * r2 * p22 * raisedLog(s, n.end) * p1;
+    full[0] = bs / n.length;
+    full[3] = -full[0];
+    full[6] = -full[0] * s;
+    full[7] = 80 * n.radius * s * q;
+  } else {
+    const d = (part.upright ? z : y) - (n.root || 0), e = d / n.span, names = numbersOf(part);
+    sections(part, n, d, true);
+    const c = at[2], t = at[3], s = (x - at[0]) / c, h = ((part.upright ? y : z) - at[1]) / c, u = 1 - s;
+    const e7 = power(e, 7), tip = 1 - e7 * e, cube = s * u * u * u;
+    const as = t * t * tip * u * u * (1 - 4 * s), ah = -2 * h, taken = 2 * t * cube * tip, ae = -8 * t * t * cube * e7;
+    const be = part.blend ? -2 * e : part.upright ? 4 - 8 * e : -1;
+    a = t * t * cube * tip - h * h;
+    b = part.blend ? 1 - e * e : part.upright ? 4 * e * (1 - e) : 1 - e;
+    // through the four fields of the section
+    const through = (f, o) => -(as * (f[o] + s * f[o + 2]) + ah * (f[o + 1] + h * f[o + 2])) / c + taken * f[o + 3];
+    const along = part.upright ? 2 : 1, across = part.upright ? 1 : 2;
+    inner[0] = as / c;
+    inner[across] = ah / c;
+    inner[along] = through(slope4, 0) + ae / n.span;
+    full[along] = be / n.span;
+    for (let m = 0; m < names.length; m++) inner[3 + m] = through(by, 4 * m);
+    const span = names.indexOf('span'), root = names.indexOf('root');
+    inner[3 + span] -= ae * e / n.span;
+    full[3 + span] = -be * e / n.span;
+    if (root >= 0) {
+      inner[3 + root] = -inner[along];
+      full[3 + root] = -full[along];
+    }
+  }
+  const r = Math.sqrt(a * a + b * b) || 1, fa = a / r - 1, fb = b / r - 1;
+  for (let k = 0; k < full.length; k++) full[k] = fa * inner[k] + fb * full[k];
+  return r - a - b;
+}
+
+// ---- The point of a skin at two parameters, and its derivatives by the
+// numbers, three for a number
+//
+// Of a body, p is the angle along it, from its nose to its end, and q the
+// angle about it. Of a surface, p is the angle around its section, below
+// zero on the lower side, and q the angle along its span.
+
+const spot = new Float64Array(3), moves = new Float64Array(3 * MOST);
+
+function pointAt(part, n, p, q, rates) {
+  if (part.body) {
+    const s = Math.sin(p) ** 2, s6 = power(s, 6), cosine = Math.cos(q), sine = Math.sin(q);
+    const p1 = 1 - raised(1 - s, n.nose), p2 = 1 - raised(s, n.end), p23 = power(p2, 3), r = Math.sqrt(Math.max(0, p1 * p23));
+    spot[0] = n.front + n.length * s;
+    spot[1] = n.side + n.radius * r * cosine;
+    spot[2] = n.height + n.rise * s6 + n.radius * r * sine;
+    if (!rates) return;
+    moves.fill(0);
+    moves[0] = moves[4] = moves[8] = 1;
+    moves[9] = s;
+    moves[13] = r * cosine;
+    moves[14] = r * sine;
+    moves[17] = s6;
+    if (r > 0) {
+      const nose = -n.radius * raisedLog(1 - s, n.nose) * p23 / (2 * r), end = -3 * n.radius * p2 * p2 * raisedLog(s, n.end) * p1 / (2 * r);
+      moves[19] = nose * cosine;
+      moves[20] = nose * sine;
+      moves[22] = end * cosine;
+      moves[23] = end * sine;
+    }
+    return;
+  }
+  const e = Math.sin(q), d = n.span * e, s = Math.sin(p) ** 2, h = Math.sin(p) * Math.cos(p) ** 3 * Math.sqrt(Math.max(0, 1 - power(e, 8)));
+  const along = part.upright ? 2 : 1, across = part.upright ? 1 : 2;
+  sections(part, n, d, rates);
+  const c = at[2], t = at[3];
+  spot[0] = at[0] + c * s;
+  spot[along] = (n.root || 0) + d;
+  spot[across] = at[1] + c * t * h;
+  if (!rates) return;
+  moves.fill(0);
+  const names = numbersOf(part);
+  const add = (k, f, o, times) => {
+    moves[k] += times * (f[o] + s * f[o + 2]);
+    moves[k + across] += times * (f[o + 1] + h * (t * f[o + 2] + c * f[o + 3]));
+  };
+  for (let m = 0; m < names.length; m++) add(3 * m, by, 4 * m, 1);
+  const span = 3 * names.indexOf('span'), root = 3 * names.indexOf('root');
+  add(span, slope4, 0, e);
+  moves[span + along] += e;
+  if (root >= 0) moves[root + along] = 1;
+}
+
+// ---- The vertices of every component, in one pool
+//
+// A vertex has its place and its normal, and how it was made: a point of
+// the grid at two parameters of a component, a fixed share between two
+// vertices, a point between two vertices where the law of a component is
+// zero or where y is zero, or a point below another. Its two vertices
+// come before it. sort is 1 for a point of the grid, 2 for a point where
+// a line of the grid ends at another component, and 0 for the others.
+
+const STRIDE = 6, GRID = 0, SHARE = 1, JOINT = 2, MIDPLANE = 3, BELOW = 4;
+const newPool = size => ({v: new Float64Array(STRIDE * size), sort: new Uint8Array(size), how: new Uint8Array(size), part: new Uint8Array(size),
+                          i: new Int32Array(size), j: new Int32Array(size), p: new Float64Array(size), q: new Float64Array(size), count: 0});
+let pool = newPool(60000);
+
+function newVertex(sort, how, part, i, j, p, q) {
+  if (pool.count === pool.sort.length) {
+    const more = newPool(2 * pool.count);
+    for (const name of ['v', 'sort', 'how', 'part', 'i', 'j', 'p', 'q']) { more[name].set(pool[name]); pool[name] = more[name]; }
+  }
+  const k = pool.count++;
+  pool.sort[k] = sort;
+  pool.how[k] = how;
+  pool.part[k] = part;
+  pool.i[k] = i;
+  pool.j[k] = j;
+  pool.p[k] = p;
+  pool.q[k] = q;
+  return k;
+}
+
+function between(i, j, t, sort, how, part) {
+  const k = newVertex(sort, how, part, i, j, t, 0), v = pool.v;
+  for (let m = 0; m < STRIDE; m++) v[k * STRIDE + m] = v[i * STRIDE + m] + t * (v[j * STRIDE + m] - v[i * STRIDE + m]);
+  return k;
+}
+
+// ---- The skin of a component as triangles
+//
+// Four integers each: three vertices, and a code. A piece of the skin is
+// a quadrilateral of the grid; the code is eight times its number, plus
+// which of the triangle's three sides are sides of the piece.
+
+const RIGHT = Math.PI / 2;
+
+function skinOf(part, index, n, fine) {
+  const across = part.cells[0] * fine, along = part.cells[1] * fine, list = [], rows = [];
+  // the normal at an end is taken just before it, where the formula has one
+  const inside = angle => Math.max(-RIGHT + 0.04, Math.min(angle, RIGHT - 0.04));
+  // around a body, or around a section from the trailing edge along the lower side, then along the upper one
+  const turn = i => part.body ? part.half ? RIGHT * (2 * i / across - 1) : 4 * RIGHT * i / across
+                              : part.half ? RIGHT * i / across : RIGHT * (2 * i / across - 1);
+  const grid = (p, q) => {
+    const k = newVertex(1, GRID, index, -1, -1, p, q), v = pool.v, o = k * STRIDE;
+    if (part.body) pointAt(part, n, inside(p), q);
+    else pointAt(part, n, inside(p), inside(q));
+    differentiateLaw(part, n, spot[0], spot[1], spot[2]);
+    const size = -1 / (Math.sqrt(inner[0] ** 2 + inner[1] ** 2 + inner[2] ** 2) || 1);
+    for (let m = 0; m < 3; m++) v[o + 3 + m] = inner[m] * size;
+    pointAt(part, n, p, q);
+    for (let m = 0; m < 3; m++) v[o + m] = spot[m];
+    return k;
+  };
+  for (let j = 0; j <= along; j++) {
+    const g = RIGHT * j / along, row = [];
+    for (let i = 0; i <= across; i++) row.push(part.body ? grid(g, turn(i)) : grid(turn(i), g));
+    rows.push(row);
+  }
+  for (let j = 0; j < along; j++) for (let i = 0; i < across; i++) {
+    const code = 8 * (j * across + i + 1);
+    addTriangle(list, rows[j][i], rows[j][i + 1], rows[j + 1][i + 1], code + 3);
+    addTriangle(list, rows[j][i], rows[j + 1][i + 1], rows[j + 1][i], code + 6);
+  }
+  if (part.upright) closeRoot(part, index, n, rows[0], list);
+  return list;
+}
+
+// The flat root of an upright surface: each point has x and z of one
+// vertex, and y of another or of the middle plane
+function closeRoot(part, index, n, row, list) {
+  const across = row.length - 1, count = part.half ? across : across / 2, ends = [];
+  const copy = (from, other) => {
+    const k = newVertex(0, BELOW, index, from, other, 0, 0), o = k * STRIDE, v = pool.v;
+    v[o] = v[from * STRIDE];
+    v[o + 1] = other < 0 ? n.level : v[other * STRIDE + 1];
+    v[o + 2] = v[from * STRIDE + 2];
+    v[o + 3] = v[o + 4] = 0;
+    v[o + 5] = -1;
+    return k;
+  };
+  for (let i = 0; i <= count; i++) ends.push([copy(row[i], row[i]), copy(row[i], part.half ? -1 : row[across - i])]);
+  for (let i = 0; i < count; i++) {
+    addTriangle(list, ends[i][0], ends[i + 1][0], ends[i + 1][1], 0);
+    addTriangle(list, ends[i][0], ends[i + 1][1], ends[i][1], 0);
+  }
+}
+
+const twiceArea = [0, 0, 0];
+
+function cross(a, b, c) {
+  const v = pool.v, i = a * STRIDE, j = b * STRIDE, k = c * STRIDE;
+  const ux = v[j] - v[i], uy = v[j + 1] - v[i + 1], uz = v[j + 2] - v[i + 2];
+  const wx = v[k] - v[i], wy = v[k + 1] - v[i + 1], wz = v[k + 2] - v[i + 2];
+  twiceArea[0] = uy * wz - uz * wy;
+  twiceArea[1] = uz * wx - ux * wz;
+  twiceArea[2] = ux * wy - uy * wx;
+}
+
+// Adds a triangle with its vertices in the order that turns about the
+// outward normal, unless it has no area
+function addTriangle(list, a, b, c, code) {
+  cross(a, b, c);
+  const v = pool.v, size = twiceArea[0] ** 2 + twiceArea[1] ** 2 + twiceArea[2] ** 2;
+  if (size < 1e-18) return;
+  let turn = 0;
+  for (const k of [a, b, c]) for (let m = 0; m < 3; m++) turn += twiceArea[m] * v[k * STRIDE + 3 + m];
+  if (turn >= 0) list.push(a, b, c, code);
+  else list.push(a, c, b, (code & ~5) | (code & 1 ? 4 : 0) | (code & 4 ? 1 : 0));
+}
+
+// ---- Cutting a skin by the law of another component
+//
+// Keeps what is outside it: law > 0. A triangle that may meet its skin
+// is divided first, down to a size that resolves it. seam takes the two
+// ends of each new side.
+
+function cut(list, other, seam) {
+  const {law, touch, wanted} = other.law, kept = [];
+
+  // the vertex where the law is zero between i, where it is f0, and j
+  const crossing = (i, j, f0, f1, shown) => {
+    const w = pool.v, a = i * STRIDE, b = j * STRIDE;
+    const ux = w[b] - w[a], uy = w[b + 1] - w[a + 1], uz = w[b + 2] - w[a + 2];
+    // the false position, halving the end that stays
+    let low = 0, high = 1, fl = f0, fh = f1, t = 0, stays = 0;
+    const small = 1e-14 * (Math.abs(f0) + Math.abs(f1));
+    for (let k = 0; k < 60; k++) {
+      t = low + (high - low) * fl / (fl - fh);
+      const ft = law(w[a] + t * ux, w[a + 1] + t * uy, w[a + 2] + t * uz);
+      if (Math.abs(ft) < small || high - low < 1e-15) break;
+      if (ft > 0 === fl > 0) {
+        low = t;
+        fl = ft;
+        if (stays > 0) fh /= 2;
+        stays = 1;
+      } else {
+        high = t;
+        fh = ft;
+        if (stays < 0) fl /= 2;
+        stays = -1;
+      }
+    }
+    return between(i, j, t, shown ? 2 : 0, JOINT, other.index);
+  };
+
+  const piece = (a, b, c, code, depth) => {
+    const w = pool.v, i = a * STRIDE, j = b * STRIDE, k = c * STRIDE;
+    const x = (w[i] + w[j] + w[k]) / 3, y = (w[i + 1] + w[j + 1] + w[k + 1]) / 3, z = (w[i + 2] + w[j + 2] + w[k + 2]) / 3;
+    const r = Math.sqrt(Math.max(
+      (w[i] - x) * (w[i] - x) + (w[i + 1] - y) * (w[i + 1] - y) + (w[i + 2] - z) * (w[i + 2] - z),
+      (w[j] - x) * (w[j] - x) + (w[j + 1] - y) * (w[j + 1] - y) + (w[j + 2] - z) * (w[j + 2] - z),
+      (w[k] - x) * (w[k] - x) + (w[k + 1] - y) * (w[k + 1] - y) + (w[k + 2] - z) * (w[k + 2] - z)));
+    const where = touch(x, y, z, r);
+    if (where > 0) kept.push(a, b, c, code);
+    if (where !== 0) return;
+    const fa = law(w[i], w[i + 1], w[i + 2]), fb = law(w[j], w[j + 1], w[j + 2]), fc = law(w[k], w[k + 1], w[k + 2]);
+    const mixed = fa > 0 !== fb > 0 || fa > 0 !== fc > 0;
+    if (depth > 0 && r > wanted && (mixed || !other.part.body)) {
+      const ab = between(a, b, 0.5, 0, SHARE, 0), bc = between(b, c, 0.5, 0, SHARE, 0), ca = between(c, a, 0.5, 0, SHARE, 0);
+      piece(a, ab, ca, code & ~2, depth - 1);
+      piece(ab, b, bc, code & ~4, depth - 1);
+      piece(ca, bc, c, code & ~1, depth - 1);
+      piece(ab, bc, ca, code & ~7, depth - 1);
+      return;
+    }
+    if (!mixed) { if (fa > 0) kept.push(a, b, c, code); return; }
+    // turn it so that the first vertex is the one alone on its side
+    const cell = code & ~7;
+    let p0 = a, p1 = b, p2 = c, g0 = fa, g1 = fb, g2 = fc, s = code & 7;
+    while (g1 > 0 !== g2 > 0) {
+      const p = p0, g = g0;
+      p0 = p1; p1 = p2; p2 = p;
+      g0 = g1; g1 = g2; g2 = g;
+      s = (s >> 1) | (s & 1 ? 4 : 0);
+    }
+    const one = crossing(p0, p1, g0, g1, s & 1), two = crossing(p0, p2, g0, g2, s & 4);
+    if (g0 > 0) kept.push(p0, one, two, cell | (s & 1) | 2 | (s & 4));
+    else kept.push(one, p1, p2, cell | (s & 3), one, p2, two, cell | 4 | (s & 4 ? 2 : 0));
+    if (seam) seam.push(one, two);
+  };
+  for (let t = 0; t < list.length; t += 4) piece(list[t], list[t + 1], list[t + 2], list[t + 3], 4);
+  return kept;
+}
+
+// The box about a skin, and whether two boxes meet
+function boxOf(list) {
+  const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity], v = pool.v;
+  for (let t = 0; t < list.length; t++) {
+    if (t % 4 === 3) continue;
+    for (let m = 0; m < 3; m++) {
+      const x = v[list[t] * STRIDE + m];
+      if (x < box[m]) box[m] = x;
+      if (x > box[m + 3]) box[m + 3] = x;
+    }
+  }
+  return box;
+}
+const meet = (a, b) => [0, 1, 2].every(m => a[m] < b[m + 3] && b[m] < a[m + 3]);
+
+// Keeps what has y >= 0, where the other half begins
+function cutAtSymmetry(list) {
+  const kept = [], y = k => pool.v[k * STRIDE + 1];
+  for (let t = 0; t < list.length; t += 4) {
+    let p0 = list[t], p1 = list[t + 1], p2 = list[t + 2], s = list[t + 3] & 7;
+    const cell = list[t + 3] & ~7;
+    if (y(p0) >= 0 && y(p1) >= 0 && y(p2) >= 0) { kept.push(p0, p1, p2, cell | s); continue; }
+    if (y(p0) <= 0 && y(p1) <= 0 && y(p2) <= 0) continue;
+    while (y(p1) > 0 !== y(p2) > 0) {
+      [p0, p1, p2] = [p1, p2, p0];
+      s = (s >> 1) | (s & 1 ? 4 : 0);
+    }
+    const one = between(p0, p1, y(p0) / (y(p0) - y(p1)), 0, MIDPLANE, 0), two = between(p0, p2, y(p0) / (y(p0) - y(p2)), 0, MIDPLANE, 0);
+    if (y(p0) > 0) kept.push(p0, one, two, cell | (s & 1) | 2 | (s & 4));
+    else kept.push(one, p1, p2, cell | (s & 3), one, p2, two, cell | 4 | (s & 4 ? 2 : 0));
+  }
+  return kept;
+}
+
+// ---- The airplane: the skin of each component outside all the others
+//
+// seams are the lines where two components meet, taken from the thinner
+// one, whose skin follows them.
+
+function airplane(numbers, fine) {
+  pool.count = 0;
+  const parts = partsOf(numbers), seams = [], made = parts.map((part, index) => {
+    let list = skinOf(part, index, numbers[part.name], fine);
+    if (part.near) list = cutAtSymmetry(list);
+    return {part, index, list, box: boxOf(list), law: lawOf(part, numbers[part.name])};
+  });
+  const rank = (one, i) => (one.part.blend ? -10 : one.part.body ? 0 : 10) + i;
+  const skins = made.map((one, i) => {
+    let list = one.list;
+    made.forEach((other, j) => {
+      if (j === i || !meet(one.box, other.box)) return;
+      const seam = rank(one, i) > rank(other, j) ? [] : null;
+      list = cut(list, other, seam);
+      if (seam) for (let k = 0; k < seam.length; k += 2) seams.push([seam[k], seam[k + 1], i, j]);
+    });
+    return list;
+  });
+  const middle = (a, b, m) => (pool.v[a * STRIDE + m] + pool.v[b * STRIDE + m]) / 2;
+  const kept = seams.filter(([a, b, i, j]) => made.every((other, k) =>
+    k === i || k === j || other.law.law(middle(a, b, 0), middle(a, b, 1), middle(a, b, 2)) > 0));
+  return {parts, numbers, skins, seams: kept, laws: made.map(one => one.law.law)};
+}
+
+// ---- What is measured on it
+//
+// The volume is read from the skin alone, by Gauss's theorem: the sum of
+// x n_x dA, with x from the middle of the first airplane. Every quantity
+// is that of both halves. seeds, when it is given, receives the
+// derivatives of the volume, the skin and the wireframe by the place of
+// each vertex, nine for a vertex.
+
+const MIDDLE = 18;
+
+function measure(plane, seeds) {
+  const v = pool.v, areas = [], n = [0, 0, 0];
+  let volume = 0, wires = 0, pieces = 0;
+  const side = (a, b) => {
+    const i = a * STRIDE, j = b * STRIDE, x = v[i] - v[j], y = v[i + 1] - v[j + 1], z = v[i + 2] - v[j + 2], size = Math.sqrt(x * x + y * y + z * z);
+    wires += size;
+    if (!seeds || !size) return;
+    const p = 9 * a + 6, q = 9 * b + 6;
+    seeds[p] += x / size; seeds[p + 1] += y / size; seeds[p + 2] += z / size;
+    seeds[q] -= x / size; seeds[q + 1] -= y / size; seeds[q + 2] -= z / size;
+  };
+  for (const list of plane.skins) {
+    let area = 0, last = -1;
+    for (let t = 0; t < list.length; t += 4) {
+      const code = list[t + 3];
+      cross(list[t], list[t + 1], list[t + 2]);
+      const mean = (v[list[t] * STRIDE] + v[list[t + 1] * STRIDE] + v[list[t + 2] * STRIDE]) / 3 - MIDDLE;
+      const size = Math.sqrt(twiceArea[0] ** 2 + twiceArea[1] ** 2 + twiceArea[2] ** 2);
+      volume += mean * twiceArea[0];
+      area += size;
+      if (seeds) {
+        for (let m = 0; m < 3; m++) n[m] = size ? twiceArea[m] / size : 0;
+        for (let c = 0; c < 3; c++) {
+          // the side opposite to this vertex: the product of the sides changes with the vertex by its cross product
+          const o = 9 * list[t + c], j = list[t + (c + 1) % 3] * STRIDE, k = list[t + (c + 2) % 3] * STRIDE;
+          const sx = v[k] - v[j], sy = v[k + 1] - v[j + 1], sz = v[k + 2] - v[j + 2];
+          seeds[o] += twiceArea[0] / 3;
+          seeds[o + 1] -= mean * sz;
+          seeds[o + 2] += mean * sy;
+          seeds[o + 3] += n[1] * sz - n[2] * sy;
+          seeds[o + 4] += n[2] * sx - n[0] * sz;
+          seeds[o + 5] += n[0] * sy - n[1] * sx;
+        }
+      }
+      // a side belongs to two pieces, so that it is counted once in both halves
+      if (code & 1) side(list[t], list[t + 1]);
+      if (code & 2) side(list[t + 1], list[t + 2]);
+      if (code & 4) side(list[t + 2], list[t]);
+      if (code >> 3 !== last) {
+        last = code >> 3;
+        pieces += 2;
+      }
+    }
+    areas.push(area);
+  }
+  return {volume, areas, area: areas.reduce((a, b) => a + b, 0), wires, pieces};
+}
+
+// ---- The derivatives by every number, in one pass backwards
+//
+// seeds has the derivatives of some measures by the place of each vertex,
+// three for a measure. Each vertex hands them to the two that it was made
+// from, and one of the grid hands them to the numbers of its component. A
+// vertex on a joint is held to the law of the other component by a
+// multiplier, which gives the derivative by the numbers of that law.
+
+function pullBack(plane, seeds, count, held) {
+  const {v, how, part, i, j, p, q} = pool, wide = 3 * count, {parts, numbers} = plane;
+  const rates = Array.from({length: count}, () => parts.map(one => new Float64Array(numbersOf(one).length)));
+  for (let k = pool.count - 1; k >= 0; k--) {
+    const o = k * wide;
+    let some = false;
+    for (let m = 0; m < wide; m++) if (seeds[o + m]) { some = true; break; }
+    if (!some) continue;
+    const one = parts[part[k]], n = numbers[one.name];
+    if (how[k] === GRID) {
+      pointAt(one, n, p[k], q[k], true);
+      for (let f = 0; f < count; f++) {
+        const x = seeds[o + 3 * f], y = seeds[o + 3 * f + 1], z = seeds[o + 3 * f + 2], rate = rates[f][part[k]];
+        for (let m = 0; m < rate.length; m++) rate[m] += x * moves[3 * m] + y * moves[3 * m + 1] + z * moves[3 * m + 2];
+      }
+      continue;
+    }
+    const a = i[k] * wide, b = j[k] * wide;
+    if (how[k] === BELOW) {
+      for (let f = 0; f < wide; f += 3) {
+        seeds[a + f] += seeds[o + f];
+        seeds[a + f + 2] += seeds[o + f + 2];
+        if (j[k] >= 0) seeds[b + f + 1] += seeds[o + f + 1];
+        else rates[f / 3][part[k]][2] += seeds[o + f + 1];
+      }
+      continue;
+    }
+    const t = p[k], ia = i[k] * STRIDE, ib = j[k] * STRIDE;
+    const ux = v[ib] - v[ia], uy = v[ib + 1] - v[ia + 1], uz = v[ib + 2] - v[ia + 2];
+    let gx = 0, gy = 0, gz = 0;
+    if (how[k] === JOINT && !held) {
+      differentiateLaw(one, n, v[k * STRIDE], v[k * STRIDE + 1], v[k * STRIDE + 2]);
+      [gx, gy, gz] = full;
+    } else if (how[k] === MIDPLANE) gy = 1;
+    const against = gx * ux + gy * uy + gz * uz;
+    for (let f = 0; f < count; f++) {
+      let x = seeds[o + 3 * f], y = seeds[o + 3 * f + 1], z = seeds[o + 3 * f + 2];
+      if (against) {
+        const multiplier = -(x * ux + y * uy + z * uz) / against;
+        x += multiplier * gx;
+        y += multiplier * gy;
+        z += multiplier * gz;
+        if (how[k] === JOINT) {
+          const rate = rates[f][part[k]];
+          for (let m = 0; m < rate.length; m++) rate[m] += multiplier * full[3 + m];
+        }
+      }
+      seeds[a + 3 * f] += (1 - t) * x;
+      seeds[a + 3 * f + 1] += (1 - t) * y;
+      seeds[a + 3 * f + 2] += (1 - t) * z;
+      seeds[b + 3 * f] += t * x;
+      seeds[b + 3 * f + 1] += t * y;
+      seeds[b + 3 * f + 2] += t * z;
+    }
+  }
+  return rates;
+}
+
+// ---- The derivatives of the volume and of the skin's area
+//
+// The volume changes by the motion of the skin along its normal alone:
+// where two components meet, what one gains by a joint that slides the
+// other loses. The area changes by the stretching of the skin and, along
+// each joint, by what the law f of the other component uncovers: for a
+// unit of the joint's length, (f_s + grad f . v) / |grad f|, the gradient
+// taken within the skin. A cell keeps its share of a joint meanwhile.
+//
+// The derivative of the same sums over the pieces, with every vertex of a
+// joint sliding along its own edge, is not a derivative of the airplane:
+// it grows without bound where an edge runs along the joint, and does not
+// settle when the pieces are made smaller.
+
+function liesOn(k, other) {
+  const {how, part, i, j} = pool;
+  if (how[k] === JOINT && part[k] === other) return true;
+  return (how[k] === JOINT || how[k] === SHARE || how[k] === MIDPLANE) && liesOn(i[k], other) && liesOn(j[k], other);
+}
+
+function ratesOf(plane) {
+  const {parts, numbers, skins} = plane, seeds = new Float64Array(6 * pool.count), own = [];
+  for (const list of skins) for (let t = 0; t < list.length; t += 4) {
+    const v = pool.v;
+    cross(list[t], list[t + 1], list[t + 2]);
+    const size = Math.sqrt(twiceArea[0] ** 2 + twiceArea[1] ** 2 + twiceArea[2] ** 2);
+    if (!size) continue;
+    const n = [twiceArea[0] / size, twiceArea[1] / size, twiceArea[2] / size];
+    for (let c = 0; c < 3; c++) {
+      const a = list[t + (c + 1) % 3], b = list[t + (c + 2) % 3], o = 6 * list[t + c], j = a * STRIDE, k = b * STRIDE;
+      const s = [v[k] - v[j], v[k + 1] - v[j + 1], v[k + 2] - v[j + 2]];
+      for (let m = 0; m < 3; m++) {
+        seeds[o + m] += n[m] * size / 3;
+        seeds[o + 3 + m] += n[(m + 1) % 3] * s[(m + 2) % 3] - n[(m + 2) % 3] * s[(m + 1) % 3];
+      }
+      const length = Math.hypot(s[0], s[1], s[2]);
+      if (!length || pool.how[a] === GRID || pool.how[b] === GRID) continue;
+      for (let other = 0; other < parts.length; other++) {
+        if (!liesOn(a, other) || !liesOn(b, other)) continue;
+        differentiateLaw(parts[other], numbers[parts[other].name], (v[j] + v[k]) / 2, (v[j + 1] + v[k + 1]) / 2, (v[j + 2] + v[k + 2]) / 2);
+        const across = full[0] * n[0] + full[1] * n[1] + full[2] * n[2];
+        const steep = Math.sqrt(Math.max(0, full[0] ** 2 + full[1] ** 2 + full[2] ** 2 - across * across));
+        if (!steep) continue;
+        // both halves
+        const weight = 2 * length / steep, rate = numbersOf(parts[other]).map((name, m) => weight * full[3 + m]);
+        for (let m = 0; m < 3; m++) {
+          seeds[6 * a + 3 + m] += weight * full[m] / 2;
+          seeds[6 * b + 3 + m] += weight * full[m] / 2;
+        }
+        own.push([other, rate]);
+      }
+    }
+  }
+  const rates = pullBack(plane, seeds, 2, true);
+  for (const [other, rate] of own) rate.forEach((x, m) => { rates[1][other][m] += x; });
+  return rates;
+}
+
+// ---- How fast the skin moves along its normal at each vertex, when the
+// numbers change at the rates in weights
+
+function speedsOf(plane, weights) {
+  const {v, how, part, i, j, p, q} = pool, speeds = new Float64Array(pool.count), {parts, numbers} = plane;
+  for (let k = 0; k < pool.count; k++) {
+    const w = weights[part[k]], o = k * STRIDE;
+    if (how[k] === GRID) {
+      if (w.every(x => !x)) continue;
+      pointAt(parts[part[k]], numbers[parts[part[k]].name], p[k], q[k], true);
+      for (let m = 0; m < w.length; m++) if (w[m])
+        speeds[k] += w[m] * (v[o + 3] * moves[3 * m] + v[o + 4] * moves[3 * m + 1] + v[o + 5] * moves[3 * m + 2]);
+    } else if (how[k] === BELOW) speeds[k] = -w[1];
+    else speeds[k] = (1 - p[k]) * speeds[i[k]] + p[k] * speeds[j[k]];
+  }
+  return speeds;
+}
+
+// ---- The same pieces for other numbers: every vertex is made again from
+// its own statement, and those on a joint are solved for again. It reads
+// the values of the laws and of the formulas, for a check by a difference.
+
+function placesFor(plane, numbers) {
+  const {v, how, part, i, j, p, q} = pool, places = new Float64Array(STRIDE * pool.count), {parts} = plane;
+  const laws = parts.map(one => lawOf(one, numbers[one.name]).law);
+  for (let k = 0; k < pool.count; k++) {
+    const o = k * STRIDE, a = i[k] * STRIDE, b = j[k] * STRIDE;
+    if (how[k] === GRID) {
+      pointAt(parts[part[k]], numbers[parts[part[k]].name], p[k], q[k]);
+      places.set(spot, o);
+      continue;
+    }
+    if (how[k] === BELOW) {
+      places[o] = places[a];
+      places[o + 1] = j[k] < 0 ? numbers[parts[part[k]].name].level : places[b + 1];
+      places[o + 2] = places[a + 2];
+      continue;
+    }
+    let t = p[k];
+    if (how[k] === MIDPLANE) t = places[a + 1] / (places[a + 1] - places[b + 1]);
+    if (how[k] === JOINT) {
+      const value = s => laws[part[k]](places[a] + s * (places[b] - places[a]), places[a + 1] + s * (places[b + 1] - places[a + 1]), places[a + 2] + s * (places[b + 2] - places[a + 2]));
+      // the secant from the old share
+      let s0 = t, f0 = value(s0), s1 = t + 1e-4, f1 = value(s1);
+      for (let n = 0; n < 12 && f1 !== f0 && Math.abs(s1 - s0) > 1e-15; n++) {
+        const s2 = s1 - f1 * (s1 - s0) / (f1 - f0);
+        s0 = s1; f0 = f1; s1 = s2; f1 = value(s2);
+      }
+      t = Math.abs(f1) < Math.abs(f0) ? s1 : s0;
+    }
+    for (let m = 0; m < 3; m++) places[o + m] = places[a + m] + t * (places[b + m] - places[a + m]);
+  }
+  return places;
+}
+
+// Measures the same pieces for other numbers
+function withPlaces(places, act) {
+  const kept = pool.v;
+  pool.v = places;
+  try { return act(); } finally { pool.v = kept; }
+}
+
+// The points of the wireframe, each once, for y >= 0
+function pointsOf(plane) {
+  const v = pool.v, seen = new Set(), points = [];
+  let number = 0;
+  for (const list of plane.skins) for (let t = 0; t < list.length; t++) {
+    if (t % 4 === 3 || !pool.sort[list[t]]) continue;
+    const at = list[t] * STRIDE, y = Math.round(v[at + 1] * 1000);
+    const key = (Math.round((v[at] + 10) * 1000) * 65536 + y) * 32768 + Math.round((v[at + 2] + 10) * 1000);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    points.push(v[at], v[at + 1], v[at + 2]);
+    number += y > 0 ? 2 : 1;
+  }
+  return {points, number};
+}
+
+// ---- Slices: the lines where the skin has x, y or z equal to a place
+//
+// Each line has the inside to its left, seen from the end of the axis, so
+// that the products of their ends add to twice the area.
+
+function sliceAt(plane, axis, place) {
+  // beside the edges that lie exactly in such a plane, as those of a pylon do
+  place += 1e-6;
+  const v = pool.v, p = [0, 0, 0], q = [0, 0, 0], a = (axis + 1) % 3, b = (axis + 2) % 3, lines = [], normals = [], ends = [];
+  for (const list of plane.skins) for (let t = 0; t < list.length; t += 4) {
+    const i = list[t] * STRIDE, j = list[t + 1] * STRIDE, k = list[t + 2] * STRIDE;
+    const fi = v[i + axis] > place, fj = v[j + axis] > place, fk = v[k + axis] > place;
+    if (fi === fj && fj === fk) continue;
+    // the vertex alone on its side, and the two others in their order
+    const [one, two, three] = fj === fk ? [i, j, k] : fi === fk ? [j, k, i] : [k, i, j];
+    const s = (place - v[one + axis]) / (v[two + axis] - v[one + axis]), u = (place - v[one + axis]) / (v[three + axis] - v[one + axis]);
+    for (let m = 0; m < 3; m++) {
+      p[m] = v[one + m] + s * (v[two + m] - v[one + m]);
+      q[m] = v[one + m] + u * (v[three + m] - v[one + m]);
+      normals.push(v[i + 3 + m] + v[j + 3 + m] + v[k + 3 + m]);
+    }
+    // the outline runs about the inside in one sense
+    if (v[one + axis] > place) {
+      lines.push(...p, ...q);
+      ends.push(one, two, s, one, three, u);
+    } else {
+      lines.push(...q, ...p);
+      ends.push(one, three, u, one, two, s);
+    }
+  }
+  closeOutline(lines, axis, ends);
+  while (normals.length < lines.length / 2) normals.push(0);
+  const halves = axis === 1 ? 1 : 2;
+  let area = 0, outline = 0;
+  for (let k = 0; k < lines.length; k += 6) {
+    area += (lines[k + a] * lines[k + 3 + b] - lines[k + b] * lines[k + 3 + a]) / 2;
+    outline += Math.sqrt((lines[k] - lines[k + 3]) ** 2 + (lines[k + 1] - lines[k + 4]) ** 2 + (lines[k + 2] - lines[k + 5]) ** 2);
+  }
+  return {area: halves * area, outline: halves * outline, lines, normals, ends};
+}
+
+// The derivatives of the area and of the outline of a slice by the place
+// of each vertex, six for a vertex. An end of a line stays in the slice.
+function sliceSeeds(one, axis) {
+  const v = pool.v, seeds = new Float64Array(6 * pool.count), a = (axis + 1) % 3, b = (axis + 2) % 3, halves = axis === 1 ? 1 : 2, {lines, ends} = one;
+  const g = [0, 0, 0];
+  const hand = (at, f) => {
+    const [i, j, s] = [ends[at], ends[at + 1], ends[at + 2]], u = [0, 1, 2].map(m => v[j + m] - v[i + m]);
+    g[axis] = 0;
+    g[axis] = -(g[0] * u[0] + g[1] * u[1] + g[2] * u[2]) / u[axis];
+    for (let m = 0; m < 3; m++) {
+      seeds[i / STRIDE * 6 + f + m] += halves * (1 - s) * g[m];
+      seeds[j / STRIDE * 6 + f + m] += halves * s * g[m];
+    }
+  };
+  for (let k = 0; k < lines.length; k += 6) {
+    const pa = lines[k + a], pb = lines[k + b], qa = lines[k + 3 + a], qb = lines[k + 3 + b], size = Math.hypot(pa - qa, pb - qb);
+    g[a] = qb / 2; g[b] = -qa / 2; hand(k, 0);
+    g[a] = -pb / 2; g[b] = pa / 2; hand(k + 3, 0);
+    if (size < 1e-12) continue;
+    g[a] = (pa - qa) / size; g[b] = (pb - qb) / size; hand(k, 3);
+    g[a] = (qa - pa) / size; g[b] = (qb - pb) / size; hand(k + 3, 3);
+  }
+  return seeds;
+}
+
+// Where two components meet, their pieces do not share their points, so the
+// outline is open there by a little. Each loose end is joined with the
+// nearest loose beginning. At y = 0 the other half continues it.
+function closeOutline(lines, axis, from) {
+  const loose = new Map();
+  for (let k = 0; k < lines.length; k += 3) {
+    const key = Math.round(lines[k] * 1e6) + ' ' + Math.round(lines[k + 1] * 1e6) + ' ' + Math.round(lines[k + 2] * 1e6), one = loose.get(key) || {at: k, sum: 0};
+    one.sum += k % 6 ? 1 : -1;
+    loose.set(key, one);
+  }
+  const ends = [], beginnings = [], pairs = [];
+  for (const {at, sum} of loose.values())
+    if (axis === 1 || lines[at + 1] > 1e-6) for (let n = Math.abs(sum); n > 0; n--) (sum > 0 ? ends : beginnings).push(at);
+  for (const e of ends.keys()) for (const o of beginnings.keys())
+    pairs.push([Math.hypot(...[0, 1, 2].map(m => lines[ends[e] + m] - lines[beginnings[o] + m])), e, o]);
+  const met = new Set();
+  for (const [, e, o] of pairs.sort((x, y) => x[0] - y[0])) if (!met.has('e' + e) && !met.has('o' + o)) {
+    met.add('e' + e).add('o' + o);
+    lines.push(...lines.slice(ends[e], ends[e] + 3), ...lines.slice(beginnings[o], beginnings[o] + 3));
+    from.push(...from.slice(ends[e], ends[e] + 3), ...from.slice(beginnings[o], beginnings[o] + 3));
+  }
+}
+
+// The areas of many slices at once, at equal steps from first
+function sliceAreas(plane, axis, first, step, count) {
+  const v = pool.v, areas = new Float64Array(count), a = (axis + 1) % 3, b = (axis + 2) % 3, halves = axis === 1 ? 1 : 2;
+  const oa = a === 0 ? MIDDLE : 0, ob = b === 0 ? MIDDLE : 0;
+  first += 1e-6;
+  for (const list of plane.skins) for (let t = 0; t < list.length; t += 4) {
+    let i = list[t] * STRIDE, j = list[t + 1] * STRIDE, k = list[t + 2] * STRIDE;
+    // in the order of the axis: i lowest, k highest, and whether that turned the triangle over
+    let turned = 1, h;
+    if (v[i + axis] > v[j + axis]) { h = i; i = j; j = h; turned = -turned; }
+    if (v[j + axis] > v[k + axis]) { h = j; j = k; k = h; turned = -turned; }
+    if (v[i + axis] > v[j + axis]) { h = i; i = j; j = h; turned = -turned; }
+    const low = v[i + axis], mid = v[j + axis], high = v[k + axis];
+    for (let n = Math.max(0, Math.ceil((low - first) / step)); n < count; n++) {
+      const place = first + n * step;
+      if (place >= high) break;
+      if (place < low) continue;
+      const u = (place - low) / (high - low), qa = v[i + a] + u * (v[k + a] - v[i + a]) - oa, qb = v[i + b] + u * (v[k + b] - v[i + b]) - ob;
+      const [from, to] = place < mid ? [i, j] : [j, k], s = (place - v[from + axis]) / (v[to + axis] - v[from + axis]);
+      const pa = v[from + a] + s * (v[to + a] - v[from + a]) - oa, pb = v[from + b] + s * (v[to + b] - v[from + b]) - ob;
+      areas[n] -= halves * turned * (pa * qb - pb * qa) / 2;
+    }
+  }
+  return areas;
+}
+
+// ---- Five airplanes: four by the numbers that differ from the first, and
+// one of other components
+
+const PLAIN = {
+  fuselage: {front: 0, side: 0, height: 0, length: 36, radius: 2, nose: 12, end: 8, rise: 1.1},
+  wing: {front: 11.4, root: 0, level: -1, span: 17, chord: 7.2, taper: 0.24, sweep: 0.52, dihedral: 0.09, thickness: 0.2},
+  tail: {front: 30.2, root: 0, level: 0.8, span: 6.2, chord: 4, taper: 0.35, sweep: 0.62, dihedral: 0.1, thickness: 0.17},
+  fin: {front: 27.6, root: 0.7, level: 0, span: 7, chord: 6, taper: 0.35, sweep: 0.8, dihedral: 0, thickness: 0.17},
+  engine: {front: 11.2, side: 5.9, height: -2.3, length: 4.8, radius: 1.15, nose: 24, end: 5, rise: 0},
+  pylon: {front: 12.4, root: -2.1, level: 5.9, span: 1.6, chord: 4.6, taper: 1, sweep: 1.3, dihedral: 0, thickness: 0.13}
+};
+const changed = by => Object.fromEntries(Object.entries(PLAIN).map(([part, n]) => [part, {...n, ...by[part]}]));
+const SHAPES = {
+  plain: PLAIN,
+  long: changed({
+    fuselage: {radius: 1.35},
+    wing: {front: 14.2, level: 0.4, span: 27, chord: 4.6, taper: 0.35, sweep: 0.04, dihedral: 0.06},
+    engine: {front: 12.6, height: -0.85, radius: 0.8, length: 3.8},
+    pylon: {front: 13.3, root: -0.75, sweep: 1, chord: 3, span: 1.38}
+  }),
+  swept: changed({
+    fuselage: {radius: 1.5},
+    wing: {front: 9, level: -0.7, span: 11.5, chord: 19, taper: 0.1, sweep: 1.35, dihedral: 0.02, thickness: 0.09},
+    tail: {span: 4, sweep: 0.9},
+    fin: {sweep: 1.1, span: 5.5},
+    engine: {front: 19, side: 5, height: -1.9, radius: 0.95, length: 6.5},
+    pylon: {front: 20, level: 5, root: -1.8, span: 1.12, sweep: 0.6}
+  }),
+  wide: changed({
+    fuselage: {radius: 2.9, nose: 9, end: 6, rise: 1.9},
+    wing: {level: 2.1, chord: 8.4, sweep: 0.36, dihedral: -0.05, span: 19},
+    tail: {level: 1.9, span: 7.5},
+    fin: {root: 1.4, span: 8},
+    engine: {side: 7.2, height: 0.2},
+    pylon: {level: 7.2, root: 0.4, span: 1.27, front: 12}
+  }),
+  blended: {
+    body: {front: 0, level: 0, span: 30, length: 36, width: 6, depth: 0.26, ahead: 12, chord: 12, taper: 0.33, sweep: 0.7, dihedral: 0.05, thickness: 0.16},
+    fins: {front: 22.5, root: 0.1, level: 6, span: 5, chord: 5, taper: 0.4, sweep: 0.8, dihedral: 0.2, thickness: 0.16},
+    engines: {front: 25.5, side: 2.6, height: 2.7, length: 5.4, radius: 1.3, nose: 24, end: 5, rise: 0},
+    pylons: {front: 25.6, root: 0.2, level: 2.6, span: 2.2, chord: 4, taper: 1, sweep: 0.3, dihedral: 0, thickness: 0.13}
+  }
+};
+
+// ---- The numbers on the sliders, and the airplane they make
+//
+// Angles are in degrees and shares in per cent. The engines and their
+// pylons are placed from the wing, and the tail and the fin from the end
+// of the body, so that they follow when these move.
+
+const DEGREE = Math.PI / 180, slope = angle => Math.tan(angle * DEGREE), angle = slope => Math.atan(slope) / DEGREE;
+const THICK = 37.5 * Math.sqrt(3);         // a section's greatest thickness, in per cent of its chord, for a number of one
+
+function numbersOfShape(raw) {
+  const surface = n => ({span: n.span, chord: n.chord, taper: 100 * n.taper, sweep: angle(n.sweep), dihedral: angle(n.dihedral), thickness: THICK * n.thickness});
+  if (raw.body) {
+    const {body: b, fins: v, engines: e, pylons: p} = raw;
+    return {
+      body: {...surface(b), length: b.length, width: b.width, depth: THICK * b.depth, ahead: b.ahead},
+      fins: {...surface(v), ahead: b.length - v.front, level: v.level},
+      engines: {length: e.length, radius: e.radius, ahead: b.length - e.front, side: e.side, height: e.height, nose: e.nose, end: e.end},
+      pylons: {chord: p.chord, sweep: angle(p.sweep), thickness: THICK * p.thickness, behind: p.front - e.front},
+      fixed: {finRoot: v.root, pylonRoot: p.root, gap: e.height - p.root - p.span, pylonTaper: p.taper}
+    };
+  }
+  const {fuselage: f, wing: w, tail: t, fin: v, engine: e, pylon: p} = raw;
+  const lead = w.front + w.sweep * e.side, plane = w.level + w.dihedral * e.side;
+  return {
+    fuselage: {length: f.length, radius: f.radius, rise: f.rise, nose: f.nose, end: f.end},
+    wing: {...surface(w), front: w.front, level: w.level},
+    tail: {...surface(t), ahead: f.length - t.front, level: t.level},
+    fin: {...surface(v), ahead: f.length - v.front},
+    engine: {length: e.length, radius: e.radius, station: 100 * e.side / w.span, ahead: lead - e.front, below: plane - e.height, nose: e.nose, end: e.end},
+    pylon: {chord: p.chord, sweep: angle(p.sweep), thickness: THICK * p.thickness, ahead: lead - p.front},
+    fixed: {finRoot: v.root, pylonRoot: p.root - e.height, gap: plane - p.root - p.span, pylonTaper: p.taper}
+  };
+}
+
+function assemble(u) {
+  const surface = n => ({span: n.span, chord: n.chord, taper: n.taper / 100, sweep: slope(n.sweep), dihedral: slope(n.dihedral), thickness: n.thickness / THICK});
+  if (u.body) {
+    const {body: b, fins: v, engines: e, pylons: p, fixed: k} = u, front = b.length - e.ahead;
+    return {
+      body: {...surface(b), front: 0, level: 0, length: b.length, width: b.width, depth: b.depth / THICK, ahead: b.ahead},
+      fins: {...surface(v), front: b.length - v.ahead, root: k.finRoot, level: v.level},
+      engines: {front, side: e.side, height: e.height, length: e.length, radius: e.radius, rise: 0, nose: e.nose, end: e.end},
+      pylons: {front: front + p.behind, root: k.pylonRoot, level: e.side, span: e.height - k.gap - k.pylonRoot, chord: p.chord, taper: k.pylonTaper,
+               sweep: slope(p.sweep), dihedral: 0, thickness: p.thickness / THICK}
+    };
+  }
+  const {fuselage: f, wing: w, tail: t, fin: v, engine: e, pylon: p, fixed: k} = u;
+  const side = w.span * e.station / 100, lead = w.front + slope(w.sweep) * side, plane = w.level + slope(w.dihedral) * side;
+  const height = plane - e.below, root = height + k.pylonRoot;
+  return {
+    fuselage: {front: 0, side: 0, height: 0, length: f.length, radius: f.radius, rise: f.rise, nose: f.nose, end: f.end},
+    wing: {...surface(w), front: w.front, root: 0, level: w.level},
+    tail: {...surface(t), front: f.length - t.ahead, root: 0, level: t.level},
+    fin: {...surface(v), front: f.length - v.ahead, root: k.finRoot, level: 0},
+    engine: {front: lead - e.ahead, side, height, length: e.length, radius: e.radius, rise: 0, nose: e.nose, end: e.end},
+    pylon: {front: lead - p.ahead, root, level: side, span: plane - k.gap - root, chord: p.chord, taper: k.pylonTaper, sweep: slope(p.sweep),
+            dihedral: 0, thickness: p.thickness / THICK}
+  };
+}
+
+// Each slider: its number, its name, its unit, its range and its step
+const WINGED = (span, chord) => [
+  ['span', ...span], ['chord', ...chord], ['taper', 'Chord at the tip', '%', 8, 100, 1],
+  ['sweep', 'Sweep', '°', -15, 58, 0.5]
+];
+const SLIDERS = {
+  fuselage: [['length', 'Length', 'm', 24, 48, 0.1], ['radius', 'Radius', 'm', 1.2, 3.4, 0.05], ['rise', 'Rise of its end', 'm', 0, 2.4, 0.05],
+             ['nose', 'Exponent of the nose', '', 3, 30, 0.1], ['end', 'Exponent of the end', '', 2, 20, 0.1]],
+  wing: [...WINGED(['Half span', 'm', 9, 30, 0.1], ['Chord at the root', 'm', 3, 20, 0.1]), ['dihedral', 'Dihedral', '°', -10, 18, 0.5],
+         ['thickness', 'Thickness', '%', 4, 20, 0.1], ['front', 'Place along the body', 'm', 5, 20, 0.1], ['level', 'Height on the body', 'm', -1.6, 2.4, 0.05]],
+  tail: [...WINGED(['Half span', 'm', 2.5, 11, 0.1], ['Chord at the root', 'm', 1.5, 7, 0.1]), ['dihedral', 'Dihedral', '°', -10, 30, 0.5],
+         ['thickness', 'Thickness', '%', 4, 20, 0.1], ['ahead', 'Ahead of the end of the body', 'm', 3, 12, 0.1], ['level', 'Height on the body', 'm', -0.5, 2.6, 0.05]],
+  fin: [...WINGED(['Height', 'm', 3, 12, 0.1], ['Chord at the root', 'm', 2, 10, 0.1]), ['thickness', 'Thickness', '%', 4, 20, 0.1],
+        ['ahead', 'Ahead of the end of the body', 'm', 5, 14, 0.1]],
+  engine: [['length', 'Length', 'm', 2, 9, 0.1], ['radius', 'Radius', 'm', 0.5, 1.9, 0.05], ['station', 'Place on the wing', '%', 20, 85, 0.5],
+           ['ahead', 'Ahead of the wing', 'm', -5, 6, 0.1], ['below', 'Below the wing', 'm', 0.9, 3, 0.05],
+           ['nose', 'Exponent of the front', '', 4, 40, 0.1], ['end', 'Exponent of the end', '', 2, 12, 0.1]],
+  pylon: [['chord', 'Chord', 'm', 1.5, 7, 0.1], ['sweep', 'Sweep', '°', 0, 60, 0.5], ['thickness', 'Thickness', '%', 3, 16, 0.1],
+          ['ahead', 'Ahead of the wing', 'm', -6, 5, 0.1]],
+  body: [['length', 'Length in the middle', 'm', 24, 46, 0.1], ['width', 'Reach of the body along the span', 'm', 3, 11, 0.1],
+         ['depth', 'Thickness in the middle', '%', 8, 24, 0.1], ['ahead', 'Nose ahead of the wing', 'm', 4, 20, 0.1],
+         ...WINGED(['Half span', 'm', 18, 40, 0.1], ['Chord of the wing', 'm', 6, 18, 0.1]), ['dihedral', 'Dihedral', '°', -6, 14, 0.5],
+         ['thickness', 'Thickness of the wing', '%', 5, 18, 0.1]],
+  fins: [...WINGED(['Height', 'm', 2, 9, 0.1], ['Chord at the root', 'm', 2, 8, 0.1]), ['dihedral', 'Lean outward', '°', -20, 40, 0.5],
+         ['thickness', 'Thickness', '%', 4, 20, 0.1], ['ahead', 'Ahead of the end of the body', 'm', 9, 18, 0.1], ['level', 'From the middle', 'm', 4, 9, 0.05]],
+  engines: [['length', 'Length', 'm', 2, 9, 0.1], ['radius', 'Radius', 'm', 0.6, 1.9, 0.05], ['ahead', 'Ahead of the end of the body', 'm', 6, 16, 0.1],
+            ['side', 'From the middle', 'm', 2, 5, 0.05], ['height', 'Height', 'm', 2, 5, 0.05],
+            ['nose', 'Exponent of the front', '', 4, 40, 0.1], ['end', 'Exponent of the end', '', 2, 12, 0.1]],
+  pylons: [['chord', 'Chord', 'm', 1.5, 6, 0.1], ['sweep', 'Sweep', '°', -10, 45, 0.5], ['thickness', 'Thickness', '%', 3, 16, 0.1],
+           ['behind', 'Behind the front of the engine', 'm', -1, 3, 0.1]]
+};
+
+const withNumber = (u, part, name, value) => ({...u, [part]: {...u[part], [name]: value}});
+
+// How fast every number of the components changes with one slider
+function ties(u, part, name) {
+  const h = 1e-3, more = assemble(withNumber(u, part, name, u[part][name] + h)), less = assemble(withNumber(u, part, name, u[part][name] - h));
+  return partsOf(more).map(p => numbersOf(p).map(k => (more[p.name][k] - less[p.name][k]) / (2 * h)));
+}
+
+// The derivative of a measure along one slider, by the chain rule
+const along = (rates, weights) => weights.reduce((sum, w, i) => sum + w.reduce((s, a, k) => s + a * rates[i][k], 0), 0);
+
+// ---- The view: a small camera and three WebGL programs
+
+const $ = id => document.getElementById(id);
+const canvas = $('view'), gl = canvas.getContext('webgl2', {antialias: true, alpha: false, stencil: true});
+
+const multiply = (a, b) => {
+  const c = new Float32Array(16);
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) for (let k = 0; k < 4; k++) c[4 * j + i] += a[4 * k + i] * b[4 * j + k];
+  return c;
+};
+const normalized = a => { const s = Math.hypot(...a) || 1; return a.map(x => x / s); };
+const crossed = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const dotted = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+function camera(width, height) {
+  const {yaw, pitch, zoom} = state, tall = Math.tan(0.19), wide = tall * width / height, centre = scene.centre;
+  const from = [Math.cos(pitch) * Math.cos(yaw), Math.cos(pitch) * Math.sin(yaw), Math.sin(pitch)];
+  const right = normalized([-Math.sin(yaw), Math.cos(yaw), 0]), up = crossed(from, right);
+  // the least distance at which the whole airplane is between the two rows of buttons
+  let least = 20;
+  for (const c of scene.some) {
+    const ahead = dotted(c, from);
+    least = Math.max(least, ahead + Math.abs(dotted(c, right)) / (0.95 * wide), ahead + Math.abs(dotted(c, up)) / (0.78 * tall));
+  }
+  const distance = 8 + (least - 8) / zoom;
+  const eye = centre.map((c, k) => c + distance * from[k]);
+  const near = Math.max(1, distance - 60), far = distance + 80;
+  const look = [right[0], up[0], from[0], 0, right[1], up[1], from[1], 0, right[2], up[2], from[2], 0,
+                -dotted(right, eye), -dotted(up, eye), -dotted(from, eye), 1];
+  const lens = [height / width / tall, 0, 0, 0, 0, 1 / tall, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, 2 * far * near / (near - far), 0];
+  return {eye, from, right, up, tall, distance, matrix: multiply(lens, look)};
+}
+
+function program(vertex, fragment) {
+  const p = gl.createProgram();
+  for (const [kind, text] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
+    const s = gl.createShader(kind);
+    gl.shaderSource(s, '#version 300 es\nprecision highp float;\n' + text);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    gl.attachShader(p, s);
+  }
+  gl.linkProgram(p);
+  const at = {};
+  for (let k = 0; k < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); k++) {
+    const {name} = gl.getActiveUniform(p, k);
+    at[name] = gl.getUniformLocation(p, name);
+  }
+  return {p, at};
+}
+
+const LIGHT = normalized([-0.35, -0.55, 0.9]);
+let skinProgram, lineProgram, pointProgram, planeProgram;
+
+function makePrograms() {
+  skinProgram = program(`
+    layout(location = 0) in vec3 place; layout(location = 1) in vec3 normal;
+    layout(location = 2) in float speed; layout(location = 3) in vec3 side;
+    uniform mat4 matrix; uniform float mirror;
+    out vec3 p, n, s; out float v;
+    void main() {
+      p = vec3(place.x, place.y * mirror, place.z);
+      n = vec3(normal.x, normal.y * mirror, normal.z);
+      s = side;
+      v = speed;
+      gl_Position = matrix * vec4(p, 1.0);
+    }`, `
+    in vec3 p, n, s; in float v;
+    uniform int mode;                       // 0 the skin, 1 its wireframe, 2 its points, 3 the shadow
+    uniform bool cutting; uniform vec4 plane;
+    uniform vec3 base, ground, ink, outward, inward, shadow, light;
+    uniform float greatest;                 // the greatest speed, or zero for no colour
+    out vec4 colour;
+    void main() {
+      if (cutting && dot(p, plane.xyz) > plane.w) discard;
+      if (mode == 3) { colour = vec4(shadow, 1.0); return; }
+      vec3 m = normalize(n);
+      float shade = 0.60 + 0.13 * m.z + 0.36 * max(dot(m, light), 0.0) + 0.06 * max(dot(m, vec3(0.7, 0.6, 0.35)), 0.0);
+      if (mode > 0) {
+        // the lines are paler where the pieces are only some pixels wide
+        vec3 w = fwidth(s), e = s / w;
+        float line = 1.0 - smoothstep(0.3, 1.3, min(e.x, min(e.y, e.z))), dense = clamp(max(w.x, max(w.y, w.z)) * 7.0, 0.0, 1.0);
+        colour = vec4(mix(ground * mix(1.0, shade, 0.35), ink, (mode == 1 ? mix(0.8, 0.3, dense) : 0.12) * line), 1.0);
+        return;
+      }
+      vec3 c = base;
+      if (greatest > 0.0) c = mix(base, v > 0.0 ? outward : inward, pow(clamp(abs(v) / greatest, 0.0, 1.0), 0.65));
+      colour = vec4(c * shade, 1.0);
+    }`);
+  lineProgram = program(`
+    layout(location = 0) in vec3 a; layout(location = 1) in vec3 b; layout(location = 2) in vec3 n; layout(location = 3) in vec3 m;
+    uniform mat4 matrix; uniform float mirror, width, lift; uniform vec2 size; uniform vec3 eye; uniform bool open;
+    const vec2 corners[6] = vec2[6](vec2(0, -1), vec2(1, -1), vec2(1, 1), vec2(0, -1), vec2(1, 1), vec2(0, 1));
+    out vec3 p;
+    vec4 seen(vec3 x) { x.y *= mirror; return matrix * vec4(x + lift * normalize(eye - x), 1.0); }
+    void main() {
+      // a line is seen only where both skins that meet in it are turned towards the eye
+      vec3 to_eye = eye * vec3(1, mirror, 1) - 0.5 * (a + b);
+      if (!open && (dot(n, to_eye) <= 0.0 || dot(m, to_eye) <= 0.0)) { gl_Position = vec4(0, 0, 2, 1); return; }
+      vec4 from = seen(a), to = seen(b);
+      vec2 d = to.xy / to.w * size - from.xy / from.w * size;
+      d = length(d) > 1e-5 ? normalize(d) : vec2(1, 0);
+      vec2 c = corners[gl_VertexID];
+      p = mix(a, b, c.x) * vec3(1, mirror, 1);
+      gl_Position = c.x < 0.5 ? from : to;
+      gl_Position.xy += (vec2(-d.y, d.x) * c.y + d * (c.x - 0.5)) * width / size * gl_Position.w;
+    }`, `
+    in vec3 p; uniform vec3 ink; uniform bool cutting; uniform vec4 plane;
+    out vec4 colour;
+    void main() { if (cutting && dot(p, plane.xyz) > plane.w + 0.01) discard; colour = vec4(ink, 1.0); }`);
+  pointProgram = program(`
+    layout(location = 0) in vec3 a;
+    uniform mat4 matrix; uniform float mirror, width, lift; uniform vec3 eye;
+    void main() {
+      vec3 x = vec3(a.x, a.y * mirror, a.z);
+      gl_Position = matrix * vec4(x + lift * normalize(eye - x), 1.0);
+      gl_PointSize = width;
+    }`, `
+    uniform vec3 ink; out vec4 colour;
+    void main() { if (length(gl_PointCoord - 0.5) > 0.5) discard; colour = vec4(ink, 1.0); }`);
+  planeProgram = program(`
+    layout(location = 0) in vec3 a; layout(location = 1) in vec3 b;
+    uniform mat4 matrix; uniform float mirror; uniform vec3 middle;
+    void main() {
+      vec3 x = gl_VertexID == 0 ? middle : gl_VertexID == 1 ? a : b;
+      gl_Position = matrix * vec4(x.x, x.y * mirror, x.z, 1.0);
+    }`, `
+    uniform vec3 ink; out vec4 colour;
+    void main() { colour = vec4(ink, 1.0); }`);
+}
+
+// ---- What is drawn: the airplane as the graphics card holds it
+
+const scene = {box: [0, 0, 0, 1, 1, 1], centre: [0, 0, 0], some: [], buffers: {}, counts: {}, greatest: 0};
+
+function fill(name, data) {
+  if (!scene.buffers[name]) scene.buffers[name] = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, scene.buffers[name]);
+  gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+}
+
+function use(name, location, size, stride, offset, divisor) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, scene.buffers[name]);
+  gl.enableVertexAttribArray(location);
+  gl.vertexAttribPointer(location, size, gl.FLOAT, false, 4 * stride, 4 * offset);
+  gl.vertexAttribDivisor(location, divisor || 0);
+}
+
+const colours = {};
+
+function readColours() {
+  const probe = $('probe');
+  for (const name of ['stage', 'metal', 'ink', 'outward', 'inward', 'slice', 'inside', 'shadow']) {
+    probe.style.color = 'var(--' + name + ')';
+    colours[name] = getComputedStyle(probe).color.match(/[\d.]+/g).slice(0, 3).map(x => x / 255);
+  }
+}
+
+function draw() {
+  const ratio = Math.min(devicePixelRatio || 1, 2), width = canvas.clientWidth, height = canvas.clientHeight;
+  if (!gl || !width || !scene.counts.skin) return;
+  if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) {
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
+  }
+  const view = camera(width, height), cutting = state.portion === 'volume', axis = [0, 0, 0];
+  // the part towards the eye is taken away; along the span it is the outer part
+  const beyond = view.eye[state.axis] - state.place;
+  axis[state.axis] = Math.sign(state.axis === 1 && Math.abs(state.place) > 0.5 ? state.place : beyond) || 1;
+  const open = cutting && axis[state.axis] * beyond > 0;
+  const plane = [...axis, axis[state.axis] * state.place];
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.clearColor(...colours.stage, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST);
+  // the skin is moved back by its slope, so that it does not hide the lines and points that lie on it
+  gl.enable(gl.POLYGON_OFFSET_FILL);
+  gl.polygonOffset(ratio, 2);
+
+  const s = skinProgram;
+  gl.useProgram(s.p);
+  use('skin', 0, 3, 10, 0);
+  use('skin', 1, 3, 10, 3);
+  use('skin', 2, 1, 10, 6);
+  use('skin', 3, 3, 10, 7);
+  gl.uniform1i(s.at.cutting, cutting);
+  gl.uniform4fv(s.at.plane, plane);
+  for (const [at, name] of [['base', 'metal'], ['ground', 'stage'], ['ink', 'ink'], ['outward', 'outward'], ['inward', 'inward'], ['shadow', 'shadow']])
+    gl.uniform3fv(s.at[at], colours[name]);
+  gl.uniform3fv(s.at.light, LIGHT);
+  gl.uniform1f(s.at.greatest, state.motion && state.portion === 'skin' ? scene.greatest : 0);
+  const halves = mode => {
+    gl.uniform1i(s.at.mode, mode);
+    for (const mirror of [1, -1]) {
+      gl.uniform1f(s.at.mirror, mirror);
+      gl.frontFace(mirror > 0 ? gl.CCW : gl.CW);
+      gl.drawArrays(gl.TRIANGLES, 0, scene.counts.skin);
+    }
+  };
+  // the shadow, on a level below the airplane
+  if (state.pitch > 0.12) {
+    const level = scene.box[2] - 1.2, [x, y, z] = LIGHT;
+    const flat = [1, 0, 0, 0, 0, 1, 0, 0, -x / z, -y / z, 0, 0, level * x / z, level * y / z, level, 1];
+    gl.uniformMatrix4fv(s.at.matrix, false, multiply(view.matrix, flat));
+    halves(3);
+  }
+  gl.uniformMatrix4fv(s.at.matrix, false, view.matrix);
+  // the inner faces first and well behind, only to close the hairlines between the pieces
+  const mode = {skin: 0, volume: 0, wireframe: 1, points: 2}[state.portion];
+  gl.enable(gl.CULL_FACE);
+  gl.cullFace(gl.FRONT);
+  gl.polygonOffset(8 * ratio, 40);
+  halves(mode);
+  gl.cullFace(gl.BACK);
+  gl.polygonOffset(ratio, 2);
+  halves(mode);
+  gl.disable(gl.CULL_FACE);
+  gl.disable(gl.POLYGON_OFFSET_FILL);
+  // what is wider than the thin black lines is lifted by one pixel as well
+  const pixel = 2 * view.tall * view.distance / height;
+
+  if (state.portion === 'points') {
+    const q = pointProgram;
+    gl.useProgram(q.p);
+    use('points', 0, 3, 3, 0);
+    gl.uniformMatrix4fv(q.at.matrix, false, view.matrix);
+    gl.uniform3fv(q.at.ink, colours.ink);
+    gl.uniform1f(q.at.width, 2.4 * ratio);
+    gl.uniform1f(q.at.lift, pixel);
+    gl.uniform3fv(q.at.eye, view.eye);
+    for (const mirror of [1, -1]) {
+      gl.uniform1f(q.at.mirror, mirror);
+      gl.drawArrays(gl.POINTS, 0, scene.counts.points);
+    }
+  }
+  const segments = (name, vertices, set) => {
+    for (const k of [0, 1, 2, 3]) use(name, k, 3, 12, 3 * k, 1);
+    for (const mirror of name === 'slice' && state.axis === 1 ? [state.place < 0 ? -1 : 1] : [1, -1]) {
+      gl.uniform1f(set, mirror);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, vertices, scene.counts[name]);
+    }
+  };
+  const lines = (name, colour, wide, lift) => {
+    const l = lineProgram;
+    gl.useProgram(l.p);
+    gl.uniformMatrix4fv(l.at.matrix, false, view.matrix);
+    gl.uniform3fv(l.at.eye, view.eye);
+    gl.uniform2f(l.at.size, canvas.width / 2, canvas.height / 2);
+    gl.uniform1i(l.at.cutting, cutting);
+    gl.uniform4fv(l.at.plane, plane);
+    gl.uniform3fv(l.at.ink, colours[colour]);
+    gl.uniform1f(l.at.width, wide * ratio);
+    gl.uniform1f(l.at.lift, lift);
+    gl.uniform1i(l.at.open, open && name === 'slice');
+    segments(name, 6, l.at.mirror);
+  };
+  lines('seams', 'ink', 1.3, 0);
+  // the section, filled from its outline: a place is inside where the triangles from one point to the outline cover it an odd number of times.
+  // Nothing is left between it and the eye.
+  if (open) {
+    const q = planeProgram;
+    gl.disable(gl.DEPTH_TEST);
+    gl.useProgram(q.p);
+    gl.uniformMatrix4fv(q.at.matrix, false, view.matrix);
+    gl.uniform3fv(q.at.middle, scene.centre.map((c, m) => m === state.axis ? Math.abs(state.place) * (m === 1 ? 1 : Math.sign(state.place)) : c));
+    gl.uniform3fv(q.at.ink, colours.inside);
+    gl.enable(gl.STENCIL_TEST);
+    gl.colorMask(false, false, false, false);
+    gl.stencilFunc(gl.ALWAYS, 0, 1);
+    gl.stencilOp(gl.KEEP, gl.KEEP, gl.INVERT);
+    segments('slice', 3, q.at.mirror);
+    gl.colorMask(true, true, true, true);
+    gl.stencilFunc(gl.NOTEQUAL, 0, 1);
+    gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+    segments('slice', 3, q.at.mirror);
+    gl.disable(gl.STENCIL_TEST);
+  }
+  lines('slice', 'slice', width < 500 ? 2.2 : 3, pixel);
+  gl.enable(gl.DEPTH_TEST);
+}
+
+let drawing = false;
+function redraw() {
+  if (drawing) return;
+  drawing = true;
+  requestAnimationFrame(() => { drawing = false; draw(); });
+}
+
+// ---- The airplane from its numbers
+
+let state, plane, figures, weights, rates;
+
+function build() {
+  plane = airplane(assemble(state.u), state.fine);
+  figures = measure(plane);
+  rates = ratesOf(plane);
+  const boxes = plane.skins.map(boxOf), box = boxes[0].slice();
+  for (const b of boxes) for (let m = 0; m < 3; m++) { box[m] = Math.min(box[m], b[m]); box[m + 3] = Math.max(box[m + 3], b[m + 3]); }
+  scene.box = box;
+  scene.centre = [(box[0] + box[3]) / 2, 0, (box[2] + box[5]) / 2];
+  scene.some = [];
+  for (const list of plane.skins) for (let t = 0, by = 4 * Math.ceil(list.length / 1200); t < list.length; t += by) {
+    const at = list[t] * STRIDE, [x, y, z] = [pool.v[at] - scene.centre[0], pool.v[at + 1], pool.v[at + 2] - scene.centre[2]];
+    scene.some.push([x, y, z], [x, -y, z]);
+  }
+  const dots = pointsOf(plane);
+  figures.points = dots.number;
+  if (gl) {
+    // each line where two components meet, with the normals of both
+    const v = pool.v, ends = new Float32Array(12 * plane.seams.length), h = 1e-4;
+    plane.seams.forEach(([a, b, , j], k) => {
+      const law = plane.laws[j], [x, y, z] = [0, 1, 2].map(m => (v[a * STRIDE + m] + v[b * STRIDE + m]) / 2);
+      const n = normalized([law(x + h, y, z) - law(x - h, y, z), law(x, y + h, z) - law(x, y - h, z), law(x, y, z + h) - law(x, y, z - h)]);
+      for (let m = 0; m < 3; m++) {
+        ends[12 * k + m] = v[a * STRIDE + m];
+        ends[12 * k + 3 + m] = v[b * STRIDE + m];
+        ends[12 * k + 6 + m] = v[a * STRIDE + 3 + m] + v[b * STRIDE + 3 + m];
+        ends[12 * k + 9 + m] = n[m];
+      }
+    });
+    fill('seams', ends);
+    scene.counts.seams = plane.seams.length;
+    fill('points', new Float32Array(dots.points));
+    scene.counts.points = dots.points.length / 3;
+  }
+  paint();
+  slices();
+  numbers();
+}
+
+// The skin with the speed of the chosen number on it
+function paint() {
+  const v = pool.v;
+  weights = ties(state.u, state.part, state.number);
+  const speeds = speedsOf(plane, weights);
+  let most = 0, out = 0, back = 0, at = 0;
+  const data = new Float32Array(30 * plane.skins.reduce((s, l) => s + l.length / 4, 0));
+  plane.skins.forEach((list, i) => {
+    const moved = weights[i].some(x => Math.abs(x) > 1e-9);
+    for (let t = 0; t < list.length; t += 4) {
+      const code = list[t + 3];
+      let through = 0;
+      if (moved) cross(list[t], list[t + 1], list[t + 2]);
+      for (let c = 0; c < 3; c++, at += 10) {
+        const k = list[t + c] * STRIDE;
+        const speed = moved ? speeds[list[t + c]] : 0;
+        if (moved) {
+          through += speed * (v[k + 3] * twiceArea[0] + v[k + 4] * twiceArea[1] + v[k + 5] * twiceArea[2]) / 3;
+          if (Math.abs(speed) > most) most = Math.abs(speed);
+        }
+        for (let m = 0; m < 6; m++) data[at + m] = v[k + m];
+        data[at + 6] = speed;
+        // the distance to each side; one that is no side of a piece is never near
+        data[at + 7] = (c === 2 ? 1 : 0) + (code & 1 ? 0 : 1);
+        data[at + 8] = (c === 0 ? 1 : 0) + (code & 2 ? 0 : 1);
+        data[at + 9] = (c === 1 ? 1 : 0) + (code & 4 ? 0 : 1);
+      }
+      if (through > 0) out += through; else back += through;
+    }
+  });
+  scene.greatest = most;
+  figures.out = out;
+  figures.back = back;
+  if (gl) fill('skin', data);
+  scene.counts.skin = data.length / 10;
+  redraw();
+}
+
+// ---- The words and numbers beside it
+
+const digits = (x, n) => x.toLocaleString('en-GB', {minimumFractionDigits: n, maximumFractionDigits: n}).replace('-', '−');
+const signed = x => (x >= 0 ? '+' : '') + digits(x, Math.abs(x) >= 100 ? 0 : Math.abs(x) >= 10 ? 1 : Math.abs(x) >= 0.095 ? 2 : 3);
+const sayUnit = {m: 'metre', '°': 'degree', '%': '1 %', '': 'one'};
+const sayPart = {fuselage: 'Fuselage', wing: 'Wing', tail: 'Tail', fin: 'Fin', engine: 'Engines', pylon: 'Pylons', body: 'Body and wing', fins: 'Fins', engines: 'Engines', pylons: 'Pylons'};
+const sliderOf = (part, number) => SLIDERS[part].find(s => s[0] === number);
+
+function numbers() {
+  $('m-volume').textContent = digits(figures.volume, 1) + ' m³';
+  $('say-volume').textContent = digits(figures.volume, 1) + ' m³';
+  $('m-skin').textContent = digits(figures.area, 1) + ' m²';
+  $('m-wireframe').textContent = digits(figures.wires, 0) + ' m';
+  $('m-points').textContent = digits(figures.points, 0);
+  $('pieces').textContent = digits(figures.pieces, 0);
+  for (const {name: part} of plane.parts) for (const [name, , unit, , , step] of SLIDERS[part]) {
+    const id = part + '-' + name, value = state.u[part][name];
+    if (document.activeElement !== $(id)) $(id).value = value;
+    $(id + '-value').textContent = digits(value, step < 0.1 ? 2 : step < 1 ? 1 : 0) + (unit === 'm' || unit === '%' ? ' ' + unit : unit);
+    $(id + '-row').classList.toggle('chosen', part === state.part && name === state.number);
+    if (part !== state.part) continue;
+    const tie = ties(state.u, part, name);
+    $(id + '-rate').textContent = signed(along(rates[0], tie)) + ' m³ and ' + signed(along(rates[1], tie)) + ' m² per ' + sayUnit[unit];
+  }
+  const [, label, unit] = sliderOf(state.part, state.number);
+  $('legend-name').textContent = sayPart[state.part] + ', ' + label.toLowerCase();
+  $('legend-unit').textContent = 'per ' + sayUnit[unit];
+  $('legend-out').textContent = digits(figures.out, 1) + ' m³';
+  $('legend-back').textContent = digits(-figures.back, 1) + ' m³';
+  ['volume', 'skin'].forEach((name, k) => { $('d-' + name).textContent = signed(along(rates[k], weights)) + ' ' + ['m³', 'm²'][k] + ' per ' + sayUnit[unit]; });
+  clearTimeout(numbers.later);
+  $('legend-check').textContent = '…';
+  numbers.later = setTimeout(byDifference, 350);
+}
+
+// The same derivatives from two more airplanes, one to each side, cut anew
+// from finer pieces. Airplanes of the same pieces would not show an error
+// that the pieces themselves make
+function byDifference() {
+  const {part, number} = state, value = state.u[part][number], [, , , low, high] = sliderOf(part, number), step = (high - low) / 50, kept = pool;
+  pool = newPool(200000);
+  let more, less;
+  try {
+    const at = by => measure(airplane(assemble(withNumber(state.u, part, number, value + by)), 12));
+    more = at(step);
+    less = at(-step);
+  } finally { pool = kept; }
+  const slope = name => signed((more[name] - less[name]) / (2 * step));
+  $('legend-check').textContent = slope('volume') + ' m³ and ' + slope('area') + ' m²';
+}
+
+// ---- The slice, and the areas of all slices along its axis
+
+const FROM = ['from the nose', 'from the middle', 'above the nose'];
+const chart = {};
+
+function slices() {
+  const axis = state.axis, box = scene.box, low = axis === 1 ? -box[4] : box[axis], high = box[axis + 3];
+  const count = 180, step = (high - low) / count;
+  state.place = Math.min(high, Math.max(low, state.place));
+  Object.assign(chart, {low, high, step, count});
+  if (axis === 1) {
+    const half = sliceAreas(plane, 1, step / 2, step, count / 2);
+    chart.areas = Float64Array.from({length: count}, (_, k) => half[k < count / 2 ? count / 2 - 1 - k : k - count / 2]);
+  } else chart.areas = sliceAreas(plane, axis, low + step / 2, step, count);
+  $('sum').textContent = digits(chart.areas.reduce((a, b) => a + b, 0) * step, 1);
+  $('place').min = low.toFixed(2);
+  $('place').max = high.toFixed(2);
+  slice();
+}
+
+function slice() {
+  const one = sliceAt(plane, state.axis, state.axis === 1 ? Math.abs(state.place) : state.place), count = one.lines.length / 6;
+  if (gl) {
+    const ends = new Float32Array(12 * count);
+    for (let k = 0; k < count; k++) for (let m = 0; m < 6; m++) {
+      ends[12 * k + m] = one.lines[6 * k + m];
+      ends[12 * k + 6 + m] = one.normals[3 * k + m % 3];
+    }
+    fill('slice', ends);
+  }
+  scene.counts.slice = count;
+  if (document.activeElement !== $('place')) $('place').value = state.place;
+  $('slice-place').textContent = digits(state.place, 1) + ' m ' + FROM[state.axis];
+  $('slice-area').textContent = digits(one.area, 2) + ' m²';
+  $('slice-line').textContent = digits(one.outline, 1) + ' m';
+  drawChart(one.area);
+  redraw();
+}
+
+function drawChart(area) {
+  const svg = $('chart'), width = svg.clientWidth || 600, height = 132, left = 34, right = 10, top = 10, bottom = 22;
+  const {low, high, step, areas, count} = chart, most = Math.max(...areas);
+  const nice = [1, 2, 5, 10, 20, 50, 100, 200].find(s => most / s <= 3.5) || 500, roof = Math.max(most * 1.04, nice);
+  const x = p => left + (width - left - right) * (p - low) / (high - low), y = a => height - bottom - (height - top - bottom) * a / roof;
+  let d = 'M' + x(low).toFixed(1) + ' ' + y(0).toFixed(1);
+  for (let k = 0; k < count; k++) d += 'L' + x(low + (k + 0.5) * step).toFixed(1) + ' ' + y(Math.max(0, areas[k])).toFixed(1);
+  d += 'L' + x(high).toFixed(1) + ' ' + y(0).toFixed(1);
+  const marks = [], every = [1, 2, 5, 10, 20].find(s => (high - low) / s <= 8) || 20;
+  for (let a = nice; a <= roof; a += nice) marks.push('<path class="grid" d="M' + left + ' ' + y(a) + 'H' + (width - right) + '"/><text x="' + (left - 6) + '" y="' + (y(a) + 4) + '" text-anchor="end">' + a + '</text>');
+  for (let p = Math.ceil(low / every) * every; p <= high; p += every) marks.push('<text x="' + x(p) + '" y="' + (height - 5) + '" text-anchor="middle">' + digits(p, 0) + '</text>');
+  svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
+  svg.innerHTML = marks.join('') + '<text x="' + (left - 6) + '" y="' + (y(0) + 4) + '" text-anchor="end">0</text>'
+    + '<path class="wash" d="' + d + 'Z"/><path class="grid base" d="M' + left + ' ' + y(0) + 'H' + (width - right) + '"/><path class="line" d="' + d + '"/>'
+    + '<path class="cursor" d="M' + x(state.place) + ' ' + top + 'V' + y(0) + '"/><circle cx="' + x(state.place) + '" cy="' + y(Math.max(0, area)) + '" r="4.5"/>';
+  chart.x = {left, right, width};
+}
+
+// ---- The controls
+
+function choose(part, number) {
+  const same = part === state.part;
+  state.part = part;
+  state.number = number || (same ? state.number : SLIDERS[part][0][0]);
+  parts();
+  paint();
+  numbers();
+  slice();
+}
+
+function parts() {
+  const here = partsOf(state.u).map(p => p.name);
+  for (const p of Object.keys(SLIDERS)) {
+    $('part-' + p).hidden = !here.includes(p);
+    $('part-' + p).setAttribute('aria-pressed', p === state.part);
+    $('numbers-' + p).hidden = p !== state.part;
+  }
+}
+
+function show(portion) {
+  state.portion = portion;
+  for (const p of ['volume', 'skin', 'wireframe', 'points']) $('portion-' + p).setAttribute('aria-pressed', p === portion);
+  $('legend').classList.toggle('off', portion !== 'skin' || !state.motion);
+  redraw();
+}
+
+let queued = false;
+function rebuild() {
+  if (queued) return;
+  queued = true;
+  requestAnimationFrame(() => { queued = false; build(); });
+}
+
+// From one airplane to another, every number at the same pace
+function change(name) {
+  const from = state.u, to = numbersOfShape(SHAPES[name]), start = performance.now();
+  // an airplane of other components does not grow out of this one, so it takes its place at once
+  const other = !from.body !== !to.body, still = other || matchMedia('(prefers-reduced-motion: reduce)').matches;
+  state.shape = name;
+  if (other) {
+    [state.part, state.number] = [to.body ? 'body' : 'wing', 'sweep'];
+    state.u = to;
+    state.place = [15.5, -5.9, 0][state.axis];
+  }
+  marked();
+  parts();
+  const step = now => {
+    if (state.shape !== name) return;
+    const t = still ? 1 : Math.min(1, Math.max(0, now - start) / 500), s = t * t * (3 - 2 * t);
+    state.u = t === 1 ? to : Object.fromEntries(Object.entries(to).map(([part, n]) =>
+      [part, Object.fromEntries(Object.entries(n).map(([k, x]) => [k, from[part][k] + s * (x - from[part][k])]))]));
+    build();
+    if (t < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+const marked = () => { for (const s of Object.keys(SHAPES)) $('shape-' + s).setAttribute('aria-pressed', s === state.shape); };
+const axes = () => [0, 1, 2].forEach(k => $('axis-' + k).setAttribute('aria-pressed', k === state.axis));
+
+function controls() {
+  $('sliders').innerHTML = Object.entries(SLIDERS).map(([part, list]) => '<div id="numbers-' + part + '" hidden>' + list.map(([name, label, unit, low, high, step]) => {
+    const id = part + '-' + name;
+    return '<div class="row" id="' + id + '-row"><label for="' + id + '">' + label + '</label><output id="' + id + '-value" for="' + id + '"></output>'
+      + '<input type="range" id="' + id + '" min="' + low + '" max="' + high + '" step="' + step + '"><span class="rate" id="' + id + '-rate"></span></div>';
+  }).join('') + '</div>').join('');
+  for (const [part, list] of Object.entries(SLIDERS)) for (const [name] of list) {
+    const id = part + '-' + name;
+    $(id).addEventListener('input', () => {
+      state.u = withNumber(state.u, part, name, Number($(id).value));
+      state.shape = '';
+      state.number = name;
+      marked();
+      rebuild();
+    });
+    $(id + '-row').addEventListener('click', () => { if (state.number !== name) choose(part, name); });
+    $(id).addEventListener('focus', () => { if (state.number !== name) choose(part, name); });
+  }
+  for (const part of Object.keys(SLIDERS)) $('part-' + part).addEventListener('click', () => choose(part));
+  for (const name of Object.keys(SHAPES)) $('shape-' + name).addEventListener('click', () => change(name));
+  for (const p of ['volume', 'skin', 'wireframe', 'points']) $('portion-' + p).addEventListener('click', () => show(p));
+  for (const k of [0, 1, 2]) $('axis-' + k).addEventListener('click', () => {
+    state.axis = k;
+    state.place = [15.5, -5.9, 0][k];
+    axes();
+    slices();
+  });
+  $('motion').addEventListener('change', () => { state.motion = $('motion').checked; show('skin'); });
+  $('fine').addEventListener('input', () => { state.fine = Number($('fine').value); rebuild(); });
+  $('place').addEventListener('input', () => { state.place = Number($('place').value); slice(); });
+  const views = {corner: [3.75, 0.42], above: [-Math.PI / 2, 1.55], side: [-Math.PI / 2, 0.02], front: [Math.PI, 0.05]};
+  for (const [name, [yaw, pitch]] of Object.entries(views)) $('view-' + name).addEventListener('click', () => { Object.assign(state, {yaw, pitch, zoom: 1}); redraw(); });
+  $('nearer').addEventListener('click', () => zoom(1.25));
+  $('farther').addEventListener('click', () => zoom(0.8));
+
+  // the chart takes the place of the slice from the pointer
+  const pick = e => {
+    const {left, right, width} = chart.x, box = $('chart').getBoundingClientRect();
+    const t = (e.clientX - box.left - left) / (width - left - right);
+    state.place = chart.low + Math.min(1, Math.max(0, t)) * (chart.high - chart.low);
+    slice();
+  };
+  $('chart').addEventListener('pointerdown', e => { $('chart').setPointerCapture(e.pointerId); pick(e); });
+  $('chart').addEventListener('pointermove', e => { if (e.buttons) pick(e); });
+
+  // turning, by one pointer; two change the distance
+  const held = new Map();
+  let moved = 0, apart = 0;
+  canvas.addEventListener('pointerdown', e => {
+    held.set(e.pointerId, e);
+    canvas.setPointerCapture(e.pointerId);
+    moved = 0;
+    apart = 0;
+  });
+  canvas.addEventListener('pointermove', e => {
+    const last = held.get(e.pointerId);
+    if (!last) return;
+    held.set(e.pointerId, e);
+    if (held.size === 2) {
+      const [a, b] = [...held.values()], d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+      if (apart) zoom(d / apart);
+      apart = d;
+      return;
+    }
+    moved += Math.abs(e.clientX - last.clientX) + Math.abs(e.clientY - last.clientY);
+    turn((last.clientX - e.clientX) * 0.008, (e.clientY - last.clientY) * 0.008);
+  });
+  const release = e => {
+    if (e.type === 'pointerup' && held.size === 1 && moved < 5) pickPart(e);
+    held.delete(e.pointerId);
+    apart = 0;
+  };
+  canvas.addEventListener('pointerup', release);
+  canvas.addEventListener('pointercancel', release);
+  canvas.addEventListener('wheel', e => { if (e.ctrlKey) { e.preventDefault(); zoom(Math.exp(-e.deltaY * 0.01)); } }, {passive: false});
+  canvas.addEventListener('keydown', e => {
+    const by = {ArrowLeft: [0.12, 0], ArrowRight: [-0.12, 0], ArrowUp: [0, 0.1], ArrowDown: [0, -0.1]}[e.key];
+    if (by) { e.preventDefault(); turn(...by); }
+    if (e.key === '+' || e.key === '=') zoom(1.15);
+    if (e.key === '-') zoom(1 / 1.15);
+  });
+}
+
+function turn(yaw, pitch) {
+  state.yaw += yaw;
+  state.pitch = Math.min(1.55, Math.max(-1.3, state.pitch + pitch));
+  redraw();
+}
+
+function zoom(by) {
+  state.zoom = Math.min(8, Math.max(0.6, state.zoom * by));
+  redraw();
+}
+
+// The component under the pointer: the nearest triangle that its ray meets
+function pickPart(e) {
+  const box = canvas.getBoundingClientRect(), view = camera(box.width, box.height), v = pool.v;
+  const a = (2 * (e.clientX - box.left) / box.width - 1) * view.tall * box.width / box.height, b = (1 - 2 * (e.clientY - box.top) / box.height) * view.tall;
+  const ray = view.from.map((f, k) => -f + a * view.right[k] + b * view.up[k]);
+  let nearest = Infinity, found = null;
+  plane.skins.forEach((list, i) => {
+    for (const mirror of [1, -1]) for (let t = 0; t < list.length; t += 4) {
+      const [p, q, r] = [0, 1, 2].map(k => { const at = list[t + k] * STRIDE; return [v[at], v[at + 1] * mirror, v[at + 2]]; });
+      const u = q.map((x, k) => x - p[k]), w = r.map((x, k) => x - p[k]), c = crossed(ray, w), d = dotted(u, c);
+      if (Math.abs(d) < 1e-12) continue;
+      const o = view.eye.map((x, k) => x - p[k]), s = dotted(o, c) / d, g = crossed(o, u), h = dotted(ray, g) / d;
+      if (s < 0 || h < 0 || s + h > 1) continue;
+      const far = dotted(w, g) / d;
+      if (far > 0 && far < nearest) { nearest = far; found = plane.parts[i].name; }
+    }
+  });
+  if (found && found !== state.part) choose(found);
+}
+
+// ---- Beginning
+
+function begin(saved) {
+  const first = {u: numbersOfShape(SHAPES.plain), shape: 'plain', part: 'wing', number: 'sweep', motion: true, portion: 'skin',
+                 axis: 0, place: 15.5, fine: 4, yaw: 3.75, pitch: 0.42, zoom: 1};
+  state = {...first, ...(saved && saved.u ? saved : {})};
+  readColours();
+  $('fine').value = state.fine;
+  $('motion').checked = state.motion;
+  marked();
+  axes();
+  parts();
+  show(state.portion);
+  build();
+}
+
+controls();
+if (gl) makePrograms();
+else $('no-view').hidden = false;
+begin();
+window.claude?.hot?.snapshot?.(() => state);
+window.claude?.hot?.ready?.(saved => { if (saved && saved.u) begin(saved); });
+const again = () => { readColours(); redraw(); };
+new MutationObserver(again).observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme', 'class', 'style']});
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', again);
+new ResizeObserver(() => { if (figures) slice(); draw(); }).observe(canvas);
+canvas.addEventListener('webglcontextlost', e => e.preventDefault());
+canvas.addEventListener('webglcontextrestored', () => { scene.buffers = {}; makePrograms(); build(); });
+
+})();
+</script>
+</body>
+</html>

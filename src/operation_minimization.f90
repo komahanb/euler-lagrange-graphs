@@ -57,11 +57,9 @@
 ! (reversal_schedule).
 !
 ! The step of a free design. An iteration on a free design reads, of
-! this module, the step of a quadratic model under the design's laws
-! (quadratic_step), the update of the model's hessian and its shift
-! (bfgs_update, positive_definite, shifted), the penalty of the merit
-! (merit_penalty) and the test that refuses a step (refusal), by the
-! rules stated below.
+! this module, the update of the model's hessian (bfgs_update), the
+! penalty of the merit (merit_penalty) and the test that refuses a step
+! (refusal), by the rules stated below.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -101,7 +99,7 @@ module operation_minimization
   public :: minimand, march_state, block_facts, discrete_minimizer
   public :: starting_guess, given_estimate, history_start, predicted_start
   public :: default_minimizer, minimizer_of, system_solution, rows_evaluated, products_alone
-  public :: quadratic_step, positive_definite, bfgs_update, shifted, linear_solution, merit_penalty, refusal
+  public :: bfgs_update, linear_solution, merit_penalty, refusal
   public :: reversal_schedule
 
   !-------------------------------------------------------------------!
@@ -2808,226 +2806,6 @@ contains
   end function merit_penalty
 
   !===================================================================!
-  ! Returns the step of the design under its laws: the minimizer of
-  ! g . d + d . H d / 2 over the steps with c + A d <= 0, and c + A d = 0
-  ! where equal, H positive definite, and the multiplier of each law,
-  ! an inequality's nonnegative and zero where it is not active, an
-  ! equality's of either sign; solvable false where no step meets the
-  ! laws. The equalities are active from the start and never leave.
-  !
-  ! By the dual method of Goldfarb and Idnani: from the minimizer
-  ! without inequalities, d = -H^-1 g, the most violated inequality p
-  ! joins the active set by raising its multiplier t from zero, the
-  ! active ones remaining equalities (the step moves by -t z and their
-  ! multipliers by -t r, H z + N r = a_p and N^T z = 0, N the active
-  ! normals) until p is met; where an active multiplier vanishes first,
-  ! that inequality leaves and p goes on joining.
-  !
-  !      d = -H^(-1) g, none active
-  !      repeat   p = the most violated inequality
-  !               raise its multiplier t:  d -> d - t z,  u -> u - t r
-  !                 an active multiplier vanishes first   it leaves
-  !                 p is met                              p joins
-  !      until every inequality is met
-  !
-  ! The active normals stay independent: a_p depends on them where its
-  ! part normal to them, a_p less its projection on their span, is
-  ! below 1e-6 of |a_p|, a test of the normals alone, and only the
-  ! multipliers then move; and no step exists where p is not
-  ! met and no active multiplier vanishes, (1, -r) on p and the active
-  ! set then the weights of the inequalities whose normals cancel and
-  ! whose constants sum to more than zero. At every move the step and
-  ! the multipliers are those of one solve of the active set's
-  ! equalities, not the sum of the moves.
-  !
-  ! Of 2000 random problems: summed, and the dependence at 1e-12, an
-  ! inequality nearly dependent raised the multipliers to 1e15 and the
-  ! active values away from zero; at 1e-8, two nearly dependent in turn
-  ! made five normals active in four dimensions; at 1e-6 every step
-  ! meets its conditions to 1.3e-11, and each of the 230 without one
-  ! has the weights to 1.4e-5. That test of dependence was a_p . z = z . H
-  ! z against 1e-6 of a_p . H^-1 a_p, of H's metric: on a hessian of
-  ! condition 2e8, the partition's incidence, an independent normal
-  ! fell below it, and the partial steps that follow it cycled for the
-  ! 2991 iterations; of 2000 random problems of dimension 2 to 6 and
-  ! condition up to 1e9, half with a repeated and a nearly dependent
-  ! normal, it refused 94 that are feasible, and the test of the
-  ! normals alone none, settling 1654, each as the linear programme
-  ! finds. The active inequalities are met by the
-  ! solve, to its rounding: on the partition's incidence, a hessian of
-  ! condition 9e8 met an active one to 1.2e-12 of terms of 1.7e-12, and
-  ! the settled step is tested by the inactive ones alone. Where the
-  ! primal active set it replaces
-  ! settled, 1738 of them, the step and the multipliers are its own to
-  ! every digit; it took dependent normals in, and the rotor's three
-  ! scenarios at 2 cm, its eight upper bounds active and three smooth
-  ! maxima violated, made its system singular.
-  !===================================================================!
-
-  subroutine quadratic_step(hessian, gradient, c, a, step, mu, solvable, equal)
-
-    real(dp)             , intent(in)  :: hessian(:,:), gradient(:), c(:), a(:,:)
-    real(dp), allocatable, intent(out) :: step(:), mu(:)
-    logical              , intent(out) :: solvable
-    logical              , intent(in)  :: equal(:)
-
-    real(dp), allocatable :: u(:), r(:), z(:)
-    integer , allocatable :: set(:)
-    logical               :: active(size(c))
-    real(dp)              :: tolerance, t1, t2, joining, met
-    integer               :: j, p, leaving, iteration
-
-    tolerance = 1.0e-12_dp * max(1.0_dp, maxval(abs(c)))
-    allocate(mu(size(c)), source=0.0_dp)
-    active   = equal
-    solvable = .true.
-    do iteration = 1, 10 * (size(c) + size(gradient) + 1)
-       set = pack([(j, j = 1, size(c))], active)
-       call active_solution(set, 0, 0.0_dp, step, u)
-       if (all(active)) exit
-       p = maxloc(c + matmul(a, step), dim=1, mask=.not. active)
-       if (c(p) + dot_product(a(p, :), step) <= tolerance) exit
-       ! p joins: its multiplier raised from zero until it is met
-       joining = 0.0_dp
-       do
-          call active_solution(set, p, joining, step, u, z, r)
-          met = c(p) + dot_product(a(p, :), step)
-          ! the largest rise before an active multiplier vanishes, and the
-          ! rise that meets p, none where a_p depends on the active normals
-          t1      = huge(1.0_dp)
-          leaving = 0
-          do j = 1, size(set)
-             if (r(j) > 0.0_dp .and. .not. equal(set(j))) then
-                if (u(j) / r(j) < t1) then
-                   t1      = u(j) / r(j)
-                   leaving = j
-                end if
-             end if
-          end do
-          t2 = huge(1.0_dp)
-          if (norm2(normal_part(set, p)) > 1.0e-6_dp * norm2(a(p, :))) t2 = met / dot_product(a(p, :), z)
-          if (leaving == 0 .and. t2 == huge(1.0_dp)) then
-             solvable = .false.
-             return
-          end if
-          joining = joining + min(t1, t2)
-          if (t2 <= t1) then
-             active(p) = .true.
-             exit
-          end if
-          active(set(leaving)) = .false.
-          set = pack([(j, j = 1, size(c))], active)
-       end do
-    end do
-    ! the inactive inequalities met to the tolerance they are chosen
-    ! against; the active ones are met by the solve, to its rounding,
-    ! which on a hessian of large condition exceeds that tolerance
-    if (size(c) > 0) then
-       if (maxval(c + matmul(a, step), mask=.not. active) > tolerance) then
-          error stop 'operation_minimization: the dual method on the inequalities of the design does not settle'
-       end if
-    end if
-    mu(set) = merge(u, max(u, 0.0_dp), equal(set))
-
-  contains
-
-    !-----------------------------------------------------------------!
-    ! Returns the part of a_p normal to the active normals, a_p less its
-    ! projection on their span, by one solve of
-    !
-    !      [ I    N ] [ v ]   [ a_p ]
-    !      [ N^T  0 ] [ y ] = [ 0   ]
-    !-----------------------------------------------------------------!
-
-    function normal_part(set, p) result(v)
-
-      integer, intent(in)   :: set(:), p
-      real(dp), allocatable :: v(:)
-
-      real(dp), allocatable :: system(:,:), x(:)
-      integer               :: n, i
-
-      n = size(gradient)
-      allocate(system(n + size(set), n + size(set)), source=0.0_dp)
-      do i = 1, n
-         system(i, i) = 1.0_dp
-      end do
-      system(1:n, n + 1:) = transpose(a(set, :))
-      system(n + 1:, 1:n) = a(set, :)
-      x = linear_solution(system, [a(p, :), (0.0_dp, i = 1, size(set))])
-      v = x(1:n)
-
-    end function normal_part
-
-    !-----------------------------------------------------------------!
-    ! Returns the step and the multipliers of the active set with the
-    ! multiplier joining of p, by one solve of their equalities; and,
-    ! given z and r, the directions they move along as p joins
-    !
-    !      [ H    N ] [ d ]   [ -g - joining a_p ]
-    !      [ N^T  0 ] [ u ] = [ -c_N             ]
-    !
-    !      [ H    N ] [ z ]   [ a_p ]
-    !      [ N^T  0 ] [ r ] = [ 0   ]
-    !-----------------------------------------------------------------!
-
-    subroutine active_solution(set, p, joining, step, u, z, r)
-
-      integer              , intent(in)            :: set(:), p
-      real(dp)             , intent(in)            :: joining
-      real(dp), allocatable, intent(out)           :: step(:), u(:)
-      real(dp), allocatable, intent(out), optional :: z(:), r(:)
-
-      real(dp), allocatable :: system(:,:), x(:), right(:)
-      integer               :: n, i
-
-      n = size(gradient)
-      allocate(system(n + size(set), n + size(set)), source=0.0_dp)
-      system(1:n, 1:n)    = hessian
-      system(1:n, n + 1:) = transpose(a(set, :))
-      system(n + 1:, 1:n) = a(set, :)
-      right = -gradient
-      if (p > 0) right = right - joining * a(p, :)
-      x    = linear_solution(system, [right, -c(set)])
-      step = x(1:n)
-      u    = x(n + 1:)
-      if (present(z)) then
-         x = linear_solution(system, [a(p, :), (0.0_dp, i = 1, size(set))])
-         z = x(1:n)
-         r = x(n + 1:)
-      end if
-
-    end subroutine active_solution
-
-  end subroutine quadratic_step
-
-  !===================================================================!
-  ! Returns whether h + shift I is positive definite, the symmetric
-  ! part of h read: its factor by Cholesky exists
-  !===================================================================!
-
-  pure logical function positive_definite(h, shift)
-
-    real(dp), intent(in) :: h(:,:), shift
-
-    real(dp) :: l(size(h, 1), size(h, 1)), s
-    integer  :: i, j
-
-    l = 0.0_dp
-    positive_definite = .false.
-    do j = 1, size(h, 1)
-       s = h(j, j) + shift - sum(l(j, 1:j - 1)**2)
-       if (.not. s > 0.0_dp) return
-       l(j, j) = sqrt(s)
-       do i = j + 1, size(h, 1)
-          l(i, j) = ((h(i, j) + h(j, i)) / 2.0_dp - sum(l(i, 1:j - 1) * l(j, 1:j - 1))) / l(j, j)
-       end do
-    end do
-    positive_definite = .true.
-
-  end function positive_definite
-
-  !===================================================================!
   ! Updates b by the damped BFGS update of the step s and the change y
   ! of the gradient, Powell's: where s.y < s.b s / 5, y is replaced by
   ! theta y + (1 - theta) b s, theta = 0.8 s.b s / (s.b s - s.y), so
@@ -3066,25 +2844,6 @@ contains
          & + spread(r, 2, size(s)) * spread(r, 1, size(s)) / dot_product(s, r)
 
   end subroutine bfgs_update
-
-  !===================================================================!
-  ! Returns h + shift I
-  !===================================================================!
-
-  pure function shifted(h, shift) result(s)
-
-    real(dp), intent(in) :: h(:,:), shift
-    real(dp)             :: s(size(h, 1), size(h, 2))
-
-    integer :: i
-
-    s = h
-    if (shift == 0.0_dp) return
-    do i = 1, size(h, 1)
-       s(i, i) = s(i, i) + shift
-    end do
-
-  end function shifted
 
   !===================================================================!
   ! Returns the solution x of A x = b by elimination with partial

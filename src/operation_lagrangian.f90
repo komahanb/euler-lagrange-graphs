@@ -129,7 +129,6 @@ module operation_lagrangian
 
   interface joined_residual
      module procedure joined_discrete
-     module procedure joined_pieces
   end interface joined_residual
 
   interface joined_lagrangian
@@ -511,17 +510,6 @@ module operation_lagrangian
   type, extends(discrete_minimand) :: discrete_residual
   end type discrete_residual
 
-  ! The discrete residual of a finer tier, composing its coarser tier
-  ! and the maps between them:
-  !
-  !      R_II = discrete_residual(of=R_h, coarser=P_h, restrictions=[...], prolongations=[...])
-  !
-  ! and a coarser tier composed of its own, R_III of R_II of R_I, the
-  ! graded chain each march of R_III predicts its blocks along
-  interface discrete_residual
-     module procedure residual_composing
-  end interface discrete_residual
-
   !-------------------------------------------------------------------!
   ! Type that models the discrete Lagrangian: a Lagrangian discretized,
   ! whose minimization returns the states and their jets, the
@@ -568,12 +556,6 @@ module operation_lagrangian
   interface assembly
      module procedure assembly_of
   end interface assembly
-
-  ! The discrete Lagrangian of a finer tier, composing its coarser tier
-  ! and the maps between them, as the discrete residual composes its
-  interface discrete_lagrangian
-     module procedure lagrangian_composing
-  end interface discrete_lagrangian
 
 contains
 
@@ -825,12 +807,11 @@ contains
     if (allocated(laws % coarser)) then
        select type (coarser => laws % coarser)
        type is (continuous_residual)
-          allocate(image % coarser, source=residual_restricted(coarser, instants_matched(coarser, onto)))
+          call image % composes(residual_restricted(coarser, instants_matched(coarser, onto)), &
+               &                laws % restrictions, laws % prolongations)
        class default
           error stop 'operation_lagrangian: the coarser tier of a continuous residual is a continuous residual'
        end select
-       image % restrictions  = laws % restrictions
-       image % prolongations = laws % prolongations
     end if
 
   end function residual_restricted
@@ -842,7 +823,7 @@ contains
   ! prolongations of its fields the coarser does not name, none where
   ! absent. The coarser tier is discretized with it, on its instants
   ! and its chain; a coarser tier of a region or a design is stated
-  ! with its own points, at the discrete level (residual_composing).
+  ! with its own points, at the discrete level (composes).
   !===================================================================!
 
   function residual_composing_continuous(of, coarser, restrictions, prolongations) result(this)
@@ -901,59 +882,6 @@ contains
   end function instants_matched
 
   !===================================================================!
-  ! Returns a discrete residual composing its coarser tier: the
-  ! residual of, with the coarser minimand whose solution at each block
-  ! begins its own, the restrictions of the coarser's fields it does not
-  ! name, and the prolongations of its fields the coarser does not name,
-  ! none where absent. A march of the result is predicted by the
-  ! coarser tier, and by that tier's own coarser one, with no predictor
-  ! stated to its minimizer. Invalid input: a residual of an extension
-  ! of the discrete residual, whose components the result would drop.
-  !===================================================================!
-
-  function residual_composing(of, coarser, restrictions, prolongations) result(image)
-
-    class(discrete_residual), intent(in)           :: of
-    class(minimand)         , intent(in)           :: coarser
-    type(restriction)       , intent(in), optional :: restrictions(:)
-    type(prolongation)      , intent(in), optional :: prolongations(:)
-    type(discrete_residual)                        :: image
-
-    select type (of)
-    type is (discrete_residual)
-       image = of
-    class default
-       error stop 'operation_lagrangian: a discrete residual composes its coarser tier as a discrete residual'
-    end select
-    call image % composes(coarser, restrictions, prolongations)
-
-  end function residual_composing
-
-  !===================================================================!
-  ! Returns a discrete Lagrangian composing its coarser tier, as
-  ! residual_composing composes a residual's. Invalid input: a
-  ! Lagrangian of an extension of the discrete Lagrangian.
-  !===================================================================!
-
-  function lagrangian_composing(of, coarser, restrictions, prolongations) result(image)
-
-    class(discrete_lagrangian), intent(in)           :: of
-    class(minimand)           , intent(in)           :: coarser
-    type(restriction)         , intent(in), optional :: restrictions(:)
-    type(prolongation)        , intent(in), optional :: prolongations(:)
-    type(discrete_lagrangian)                        :: image
-
-    select type (of)
-    type is (discrete_lagrangian)
-       image = of
-    class default
-       error stop 'operation_lagrangian: a discrete Lagrangian composes its coarser tier as a discrete Lagrangian'
-    end select
-    call image % composes(coarser, restrictions, prolongations)
-
-  end function lagrangian_composing
-
-  !===================================================================!
   ! Returns the residual on each part of a partition of its manifold
   ! (manifold_partition), the restriction of each term: a law on the
   ! whole manifold is a law on each part; a condition on a face of time,
@@ -967,8 +895,8 @@ contains
   ! equation reads them on a part as it read them on the whole, the
   ! equation itself unchanged. At each cut the pullback of the later
   ! part makes the field continuous, and the join of the parts' images
-  ! balances its flux there (joined_pieces): the parts' rows add to the
-  ! whole's.
+  ! balances its flux there (joined_lagrangian_pieces): the parts' rows
+  ! add to the whole's.
   !
   !      R on B  ->  R_p on B_p,    sum over p of R_p = R
   !
@@ -1362,35 +1290,6 @@ contains
     call this % joined_checked()
 
   end function joined_discrete
-
-  !===================================================================!
-  ! Returns the join of the pieces of a residual on the parts of a
-  ! partition (residual_partition), each restricted onto the image of
-  ! its part (discrete_partition), which has the whole's scheme and method:
-  ! the assembly of the parts, whose rows the join adds at each cut
-  !
-  !      R_h = [R_1,h, ..., R_P,h],   R_p,h = restriction(R_p, onto=B_p,h)
-  !===================================================================!
-
-  function joined_pieces(pieces, images) result(this)
-
-    type(continuous_residual)      , intent(in)           :: pieces(:)
-    type(discrete_manifold)        , intent(in)           :: images(:)
-    type(discrete_residual)                               :: this
-
-    type(discrete_residual), allocatable :: parts(:)
-    integer                              :: p
-
-    if (size(pieces) /= size(images)) then
-       error stop 'operation_lagrangian: the pieces of a partition are discretized on one image each'
-    end if
-    allocate(parts(size(pieces)))
-    do p = 1, size(pieces)
-       parts(p) = restriction(pieces(p), onto=images(p))
-    end do
-    this = joined_discrete(parts)
-
-  end function joined_pieces
 
   !===================================================================!
   ! Adds a discretization to a join: a part of its own after the
