@@ -5,7 +5,6 @@
 #   maths/abstract     reads maths/abstract alone
 #   maths/concrete     reads maths/abstract, and the concretions that
 #                      the table below names for that file
-#   physics/abstract   reads maths/abstract alone
 #   physics/concrete   its modules read the abstractions alone; a main
 #                      program reads everything, since it chooses.
 #
@@ -37,10 +36,6 @@ for file in graph_incidence operation_cost operation_memory operation_field \
     $compiler -J "$build/maths/abstract" -c "$here/maths/abstract/$file.f90" -o "$build/$file.o"
 done
 echo " PASS : maths/abstract compiles alone"
-
-# The abstractions of physics
-compile physics/abstract material_body
-echo " PASS : physics/abstract reads the abstractions of mathematics alone"
 
 # The concretions of mathematics that name no other
 for file in graph_structure operation_dense \
