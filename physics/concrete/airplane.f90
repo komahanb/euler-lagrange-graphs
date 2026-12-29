@@ -103,17 +103,49 @@
 ! In the others all m are used and each side is computed. The fin has
 ! its mirror behind its root, so its m are odd.
 !
-! The tail is in the wake of the wing, whose downwash there is twice
-! that at the wing. The circulation is the one of the angle of each
-! section to this air:
+! The law of the circulation is that no air goes through the section at
+! three quarters of its chord. The air there is the stream, turned by
+! the vortices of the lines: those along a line, and those that leave it
+! aft where its circulation changes. By the law of Biot and Savart it
+! is turned by the following flow:
 !
-!      lift = pi chord cosine (angle - downwash).
+!      flow = integral over y of
+!                line flow lift + wake flow slope of lift.
 !
-! Here cosine is that of the sweep. The elevator turns the whole tail,
-! the ailerons turn the outer wing, one side up and the other down, and
-! the rudder adds half its angle to the fin. The l_m are numbers, and so
-! the law has one multiplier for each: it is stated times a sum of the
-! same sines, summed along the span.
+! Here y covers a line, and the line flow and the wake flow are formulas
+! of the two places. Far behind, a wake turns the air by twice the
+! downwash above. This part is taken out of the integral, and what
+! remains has no singular point. So the sweep, the chord and the
+! distance from the wing to the tail count by the places alone, with no
+! rule of their own.
+!
+! The wing and the fin meet their own flow, and the tail that of the
+! wing too. The flow of the tail at the wing is left out: it would take
+! 0.003 from the stability. The wake of the wing is taken in the plane
+! of the tail.
+!
+! The elevator turns the whole tail, the ailerons turn the outer wing,
+! one side up and the other down, and the rudder adds half its angle to
+! the fin. The l_m are numbers, and so the law has one multiplier for
+! each: it is stated times a sum of the same sines, summed along the
+! span.
+!
+! Without friction the air gives the fuselage no force, but it turns it:
+!
+!      moment = k integral of (flow along) (flow across) d volume.
+!
+! Here k is a difference of added masses, across less along, for an
+! ellipsoid of the same length and radius, by Lamb: 0.93. The flow of
+! the wing is a part of the flow across: it goes up ahead of the wing
+! and down behind it. Beside the wing no flow is assumed to go up. The
+! moment takes 0.11 from the stability of the plain airplane. In a
+! sideslip it turns the nose away from the wind, and the fin has to hold
+! it. The engines, through which air goes, have none here.
+!
+! The density of the air is that of the air at rest. By the rule of
+! Prandtl and Glauert its change would lower the drag by 0.13 per cent
+! at 150 m/s, the stability by 0.004 and the angle of attack by 6 per
+! cent. Shocks are left out, and at 230 m/s they can be on the wing.
 !
 ! The friction and the weight of the skin are those of the outer skin
 ! above, whose area and moments are numbers of the same solution, so a
@@ -130,6 +162,9 @@
 ! In a symmetric flight a second set of l_m is the change of the first
 ! with the angle of attack. It gives the stability: how far the lift of
 ! such a change acts behind the centre of the mass, over the mean chord.
+! The wing keeps its shape in this change. With that of its twist, which
+! the separate computation has, the stability would be larger by 0.009
+! for the plain airplane and by 0.023 for the one with the long wing.
 !
 ! The wing that bends is its own skin on ribs, clamped in the middle of
 ! the airplane. The ribs run along the flight and are square to the
@@ -169,7 +204,7 @@
 ! payload is in the body of the wing. The chord falls fast beside that
 ! body, so 12 sines are taken in place of 6. It is not stable: the lift
 ! of a change of the attack acts ahead of the centre of the mass, by
-! 0.05 of the mean chord.
+! 0.013 of the mean chord.
 !
 ! The least drag of the blended airplane is asked by ten numbers: the
 ! span, the sweep, the chord, the taper and the thickness of its wing,
@@ -181,13 +216,13 @@
 ! as deep, the stress and the lift coefficient at most those allowed,
 ! and each number has the bounds of the first library.
 !
-! The least drag is 52.22 kN, in place of 59.76 kN. Eight bounds are
+! The least drag is 50.86 kN, in place of 59.64 kN. Eight bounds are
 ! reached: those of the chord, the taper, the two thicknesses of the
 ! wing, the skin, the stability, the volume, and the rear edge of the
 ! pylon in the engine. The span and the sweep are inside their bounds,
-! and the drag changes little by them: at 28.5 m and a sweep of 0.8,
-! with the others at their best, it is 0.09 per cent larger. The largest
-! stress is 0.92 of the one allowed.
+! and the drag changes little by them: it is 0.1 per cent larger at a
+! span of 25.4 m and a sweep of 0.85, in place of 24.2 m and 1.02. The
+! largest stress is 0.92 of the one allowed.
 !
 ! Eleven questions are asked of the flight:
 !
@@ -213,12 +248,12 @@
 !
 ! In the turn the airplane is alike on both sides, so it is computed as
 ! a straight flight with a larger weight; the curve of its path is left
-! out. The drag is 2.6 times that of the sixth flight. The stress is 2.7
+! out. The drag is 2.6 times that of the sixth flight. The stress is 2.8
 ! times the one allowed: the skin of 6 mm is too thin for this turn.
 !
 ! Where the air is from the side, each half of the wing bends by itself.
-! With the air 5 degrees from port the tip to starboard goes up by 0.504
-! m, the other by 0.472 m.
+! With the air 5 degrees from port the tip to starboard goes up by 0.546
+! m, the other by 0.465 m.
 !
 ! After the first only some numbers are fields and the others are
 ! given, for the time. The least drag takes four stages. In the first
@@ -226,13 +261,13 @@
 ! place of all but the first of them: the span is given in the ninth,
 ! the span and the sweep in the eleventh. The third adds the drag, and
 ! in the last all numbers are free and the bounds are inequalities. The
-! ninth takes 7 steps and the eleventh 8.
+! ninth takes 6 steps and the eleventh 7.
 !
 ! The second stage has no drag, so all multipliers are zero and Newton
-! has the laws alone. With the drag in it the least drag of the plain
-! airplane with a chord of 8.5 m in place of 7.2 m does not end in 300
-! steps. This way it takes 11. With a payload of 55 t it takes 43, for
-! the span ends 2 m from its start.
+! has the laws alone. So the least drag of the plain airplane with a
+! chord of 8.5 m in place of 7.2 m takes 11 steps, and with a payload of
+! 55 t it takes 9. At 165 m/s it takes 45, for the span ends 2 m from
+! its start.
 !
 ! The first library asks for a stability of 0.05. With 0.2 the tail is
 ! still shorter than its chord. A lifting line is a rough model of so
@@ -260,7 +295,7 @@
 ! of 4.9 m2, since the skin turns fast at the front edge. On a basis of
 ! degree 6 it is 4.92.
 !
-! That of the flight takes the skin of these triangles and 50 sines
+! That of the flight takes the skin of these triangles and 30 sines
 ! whose law holds at as many places. For a wing that bends it cuts both
 ! skins of the wing in space into flat triangles, on the same ribs. With
 ! the few sines here the drag, the attack and the thrust are within 0.2
@@ -268,22 +303,28 @@
 ! factor, and each derivative within 1.2 per cent of the largest one of
 ! its part. The rise and the turn of the tip are within 1 part in 1,000
 ! where the shape is given. In the ninth flight each finds its own
-! shape: the span is within 0.3 per cent, the skin within 0.6 and the
-! rise within 0.4. The largest stress is within 1.3 per cent. It is
+! shape: the span is within 0.2 per cent, the skin within 0.5 and the
+! rise within 0.4. The largest stress is within 1.5 per cent. It is
 ! looked for at 16 places of the span and 19 around the section. With
 ! four times as many each way that of the blended wing is within 0.05
 ! per cent.
 !
+! Both computations of the flight have one row of vortices for each
+! surface, and assume no flow up between the edges of the wing. So a
+! third one takes the wing and the tail with many rows along the chord,
+! and the same fuselage. The stability is then 0.21 for the plain
+! airplane, in place of 0.20 here, and 0.13 for the swept one, in place
+! of 0.09, which is the largest difference.
+!
 ! That the ribs are square to the wing is assumed too. On vertical ribs
 ! the tip of the plain airplane turns 2 per cent more, and that of the
-! long wing 0.49 degrees in place of 0.31.
+! long wing 0.47 degrees in place of 0.30.
 !
-! It searches the eleventh shape by itself, by quadratic programs from
-! near the shape here, and ends within 1 mm of the span and of the
-! length and within 1 N of the drag. The sweep ends at 0.837 in place of
-! 0.839, since the drag hardly changes by it, and the elevator 3e-4
-! radians apart. So the rise and the turn of the tip differ by 0.4 per
-! cent there.
+! It searches the eleventh shape by itself, by quadratic programs from a
+! span of 27.0 m and a sweep of 0.84. It ends within 1 cm of the span,
+! within 1 mm of the length and within 1 N of the drag. The sweep ends
+! at 1.019 in place of 1.018, and the elevator 3e-4 radians apart. So
+! the rise and the turn of the tip differ by 0.4 per cent there.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -350,8 +391,8 @@ program airplane
   ! computation
   real(dp)                 , parameter           :: volume_body_reference(6, num_bodies)      = reshape([-0.5268103_dp, -8.7818032_dp, 1.0164700_dp, 8.6671715_dp, 318.5162547_dp, -0.9848718_dp, -0.2185897_dp, 0.0000000_dp, -0.7431169_dp, 5.4210954_dp, 45.8770057_dp, -0.0635340_dp], [6, num_bodies])                                                                                                                                                                                                                                                                                                                                                    ! in the order of body_numbers
   real(dp)                 , parameter           :: volume_surface_reference(9, num_surfaces) = reshape([0.0793092_dp, 7.0657706_dp, -2.4572029_dp, 3.3956204_dp, 12.6312310_dp, 61.4555284_dp, 0.4212869_dp, 0.0133328_dp, 227.0552835_dp, 0.3283185_dp, 1.5667451_dp, 0.5906019_dp, 1.0051111_dp, 2.4696760_dp, 6.6582991_dp, 0.2735308_dp, 0.5066898_dp, 27.6627413_dp, 0.1871228_dp, 1.8945469_dp, 0.0000000_dp, 1.1297875_dp, 2.0676332_dp, 8.4467484_dp, 0.1735043_dp, 0.0000000_dp, 35.2838058_dp, 0.1506495_dp, -0.3012990_dp, 0.1492875_dp, 0.0000000_dp, 0.5235110_dp, 1.0210259_dp, 0.0535621_dp, 0.1998973_dp, 5.5893072_dp], [9, num_surfaces])   ! in the order of surface_numbers
-  real(dp)                 , parameter           :: drag_body_reference(6, num_bodies)        = reshape([0.2577159_dp, -1.4879204_dp, -0.0948431_dp, 0.4087056_dp, 5.2203958_dp, -0.2374209_dp, -0.0607547_dp, 0.0_dp, -0.3081953_dp, 0.3098412_dp, 1.9085321_dp, -0.0402242_dp], [6, num_bodies])                                                                                                                                                                                                                                                                                                                                                             ! in kN and the units of each number
-  real(dp)                 , parameter           :: drag_surface_reference(9, num_surfaces)   = reshape([-0.4438285_dp, 0.9235461_dp, 0.0409201_dp, -0.6570817_dp, 1.1243241_dp, 6.2949559_dp, -2.9380914_dp, 3.2083032_dp, 0.1778073_dp, 0.1067278_dp, 0.5015911_dp, 0.1488442_dp, 0.3777354_dp, 0.5670833_dp, 1.9191272_dp, 0.1036992_dp, 0.3984196_dp, 0.0923023_dp, 0.0495774_dp, 0.3944332_dp, 0.0_dp, 0.3157783_dp, 0.3061493_dp, 1.6278268_dp, 0.0946479_dp, 0.0_dp, 0.0520189_dp, 0.0905748_dp, -0.1811584_dp, 0.0627833_dp, 0.0_dp, 0.1445989_dp, 0.2335022_dp, 0.0495017_dp, 0.0805003_dp, -0.3264883_dp], [9, num_surfaces])                        ! in the order of surface_numbers
+  real(dp)                 , parameter           :: drag_body_reference(6, num_bodies)        = reshape([0.1686412_dp, -1.4798088_dp, -0.0996097_dp, 0.3771815_dp, 5.3557775_dp, -0.2838682_dp, -0.0704113_dp, 0.0_dp, -0.3032488_dp, 0.3054331_dp, 1.9103300_dp, -0.0402160_dp], [6, num_bodies])                                                                                                                                                                                                                                                                                                                                                             ! in kN and the units of each number
+  real(dp)                 , parameter           :: drag_surface_reference(9, num_surfaces)   = reshape([-0.3355367_dp, 1.0389990_dp, 0.0479981_dp, -0.6410530_dp, 1.1266046_dp, 7.3171900_dp, -2.6693813_dp, 3.2631548_dp, 0.1767132_dp, 0.0992102_dp, 0.4947060_dp, 0.1462301_dp, 0.3656241_dp, 0.5579021_dp, 1.8916217_dp, 0.0897556_dp, 0.4181611_dp, 0.0909985_dp, 0.0478260_dp, 0.3891714_dp, 0.0_dp, 0.3108842_dp, 0.3015229_dp, 1.6026733_dp, 0.0894475_dp, 0.0_dp, 0.0511036_dp, 0.0902705_dp, -0.1805411_dp, 0.0626990_dp, 0.0_dp, 0.1442841_dp, 0.2329205_dp, 0.0492298_dp, 0.0803922_dp, -0.3260960_dp], [9, num_surfaces])                        ! in the order of surface_numbers
   real(dp)                 , parameter           :: skin_body_reference(6, num_bodies)        = reshape([-4.190065_dp, -40.901174_dp, -3.069567_dp, 6.395200_dp, 146.523219_dp, -6.295965_dp, -3.082117_dp, 0.000000_dp, -8.027646_dp, 8.132767_dp, 54.188839_dp, -1.135587_dp], [6, num_bodies])                                                                                                                                                                                                                                                                                                                                                              ! in the order of body_numbers
   real(dp)                 , parameter           :: skin_surface_reference(9, num_surfaces)   = reshape([0.656275_dp, 25.908416_dp, 1.837572_dp, 18.114449_dp, 33.866332_dp, 245.241339_dp, 7.653408_dp, 76.236309_dp, 4.870881_dp, 2.946503_dp, 13.230449_dp, 3.889471_dp, 11.026875_dp, 14.902085_dp, 50.396840_dp, 3.201033_dp, 9.011194_dp, 2.423451_dp, 1.153372_dp, 10.402230_dp, 0.000000_dp, 8.231553_dp, 7.997398_dp, 42.444260_dp, 1.939593_dp, 0.000000_dp, 1.339853_dp, 2.516030_dp, -5.032060_dp, 1.762309_dp, 0.000000_dp, 4.041808_dp, 6.516459_dp, 1.360402_dp, 2.259621_dp, -9.170963_dp], [9, num_surfaces])                                 ! in the order of surface_numbers
   type(continuous_manifold)                      :: x_line, y_line, design
@@ -397,7 +438,7 @@ program airplane
   class(manifold)  , allocatable, target :: omega, root_section, tip_section, root_edge, root_point
   class(field)     , allocatable         :: place, sine_place, attack, elevator, thrust, mass, mass_aft, mass_up, forward_change, upward_change, pitching_change
   class(field)     , allocatable         :: flow_aft, flow_up, weight_aft, weight_side, weight_up, skin_aft, skin_up, skin_area, skin_area_aft, skin_area_up, skin_thickness, skin_laws, skin_stress, skin_stress_port
-  class(field)     , allocatable         :: forward, sideways, upward, rolling, pitching, yawing, forward_slope, upward_slope, pitching_slope, circulation_laws
+  class(field)     , allocatable         :: forward, sideways, upward, rolling, pitching, yawing, forward_slope, upward_slope, pitching_slope, circulation_laws, flow_laws
   class(field)     , allocatable         :: drag, flight_laws, stability, mean_chord
   character(len=5) , parameter           :: halves(2)                         = [character(len=5) :: '', '_port']                                                                                                                                                                                                                                                                               ! of the airplane, at the end of the names of their fields
   integer                                :: first_stage                       = 4                                                                                                                                                                                                                                                                                                               ! of a question. Without free numbers it has the last one alone
@@ -405,7 +446,7 @@ program airplane
   integer                                :: question
   integer          , parameter           :: num_shape_numbers                 = 10                                                                                                                                                                                                                                                                                                              ! of the blended airplane, free in the last question
   character(len=17), parameter           :: shape_names(19)                   = [character(len=17) :: 'wing_span', 'wing_sweep', 'wing_chord', 'wing_taper', 'wing_thickness', 'wing_length', 'wing_width', 'wing_depth', 'skin_thickness', 'payload_place', 'fin_front', 'fin_root', 'fin_chord', 'pylon_front', 'pylon_root', 'pylon_span', 'pylon_chord', 'engine_front', 'engine_height']   ! these, and those that follow the wing
-  real(dp)         , parameter           :: shape_values(19)                  = [26.8_dp, 0.85_dp, 6.0_dp, 0.33_dp, 0.16_dp, 35.6_dp, 7.6_dp, 0.26_dp, 2.0_dp, 0.36_dp, 21.4_dp, 0.075_dp, 5.36_dp, 25.2_dp, 0.2_dp, 2.22_dp, 4.06_dp, 25.1_dp, 2.72_dp]                                                                                                                                        ! where Newton starts
+  real(dp)         , parameter           :: shape_values(19)                  = [24.2_dp, 1.02_dp, 6.0_dp, 0.33_dp, 0.16_dp, 35.6_dp, 7.7_dp, 0.26_dp, 2.0_dp, 0.38_dp, 21.8_dp, 0.074_dp, 5.39_dp, 25.3_dp, 0.2_dp, 2.22_dp, 4.06_dp, 25.2_dp, 2.72_dp]                                                                                                                                        ! where Newton starts
   real(dp)         , parameter           :: least_values(num_shape_numbers)   = [0.0_dp, 0.7_dp, 6.0_dp, 0.33_dp, 0.08_dp, 0.0_dp, 0.0_dp, 0.0_dp, 2.0_dp, 0.2_dp]                                                                                                                                                                                                                              ! allowed of each, 0 where there is none
   real(dp)         , parameter           :: largest_values(num_shape_numbers) = [31.8_dp, 0.0_dp, 0.0_dp, 1.0_dp, 0.16_dp, 0.0_dp, 0.0_dp, 0.26_dp, 0.0_dp, 0.7_dp]                                                                                                                                                                                                                             ! the same
   character(len=17)                      :: free_numbers(19)                  = ''                                                                                                                                                                                                                                                                                                              ! the names of the numbers that are free
@@ -466,24 +507,24 @@ program airplane
 
   ! The references of the flights: the drag, the balance, and the
   ! derivatives of the drag or the shape
-  flight_reference(:, 1)  = [34.72093042_dp, 0.08543936_dp, -0.03247858_dp, 1.72089118_dp, 0.0_dp, 0.0_dp, 0.0_dp, -0.44407283_dp, 0.10672451_dp, -0.65711172_dp, 0.37767258_dp, 0.31579049_dp, 0.75877174_dp]
-  flight_reference(:, 2)  = [34.87324889_dp, 0.08611367_dp, -0.03260575_dp, 1.73514359_dp, -0.00597535_dp, 0.04012188_dp, -0.17079953_dp, -0.45668692_dp, 0.10687112_dp, -0.6627062_dp, 0.38528136_dp, 0.31648952_dp, 0.76501495_dp]
-  flight_reference(:, 3)  = [34.78827878_dp, 0.08541514_dp, -0.03241744_dp, 1.72422563_dp, -0.02219947_dp, 0.00441678_dp, 0.02971466_dp, -0.44529524_dp, 0.10732155_dp, -0.65999283_dp, 0.37939694_dp, 0.29483208_dp, 0.76266765_dp]
-  flight_reference(:, 4)  = [34.18944487_dp, 0.08549202_dp, -0.0349045_dp, 1.69455654_dp, -0.02313941_dp, 0.00348886_dp, 0.05_dp, 11.4_dp, 30.2_dp, 17.0_dp, 6.2_dp, 4.81225302_dp, 6.0_dp]
-  flight_reference(:, 5)  = [33.23757356_dp, 0.08888419_dp, -0.07576402_dp, 1.64786678_dp, 0.0_dp, 0.0_dp, 0.0_dp, 12.10815059_dp, 30.2_dp, 17.0_dp, 2.66061336_dp, 7.0_dp, 6.0_dp]
-  flight_reference(:, 6)  = [35.0929518_dp, 0.0950289168_dp, -0.0339408685_dp, 1.74083968_dp, 0.0_dp, 0.0_dp, 0.0_dp, -0.636144728_dp, 0.103847874_dp, -0.625406289_dp, 0.350863966_dp, 0.326477301_dp, 0.721124839_dp]
-  flight_reference(:, 7)  = [90.8604638_dp, 0.238649795_dp, -0.0828422125_dp, 4.61781415_dp, 0.0_dp, 0.0_dp, 0.0_dp, -4.2114115_dp, 0.166542467_dp, -6.54318644_dp, 0.405684377_dp, 0.719566352_dp, 4.37847347_dp]
-  flight_reference(:, 8)  = [35.2481243_dp, 0.0957154426_dp, -0.0340516637_dp, 1.75533164_dp, -0.00572528779_dp, 0.0410252546_dp, -0.171396839_dp, -0.648144634_dp, 0.103926216_dp, -0.630154877_dp, 0.357918954_dp, 0.32724349_dp, 0.726923248_dp]
-  flight_reference(:, 9)  = [35.4436889_dp, 0.091042146_dp, -0.0407972642_dp, 1.75758459_dp, 0.0_dp, 0.0_dp, 0.0_dp, 11.4_dp, 30.2_dp, 19.3704636_dp, 6.2_dp, 7.0_dp, 8.2238058_dp]
-  flight_reference(:, 10) = [59.76353974_dp, 0.02489797_dp, 0.03879882_dp, 2.95220091_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.816249_dp, 2.0727962_dp, 0.636525_dp, 2.6855416_dp, 14.2060718_dp, 0.6069266_dp]
-  flight_reference(:, 11) = [52.21765725_dp, 0.03211197_dp, 0.01766179_dp, 2.57997983_dp, 0.0_dp, 0.0_dp, 0.0_dp, 26.963013_dp, 6.0_dp, 35.622503_dp, 7.635421_dp, 0.26_dp, 2.0_dp]
-  tip_reference(:, 1, 6)  = [0.489409028_dp, -0.0192401406_dp, 1.1292_dp]
-  tip_reference(:, 1, 7)  = [1.18801643_dp, -0.0467043219_dp, 2.73272277_dp]
-  tip_reference(:, 1, 8)  = [0.504427496_dp, -0.0199898113_dp, 1.13034522_dp]
-  tip_reference(:, 2, 8)  = [0.471979699_dp, -0.0183831787_dp, 1.11976346_dp]
-  tip_reference(:, 1, 9)  = [0.568998028_dp, -0.01927417_dp, 1.0_dp]
-  tip_reference(:, 1, 10) = [0.38221438_dp, -0.00919914_dp, 0.47304734_dp]
-  tip_reference(:, 1, 11) = [0.84753065_dp, -0.03233078_dp, 0.93015157_dp]
+  flight_reference(:, 1)  = [34.56009668_dp, 0.08590586_dp, -0.02846252_dp, 1.71298833_dp, 0.0_dp, 0.0_dp, 0.0_dp, -0.3355367_dp, 0.09921022_dp, -0.64105296_dp, 0.36562407_dp, 0.31088422_dp, 0.74188263_dp]
+  flight_reference(:, 2)  = [35.10256901_dp, 0.08651451_dp, -0.03039544_dp, 1.74661415_dp, -0.06316796_dp, 0.05487288_dp, -0.08836151_dp, -0.30742262_dp, 0.10178988_dp, -0.63105542_dp, 0.3808694_dp, 0.14953417_dp, 0.748323_dp]
+  flight_reference(:, 3)  = [34.62631834_dp, 0.08588184_dp, -0.02840035_dp, 1.71626708_dp, -0.02203735_dp, 0.00481119_dp, 0.03150538_dp, -0.33636397_dp, 0.0997754_dp, -0.6438871_dp, 0.3672779_dp, 0.2902042_dp, 0.74566268_dp]
+  flight_reference(:, 4)  = [34.13089722_dp, 0.08594789_dp, -0.0305813_dp, 1.69172096_dp, -0.02284_dp, 0.00395826_dp, 0.05_dp, 11.4_dp, 30.2_dp, 17.0_dp, 6.2_dp, 5.19646154_dp, 6.0_dp]
+  flight_reference(:, 5)  = [33.34085721_dp, 0.09099437_dp, -0.08297623_dp, 1.65330201_dp, 0.0_dp, 0.0_dp, 0.0_dp, 12.49890062_dp, 30.2_dp, 17.0_dp, 3.12451165_dp, 7.0_dp, 6.0_dp]
+  flight_reference(:, 6)  = [34.8225064_dp, 0.0954263859_dp, -0.0295845078_dp, 1.7274894_dp, 0.0_dp, 0.0_dp, 0.0_dp, -0.515561372_dp, 0.0918978264_dp, -0.629067372_dp, 0.337870816_dp, 0.321057575_dp, 0.717484379_dp]
+  flight_reference(:, 7)  = [89.5228044_dp, 0.238479068_dp, -0.0657020383_dp, 4.54964122_dp, 0.0_dp, 0.0_dp, 0.0_dp, -3.62791026_dp, 0.0662657841_dp, -6.58495706_dp, 0.244103015_dp, 0.695899511_dp, 4.36281064_dp]
+  flight_reference(:, 8)  = [35.3444526_dp, 0.0960231264_dp, -0.0315102213_dp, 1.76018081_dp, -0.0628054831_dp, 0.0579478797_dp, -0.0887302104_dp, -0.488365964_dp, 0.095401281_dp, -0.622582896_dp, 0.356203654_dp, 0.160497536_dp, 0.726551749_dp]
+  flight_reference(:, 9)  = [35.3156807_dp, 0.0920040016_dp, -0.0361595214_dp, 1.75139152_dp, 0.0_dp, 0.0_dp, 0.0_dp, 11.4_dp, 30.2_dp, 19.164806_dp, 6.2_dp, 7.0_dp, 8.34058531_dp]
+  flight_reference(:, 10) = [59.6407736_dp, 0.02808548_dp, 0.01857006_dp, 2.94638536_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.8099217_dp, 2.07918_dp, 0.64329_dp, 2.7111209_dp, 14.1727916_dp, 0.5914292_dp]
+  flight_reference(:, 11) = [50.85593923_dp, 0.03812864_dp, -0.00390912_dp, 2.51323103_dp, 0.0_dp, 0.0_dp, 0.0_dp, 24.236707_dp, 6.0_dp, 35.555852_dp, 7.710879_dp, 0.26_dp, 2.0_dp]
+  tip_reference(:, 1, 6)  = [0.507254984_dp, -0.0199583736_dp, 1.14776544_dp]
+  tip_reference(:, 1, 7)  = [1.22486366_dp, -0.0481855797_dp, 2.76658663_dp]
+  tip_reference(:, 1, 8)  = [0.545225134_dp, -0.021685458_dp, 1.1935879_dp]
+  tip_reference(:, 2, 8)  = [0.464402129_dp, -0.0180236315_dp, 1.09110142_dp]
+  tip_reference(:, 1, 9)  = [0.568306807_dp, -0.0195073749_dp, 1.0_dp]
+  tip_reference(:, 1, 10) = [0.36366154_dp, -0.008573_dp, 0.45549032_dp]
+  tip_reference(:, 1, 11) = [0.68133237_dp, -0.03162857_dp, 0.93667882_dp]
 
   ! What is allowed of each: of the drag, the attack, the thrust and the
   ! shape a part, of the other angles and of the derivatives a value,
@@ -1981,7 +2022,7 @@ contains
 
        if (allocated(problem)) deallocate(problem)
 
-       problem = integral(flight_laws, omega) + integral(skin_laws, square) + aircraft
+       problem = integral(flight_laws, omega) + integral(skin_laws + flow_laws, square) + aircraft
 
        ! Where numbers are free the drag is in N. Its slope by them is
        ! small, and is weighed against laws whose numbers reach 30,000
@@ -2002,7 +2043,7 @@ contains
        call send_least()
     end if outcomes
 
-    deallocate(flight_laws, drag, stability)
+    deallocate(flight_laws, flow_laws, drag, stability)
 
   end subroutine ask_question
 
@@ -2027,19 +2068,19 @@ contains
     case (4)
 
        free_numbers(1) = 'fin_span'
-       start_values(1) = 5.0_dp
+       start_values(1) = 5.2_dp
        first_stage     = 3
 
     case (5)
 
        free_numbers(:4) = [character(len=17) :: 'tail_span', 'wing_front', 'engine_front', 'pylon_front']
-       start_values(:4) = [2.7_dp, 12.0_dp, 11.8_dp, 12.2_dp]
+       start_values(:4) = [3.1_dp, 12.5_dp, 12.3_dp, 12.7_dp]
        first_stage      = 3
 
     case (9)
 
        free_numbers(:2) = [character(len=17) :: 'wing_span', 'skin_thickness']
-       start_values(:2) = [19.3_dp, 8.2_dp]
+       start_values(:2) = [19.2_dp, 8.4_dp]
        first_stage      = 1
 
     case (11)
@@ -2197,6 +2238,8 @@ contains
 
     end do surfaces
 
+    if (has_body(1)) call add_fuselage()
+
     drag = 1.0e-3_dp * pressure * thrust * flow_aft
 
     ! The laws of the flight, those of the circulation first
@@ -2256,55 +2299,30 @@ contains
   impure subroutine add_lift(item, side)
 
     integer         , intent(in)  :: item
-    real(dp)        , intent(in)  :: side                                                                                                           ! 1 to starboard, -1 to port
-    character(len=:), allocatable :: name                                                                                                           ! of the surface
-    character(len=:), allocatable :: label                                                                                                          ! of its sines
-    integer                       :: largest, step                                                                                                  ! of the sines
-    class(field)    , allocatable :: span, distance, front, level, local_chord, thickness, front_slope, level_slope, chord_slope, thickness_slope   ! of each section
-    class(field)    , allocatable :: aft, lateral, up                                                                                               ! the place of its quarter point
-    class(field)    , allocatable :: line_aft, line_side, line_up                                                                                   ! the direction of the span
-    class(field)    , allocatable :: normal_side, normal_up                                                                                         ! and that of the lift
-    class(field)    , allocatable :: slope, incline, wing_span, angle, resistance, wake, measure
-    class(field)    , allocatable :: air, weight                                                                                                    ! the load on the wing
-    character(len=:), allocatable :: half                                                                                                           ! of the airplane, '_port' or blank
-    class(field)    , allocatable :: lift, lift_change, downwash, downwash_change, air_side, air_up, force_aft, force_side, force_up
+    real(dp)        , intent(in)  :: side                                                    ! 1 to starboard, -1 to port
+    class(field)    , allocatable :: span, chord                                             ! of the surface, and of each section
+    class(field)    , allocatable :: aft, lateral, up                                        ! the place of its quarter point
+    class(field)    , allocatable :: line_aft, line_side, line_up                            ! the direction of the span
+    class(field)    , allocatable :: normal_side, normal_up                                  ! and that of the lift
+    class(field)    , allocatable :: slope, incline, angle, measure
+    class(field)    , allocatable :: air, weight                                             ! the load on the wing
+    character(len=:), allocatable :: half                                                    ! of the airplane, '_port' or blank
+    class(field)    , allocatable :: lift, downwash, own_downwash, flow                      ! of the circulation
+    class(field)    , allocatable :: lift_change, downwash_change, own_change, flow_change   ! their change with the attack
+    class(field)    , allocatable :: air_side, air_up, force_aft, force_side, force_up
 
-    name     = trim(surfaces(item))
-    span     = shape_number(name // '_span')
-    distance = span * place
-
-    call state_section(item, distance, front, level, local_chord, thickness, front_slope, level_slope, chord_slope, thickness_slope)
-
-    slope   = front_slope + 0.25_dp * chord_slope
-    incline = root(1.0_dp + level_slope ** 2)
-    aft     = front + 0.25_dp * local_chord
-
-    ! The fin runs up, and its lift is to the side
-    directions: if (is_upright(item)) then
-
-       line_aft  = -1.0_dp * slope
-       line_side = -side * level_slope
-       line_up   = -1.0_dp * place ** 0
-       lateral   = side * level
-       up        = shape_number(name // '_root') + distance
-
-    else
-
-       line_aft  = side * slope
-       line_side = place ** 0
-       line_up   = side * level_slope
-       lateral   = side * (shape_number(name // '_root') + distance)
-       up        = 1.0_dp * level
-
-    end if directions
+    call state_line(item, side, 1.0_dp, place, span, chord, aft, lateral, up, line_aft, line_side, line_up, slope, incline)
 
     ! The lift is across the line, in the plane across the flight
     normal_side = -1.0_dp * line_up / incline
     normal_up   = line_side / incline
 
-    ! The circulation, its downwash, and the angle to the air
-    call state_circulation(item, side, label, largest, step, lift, downwash)
-    angle = normal_up * flow_up + normal_side * sin(sideslip(question))
+    ! The circulation, the downwash of its own wake, and the angle to
+    ! the air
+    lift         = circulation(item, side, 'lift', quarter_turn * x)
+    own_downwash = wake_downwash(item, side, 'lift', place)
+    downwash     = 1.0_dp * own_downwash
+    angle        = normal_up * flow_up + normal_side * sin(sideslip(question))
 
     ! The controls, and the wake of the wing at the tail
     controls: select case (item)
@@ -2330,18 +2348,18 @@ contains
 
     case (2)
 
-       wing_span = shape_number('wing_span')
-       wake      = side * span / wing_span * place
+       ! The tail is far behind the wing, and has its own wake too
        call angle % add(elevator)
-       call downwash % add(series('wing_lift_', 1, wake, largest, step) / (2.0_dp * wing_span))
+       call downwash % add(2.0_dp * wake_downwash(1, side, 'lift', span / shape_number('wing_span') * place))
 
     case (3)
        if (.not. is_symmetric(question)) call angle % add(0.5_dp * design % field('rudder'))
     end select controls
 
-    ! The circulation is that of the angle of the section to the air
-    resistance = root(slope ** 2 + incline ** 2) / (2 * quarter_turn * incline * local_chord)
-    call collect(circulation_laws, sine_place ** 2 * series(label // '_lambda_', 0, side * place, largest, step) * (resistance * lift + downwash - angle))
+    ! At three quarters of the chord no air goes through the section
+    call add_flows(item, side, aft + 0.5_dp * chord, lateral, up, normal_side, normal_up, flow, flow_change)
+    call collect(circulation_laws, sine_place * circulation(item, side, 'lambda', quarter_turn * x) * (own_downwash + downwash - angle))
+    call collect(flow_laws, -1.0_dp * sine_place * circulation(item, side, 'lambda', quarter_turn * x) * flow)
 
     ! The force, across the air and the line
     measure   = merge(2, 1, is_symmetric(question)) * quarter_turn * span * sine_place
@@ -2357,15 +2375,17 @@ contains
     planes: if (is_symmetric(question)) then
 
        ! The mean chord of the wing
-       if (item == 1) call circulation_laws % add(design % field('nu_mean_chord') * (mean_chord - quarter_turn * sine_place * local_chord))
+       if (item == 1) call circulation_laws % add(design % field('nu_mean_chord') * (mean_chord - quarter_turn * sine_place * chord))
 
        ! The change of the forces with the angle of attack
-       lift_change     = sine_place * series(label // '_change_', 0, place, largest, step)
-       downwash_change = series(label // '_change_', 1, place, largest, step) / (4.0_dp * span)
+       lift_change     = circulation(item, side, 'change', quarter_turn * x)
+       own_change      = wake_downwash(item, side, 'change', place)
+       downwash_change = 1.0_dp * own_change
 
-       if (item == 2) call downwash_change % add(series('wing_change_', 1, wake, largest, step) / (2.0_dp * wing_span))
+       if (item == 2) call downwash_change % add(2.0_dp * wake_downwash(1, side, 'change', span / shape_number('wing_span') * place))
 
-       call circulation_laws % add(sine_place ** 2 * series(label // '_mu_', 0, place, largest, step) * (resistance * lift_change + downwash_change - normal_up * flow_aft))
+       call collect(circulation_laws, sine_place * circulation(item, side, 'mu', quarter_turn * x) * (own_change + downwash_change - normal_up * flow_aft))
+       call collect(flow_laws, -1.0_dp * sine_place * circulation(item, side, 'mu', quarter_turn * x) * flow_change)
 
        deallocate(force_aft, force_up)
        force_aft = measure * (lift_change * (line_up * air_side - line_side * air_up) - lift * (line_up * normal_side * downwash_change + line_side * (flow_aft - normal_up * downwash_change)))
@@ -2388,31 +2408,260 @@ contains
   end subroutine add_lift
 
   !=====================================================================!
-  ! States the circulation along one side of a surface, over the speed,
-  ! and the downwash of its own wake there.
+  ! States the line of one side of a surface at a quarter of the chord:
+  ! its points and its direction for a unit of the span. A fin runs up,
+  ! and has its mirror behind its root.
   !=====================================================================!
 
-  impure subroutine state_circulation(item, side, label, largest, step, lift, downwash)
+  impure subroutine state_line(item, side, mirror, line_place, span, chord, aft, lateral, up, line_aft, line_side, line_up, slope, incline)
 
-    integer         , intent(in)               :: item            ! the surface
-    real(dp)        , intent(in)               :: side            ! 1 to starboard, -1 to port
-    character(len=:), allocatable, intent(out) :: label           ! of the sines
-    integer         , intent(out)              :: largest, step   ! of the sines
-    class(field)    , allocatable, intent(out) :: lift, downwash
+    integer         , intent(in)               :: item
+    real(dp)        , intent(in)               :: side                           ! 1 to starboard, -1 to port
+    real(dp)        , intent(in)               :: mirror                         ! 1 for a fin, -1 for its mirror
+    class(field)    , intent(in)               :: line_place
+    class(field)    , allocatable, intent(out) :: span, chord, aft, lateral, up
+    class(field)    , allocatable, intent(out) :: line_aft, line_side, line_up   ! the direction
+    class(field)    , allocatable, intent(out) :: slope, incline                 ! how far aft the line runs, and its length across the flight
+    class(field)    , allocatable              :: front, level, thickness, front_slope, level_slope, chord_slope, thickness_slope
+    character(len=:), allocatable              :: name
 
-    ! The two sides of a wing are one line. Two fins are two lines, and
-    ! each has sines of its own
-    label = trim(surfaces(item))
+    name = trim(surfaces(item))
+    span = shape_number(name // '_span')
 
-    if (is_upright(item) .and. side < 0.0_dp) label = label // '_port'
+    call state_section(item, span * line_place, front, level, chord, thickness, front_slope, level_slope, chord_slope, thickness_slope)
 
-    largest = merge(23, 11, is_blended)
-    step    = merge(2, 1, is_symmetric(question) .or. item == 3)
+    slope   = front_slope + 0.25_dp * chord_slope
+    incline = root(1.0_dp + level_slope ** 2)
+    aft     = front + 0.25_dp * chord
 
-    lift     = sine_place * series(label // '_lift_', 0, side * place, largest, step)
-    downwash = series(label // '_lift_', 1, side * place, largest, step) / (4.0_dp * shape_number(trim(surfaces(item)) // '_span'))
+    directions: if (is_upright(item)) then
 
-  end subroutine state_circulation
+       line_aft  = -mirror * slope
+       line_side = -mirror * side * level_slope
+       line_up   = -1.0_dp * line_place ** 0
+       lateral   = side * level
+       up        = shape_number(name // '_root') + mirror * span * line_place
+
+    else
+
+       line_aft  = side * slope
+       line_side = line_place ** 0
+       line_up   = side * level_slope
+       lateral   = side * (shape_number(name // '_root') + span * line_place)
+       up        = 1.0_dp * level
+
+    end if directions
+
+  end subroutine state_line
+
+  !=====================================================================!
+  ! Adds the flow across a surface at its points by the lines that it
+  ! meets: its own, and at the tail that of the wing too. The half of
+  ! its own line that has the points is cut there, since the nearest
+  ! vortices count the most.
+  !=====================================================================!
+
+  impure subroutine add_flows(item, side, aft, lateral, up, normal_side, normal_up, flow, flow_change)
+
+    integer     , intent(in)                 :: item
+    real(dp)    , intent(in)                 :: side                     ! 1 to starboard, -1 to port
+    class(field), intent(in)                 :: aft, lateral, up         ! the points
+    class(field), intent(in)                 :: normal_side, normal_up   ! across the surface there
+    class(field), allocatable, intent(inout) :: flow, flow_change
+
+    ! From the tip to the point, from there to the root, and the other
+    ! half, which is the mirror of a fin
+    call add_flow(item, side, 1.0_dp, 0.0_dp * x, x, .true., aft, lateral, up, normal_side, normal_up, flow, flow_change)
+    call add_flow(item, side, 1.0_dp, x, x ** 0, .true., aft, lateral, up, normal_side, normal_up, flow, flow_change)
+    call add_flow(item, merge(side, -side, is_upright(item)), -1.0_dp, 0.0_dp * x, x ** 0, .true., aft, lateral, up, normal_side, normal_up, flow, flow_change)
+
+    ! Both halves of the wing, at the tail
+    tail: if (item == 2) then
+
+       call add_flow(1, 1.0_dp, 1.0_dp, 0.0_dp * x, x ** 0, .true., aft, lateral, up, normal_side, normal_up, flow, flow_change)
+       call add_flow(1, -1.0_dp, 1.0_dp, 0.0_dp * x, x ** 0, .true., aft, lateral, up, normal_side, normal_up, flow, flow_change)
+
+    end if tail
+
+  end subroutine add_flows
+
+  !=====================================================================!
+  ! Adds the flow at some points, across the direction given, by the
+  ! vortices of a part of one line: those along it, and those that leave
+  ! it aft where the circulation changes. Behind the line the wake far
+  ! behind is left out, for it is known: what remains has no singular
+  ! point.
+  !=====================================================================!
+
+  impure subroutine add_flow(item, side, mirror, first, last, is_aft, aft, lateral, up, normal_side, normal_up, flow, flow_change)
+
+    integer     , intent(in)                 :: item                     ! the surface of the line
+    real(dp)    , intent(in)                 :: side                     ! 1 to starboard, -1 to port
+    real(dp)    , intent(in)                 :: mirror                   ! 1 for a fin, -1 for its mirror
+    class(field), intent(in)                 :: first, last              ! angles of the part, over a quarter turn
+    logical     , intent(in)                 :: is_aft                   ! whether the points are aft of the line
+    class(field), intent(in)                 :: aft, lateral, up         ! the points
+    class(field), intent(in)                 :: normal_side, normal_up   ! the direction
+    class(field), allocatable, intent(inout) :: flow, flow_change
+    class(field), allocatable                :: angle, span, chord, slope, incline
+    class(field), allocatable                :: vortex_aft, vortex_side, vortex_up, line_aft, line_side, line_up
+    class(field), allocatable                :: apart_aft, apart_side, apart_up, distance, line_flow, wake_flow, strength
+    real(dp)                                 :: sense                    ! 1 behind the line, -1 ahead of it
+    real(dp)                                 :: orientation              ! 1 where the line runs with the place, -1 against it
+
+    angle       = quarter_turn * (first + (last - first) * y)
+    sense       = merge(1.0_dp, -1.0_dp, is_aft)
+    orientation = merge(-mirror, side, is_upright(item))
+
+    call state_line(item, side, mirror, cosine(angle), span, chord, vortex_aft, vortex_side, vortex_up, line_aft, line_side, line_up, slope, incline)
+
+    ! From the vortex to the point
+    apart_aft  = aft - vortex_aft
+    apart_side = lateral - vortex_side
+    apart_up   = up - vortex_up
+    distance   = root(apart_aft ** 2 + apart_side ** 2 + apart_up ** 2)
+
+    ! The law of Biot and Savart, for a unit of the circulation and for
+    ! a unit of its change
+    line_flow = quarter_turn * (last - first) * span * sine(angle) / (8 * quarter_turn * distance ** 3) &
+         &   * (normal_side * (line_up * apart_aft - line_aft * apart_up) + normal_up * (line_aft * apart_side - line_side * apart_aft))
+    wake_flow = -sense * orientation / (8 * quarter_turn) * (normal_up * apart_side - normal_side * apart_up) / (distance * (distance + sense * apart_aft))
+
+    strength = circulation(item, side, 'lift', angle)
+    call collect(flow, line_flow * strength + wake_flow * strength % derivative(y))
+
+    changes: if (is_symmetric(question)) then
+
+       deallocate(strength)
+       strength = circulation(item, side, 'change', angle)
+       call collect(flow_change, line_flow * strength + wake_flow * strength % derivative(y))
+
+    end if changes
+
+  end subroutine add_flow
+
+  !=====================================================================!
+  ! Adds the moments by which the air turns the fuselage. Without
+  ! friction the air gives a closed body no force, but it turns a long
+  ! one across the flow. Each slice of it gives the flow along times
+  ! the flow across, times its volume and the added mass of an ellipsoid
+  ! of this length and radius. Between the two edges of the wing no flow
+  ! is assumed to go up across the fuselage.
+  !=====================================================================!
+
+  impure subroutine add_fuselage()
+
+    class(field), allocatable :: length, eccentricity, front, rear, logarithms, along, across, added_mass
+
+    ! The added masses of the ellipsoid along itself and across, over
+    ! the mass of the air in its place, by Lamb
+    length       = shape_number('fuselage_length')
+    eccentricity = root(1.0_dp - (2.0_dp * shape_number('fuselage_radius') / length) ** 2)
+    logarithms   = logarithm((1.0_dp + eccentricity) / (1.0_dp - eccentricity))
+    along        = 2.0_dp * (1.0_dp - eccentricity ** 2) / eccentricity ** 3 * (0.5_dp * logarithms - eccentricity)
+    across       = 1.0_dp / eccentricity ** 2 - (1.0_dp - eccentricity ** 2) / (2.0_dp * eccentricity ** 3) * logarithms
+    added_mass   = across / (2.0_dp - across) - along / (2.0_dp - along)
+
+    ! The two edges of the wing in the middle of the airplane
+    front = (shape_number('wing_front') - shape_number('fuselage_front')) / length
+    rear  = front + shape_number('wing_chord') / length
+
+    call add_fuselage_part(0.0_dp * x, front, added_mass, is_aft = .false., has_wing = .false.)
+
+    if (.not. is_symmetric(question)) call add_fuselage_part(front, rear, added_mass, is_aft = .false., has_wing = .true.)
+
+    call add_fuselage_part(rear, x ** 0, added_mass, is_aft = .true., has_wing = .false.)
+
+  end subroutine add_fuselage
+
+  !=====================================================================!
+  ! Adds the moments of the air on a part of the fuselage.
+  !=====================================================================!
+
+  impure subroutine add_fuselage_part(first, last, added_mass, is_aft, has_wing)
+
+    class(field), intent(in)  :: first, last   ! the stations of its ends, over the length
+    class(field), intent(in)  :: added_mass    ! across less along, over the mass of the air in the place of the body
+    logical     , intent(in)  :: is_aft        ! whether it is aft of the wing
+    logical     , intent(in)  :: has_wing      ! whether the wing is beside it
+    class(field), allocatable :: station, length, rise, profile, profile_slope, moment, slope, across, aft, lateral, up, flow, flow_change
+
+    station = first + (last - first) * x
+    length  = shape_number('fuselage_length')
+    rise    = shape_number('fuselage_rise')
+
+    call state_profile(1, station, profile, profile_slope)
+
+    ! The moment of a slice, over the flow along and the flow across
+    moment = added_mass * half_turn * shape_number('fuselage_radius') ** 2 * profile * length * (last - first)
+
+    if (.not. is_symmetric(question)) call yawing % add(-sin(sideslip(question)) * moment * flow_aft)
+    if (has_wing) return
+
+    ! The flow across the axis, which rises
+    slope  = 6.0_dp * rise * station ** 5 / length
+    across = flow_up - slope * flow_aft
+
+    if (is_aft) call across % add(-2.0_dp * wake_downwash(1, 1.0_dp, 'lift', 0.0_dp * x))
+
+    call pitching % add(moment * flow_aft * across)
+
+    ! The flow of both halves of the wing at the axis
+    aft     = shape_number('fuselage_front') + length * station
+    lateral = shape_number('fuselage_side') * x ** 0
+    up      = shape_number('fuselage_height') + rise * station ** 6
+    call add_flow(1, 1.0_dp, 1.0_dp, 0.0_dp * x, x ** 0, is_aft, aft, lateral, up, 0.0_dp * x, x ** 0, flow, flow_change)
+    call add_flow(1, -1.0_dp, 1.0_dp, 0.0_dp * x, x ** 0, is_aft, aft, lateral, up, 0.0_dp * x, x ** 0, flow, flow_change)
+
+    call flow_laws % add(design % field('nu_pitching') * moment * flow_aft * flow)
+
+    ! Their change with the angle of attack
+    changes: if (is_symmetric(question)) then
+
+       call pitching_slope % add(moment * (flow_aft * (flow_aft + slope * flow_up) - flow_up * across))
+
+       if (is_aft) call pitching_slope % add(-2.0_dp * moment * flow_aft * wake_downwash(1, 1.0_dp, 'change', 0.0_dp * x))
+
+       call flow_laws % add(design % field('mu_pitching') * moment * (flow_up * flow - flow_aft * flow_change))
+
+    end if changes
+
+  end subroutine add_fuselage_part
+
+  !=====================================================================!
+  ! The circulation along one side of a surface, over the speed, at an
+  ! angle whose cosine is the place. Its change with the attack and its
+  ! multipliers are sums of the same sines.
+  !=====================================================================!
+
+  impure function circulation(item, side, name, angle) result(strength)
+
+    integer         , intent(in)  :: item   ! the surface
+    real(dp)        , intent(in)  :: side   ! 1 to starboard, -1 to port
+    character(len=*), intent(in)  :: name   ! of the fields that are summed
+    class(field)    , intent(in)  :: angle
+    class(field)    , allocatable :: strength
+
+    strength = sine(angle) * series(item, side, name, 0, cosine(angle))
+
+  end function circulation
+
+  !=====================================================================!
+  ! The downwash at the line of a surface by its own wake. It is a half
+  ! of the one far behind.
+  !=====================================================================!
+
+  impure function wake_downwash(item, side, name, line_place) result(downwash)
+
+    integer         , intent(in)  :: item   ! the surface
+    real(dp)        , intent(in)  :: side   ! 1 to starboard, -1 to port
+    character(len=*), intent(in)  :: name   ! of the fields that are summed
+    class(field)    , intent(in)  :: line_place
+    class(field)    , allocatable :: downwash
+
+    downwash = series(item, side, name, 1, line_place) / (4.0_dp * shape_number(trim(surfaces(item)) // '_span'))
+
+  end function wake_downwash
 
   !=====================================================================!
   ! States the laws of the wing as its own skin on ribs, and adds to the
@@ -2564,7 +2813,7 @@ contains
        margin = stability_margin()
        print '(a, f12.8)', '   the stability               ', margin
 
-       if (is_blended .and. abs(margin - merge(-0.0455277_dp, 0.05_dp, has_derivatives)) > 5.0e-4_dp) error stop ' FAIL : the stability of the blended airplane'
+       if (is_blended .and. abs(margin - merge(-0.0129225_dp, 0.05_dp, has_derivatives)) > 5.0e-4_dp) error stop ' FAIL : the stability of the blended airplane'
 
     end if margins
 
@@ -2608,7 +2857,7 @@ contains
     call setup % declare('task', 'airplane', 'measure', [character(len=10) :: 'measure', 'least_drag'], 'measure: the volume, the skin and the &
          &joints of the airplane, and their derivatives by every number. least_drag: first change the plain airplane, or the blended one, to that of least drag')
     call setup % declare('aerodynamics', 'models', 'none', [character(len=12) :: 'none', 'lifting_line'], 'the model of the air. none: the shape alone. &
-         &lifting_line: the downwash of each section by the lift of the whole span')
+         &lifting_line: the wing, the tail and the fin as lines of vortices, and the air that turns the fuselage')
     call setup % declare('structure', 'models', 'rigid', [character(len=5) :: 'rigid', 'skin'], 'the model of the wing. rigid: it does not deform. &
          &skin: its own skin deforms, on ribs that keep each section', applies = FLYING)
     call setup % declare('speed', 'flight', 150.0_dp, 'the speed, m/s', low = 60.0_dp, high = 230.0_dp, applies = FLYING)
@@ -3098,15 +3347,11 @@ contains
 
   impure subroutine send_strip(side, name)
 
-    real(dp)        , intent(in)  :: side    ! 1 to starboard, -1 to port
+    real(dp)        , intent(in)  :: side   ! 1 to starboard, -1 to port
     character(len=*), intent(in)  :: name
-    character(len=:), allocatable :: half    ! of the airplane, '_port' or blank
-    character(len=:), allocatable :: label   ! of the sines
-    class(field)    , allocatable :: lift, downwash
+    character(len=:), allocatable :: half   ! of the airplane, '_port' or blank
     real(dp)                      :: speed
-    integer                       :: largest, step
 
-    call state_circulation(1, side, label, largest, step, lift, downwash)
     half  = trim(halves(merge(1, 2, side > 0.0_dp .or. is_symmetric(question))))
     speed = sqrt(pressure / air_density)
 
@@ -3114,8 +3359,8 @@ contains
     call link % put('name', name)
     call link % put('span', number_value('wing_span'))
     call link % put('y', side * span_values(shape_number('wing_root') + shape_number('wing_span') * place, omega, num_places))
-    call link % put('circulation', speed * span_values(lift, omega, num_places))
-    call link % put('downwash', speed * span_values(downwash, omega, num_places))
+    call link % put('circulation', speed * span_values(circulation(1, side, 'lift', quarter_turn * x), omega, num_places))
+    call link % put('downwash', speed * span_values(wake_downwash(1, side, 'lift', place), omega, num_places))
 
     elasticity: if (is_elastic(question)) then
 
@@ -3226,18 +3471,30 @@ contains
   ! step 2 the m are odd, and the two sides are alike.
   !=====================================================================!
 
-  impure function series(name, power, given_place, largest, step) result(total)
+  impure function series(item, side, name, power, line_place) result(total)
 
-    character(len=*), intent(in)  :: name      ! of the fields, before the number of the mode
+    integer         , intent(in)  :: item      ! the surface
+    real(dp)        , intent(in)  :: side      ! 1 to starboard, -1 to port
+    character(len=*), intent(in)  :: name      ! of the fields that are summed
     integer         , intent(in)  :: power     ! of m
-    class(field)    , intent(in)  :: given_place
-    integer         , intent(in)  :: largest   ! m
-    integer         , intent(in)  :: step      ! of m
+    class(field)    , intent(in)  :: line_place
     class(field)    , allocatable :: total
     class(field)    , allocatable :: coefficient
-    real(dp)                      :: factor(-1:largest, 0:largest)
+    character(len=:), allocatable :: label     ! of the fields, before the number of the mode
+    real(dp)        , allocatable :: factor(:, :)
     character(len=2)              :: digits
+    integer                       :: largest   ! m
+    integer                       :: step      ! of m
     integer                       :: mode, term
+
+    ! The two sides of a wing are one line. Two fins are two lines, and
+    ! each has sines of its own
+    label = trim(surfaces(item)) // trim(merge('_port', '     ', is_upright(item) .and. side < 0.0_dp)) // '_' // name // '_'
+
+    largest = merge(23, 11, is_blended)
+    step    = merge(2, 1, is_symmetric(question) .or. item == 3)
+
+    allocate(factor(-1:largest, 0:largest))
 
     ! Each function by the powers of 2 cos(q)
     factor       = 0.0_dp
@@ -3251,11 +3508,11 @@ contains
        modes: do mode = term + 1, largest, 2
 
           write(digits, '(i0)') mode
-          call collect(coefficient, factor(term, mode) * real(mode, dp) ** power * design % field(name // trim(digits)))
+          call collect(coefficient, factor(term, mode) * real(mode, dp) ** power * design % field(label // trim(digits)))
 
        end do modes
 
-       call collect(total, coefficient * (2.0_dp * given_place) ** term)
+       call collect(total, coefficient * (2.0_dp * side * line_place) ** term)
        deallocate(coefficient)
 
     end do powers
