@@ -24,8 +24,10 @@
 ! at the bottom, with about 100 N at a fastening. The closed door over
 ! ground that is 20 mm lower at the front foot of the hinge does the
 ! opposite: it pulls at the bottom and pushes at the top, with about
-! 250 N. The box then stands on three feet, and the door carries load
-! between the wide post and the right side.
+! 250 N, since the foot across from the low one is lifted and the door
+! braces the front. The latches decide this. Where they slip up and
+! down, the door pulls at the top again, with about 60 N, and pushes at
+! the bottom with about 130 N.
 !
 ! The outer dimensions, the weight and the goods are as published. The
 ! weight of the door, the thicknesses of the steel, the stiffnesses and
@@ -39,8 +41,8 @@
 !
 ! The reference is a separate computation of the same model by the same
 ! polynomials, of the degree 5 on one cell a panel. With the degree 11
-! the largest loads of a fastening are 50, 257, 113, 127 and 198 N, in
-! place of 68, 265, 111, 124 and 191 N.
+! the largest loads of a fastening are 50, 257, 226, 113, 127 and 198 N,
+! in place of 68, 265, 199, 111, 124 and 191 N.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -58,48 +60,49 @@ program hinge_load
 
   ! Lengths are in m, forces in N and displacements in mm, so that a
   ! stiffness is in kN / m and an energy in mJ
-  real(dp)                 , parameter           :: box_breadth            = 1.47_dp                                                                                                                    ! between the middles of the sides
-  real(dp)                 , parameter           :: box_length             = 2.41_dp                                                                                                                    ! from the front to the back
-  real(dp)                 , parameter           :: box_height             = 2.08_dp                                                                                                                    ! above the floor
-  real(dp)                 , parameter           :: post_breadth           = 0.24_dp                                                                                                                    ! of the wide post, at the hinge
-  real(dp)                 , parameter           :: front_breadth          = box_breadth - post_breadth                                                                                                 ! from the hinge to the narrow post
-  real(dp)                 , parameter           :: latch_height(2)        = [0.21_dp, 0.71_dp] * box_height                                                                                            ! above the floor
-  real(dp)                 , parameter           :: hand_height            = 1.0_dp                                                                                                                     ! above the floor, on the edge of the open door
-  real(dp)                 , parameter           :: gravity                = 9.81_dp                                                                                                                    ! in m / s ** 2
-  real(dp)                 , parameter           :: density                = 7850.0_dp                                                                                                                  ! of steel, in kg / m ** 3
-  real(dp)                 , parameter           :: young                  = 2.1e8_dp                                                                                                                   ! the modulus of steel, in kN / m ** 2
-  real(dp)                 , parameter           :: contraction            = 0.3_dp                                                                                                                     ! of steel, the ratio of Poisson
-  real(dp)                 , parameter           :: rigidity               = young / 2 / (1.0_dp + contraction)                                                                                         ! the modulus of steel in shear
-  real(dp)                 , parameter           :: thickness              = 0.002_dp                                                                                                                   ! of the tubes and of the sheet of the wide post
-  real(dp)                 , parameter           :: box_mass               = 227.0_dp                                                                                                                   ! in kg, without the goods
-  real(dp)                 , parameter           :: front_mass             = 45.0_dp                                                                                                                    ! in kg, of the door
-  real(dp)                 , parameter           :: skin_mass              = 2.5_dp                                                                                                                     ! in kg / m ** 2, of a panel
-  real(dp)                 , parameter           :: goods_mass             = 907.0_dp                                                                                                                   ! in kg
-  real(dp)                 , parameter           :: goods_height           = 0.6_dp                                                                                                                     ! of their centre above the floor
-  real(dp)                 , parameter           :: skin(5)                = [1.8e4_dp, 4.0e3_dp, 0.13_dp, 0.0026_dp ** 2, 0.0026_dp ** 2]                                                              ! as add_shell reads it
-  real(dp)                 , parameter           :: sheet(5)               = [young * thickness, rigidity * thickness, contraction, thickness ** 2 / 12, thickness ** 2 / 12]                           ! of the wide post
-  real(dp)                 , parameter           :: plywood(5)             = [1.5e5_dp, 1.3e4_dp, 0.2_dp, 1.28e-4_dp, 8.0_dp / 1.3e4_dp]                                                                ! of the floor, on its cross members
-  real(dp)                 , parameter           :: lip(4)                 = [0.05_dp * thickness, 0.05_dp * thickness ** 3 / 12, thickness * 0.05_dp ** 3 / 12, 0.05_dp * thickness ** 3 / 3]          ! of the wide post, as add_member reads it
-  real(dp)                 , parameter           :: seam_stiffness         = 2.0e5_dp                                                                                                                   ! of an edge, by its length
-  real(dp)                 , parameter           :: seam_turning           = 20.0_dp                                                                                                                    ! of an edge, by its length, in kN
-  real(dp)                 , parameter           :: latch_stiffness        = 2.0e3_dp                                                                                                                   ! in each direction
-  real(dp)                 , parameter           :: ground_stiffness       = 2.0e3_dp                                                                                                                   ! under a foot
-  real(dp)                 , parameter           :: slide_stiffness        = 100.0_dp                                                                                                                   ! of a foot, sideways
-  integer                  , parameter           :: num_welds              = 6                                                                                                                          ! of the wide post, above and below
-  real(dp)                 , parameter           :: weld_spacing           = post_breadth / num_welds                                                                                                   ! along the wide post
-  integer                  , parameter           :: num_fastenings         = 20                                                                                                                         ! of the hinge
-  real(dp)                 , parameter           :: spacing                = box_height / num_fastenings                                                                                                ! of the fastenings
-  real(dp)                 , parameter           :: pull_stiffness         = 1.0e4_dp * spacing                                                                                                         ! of a fastening, sideways
-  real(dp)                 , parameter           :: lift_stiffness         = 5.0e4_dp * spacing                                                                                                         ! of a fastening, upwards
-  real(dp)                 , parameter           :: depth                  = 20.0_dp                                                                                                                    ! of the low ground, in mm
-  integer                  , parameter           :: num_cases              = 5                                                                                                                          ! of the door and the ground
-  character(len=*)         , parameter           :: case_name(num_cases)   = ['closed, level ground', 'closed, low ground  ', 'open, level ground  ', 'open, slope         ', 'open, low ground    ']   ! as printed
-  real(dp)                 , parameter           :: angle(num_cases)       = [0.0_dp, 0.0_dp, 90.0_dp, 90.0_dp, 90.0_dp]                                                                                ! of the door, in degrees
-  real(dp)                 , parameter           :: slope(num_cases)       = [0.0_dp, 0.0_dp, 0.0_dp, 5.0_dp, 0.0_dp]                                                                                   ! of the ground, down to the front, in degrees
-  integer                  , parameter           :: low_foot(num_cases)    = [0, 1, 0, 0, 2]                                                                                                            ! over the low ground, 0 for none
-  integer                  , parameter           :: raised_foot(num_cases) = [0, 4, 0, 0, 2]                                                                                                            ! off the ground in the guess, without which Newton stops too early
-  real(dp)                 , parameter           :: push_guess             = 100.0_dp                                                                                                                   ! on a foot that stands, in N, more than the depth in mm
-  character(len=*)         , parameter           :: foot_name(4)           = ['left_front ', 'left_back  ', 'right_front', 'right_back ']                                                               ! as the calls of add_foot count them
+  real(dp)                 , parameter           :: box_breadth            = 1.47_dp                                                                                                                                                                    ! between the middles of the sides
+  real(dp)                 , parameter           :: box_length             = 2.41_dp                                                                                                                                                                    ! from the front to the back
+  real(dp)                 , parameter           :: box_height             = 2.08_dp                                                                                                                                                                    ! above the floor
+  real(dp)                 , parameter           :: post_breadth           = 0.24_dp                                                                                                                                                                    ! of the wide post, at the hinge
+  real(dp)                 , parameter           :: front_breadth          = box_breadth - post_breadth                                                                                                                                                 ! from the hinge to the narrow post
+  real(dp)                 , parameter           :: latch_height(2)        = [0.21_dp, 0.71_dp] * box_height                                                                                                                                            ! above the floor
+  real(dp)                 , parameter           :: hand_height            = 1.0_dp                                                                                                                                                                     ! above the floor, on the edge of the open door
+  real(dp)                 , parameter           :: gravity                = 9.81_dp                                                                                                                                                                    ! in m / s ** 2
+  real(dp)                 , parameter           :: density                = 7850.0_dp                                                                                                                                                                  ! of steel, in kg / m ** 3
+  real(dp)                 , parameter           :: young                  = 2.1e8_dp                                                                                                                                                                   ! the modulus of steel, in kN / m ** 2
+  real(dp)                 , parameter           :: contraction            = 0.3_dp                                                                                                                                                                     ! of steel, the ratio of Poisson
+  real(dp)                 , parameter           :: rigidity               = young / 2 / (1.0_dp + contraction)                                                                                                                                         ! the modulus of steel in shear
+  real(dp)                 , parameter           :: thickness              = 0.002_dp                                                                                                                                                                   ! of the tubes and of the sheet of the wide post
+  real(dp)                 , parameter           :: box_mass               = 227.0_dp                                                                                                                                                                   ! in kg, without the goods
+  real(dp)                 , parameter           :: front_mass             = 45.0_dp                                                                                                                                                                    ! in kg, of the door
+  real(dp)                 , parameter           :: skin_mass              = 2.5_dp                                                                                                                                                                     ! in kg / m ** 2, of a panel
+  real(dp)                 , parameter           :: goods_mass             = 907.0_dp                                                                                                                                                                   ! in kg
+  real(dp)                 , parameter           :: goods_height           = 0.6_dp                                                                                                                                                                     ! of their centre above the floor
+  real(dp)                 , parameter           :: skin(5)                = [1.8e4_dp, 4.0e3_dp, 0.13_dp, 0.0026_dp ** 2, 0.0026_dp ** 2]                                                                                                              ! as add_shell reads it
+  real(dp)                 , parameter           :: sheet(5)               = [young * thickness, rigidity * thickness, contraction, thickness ** 2 / 12, thickness ** 2 / 12]                                                                           ! of the wide post
+  real(dp)                 , parameter           :: plywood(5)             = [1.5e5_dp, 1.3e4_dp, 0.2_dp, 1.28e-4_dp, 8.0_dp / 1.3e4_dp]                                                                                                                ! of the floor, on its cross members
+  real(dp)                 , parameter           :: lip(4)                 = [0.05_dp * thickness, 0.05_dp * thickness ** 3 / 12, thickness * 0.05_dp ** 3 / 12, 0.05_dp * thickness ** 3 / 3]                                                          ! of the wide post, as add_member reads it
+  real(dp)                 , parameter           :: seam_stiffness         = 2.0e5_dp                                                                                                                                                                   ! of an edge, by its length
+  real(dp)                 , parameter           :: seam_turning           = 20.0_dp                                                                                                                                                                    ! of an edge, by its length, in kN
+  real(dp)                 , parameter           :: latch_stiffness        = 2.0e3_dp                                                                                                                                                                   ! in each direction
+  real(dp)                 , parameter           :: ground_stiffness       = 2.0e3_dp                                                                                                                                                                   ! under a foot
+  real(dp)                 , parameter           :: slide_stiffness        = 100.0_dp                                                                                                                                                                   ! of a foot, sideways
+  integer                  , parameter           :: num_welds              = 6                                                                                                                                                                          ! of the wide post, above and below
+  real(dp)                 , parameter           :: weld_spacing           = post_breadth / num_welds                                                                                                                                                   ! along the wide post
+  integer                  , parameter           :: num_fastenings         = 20                                                                                                                                                                         ! of the hinge
+  real(dp)                 , parameter           :: spacing                = box_height / num_fastenings                                                                                                                                                ! of the fastenings
+  real(dp)                 , parameter           :: pull_stiffness         = 1.0e4_dp * spacing                                                                                                                                                         ! of a fastening, sideways
+  real(dp)                 , parameter           :: lift_stiffness         = 5.0e4_dp * spacing                                                                                                                                                         ! of a fastening, upwards
+  real(dp)                 , parameter           :: depth                  = 20.0_dp                                                                                                                                                                    ! of the low ground, in mm
+  integer                  , parameter           :: num_cases              = 6                                                                                                                                                                          ! of the door and the ground
+  character(len=*)         , parameter           :: case_name(num_cases)   = ['closed, level ground    ', 'closed, low ground      ', 'the second, latches slip', 'open, level ground      ', 'open, slope             ', 'open, low ground        ']   ! as printed
+  real(dp)                 , parameter           :: angle(num_cases)       = [0.0_dp, 0.0_dp, 0.0_dp, 90.0_dp, 90.0_dp, 90.0_dp]                                                                                                                        ! of the door, in degrees
+  real(dp)                 , parameter           :: slope(num_cases)       = [0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 5.0_dp, 0.0_dp]                                                                                                                           ! of the ground, down to the front, in degrees
+  real(dp)                 , parameter           :: latch_grip(num_cases)  = [1.0_dp, 1.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp]                                                                                                                           ! upwards, over that sideways
+  integer                  , parameter           :: low_foot(num_cases)    = [0, 1, 1, 0, 0, 2]                                                                                                                                                         ! over the low ground, 0 for none
+  integer                  , parameter           :: raised_foot(num_cases) = [0, 4, 4, 0, 0, 2]                                                                                                                                                         ! off the ground in the guess, without which Newton stops too early
+  real(dp)                 , parameter           :: push_guess             = 100.0_dp                                                                                                                                                                   ! on a foot that stands, in N, more than the depth in mm
+  character(len=*)         , parameter           :: foot_name(4)           = ['left_front ', 'left_back  ', 'right_front', 'right_back ']                                                                                                               ! as the calls of add_foot count them
   type(continuous_manifold)                      :: x_line, y_line, z_line, front_line, post_line, design
   class(manifold)          , allocatable, target :: breadth, length, height, reach, strip, box, front_space, post_space, hinge_space, weld_space
   class(manifold)          , allocatable, target :: side, back, deck, front, post
@@ -119,9 +122,10 @@ program hinge_load
   ! and on the lowest fastening
   reference(:, 1) = [2932.906571225_dp, 2630.886725575_dp, 2859.046135975_dp, 2701.700567225_dp, -33.404314620_dp, 67.975317585_dp, -20.717164413_dp, 38.850352503_dp]
   reference(:, 2) = [231.206003991_dp, 5332.587292795_dp, 5560.746703212_dp, 0.0_dp, 1150.526265594_dp, 264.649199445_dp, -251.777935117_dp, 241.783512993_dp]
-  reference(:, 3) = [3283.641699409_dp, 2464.839862696_dp, 2620.963186214_dp, 2755.095251680_dp, -441.450000000_dp, 111.031999842_dp, 93.615470080_dp, -98.693844417_dp]
-  reference(:, 4) = [3414.684562688_dp, 2311.922291560_dp, 2733.055649122_dp, 2622.545263339_dp, -439.770149473_dp, 124.188020882_dp, 107.793483626_dp, -83.968323807_dp]
-  reference(:, 5) = [5748.481562108_dp, 0.0_dp, 156.123323515_dp, 5219.935114379_dp, -441.450000000_dp, 190.814513534_dp, 94.891255070_dp, -101.622740569_dp]
+  reference(:, 3) = [231.206003988_dp, 5332.587292799_dp, 5560.746703208_dp, 0.0_dp, -441.450000000_dp, 198.828958026_dp, 63.596810277_dp, -118.028643066_dp]
+  reference(:, 4) = [3283.641699409_dp, 2464.839862696_dp, 2620.963186214_dp, 2755.095251680_dp, -441.450000000_dp, 111.031999842_dp, 93.615470080_dp, -98.693844417_dp]
+  reference(:, 5) = [3414.684562688_dp, 2311.922291560_dp, 2733.055649122_dp, 2622.545263339_dp, -439.770149473_dp, 124.188020882_dp, 107.793483626_dp, -83.968323807_dp]
+  reference(:, 6) = [5748.481562108_dp, 0.0_dp, 156.123323515_dp, 5219.935114379_dp, -441.450000000_dp, 190.814513534_dp, 94.891255070_dp, -101.622740569_dp]
 
   ! The five lines, the panels, and the spaces they bound
   x           = x_line % coordinate('x')
@@ -585,7 +589,7 @@ contains
        latch = meeting(front_space, front_place - front_breadth, y, level - latch_height(number))
        call add_spring(latch_stiffness, front_tangent - right_x, latch)
        call add_spring(latch_stiffness, front_normal - right_y, latch)
-       call add_spring(latch_stiffness, front_z - right_z, latch)
+       call add_spring(latch_grip(item) * latch_stiffness, front_z - right_z, latch)
 
     end do latches
 
