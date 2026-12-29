@@ -15,6 +15,7 @@
 
 module operation_linear_solver
 
+  use iso_fortran_env     , only : int64
   use graph_incidence     , only : incidence_graph
   use operation_cost      , only : cost
   use operation_memory    , only : memory
@@ -33,9 +34,10 @@ module operation_linear_solver
 
   type, abstract :: linear_solver
 
-     class(linear_solver)  , allocatable :: inner         ! the solver of a part; unallocated at a leaf
-     type(matrix_block)    , allocatable :: matrix(:,:)   ! its blocks, each in its form
-     class(incidence_graph), allocatable :: structure     ! of the problem, read once: a solver lives for one basis
+     class(linear_solver)  , allocatable :: inner              ! the solver of a part; unallocated at a leaf
+     type(matrix_block)    , allocatable :: matrix(:,:)        ! its blocks, each in its form
+     class(incidence_graph), allocatable :: structure          ! of the problem, read once: a solver lives for one basis
+     integer(int64)        , allocatable :: num_entries(:,:)   ! of the structure in each block, counted once
 
    contains
 

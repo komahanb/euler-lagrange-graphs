@@ -7,6 +7,8 @@
 ! discretization error in the objective. Both are errors in the
 ! objective, so they compare directly; there is no tolerance. An
 ! estimate larger than the objective tells nothing, and is not read.
+! Laws without an objective have no such error, so the steps go on until
+! the solution is stationary.
 !
 ! The estimate costs more than the step itself. So it is made only where
 ! it is read: after a whole step whose change is no larger than the
@@ -156,6 +158,7 @@ contains
        objective_size = maxval(abs(objective % values()))
        is_decisive    = is_falling .and. length >= 1.0_dp   ! the whole step was taken
        is_decisive    = is_decisive .and. change <= objective_size   ! or no estimate is large enough
+       is_decisive    = is_decisive .and. objective_size > 0.0_dp   ! or there is no objective to be in error
        is_decisive    = is_decisive .and. .not. has_inequality
        estimate_text  = '             -'
 

@@ -167,7 +167,6 @@ contains
     type(matrix_block)  , allocatable   :: fastest(:,:)
     integer             , allocatable   :: rows(:), columns(:)
     logical             , allocatable   :: full(:)   ! whether the entries fill the block
-    integer(int64)                      :: num_entries(MULTIPLIERS:FREE, MULTIPLIERS:FREE)
     real(dp)                            :: time
     integer                             :: set, block, row, column
 
@@ -175,20 +174,18 @@ contains
     ! none is zero in every set. The second partials are symmetric, so
     ! a block and its transpose have the same entries and take the same
     ! form, and one of the two is listed
-    if (.not. allocated(solver % structure)) allocate(solver % structure, source = problem % structure())
-
-    num_entries = nonzeros(solver % structure)
+    call read_structure(solver, problem)
 
     allocate(rows(0), columns(0), full(0))
 
     scan_columns: do column = MULTIPLIERS, FREE
        scan_rows: do row = MULTIPLIERS, column
 
-          if (num_entries(row, column) == 0) cycle scan_rows
+          if (solver % num_entries(row, column) == 0) cycle scan_rows
 
           rows    = [rows, row]
           columns = [columns, column]
-          full    = [full, num_entries(row, column) == extent(solver % structure, row) * extent(solver % structure, column)]
+          full    = [full, solver % num_entries(row, column) == extent(solver % structure, row) * extent(solver % structure, column)]
 
        end do scan_rows
     end do scan_columns
@@ -244,17 +241,15 @@ contains
   ! and preconditioner_entries alike.
   !=====================================================================!
 
-  impure subroutine fill(problem, solution, structure, matrix, entries)
+  impure subroutine fill(problem, solution, structure, num_entries, matrix, entries)
 
     class(lagrangian)           , intent(in)    :: problem
     class(field)                , intent(in)    :: solution
     type(matrix_block)          , intent(inout) :: matrix(MULTIPLIERS:, MULTIPLIERS:)
     class(incidence_graph)      , intent(in)    :: structure
+    integer(int64)              , intent(in)    :: num_entries(MULTIPLIERS:, MULTIPLIERS:)
     procedure(entries_interface)                :: entries
-    integer(int64)                              :: num_entries(MULTIPLIERS:FREE, MULTIPLIERS:FREE)
     integer                                     :: row_block, column_block
-
-    num_entries = nonzeros(structure)
 
     fill_columns: do column_block = MULTIPLIERS, FREE
        fill_rows: do row_block = MULTIPLIERS, FREE
@@ -321,43 +316,47 @@ contains
   end function extent
 
   !=====================================================================!
-  ! The nonzeros of every block, counted in one pass over the entries,
-  ! the side-B members. The row and the column of an entry are read from
+  ! The structure of the problem, and the entries of every block,
+  ! counted in one pass over the entries, the side-B members, unless the
+  ! solver has them. The row and the column of an entry are read from
   ! the roles of its incidences, +1 on its row and -1 on its column, and
   ! its block from the parts that own them. An entry on the diagonal has
   ! one incidence, +1, so its row is its column.
   !=====================================================================!
 
-  pure function nonzeros(structure) result(num_entries)
+  impure subroutine read_structure(solver, problem)
 
-    class(incidence_graph), intent(in)  :: structure
-    integer(int64)                      :: num_entries(MULTIPLIERS:FREE, MULTIPLIERS:FREE)
-    integer(int64)        , allocatable :: members(:)
+    class(linear_solver), intent(inout) :: solver
+    class(lagrangian)   , intent(in)    :: problem
+    integer(int64)      , allocatable   :: members(:)
     integer(int64)                      :: entry, member, row, column, row_block, column_block
 
-    num_entries = 0
+    if (allocated(solver % structure)) return
 
-    count_entries: do entry = 1, structure % count(GRAPH_SIDE_B)
+    allocate(solver % structure, source = problem % structure())
+    allocate(solver % num_entries(MULTIPLIERS:FREE, MULTIPLIERS:FREE), source = 0_int64)
 
-       members = structure % incident(GRAPH_SIDE_B, entry)
+    count_entries: do entry = 1, solver % structure % count(GRAPH_SIDE_B)
+
+       members = solver % structure % incident(GRAPH_SIDE_B, entry)
        row     = members(1)
        column  = members(1)
 
        roles: do member = 1, size(members, kind = int64)
 
-          if (structure % incidence_role(GRAPH_SIDE_B, entry, members(member)) == 1) row = members(member)
-          if (structure % incidence_role(GRAPH_SIDE_B, entry, members(member)) == -1) column = members(member)
+          if (solver % structure % incidence_role(GRAPH_SIDE_B, entry, members(member)) == 1) row = members(member)
+          if (solver % structure % incidence_role(GRAPH_SIDE_B, entry, members(member)) == -1) column = members(member)
 
        end do roles
 
-       row_block    = structure % owner_part(GRAPH_SIDE_A, row)
-       column_block = structure % owner_part(GRAPH_SIDE_A, column)
+       row_block    = solver % structure % owner_part(GRAPH_SIDE_A, row)
+       column_block = solver % structure % owner_part(GRAPH_SIDE_A, column)
 
-       num_entries(row_block, column_block) = num_entries(row_block, column_block) + 1
+       solver % num_entries(row_block, column_block) = solver % num_entries(row_block, column_block) + 1
 
     end do count_entries
 
-  end function nonzeros
+  end subroutine read_structure
 
   !=====================================================================!
   ! The increment of GMRES: H increment = -gradient at the
@@ -463,7 +462,7 @@ contains
     class(field)     , intent(in)    :: solution
     type(cost)                       :: expense
 
-    if (.not. allocated(this % structure)) allocate(this % structure, source = problem % structure())
+    call read_structure(this, problem)
 
     associate (num_numbers => real(this % structure % count(GRAPH_SIDE_A), dp), num_entries => real(this % structure % count(GRAPH_SIDE_B), dp))
       expense % num_operations = num_numbers * 2.0_dp * num_entries + 4.0_dp * num_numbers ** 3
@@ -483,7 +482,7 @@ contains
     class(field)     , intent(in)    :: solution
     type(memory)                     :: demand
 
-    if (.not. allocated(this % structure)) allocate(this % structure, source = problem % structure())
+    call read_structure(this, problem)
 
     demand % num_fields = this % structure % count(GRAPH_SIDE_A) + 2
     demand % bytes      = real(this % structure % count(GRAPH_SIDE_A), dp) ** 2 * storage_size(1.0_dp) / 8
@@ -575,7 +574,7 @@ contains
     end if form_blocks
 
     ! The leading part, each block in its form
-    call fill(problem, solution, this % structure, this % matrix, preconditioner_entries)
+    call fill(problem, solution, this % structure, this % num_entries, this % matrix, preconditioner_entries)
 
     error stop 'leading_part_solve: its body is not written yet; the interface states only its contract'
 
@@ -692,7 +691,7 @@ contains
     factoring: if (.not. is_factored) then
 
        ! Every block in its form
-       call fill(problem, solution, this % structure, this % matrix, block_entries)
+       call fill(problem, solution, this % structure, this % num_entries, this % matrix, block_entries)
 
        ! The numbers before each block
        first = 0
@@ -758,7 +757,7 @@ contains
     class(field)     , intent(in)    :: solution
     type(cost)                       :: expense
 
-    if (.not. allocated(this % structure)) allocate(this % structure, source = problem % structure())
+    call read_structure(this, problem)
 
     expense % num_operations = 2.0_dp * real(this % structure % count(GRAPH_SIDE_A), dp) ** 3 / 3.0_dp
 
@@ -776,10 +775,9 @@ contains
     class(lagrangian), intent(in)    :: problem
     class(field)     , intent(in)    :: solution
     type(memory)                     :: demand, block
-    integer(int64)                   :: num_entries(MULTIPLIERS:FREE, MULTIPLIERS:FREE)
     integer                          :: row_block, column_block
 
-    if (.not. allocated(this % structure)) allocate(this % structure, source = problem % structure())
+    call read_structure(this, problem)
 
     demand % bytes = real(this % structure % count(GRAPH_SIDE_A), dp) ** 2 * (storage_size(1.0_dp) + storage_size(1)) / 8
 
@@ -787,16 +785,14 @@ contains
     if (allocated(this % inner) .or. .not. allocated(this % matrix)) demand % bytes = huge(1.0_dp)
     if (allocated(this % inner) .or. .not. allocated(this % matrix)) return
 
-    num_entries = nonzeros(this % structure)
-
     block_columns: do column_block = MULTIPLIERS, FREE
        block_rows: do row_block = MULTIPLIERS, FREE
 
-          if (num_entries(row_block, column_block) == 0) cycle block_rows
+          if (this % num_entries(row_block, column_block) == 0) cycle block_rows
 
           matrix_demand: if (allocated(this % matrix(row_block, column_block) % matrix)) then
 
-             block          = this % matrix(row_block, column_block) % matrix % demand(extent(this % structure, row_block), extent(this % structure, column_block), num_entries(row_block, column_block))
+             block          = this % matrix(row_block, column_block) % matrix % demand(extent(this % structure, row_block), extent(this % structure, column_block), this % num_entries(row_block, column_block))
              demand % bytes = demand % bytes + block % bytes
 
           else
@@ -963,22 +959,21 @@ contains
 
   recursive impure function choice(this, problem, solution) result(fastest_solver)
 
-    class(least_time)     , intent(in)  :: this
-    class(lagrangian)     , intent(in)  :: problem
-    class(field)          , intent(in)  :: solution
-    class(linear_solver)  , allocatable :: fastest_solver
-    type(direct)                        :: factored
-    type(gauss_seidel)                  :: sweep
-    type(gmres)                         :: krylov
-    type(leading_part)                  :: leading
-    type(elimination)                   :: eliminated
-    type(multigrid)                     :: hierarchy
-    class(linear_solver)  , allocatable :: inner
-    class(incidence_graph), allocatable :: structure
-    real(dp)                            :: least, previous
+    class(least_time)   , intent(in)  :: this
+    class(lagrangian)   , intent(in)  :: problem
+    class(field)        , intent(in)  :: solution
+    class(linear_solver), allocatable :: fastest_solver
+    type(direct)                      :: factored
+    type(gauss_seidel)                :: sweep
+    type(gmres)                       :: krylov
+    type(leading_part)                :: leading
+    type(elimination)                 :: eliminated
+    type(multigrid)                   :: hierarchy
+    class(linear_solver), allocatable :: inner
+    real(dp)                          :: least, previous
 
     ! One structure of the problem, which every kind reads
-    allocate(structure, source = problem % structure())
+    call read_structure(factored, problem)
 
     ! Each kind alone; a kind that needs an inner is refused without
     ! one, by its own demand
@@ -1045,7 +1040,12 @@ contains
 
       allocate(trial, source = candidate)
 
-      if (.not. allocated(trial % structure)) allocate(trial % structure, source = structure)
+      reading: if (.not. allocated(trial % structure)) then
+
+         allocate(trial % structure  , source = factored % structure)
+         allocate(trial % num_entries, source = factored % num_entries)
+
+      end if reading
 
       call forms(trial, problem, solution, seconds)
 
