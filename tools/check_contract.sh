@@ -81,23 +81,35 @@ objects="$(find "$build" -maxdepth 1 -name '*.o')"
 # A comparison with a number that is not one is never true, so that a
 # test would pass on it: the program stops where it arises
 program() {
-    mkdir -p "$build/programs"
-    $compiler -ffpe-trap=invalid $everything -J "$build/programs" "$here/$1/$2.f90" $objects -o "$build/programs/$2"
+    mkdir -p "$build/programs/$2"
+    $compiler -ffpe-trap=invalid $everything -J "$build/programs/$2" "$here/$1/$2.f90" $objects -o "$build/programs/$2/$2"
 }
 # Runs a program, without the lines of its solvers, two for each step
 run() {
-    "$build/programs/$1" | sed -E '/^ (newton|linear)  /d'
+    "$build/programs/$1/$1" | sed -E '/^ (newton|linear)  /d'
+}
+# Compiles and runs the programs of a folder, as many at a time as there
+# are processors, and prints what each writes, in the order of the
+# names. One that fails fails the check, after all have run
+export -f program run
+export build here compiler everything objects
+check() {
+    local folder="$1" failures=0
+    shift
+    printf '%s\n' "$@" | xargs -P "$(nproc)" -I NAME bash -e -o pipefail -c '
+        mkdir -p "$build/programs/$2"
+        { program "$1" "$2"; run "$2"; } > "$build/programs/$2/output" 2>&1
+        touch "$build/programs/$2/passed"' check "$folder" NAME || true
+    for name in "$@"; do
+        cat "$build/programs/$name/output"
+        [ -e "$build/programs/$name/passed" ] || { echo " FAIL : $name"; failures=$((failures + 1)); }
+    done
+    [ "$failures" -eq 0 ]
 }
 program physics/concrete front_end
 echo " PASS : the front end links"
-program physics/concrete decay
-run decay
-for motion in forced_oscillator pais_uhlenbeck mass_on_circle van_der_pol van_der_pol_pendulum euler_bernoulli_beam_optimization stochastic_van_der_pol flower_stem triple_pendulum orbiting_satellite satellite_attitude rigid_aircraft elastic_beams elastic_hypotheses taylor_green_vortex airfoil_wake gas_stream van_der_pol_learner rotor_blade rotor_flight cantilever_sheet hinge_load lifting_wing airplane; do
-    program physics/concrete $motion
-    run $motion
-done
-
-for test in test_structure test_expression test_kernels test_lagrangian; do
-    program maths/concrete $test
-    run $test
-done
+check physics/concrete decay forced_oscillator pais_uhlenbeck mass_on_circle van_der_pol van_der_pol_pendulum \
+      euler_bernoulli_beam_optimization stochastic_van_der_pol flower_stem triple_pendulum orbiting_satellite \
+      satellite_attitude rigid_aircraft elastic_beams elastic_hypotheses taylor_green_vortex airfoil_wake gas_stream \
+      van_der_pol_learner rotor_blade rotor_flight cantilever_sheet hinge_load lifting_wing airplane
+check maths/concrete test_structure test_expression test_kernels test_lagrangian
