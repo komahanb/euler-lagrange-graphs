@@ -38,8 +38,8 @@
 !
 ! Two sections turn by sin(t) / 10 from rest. The objective is the
 ! integral of circulation ** 2 / 2 over the time from 0 to 4. The
-! multiplier of the law that fixes the speed is, with its sign changed,
-! the derivative of the objective in it.
+! multiplier of the law that fixes the speed is the derivative of the
+! objective in it. The air that moves with the section is left out here.
 !
 ! The third section takes energy from the stream. It is free to turn
 ! too, on a second spring, about an axis 0.35 chord behind its nose. The
@@ -47,21 +47,29 @@
 ! at three quarters, so with the angle positive where the nose is up:
 !
 !      mass plunge'' + coupling angle'' + damping plunge'
-!          + plunge_stiffness plunge + lift = 0
+!          + plunge_stiffness plunge + lift + air_mass speed angle' = 0
 !      coupling plunge'' + inertia angle''
-!          + turn_stiffness angle - (0.35 - 0.25) chord lift = 0
+!          + turn_stiffness angle - (0.35 - 0.25) chord lift
+!          + air_mass (0.75 - 0.35) chord speed angle' = 0
 !      circulation = pi chord (speed angle + plunge'
 !          + (0.75 - 0.35) chord angle') + the integral over the wake.
+!
+! The air that moves with the section has the mass pi chord ** 2 / 4. It
+! is a part of the mass, the coupling and the inertia, and its two loads
+! in angle' are those of Theodorsen. They count: without this air the
+! damper would take 2.2 times the energy.
 !
 ! The section is released at a plunge of a tenth of the chord. Its
 ! damper takes the energy damping plunge' ** 2 in a unit of time. The
 ! damping is the design, and no law fixes it, so the energy over the
-! time from 0 to 20 is the most that a damper takes. It is 3.6 times the
+! time from 0 to 20 is the most that a damper takes. It is 1.6 times the
 ! energy of the spring at the release, so the stream feeds the motion.
 ! With no motion the energy does not read the damping, so a motion with
 ! a given damping is solved first.
-! The mass of the air that moves with the section is left out. It is a
-! twentieth of that of the section.
+!
+! The lift is that of one vortex at a quarter of the chord. With the
+! lift of Wagner, by the two exponentials of Jones, the best damping and
+! its energy are 1.2 and 1.1 per cent larger.
 !
 ! The reference is a separate computation, by polynomials of the degree
 ! 36 in time and with no field for the wake, whose integral is taken
@@ -109,7 +117,7 @@ program airfoil_wake
   ratio = stretch % coordinate('ratio')
   wake  = stretch % slice(stretch % inequality(-ratio) + stretch % inequality(ratio - 1.0_dp))
   speed = design % field('speed')
-  rest  = design % residual(speed - given_speed)
+  rest  = design % residual(given_speed - speed)
 
   ! The time and its derivative in the stage
   instant = chord / 4 * (exponential(stage) - 1.0_dp)
@@ -124,7 +132,7 @@ program airfoil_wake
 
      if (allocated(problem)) deallocate(problem, solution)
 
-     problem = objective + design % field('kappa') * design % residual(speed - given_speed)
+     problem = objective + design % field('kappa') * design % residual(given_speed - speed)
 
      call add_wake(speed * angle + duration % field('velocity'))
      call add_motion('plunge', 'velocity', mobility(section) * (stiffness * duration % field('plunge') + speed * circulation), 0.0_dp)
@@ -132,8 +140,8 @@ program airfoil_wake
      solution = problem % fields()
      call problem % minimize(solution, guess = rest)
 
-     call test_quantity(trim(section_name(section)) // ' section, the integral of the circulation ** 2 / 2', objective, 1.0_dp, reference(1, section), 1.0e-6_dp)
-     call test_quantity(trim(section_name(section)) // ' section, its derivative in the speed', design % field('kappa'), -1.0_dp, reference(2, section), 1.0e-6_dp)
+     call test_quantity(trim(section_name(section)) // ' section, the integral of the circulation ** 2 / 2', objective, reference(1, section), 1.0e-6_dp)
+     call test_quantity(trim(section_name(section)) // ' section, its derivative in the speed', design % field('kappa'), reference(2, section), 1.0e-6_dp)
 
   end do sections
 
@@ -218,24 +226,23 @@ contains
   end subroutine add_motion
 
   !=====================================================================!
-  ! Tests a quantity of the solution, times its sign, by its relative
-  ! error.
+  ! Tests a quantity of the solution by its relative error.
   !=====================================================================!
 
-  impure subroutine test_quantity(name, quantity, orientation, expected, bound)
+  impure subroutine test_quantity(name, quantity, expected, bound)
 
     character(len=*) , intent(in)  :: name
     class(field)     , intent(in)  :: quantity
-    real(dp)         , intent(in)  :: orientation, expected, bound
+    real(dp)         , intent(in)  :: expected, bound
     class(field)     , allocatable :: amount
     character(len=58)              :: label
     real(dp)                       :: error
 
     amount = quantity % value(solution)
-    error  = abs(orientation * sum(amount % values()) / expected - 1.0_dp)
+    error  = abs(sum(amount % values()) / expected - 1.0_dp)
     label = name
 
-    print '(a, a, f16.11, a, es10.2)', ' ', label, orientation * sum(amount % values()), '   relative error', error
+    print '(a, a, f16.11, a, es10.2)', ' ', label, sum(amount % values()), '   relative error', error
 
     if (error > bound) error stop ' FAIL : the airfoil and its wake'
 
@@ -249,13 +256,14 @@ contains
 
   impure subroutine test_harvester()
 
-    real(dp)    , parameter   :: mass             = 16.0_dp   ! of the section
-    real(dp)    , parameter   :: coupling         = 1.6_dp    ! the mass times how far its centre is behind the axis
-    real(dp)    , parameter   :: inertia          = 2.0_dp    ! about the axis
-    real(dp)    , parameter   :: plunge_stiffness = 1.0_dp    ! of the first spring
-    real(dp)    , parameter   :: turn_stiffness   = 0.5_dp    ! of the second spring
-    real(dp)    , parameter   :: axis             = 0.35_dp   ! where the section turns, in chords behind its nose
-    real(dp)    , parameter   :: first_plunge     = 0.1_dp    ! at the release
+    real(dp)    , parameter   :: axis             = 0.35_dp                                                                 ! where the section turns, in chords behind its nose
+    real(dp)    , parameter   :: air_mass         = half_turn * chord ** 2 / 4                                              ! which moves with the section, about its middle
+    real(dp)    , parameter   :: mass             = 16.0_dp + air_mass                                                      ! of the section and this air
+    real(dp)    , parameter   :: coupling         = 1.6_dp + air_mass * (0.5_dp - axis) * chord                             ! the mass times how far its centre is behind the axis
+    real(dp)    , parameter   :: inertia          = 2.0_dp + air_mass * ((0.5_dp - axis) ** 2 + 1.0_dp / 32) * chord ** 2   ! about the axis
+    real(dp)    , parameter   :: plunge_stiffness = 1.0_dp                                                                  ! of the first spring
+    real(dp)    , parameter   :: turn_stiffness   = 0.5_dp                                                                  ! of the second spring
+    real(dp)    , parameter   :: first_plunge     = 0.1_dp                                                                  ! at the release
     class(field), allocatable :: plunge, velocity, turning, damping, plunge_load, turn_load, first_guess
     integer                   :: solve
 
@@ -272,10 +280,13 @@ contains
     ! The energy that the damper takes
     objective = integral(pace * damping * velocity ** 2, omega)
 
-    ! The loads of the springs, the damper and the lift, and those by
-    ! which each motion slows the other
-    plunge_load = (damping * velocity + plunge_stiffness * plunge + speed * circulation + coupling / pace * turning % derivative(stage)) / mass
-    turn_load   = (turn_stiffness * angle - (axis - 0.25_dp) * chord * speed * circulation + coupling / pace * velocity % derivative(stage)) / inertia
+    ! The loads of the springs, the damper and the lift, that of the air
+    ! which moves with the section, by the rate of the angle, and those
+    ! by which each motion slows the other
+    plunge_load = (damping * velocity + plunge_stiffness * plunge + speed * circulation + air_mass * speed * turning &
+         & + coupling / pace * turning % derivative(stage)) / mass
+    turn_load   = (turn_stiffness * angle - (axis - 0.25_dp) * chord * speed * circulation + air_mass * (0.75_dp - axis) * chord * speed * turning &
+         & + coupling / pace * velocity % derivative(stage)) / inertia
 
     ! The damping is given first, since a section at rest does not read
     ! it, and is free from that motion on
@@ -285,7 +296,7 @@ contains
 
        if (allocated(problem)) deallocate(problem)
 
-       problem = objective + design % field('kappa') * design % residual(speed - given_speed)
+       problem = objective + design % field('kappa') * design % residual(given_speed - speed)
 
        if (solve == 1) call problem % add(design % field('kappa_damping') * design % residual(damping - 1.0_dp))
 
@@ -303,9 +314,9 @@ contains
 
     end do dampings
 
-    call test_quantity('third section, the damping that takes the most energy', damping, 1.0_dp, 1.50705438_dp, 1.0e-3_dp)
-    call test_quantity('third section, the energy that it takes', objective, 1.0_dp, 0.0177720853_dp, 1.0e-3_dp)
-    call test_quantity('third section, its derivative in the speed', design % field('kappa'), -1.0_dp, 0.14181846_dp, 1.0e-3_dp)
+    call test_quantity('third section, the damping that takes the most energy', damping, 1.66510124_dp, 1.0e-3_dp)
+    call test_quantity('third section, the energy that it takes', objective, 0.0082247679_dp, 1.0e-3_dp)
+    call test_quantity('third section, its derivative in the speed', design % field('kappa'), 0.04094334_dp, 1.0e-3_dp)
 
   end subroutine test_harvester
 
