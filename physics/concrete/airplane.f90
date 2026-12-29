@@ -75,7 +75,7 @@
 ! fuselage has less skin, and what stops it is the rear edge of the
 ! tail, which has to stay inside. From the given airplane Newton left
 ! the shapes that have a joint, so a first stage states this one bound
-! as a law, and the second states all twenty as inequalities.
+! as a law, and the last states all twenty as inequalities.
 !
 ! Some numbers are fixed by the symmetry of the airplane, such as the
 ! place of the fuselage to the side. Their derivatives are those of one
@@ -221,13 +221,18 @@
 ! m, the other by 0.472 m.
 !
 ! After the first only some numbers are fields and the others are
-! given, for the time. The numbers of the least drag are first given
-! too, at the start. Then they are computed with the bounds as laws, and
-! then with the bounds as inequalities. The ninth has its span given for
-! one stage more, and takes 9 steps. From 19.0 m and 8.9 mm in place of
-! 19.3 m and 8.2 mm it takes 10. The eleventh has the span and the sweep
-! given for one stage more, and takes 11 steps. From 28.5 m and a sweep
-! of 0.8 it ends at the same shape after 40.
+! given, for the time. The least drag takes four stages. In the first
+! its numbers are given. In the second the active bounds are laws in
+! place of all but the first of them: the span is given in the ninth,
+! the span and the sweep in the eleventh. The third adds the drag, and
+! in the last all numbers are free and the bounds are inequalities. The
+! ninth takes 7 steps and the eleventh 8.
+!
+! The second stage has no drag, so all multipliers are zero and Newton
+! has the laws alone. With the drag in it the least drag of the plain
+! airplane with a chord of 8.5 m in place of 7.2 m does not end in 300
+! steps. This way it takes 11. With a payload of 55 t it takes 43, for
+! the span ends 2 m from its start.
 !
 ! The first library asks for a stability of 0.05. With 0.2 the tail is
 ! still shorter than its chord. A lifting line is a rough model of so
@@ -351,7 +356,7 @@ program airplane
   class(manifold)          , allocatable, target :: reach, turn, square
   class(field)             , allocatable         :: x, y, volume, skin, joint_length, solution, former, guess
   class(lagrangian)        , allocatable         :: aircraft, problem
-  integer                                        :: stage                                     = 2                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              ! of a question: how many of its first two free numbers are free
+  integer                                        :: stage                                     = 4                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              ! of a question, one of four, which its header explains
   real(dp)                                       :: body_slope(8, num_bodies), surface_slope(9, num_surfaces)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  ! the derivatives of a quantity
   real(dp)                                       :: whole_volume, given_skin, given_depth(4, most_joints), stationary_values(3)
 
@@ -390,10 +395,10 @@ program airplane
   class(field)     , allocatable         :: place, sine_place, attack, elevator, thrust, mass, mass_aft, mass_up, forward_change, upward_change, pitching_change
   class(field)     , allocatable         :: flow_aft, flow_up, weight_aft, weight_side, weight_up, skin_aft, skin_up, skin_area, skin_area_aft, skin_area_up, skin_thickness, skin_laws, skin_stress, skin_stress_port
   class(field)     , allocatable         :: forward, sideways, upward, rolling, pitching, yawing, forward_slope, upward_slope, pitching_slope, circulation_laws
-  class(field)     , allocatable         :: drag, density, stability, mean_chord
+  class(field)     , allocatable         :: drag, flight_laws, stability, mean_chord
   character(len=5) , parameter           :: halves(2)                         = [character(len=5) :: '', '_port']                                                                                                                                                                                                                                                                               ! of the airplane, at the end of the names of their fields
-  integer                                :: num_early_stages                  = 0                                                                                                                                                                                                                                                                                                               ! of a question, before the last one, with fewer numbers free
-  integer                                :: num_fixed(0:2)                    = [2, 1, 0]                                                                                                                                                                                                                                                                                                       ! of the numbers that are free in the end, the first ones, in each stage
+  integer                                :: first_stage                       = 4                                                                                                                                                                                                                                                                                                               ! of a question. Without free numbers it has the last one alone
+  integer                                :: num_fixed(4)                      = [2, 1, 1, 0]                                                                                                                                                                                                                                                                                                    ! of the numbers that are free in the end, the first ones, in each stage
   integer                                :: question
   integer          , parameter           :: num_shape_numbers                 = 10                                                                                                                                                                                                                                                                                                              ! of the blended airplane, free in the last question
   character(len=17), parameter           :: shape_names(19)                   = [character(len=17) :: 'wing_span', 'wing_sweep', 'wing_chord', 'wing_taper', 'wing_thickness', 'wing_length', 'wing_width', 'wing_depth', 'skin_thickness', 'payload_place', 'fin_front', 'fin_root', 'fin_chord', 'pylon_front', 'pylon_root', 'pylon_span', 'pylon_chord', 'engine_front', 'engine_height']   ! these, and those that follow the wing
@@ -545,10 +550,11 @@ contains
     call read_depths()
 
     ! The least skin with that volume, the length and the radius free.
-    ! The first stage puts the rear edge of the tail at half its depth
+    ! The stage before the last puts the rear edge of the tail at half
+    ! its depth
     free_numbers(2:3) = [character(len=17) :: 'fuselage_length', 'fuselage_radius']
 
-    stages: do stage = 1, 2
+    stages: do stage = 3, 4
 
        deallocate(problem)
        problem = integral(skin + design % field('volume_multiplier') * (volume - whole_volume), square) + aircraft
@@ -1520,7 +1526,7 @@ contains
 
   !=====================================================================!
   ! Bounds a quantity, which is at most zero: by an inequality in the
-  ! last stage, and by a law in the one before where it is at its bound.
+  ! last stage, and by a law in the two before where it is at its bound.
   !=====================================================================!
 
   impure subroutine add_bound(name, excess, is_active)
@@ -1529,11 +1535,11 @@ contains
     class(field)    , intent(in) :: excess
     logical         , intent(in) :: is_active
 
-    if (stage == 1 .and. is_active) call problem % add(design % field('bound_' // trim(name)) * design % residual(excess))
-    if (stage == 2) call problem % add(design % field('bound_' // trim(name)) * design % inequality(excess))
+    if (any(stage == [2, 3]) .and. is_active) call problem % add(design % field('bound_' // trim(name)) * design % residual(excess))
+    if (stage == 4) call problem % add(design % field('bound_' // trim(name)) * design % inequality(excess))
 
     ! After the last stage the settings ask what each bound became
-    records: if (stage > 2) then
+    records: if (stage > 4) then
 
        call link % begin('constraint')
        call link % put('name', trim(name))
@@ -1952,8 +1958,14 @@ contains
 
   !=====================================================================!
   ! Finds one flight, and compares it with its reference. Where numbers
-  ! are free the first ones are fixed in the stages before, and a bound
-  ! is stated as a law there.
+  ! are free, four stages follow each other, each from the solution of
+  ! the one before:
+  !
+  !   1   the laws of the flight, with these numbers given
+  !   2   the active bounds as laws, in place of all but the first given
+  !       numbers
+  !   3   the drag is added, which gives the multipliers
+  !   4   all these numbers are free, and the bounds are inequalities.
   !=====================================================================!
 
   impure subroutine ask_question()
@@ -1962,11 +1974,16 @@ contains
     call state_guess()
     call state_flight()
 
-    approaches: do stage = 2 - num_early_stages, 2
+    approaches: do stage = first_stage, 4
 
        if (allocated(problem)) deallocate(problem)
 
-       problem = integral(density, omega) + integral(skin_laws, square) + aircraft
+       problem = integral(flight_laws, omega) + integral(skin_laws, square) + aircraft
+
+       ! Where numbers are free the drag is in N. Its slope by them is
+       ! small, and is weighed against laws whose numbers reach 30,000
+       if (stage > 2) call problem % add(integral(merge(1.0_dp, 1.0e3_dp, all(free_numbers == '')) * drag, omega))
+
        call fix_numbers()
        call add_conditions()
        call find_solution()
@@ -1982,7 +1999,7 @@ contains
        call send_least()
     end if outcomes
 
-    deallocate(density, drag, stability)
+    deallocate(flight_laws, drag, stability)
 
   end subroutine ask_question
 
@@ -1992,11 +2009,11 @@ contains
 
   impure subroutine set_question()
 
-    given_airplane   = flown_airplane(question)
-    gravity          = load_factor(question) * 9.81e3_dp / pressure
-    free_numbers     = ''
-    num_early_stages = 0
-    num_fixed        = [2, 1, 0]
+    given_airplane = flown_airplane(question)
+    gravity        = load_factor(question) * 9.81e3_dp / pressure
+    free_numbers   = ''
+    first_stage    = 4
+    num_fixed      = [2, 1, 1, 0]
 
     call set_airplane()
 
@@ -2006,28 +2023,28 @@ contains
     questions: select case (question)
     case (4)
 
-       free_numbers(1)  = 'fin_span'
-       start_values(1)  = 5.0_dp
-       num_early_stages = 1
+       free_numbers(1) = 'fin_span'
+       start_values(1) = 5.0_dp
+       first_stage     = 3
 
     case (5)
 
        free_numbers(:4) = [character(len=17) :: 'tail_span', 'wing_front', 'engine_front', 'pylon_front']
        start_values(:4) = [2.7_dp, 12.0_dp, 11.8_dp, 12.2_dp]
-       num_early_stages = 1
+       first_stage      = 3
 
     case (9)
 
        free_numbers(:2) = [character(len=17) :: 'wing_span', 'skin_thickness']
        start_values(:2) = [19.3_dp, 8.2_dp]
-       num_early_stages = 2
+       first_stage      = 1
 
     case (11)
 
-       free_numbers     = shape_names
-       start_values     = shape_values
-       num_early_stages = 2
-       num_fixed        = [num_shape_numbers, 2, 0]
+       free_numbers = shape_names
+       start_values = shape_values
+       first_stage  = 1
+       num_fixed    = [num_shape_numbers, 2, 2, 0]
 
     end select questions
 
@@ -2043,7 +2060,7 @@ contains
 
     conditions: select case (question)
     case (4)
-       if (stage == 2) call problem % add(design % field('rudder_multiplier') * design % residual(design % field('rudder') - given_rudder))
+       if (stage == 4) call problem % add(design % field('rudder_multiplier') * design % residual(design % field('rudder') - given_rudder))
     case (5)
 
        ! The engines and the pylons move with the wing
@@ -2179,9 +2196,8 @@ contains
 
     drag = 1.0e-3_dp * pressure * thrust * flow_aft
 
-    ! Where numbers are free the drag is in N. Its slope by them is
-    ! small, and is weighed against laws whose numbers reach 30,000
-    density = merge(1.0_dp, 1.0e3_dp, all(free_numbers == '')) * drag + circulation_laws
+    ! The laws of the flight, those of the circulation first
+    call move_alloc(circulation_laws, flight_laws)
 
     ! The masses, with the engines in their middle. The payload is in
     ! the fuselage, or in the body of a blended wing
@@ -2191,31 +2207,31 @@ contains
     cabin_length  = shape_number(trim(merge('wing_length    ', 'fuselage_length', is_blended)))
     cabin_level   = shape_number(trim(merge('wing_level     ', 'fuselage_height', is_blended)))
 
-    call density % add(design % field('nu_mass') * (mass - payload - engines - skin_mass * skin_thickness * skin_area))
-    call density % add(design % field('nu_aft') * (mass_aft - payload * (cabin_front + shape_number('payload_place') * cabin_length) &
+    call flight_laws % add(design % field('nu_mass') * (mass - payload - engines - skin_mass * skin_thickness * skin_area))
+    call flight_laws % add(design % field('nu_aft') * (mass_aft - payload * (cabin_front + shape_number('payload_place') * cabin_length) &
          & - engines * (shape_number('engine_front') + 0.5_dp * shape_number('engine_length')) - skin_mass * skin_thickness * skin_area_aft))
-    call density % add(design % field('nu_up') * (mass_up - payload * cabin_level - engines * engine_height - skin_mass * skin_thickness * skin_area_up))
+    call flight_laws % add(design % field('nu_up') * (mass_up - payload * cabin_level - engines * engine_height - skin_mass * skin_thickness * skin_area_up))
 
     ! The forces aft and up, and the moment that lifts the nose
-    call density % add(design % field('nu_forward') * (forward + friction * skin_area * flow_aft + gravity * mass * weight_aft - thrust))
-    call density % add(design % field('nu_upward') * (upward + friction * skin_area * flow_up + gravity * mass * weight_up))
-    call density % add(design % field('nu_pitching') * (pitching + friction * (skin_area_up * flow_aft - skin_area_aft * flow_up) &
+    call flight_laws % add(design % field('nu_forward') * (forward + friction * skin_area * flow_aft + gravity * mass * weight_aft - thrust))
+    call flight_laws % add(design % field('nu_upward') * (upward + friction * skin_area * flow_up + gravity * mass * weight_up))
+    call flight_laws % add(design % field('nu_pitching') * (pitching + friction * (skin_area_up * flow_aft - skin_area_aft * flow_up) &
          & + gravity * (mass_up * weight_aft - mass_aft * weight_up) - engine_height * thrust))
 
     changes: if (is_symmetric(question)) then
 
        ! Their change with the angle of attack
-       call density % add(design % field('mu_forward') * (forward_change - forward_slope + friction * skin_area * flow_up))
-       call density % add(design % field('mu_upward') * (upward_change - upward_slope - friction * skin_area * flow_aft))
-       call density % add(design % field('mu_pitching') * (pitching_change - pitching_slope + friction * (skin_area_up * flow_up + skin_area_aft * flow_aft)))
+       call flight_laws % add(design % field('mu_forward') * (forward_change - forward_slope + friction * skin_area * flow_up))
+       call flight_laws % add(design % field('mu_upward') * (upward_change - upward_slope - friction * skin_area * flow_aft))
+       call flight_laws % add(design % field('mu_pitching') * (pitching_change - pitching_slope + friction * (skin_area_up * flow_up + skin_area_aft * flow_aft)))
        deallocate(forward_slope, upward_slope, pitching_slope)
 
     else
 
        ! The force to starboard, and the moments that roll and yaw
-       call density % add(design % field('nu_sideways') * (sideways + friction * sin(sideslip(question)) * skin_area + gravity * mass * weight_side))
-       call density % add(design % field('nu_rolling') * (rolling - friction * sin(sideslip(question)) * skin_area_up - gravity * mass_up * weight_side))
-       call density % add(design % field('nu_yawing') * (yawing + friction * sin(sideslip(question)) * skin_area_aft &
+       call flight_laws % add(design % field('nu_sideways') * (sideways + friction * sin(sideslip(question)) * skin_area + gravity * mass * weight_side))
+       call flight_laws % add(design % field('nu_rolling') * (rolling - friction * sin(sideslip(question)) * skin_area_up - gravity * mass_up * weight_side))
+       call flight_laws % add(design % field('nu_yawing') * (yawing + friction * sin(sideslip(question)) * skin_area_aft &
             & + gravity * mass_aft * weight_side - merge(1.0_dp, 0.0_dp, is_port(question)) * engine_side * thrust))
        deallocate(sideways, rolling, yawing, weight_side)
 
@@ -2224,7 +2240,7 @@ contains
     ! What the stability lacks, times the change of the lift
     stability = least_stability * mean_chord * upward_change + pitching_change - (mass_up * forward_change - mass_aft * upward_change) / mass
 
-    deallocate(forward, upward, pitching, circulation_laws, flow_aft, flow_up, weight_aft, weight_up)
+    deallocate(forward, upward, pitching, flow_aft, flow_up, weight_aft, weight_up)
 
   end subroutine state_flight
 
@@ -3192,7 +3208,7 @@ contains
     call link % send()
 
     ! One stage more only sends the bounds
-    stage = 3
+    stage = 5
     call add_conditions()
 
     changes: do item = 1, num_free
