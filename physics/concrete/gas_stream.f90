@@ -83,7 +83,9 @@
 ! lift is right to 8e-4 and its derivatives to 2.3 per cent. The camber
 ! of the elastic wing is right to 0.7 per cent, and its derivatives in
 ! the lift and in the area to 4 and 11 per cent, since they read the
-! pressure near the tail. With the degree 10 those are 1 and 5 per cent.
+! pressure near the tail. Each multiplier is equal to a difference of
+! the program's own numbers to 5 digits, so these are the errors of the
+! cells. With the degree 10 those are 1 and 5 per cent.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -91,7 +93,7 @@
 program gas_stream
 
   use iso_fortran_env           , only : dp => real64
-  use operation_field           , only : field, manifold, residual, assignment(=)
+  use operation_field           , only : field, manifold
   use operation_continuous_field, only : continuous_manifold
   use operation_field_functions , only : integral, sine => sin, cosine => cos, root => sqrt
   use operation_polynomial      , only : polynomial
@@ -99,19 +101,20 @@ program gas_stream
 
   implicit none
 
-  real(dp)                 , parameter           :: quarter_turn         = acos(0.0_dp)                                   ! pi / 2
-  real(dp)                 , parameter           :: stiffness            = 10.0_dp                                        ! of the spring in the last elliptic section
-  real(dp)                 , parameter           :: given_mach(4)        = [0.3_dp, 0.5_dp, 0.7_dp, 0.3_dp]               ! of each stream
-  real(dp)                 , parameter           :: given_slenderness(4) = [0.0_dp, 0.6_dp, 0.8_dp, 0.0_dp]               ! of each section, the last with no load
-  real(dp)                 , parameter           :: tolerance(4)         = [1.0e-7_dp, 1.0e-7_dp, 1.0e-6_dp, 1.0e-4_dp]   ! of each result
-  character(len=*)         , parameter           :: number_name(2)       = ['kappa_slenderness', 'slenderness      ']     ! of the third result, for a given section and for the spring
+  real(dp)                 , parameter           :: quarter_turn         = acos(0.0_dp)                                           ! pi / 2
+  real(dp)                 , parameter           :: stiffness            = 10.0_dp                                                ! of the spring in the last elliptic section
+  real(dp)                 , parameter           :: given_mach(4)        = [0.3_dp, 0.5_dp, 0.7_dp, 0.3_dp]                       ! of each stream
+  real(dp)                 , parameter           :: given_slenderness(4) = [0.0_dp, 0.6_dp, 0.8_dp, 0.0_dp]                       ! of each section, the last with no load
+  character(len=*)         , parameter           :: design_name(4)       = ['mach     ', 'thickness', 'camber   ', 'attack   ']   ! of the numbers that give a wing in a stream
+  real(dp)                 , parameter           :: given_design(4)      = [0.3_dp, 0.08_dp, 0.1_dp, quarter_turn / 45]           ! the angle is 2 degrees
+  real(dp)                 , parameter           :: wing_mach(2)         = [0.3_dp, 0.5_dp]                                       ! of the two streams, the second of the elastic wing too
   type(continuous_manifold)                      :: ray, turn, design
   class(manifold)          , allocatable, target :: reach, quarter, omega, middle, crest, plane, surface
   class(field)             , allocatable         :: nearness, angle, change, mach, slenderness, radial, circular, stretch, excess, ellipse_pressure, top_speed
   class(field)             , allocatable         :: objective, solution, rest
   class(field)             , allocatable         :: thickness, camber, attack, circulation, scale, stream_cosine, stream_sine, section_x, section_y, lambda, conservation
+  class(field)             , allocatable         :: lift, wing_pressure, x_slope, y_slope
   class(lagrangian)        , allocatable         :: problem
-  class(residual)          , allocatable, target :: quantities
   integer                                        :: flow
   real(dp)                                       :: reference(4, 4)
 
@@ -159,7 +162,7 @@ program gas_stream
 
   flows: do flow = 1, 4
 
-     if (allocated(problem)) deallocate(problem, solution, rest, quantities)
+     if (allocated(problem)) deallocate(problem, solution, rest)
 
      problem = objective + design % field('kappa_mach') * design % residual(given_mach(flow) - mach) + middle % field('nu') * middle % residual(change)
      rest    = design % residual(mach - given_mach(flow)) + design % residual(slenderness - given_slenderness(flow))
@@ -174,10 +177,15 @@ program gas_stream
      solution = problem % fields()
      call problem % minimize(solution, guess = rest)
 
-     quantities = design % residual(objective) + design % residual(design % field('kappa_mach')) &
-          &     + design % residual(design % field(trim(number_name(merge(1, 2, flow < 4))))) + design % residual(top_speed)
+     print '(a, 2f5.1)', ' a stream past an ellipse, the Mach number and the slenderness', given_mach(flow), given_slenderness(flow)
 
-     call test_quantities(' stream of a gas', [given_mach(flow), given_slenderness(flow)], reference(:, flow), tolerance)
+     call test_quantity('the integral of the pressure', objective, reference(1, flow), 1.0e-7_dp)
+     call test_quantity('its derivative in the Mach number', design % field('kappa_mach'), reference(2, flow), 1.0e-7_dp)
+
+     if (flow < 4) call test_quantity('its derivative in the slenderness', design % field('kappa_slenderness'), reference(3, flow), 1.0e-6_dp)
+     if (flow == 4) call test_quantity('the slenderness', slenderness, reference(3, flow), 1.0e-6_dp)
+
+     call test_quantity('the speed at the top', top_speed, reference(4, flow), 1.0e-4_dp)
 
   end do flows
 
@@ -216,33 +224,27 @@ contains
   end function pressure
 
   !=====================================================================!
-  ! Tests the quantities of a solution against the references.
+  ! Tests one quantity of the solution against its reference.
   !=====================================================================!
 
-  impure subroutine test_quantities(name, given, expected, bound)
+  impure subroutine test_quantity(name, quantity, expected, bound)
 
     character(len=*) , intent(in)  :: name
-    real(dp)         , intent(in)  :: given(2), expected(:), bound(:)
-    class(residual)  , pointer     :: quantity
+    class(field)     , intent(in)  :: quantity
+    real(dp)         , intent(in)  :: expected, bound
     class(field)     , allocatable :: amount
-    character(len=48)              :: layout
-    real(dp)                       :: stationary_values(size(expected))
-    integer                        :: item
+    character(len=54)              :: label
+    real(dp)                       :: error
 
-    values: do item = 1, size(expected)
+    amount = quantity % value(solution)
+    error  = abs(sum(amount % values()) - expected)
+    label = name
 
-       quantity => quantities % law(item)
-       amount                  = quantity % equation % value(solution)
-       stationary_values(item) = sum(amount % values())
+    print '(a, a, f14.9, a, es9.1)', '    ', label, sum(amount % values()), '   error', error
 
-    end do values
+    if (error > bound) error stop ' FAIL : the stream of a gas past a section'
 
-    write(layout, '(a, i0, a, i0, a)') '(a, 2f5.1, a, ', size(expected), 'f14.9, a, ', size(expected), 'es9.1)'
-    print layout, name, given, '  ', stationary_values, '   errors', abs(stationary_values - expected)
-
-    if (any(abs(stationary_values - expected) > bound)) error stop ' FAIL : the stream of a gas past a section'
-
-  end subroutine test_quantities
+  end subroutine test_quantity
 
   !=====================================================================!
   ! States the section of a wing: the direction of the stream in the
@@ -315,35 +317,14 @@ contains
   end subroutine state_flow
 
   !=====================================================================!
-  ! Tests three wings: two that are given, for the lift and its
-  ! derivatives, and an elastic one, for its camber. The pressure on
-  ! each gives the lift too, and no drag.
+  ! Tests three wings: two that are given, and an elastic one. The
+  ! second and the third start from the solution before.
   !=====================================================================!
 
   impure subroutine test_wings()
 
-    character(len=*), parameter   :: design_name(3)  = ['thickness', 'camber   ', 'attack   ']   ! of the numbers of a wing
-    real(dp)        , parameter   :: wing_mach(3)    = [0.3_dp, 0.5_dp, 0.5_dp]                  ! of each stream
-    real(dp)        , parameter   :: given_design(3) = [0.08_dp, 0.1_dp, quarter_turn / 45]      ! the angle is 2 degrees
-    real(dp)        , parameter   :: given_lift      = 2.0_dp                                    ! of the elastic wing
-    real(dp)        , parameter   :: given_area      = 0.9492107_dp                              ! that of the wing that is given
-    real(dp)        , parameter   :: axis            = -0.4_dp                                   ! where the spring holds the wing, whose tail is at 2
-    real(dp)        , parameter   :: turn_stiffness  = 40.0_dp                                   ! of this spring
-    class(manifold) , allocatable :: round
-    class(field)    , allocatable :: lift, wing_pressure, x_slope, y_slope, moment, area
-    real(dp)                      :: wing_reference(7, 3), wing_tolerance(7, 3)
-    integer                       :: wing, item
-
-    ! The lift, its derivatives in the Mach number, the thickness, the
-    ! camber and the angle, and the lift and the drag by the pressure.
-    ! For the elastic wing, the camber, its derivatives in the lift and
-    ! in the area, the thickness, the angle, and the same two
-    wing_reference(:, 1) = [1.82355_dp, 0.69029_dp, 0.55462_dp, 13.2795_dp, 14.2973_dp, 1.82355_dp, 0.0_dp]
-    wing_reference(:, 2) = [2.05296_dp, 1.81851_dp, 1.00228_dp, 15.1992_dp, 16.3607_dp, 2.05296_dp, 0.0_dp]
-    wing_reference(:, 3) = [0.15949_dp, 0.0780_dp, -0.0091_dp, 0.078902_dp, -0.02374_dp, given_lift, 0.0_dp]
-    wing_tolerance(:, 1) = [2.0e-3_dp, 2.0e-2_dp, 3.0e-2_dp, 5.0e-3_dp, 5.0e-2_dp, 1.0e-2_dp, 1.0e-2_dp]
-    wing_tolerance(:, 2) = wing_tolerance(:, 1)
-    wing_tolerance(:, 3) = [2.0e-3_dp, 4.0e-3_dp, 2.0e-3_dp, 1.0e-4_dp, 2.0e-3_dp, 2.0e-2_dp, 2.0e-2_dp]
+    class(manifold), allocatable :: round
+    integer                      :: wing, item
 
     ! The whole plane about the circle, from the tail round to the tail,
     ! and the section
@@ -356,77 +337,147 @@ contains
     call state_section()
     call state_flow()
 
-    ! The lift, and the pressure with its moment about the axis, which
-    ! is positive where it turns the nose up
     lift          = integral(scale * circulation, plane)
     wing_pressure = pressure(excess)
     x_slope       = section_x % derivative(angle)
     y_slope       = section_y % derivative(angle)
-    moment        = -1.0_dp * wing_pressure * ((section_x - axis) * x_slope + section_y * y_slope)
-    area          = (section_x * y_slope - section_y * x_slope) / 2.0_dp
 
-    ! The first guess of the first wing. Every other starts from the
-    ! solution before
+    ! The first guess of the first wing
     deallocate(rest)
     allocate(rest, source = design % residual(circulation - 0.25_dp) + design % residual(mach - wing_mach(1)))
 
-    guesses: do item = 1, 3
+    guesses: do item = 2, 4
        call rest % add(design % residual(design % field(trim(design_name(item))) - given_design(item)))
     end do guesses
 
-    wings: do wing = 1, 3
-
-       deallocate(problem, solution, quantities, objective)
-
-       if (wing < 3) allocate(objective, source = lift)
-       if (wing > 2) allocate(objective, source = integral(camber / (4 * quarter_turn), plane))
-
-       ! The Mach number, the mass, and that all repeats after a turn
-       problem = objective + design % field('kappa_mach') * design % residual(wing_mach(wing) - mach) &
-            &  + reach % field('period_change') * plane % residual(change % derivative(angle)) &
-            &  + reach % field('period_lambda') * plane % residual(lambda % derivative(angle))
-       call problem % add(conservation)
-
-       quantities = design % residual(objective)
-
-       ! The numbers of the wing are given, or the lift, the area and
-       ! the spring give them
-       section: if (wing < 3) then
-
-          call quantities % add(design % residual(design % field('kappa_mach')))
-
-          numbers: do item = 1, 3
-
-             call problem % add(design % field('kappa_' // trim(design_name(item))) * design % residual(given_design(item) - design % field(trim(design_name(item)))))
-             call quantities % add(design % residual(design % field('kappa_' // trim(design_name(item)))))
-
-          end do numbers
-
-       else
-
-          call problem % add(design % field('kappa_lift') * design % residual(given_lift - 4 * quarter_turn * scale * circulation))
-          call problem % add(integral(design % field('kappa_area') * (given_area / (4 * quarter_turn) - area), surface))
-          call problem % add(integral(design % field('kappa_spring') * (turn_stiffness / (4 * quarter_turn) * attack - moment), surface))
-
-          quantities = design % residual(objective) + design % residual(design % field('kappa_lift')) + design % residual(design % field('kappa_area')) &
-               &     + design % residual(thickness) + design % residual(attack)
-
-       end if section
-
-       ! The force of the pressure across the stream and along it
-       call quantities % add(design % residual(integral(wing_pressure * (cosine(attack) * x_slope + sine(attack) * y_slope), surface)))
-       call quantities % add(design % residual(integral(wing_pressure * (sine(attack) * x_slope - cosine(attack) * y_slope), surface)))
-
-       solution = problem % fields()
-       call problem % minimize(solution, guess = rest)
-
-       call test_quantities(' stream of a gas past a wing', [wing_mach(wing), given_design(2)], wing_reference(:, wing), wing_tolerance(:, wing))
-
-       deallocate(rest)
-       allocate(rest, source = solution)
-
+    wings: do wing = 1, 2
+       call test_given_wing(wing)
     end do wings
 
+    call test_elastic_wing()
+
   end subroutine test_wings
+
+  !=====================================================================!
+  ! States the Lagrangian of a wing: its objective, the conservation of
+  ! the mass, and that the flow and the multiplier repeat after a turn.
+  !=====================================================================!
+
+  impure subroutine state_wing(wing_objective)
+
+    class(field), intent(in) :: wing_objective
+
+    deallocate(problem)
+
+    problem = wing_objective + reach % field('period_change') * plane % residual(change % derivative(angle)) &
+         &  + reach % field('period_lambda') * plane % residual(lambda % derivative(angle))
+    call problem % add(conservation)
+
+  end subroutine state_wing
+
+  !=====================================================================!
+  ! Solves for a wing. Its solution is the first guess of the next one.
+  !=====================================================================!
+
+  impure subroutine solve_wing()
+
+    deallocate(solution)
+
+    solution = problem % fields()
+    call problem % minimize(solution, guess = rest)
+
+    deallocate(rest)
+    allocate(rest, source = solution)
+
+  end subroutine solve_wing
+
+  !=====================================================================!
+  ! Tests the force of the pressure on the wing: across the stream it is
+  ! the lift, and along it there is none.
+  !=====================================================================!
+
+  impure subroutine test_pressure(expected_lift, bound)
+
+    real(dp), intent(in) :: expected_lift, bound
+
+    call test_quantity('the lift by the pressure', integral(wing_pressure * (cosine(attack) * x_slope + sine(attack) * y_slope), surface), expected_lift, bound)
+    call test_quantity('the drag by the pressure', integral(wing_pressure * (sine(attack) * x_slope - cosine(attack) * y_slope), surface), 0.0_dp, bound)
+
+  end subroutine test_pressure
+
+  !=====================================================================!
+  ! Tests a wing whose numbers are given: its lift, and the derivatives
+  ! of the lift in the Mach number, the thickness, the camber and the
+  ! angle.
+  !=====================================================================!
+
+  impure subroutine test_given_wing(wing)
+
+    integer , intent(in) :: wing
+    real(dp), parameter  :: wing_lift(2)       = [1.82355_dp, 2.05296_dp]                                                                                            ! of each stream
+    real(dp), parameter  :: lift_slope(4, 2)   = reshape([0.69029_dp, 0.55462_dp, 13.2795_dp, 14.2973_dp, 1.81851_dp, 1.00228_dp, 15.1992_dp, 16.3607_dp], [4, 2])   ! in each number
+    real(dp), parameter  :: slope_tolerance(4) = [2.0e-2_dp, 3.0e-2_dp, 5.0e-3_dp, 5.0e-2_dp]                                                                        ! of each derivative
+    real(dp)             :: given(4)
+    integer              :: item
+
+    given = [wing_mach(wing), given_design(2:)]
+
+    call state_wing(lift)
+
+    laws: do item = 1, 4
+       call problem % add(design % field('kappa_' // trim(design_name(item))) * design % residual(given(item) - design % field(trim(design_name(item)))))
+    end do laws
+
+    call solve_wing()
+
+    print '(a, 4f8.4)', ' a stream past a wing, the Mach number, the thickness, the camber and the angle', given
+
+    call test_quantity('the lift', lift, wing_lift(wing), 2.0e-3_dp)
+
+    slopes: do item = 1, 4
+       call test_quantity('its derivative in the ' // design_name(item), design % field('kappa_' // trim(design_name(item))), lift_slope(item, wing), slope_tolerance(item))
+    end do slopes
+
+    call test_pressure(wing_lift(wing), 1.0e-2_dp)
+
+  end subroutine test_given_wing
+
+  !=====================================================================!
+  ! Tests the elastic wing. Its lift and its area are given, and the
+  ! moment of the pressure about the axis turns the spring. The moment
+  ! is positive where it turns the nose up. The objective is the camber.
+  !=====================================================================!
+
+  impure subroutine test_elastic_wing()
+
+    real(dp)    , parameter   :: given_lift     = 2.0_dp         ! in the units of the stream, as every lift here
+    real(dp)    , parameter   :: given_area     = 0.9492107_dp   ! that of the two wings that are given
+    real(dp)    , parameter   :: axis           = -0.4_dp        ! where the spring holds the wing, whose tail is at 2
+    real(dp)    , parameter   :: turn_stiffness = 40.0_dp        ! of this spring
+    class(field), allocatable :: moment, area
+
+    moment = -1.0_dp * wing_pressure * ((section_x - axis) * x_slope + section_y * y_slope)
+    area   = (section_x * y_slope - section_y * x_slope) / 2.0_dp
+
+    call state_wing(integral(camber / (4 * quarter_turn), plane))
+
+    ! The Mach number, the lift, the area and the spring
+    call problem % add(design % field('kappa_mach') * design % residual(wing_mach(2) - mach))
+    call problem % add(design % field('kappa_lift') * design % residual(given_lift - 4 * quarter_turn * scale * circulation))
+    call problem % add(integral(design % field('kappa_area') * (given_area / (4 * quarter_turn) - area), surface))
+    call problem % add(integral(design % field('kappa_spring') * (turn_stiffness / (4 * quarter_turn) * attack - moment), surface))
+
+    call solve_wing()
+
+    print '(a, 2f8.4)', ' a stream past an elastic wing, the Mach number and the lift', wing_mach(2), given_lift
+
+    call test_quantity('the camber', camber, 0.15949_dp, 2.0e-3_dp)
+    call test_quantity('its derivative in the lift', design % field('kappa_lift'), 0.0780_dp, 4.0e-3_dp)
+    call test_quantity('its derivative in the area', design % field('kappa_area'), -0.0091_dp, 2.0e-3_dp)
+    call test_quantity('the thickness', thickness, 0.078902_dp, 1.0e-4_dp)
+    call test_quantity('the angle', attack, -0.02374_dp, 2.0e-3_dp)
+    call test_pressure(given_lift, 2.0e-2_dp)
+
+  end subroutine test_elastic_wing
 
 end program gas_stream
