@@ -198,8 +198,9 @@ program van_der_pol
      end do family
   end do trials
 
-  ! The network beside the motion changes no derivative
-  if (any(abs(slopes(:, 2) - slopes(:, 1)) > 1.0e-6_dp)) error stop ' FAIL : dJ/de beside the network'
+  ! The network beside the motion changes no derivative. Each solve ends
+  ! where it is within the error of J, so what is allowed is as above
+  if (any(abs(slopes(:, 2) - slopes(:, 1)) > 1.0e-5_dp)) error stop ' FAIL : dJ/de beside the network'
 
   ! What it learned: how far its output is from the last motion. Its ten
   ! weights fit all eight motions together, to 12 per cent of this one

@@ -12,11 +12,20 @@
 ! it is read: after a whole step whose change is no larger than the
 ! objective, and where the solution is stationary.
 !
+! A step is halved until it makes the size of the partial fall. The
+! numbers of the partial have different units, so near a solution a good
+! step can make this size grow. So a whole step is also taken where what
+! remains of it, by the same second partials, is at most a quarter of
+! it: there even steps with these same second partials would reach a
+! solution (Deuflhard). This needs one more solve with them, for which a
+! direct solver has the factors. No step where the partial grows is the
+! last.
+!
 ! Each step prints a line: the size of the partial of L and the estimate
 ! of the error of J, both before the step, the change of L that the step
 ! makes, and the length of the step that is taken, of the whole one. The
 ! estimate is a dash where it is not read. The linear solver prints a
-! line of its own before it.
+! line of its own before it for each solve.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -47,7 +56,8 @@ contains
 
   !=====================================================================!
   ! Minimizes the Lagrangian from the solution by Newton's method. A
-  ! step that does not make the stationarity fall is halved.
+  ! step is halved until the stationarity falls, unless it is whole and
+  ! at most a quarter of it remains.
   !=====================================================================!
 
   impure subroutine newton_minimize(this, problem, solution)
@@ -56,11 +66,12 @@ contains
     class(lagrangian), intent(in), target :: problem
     class(field)     , intent(inout)      :: solution
     class(residual)  , pointer            :: law
-    class(field)     , allocatable        :: gradient, increment, trial, objective
+    class(field)     , allocatable        :: gradient, increment, trial, objective, remainder
     real(dp)                              :: change, length, step_size, solution_size, objective_size
     integer                               :: num_steps, item
     logical                               :: has_inequality                                     ! among the laws
     logical                               :: is_decisive                                        ! whether the step may be the last
+    logical                               :: is_falling                                         ! whether the step makes the partial smaller
     character(len=14)                     :: estimate_text
     character(len=*) , parameter          :: step_form = '(a, i4, es14.5, a, es14.5, es15.3)'   ! of the line of a step
 
@@ -114,7 +125,18 @@ contains
           call trial % add(increment)
           gradient = problem % partial(trial)
 
-          if (sqrt(gradient % manifold % inner_product(gradient, gradient)) < solution % outcome % stationarity) exit halvings
+          is_falling = sqrt(gradient % manifold % inner_product(gradient, gradient)) < solution % outcome % stationarity
+
+          if (is_falling) exit halvings
+
+          whole_step: if (length >= 1.0_dp) then
+
+             ! What remains of the step, by the same second partials
+             remainder = this % solver % solve(problem, solution, gradient)
+
+             if (sqrt(remainder % manifold % inner_product(remainder, remainder)) <= 0.25_dp * step_size) exit halvings
+
+          end if whole_step
 
           call increment % multiply(0.5_dp)
           length = 0.5_dp * length
@@ -132,7 +154,7 @@ contains
        ! with one the steps go on until the solution is stationary
        objective      = problem % objective % value(trial)
        objective_size = maxval(abs(objective % values()))
-       is_decisive    = length >= 1.0_dp   ! the whole step was taken
+       is_decisive    = is_falling .and. length >= 1.0_dp   ! the whole step was taken
        is_decisive    = is_decisive .and. change <= objective_size   ! or no estimate is large enough
        is_decisive    = is_decisive .and. .not. has_inequality
        estimate_text  = '             -'
@@ -176,9 +198,9 @@ contains
   end function newton_cost
 
   !=====================================================================!
-  ! The peak memory of Newton: the peak of its solver, plus three
-  ! fields, the solution, the gradient and the increment, which Newton
-  ! holds while its solver solves.
+  ! The peak memory of Newton: the peak of its solver, plus the five
+  ! fields that Newton has while its solver solves: the solution, the
+  ! gradient, the increment, the trial and what remains of the step.
   !=====================================================================!
 
   impure function newton_demand(this, problem, solution) result(demand)
@@ -189,7 +211,7 @@ contains
     type(memory)                     :: demand
 
     demand              = this % solver % demand(problem, solution)
-    demand % num_fields = demand % num_fields + 3
+    demand % num_fields = demand % num_fields + 5
 
   end function newton_demand
 

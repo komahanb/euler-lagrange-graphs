@@ -89,8 +89,11 @@ module operation_least_time
   ! Type that models a direct solve: every block in its form, factored
   ! together; it takes no inner. Its cost is the factorization of its
   ! blocks. Its demand is their bytes and factors; with any block
-  ! matrix-free, its demand is huge.
+  ! matrix-free, its demand is huge. It keeps the factors, and does not
+  ! factor again where the solution is the same.
   type, extends(linear_solver) :: direct
+     type(sparse)              :: whole        ! its blocks as one matrix, with the factors
+     real(dp)    , allocatable :: numbers(:)   ! of the solution where it is factored
    contains
      procedure :: solve  => direct_solve
      procedure :: cost   => direct_cost
@@ -666,10 +669,9 @@ contains
     class(lagrangian), intent(in)    :: problem
     class(field)     , intent(in)    :: solution, gradient
     class(field)     , allocatable   :: increment
-    type(sparse)                     :: whole
     real(dp)                         :: seconds, remainder
     integer                          :: row_block, column_block, item, column, first(MULTIPLIERS:FREE + 1)
-    logical                          :: singular
+    logical                          :: singular, is_factored
 
     ! Its forms, when not yet chosen
     form_blocks: if (.not. allocated(this % matrix)) then
@@ -682,54 +684,65 @@ contains
 
     if (this % structure % count(GRAPH_SIDE_A) /= size(solution % numbers)) error stop 'direct: a solver lives for one basis, and this one was made on another'
 
-    ! Every block in its form
-    call fill(problem, solution, this % structure, this % matrix, block_entries)
+    ! The same solution has the same second partials
+    is_factored = allocated(this % numbers)
 
-    ! The numbers before each block
-    first = 0
+    if (is_factored) is_factored = all(abs(this % numbers - solution % numbers) <= 0.0_dp)
 
-    extents: do row_block = MULTIPLIERS, FREE
-       first(row_block + 1) = first(row_block) + int(extent(this % structure, row_block))
-    end do extents
+    factoring: if (.not. is_factored) then
 
-    call whole % reserve(int(first(FREE + 1), int64), int(first(FREE + 1), int64), int(first(FREE + 1), int64))
+       ! Every block in its form
+       call fill(problem, solution, this % structure, this % matrix, block_entries)
 
-    join_columns: do column_block = MULTIPLIERS, FREE
-       join_rows: do row_block = MULTIPLIERS, FREE
+       ! The numbers before each block
+       first = 0
 
-          if (.not. allocated(this % matrix(row_block, column_block) % matrix)) cycle join_rows
+       extents: do row_block = MULTIPLIERS, FREE
+          first(row_block + 1) = first(row_block) + int(extent(this % structure, row_block))
+       end do extents
 
-          select type (block => this % matrix(row_block, column_block) % matrix)
-          type is (sparse)
+       call this % whole % reserve(int(first(FREE + 1), int64), int(first(FREE + 1), int64), int(first(FREE + 1), int64))
 
-             entries: do item = 1, size(block % values)
-                call whole % add(first(row_block) + block % rows(item), first(column_block) + block % columns(item), block % values(item))
-             end do entries
+       join_columns: do column_block = MULTIPLIERS, FREE
+          join_rows: do row_block = MULTIPLIERS, FREE
 
-          type is (dense)
+             if (.not. allocated(this % matrix(row_block, column_block) % matrix)) cycle join_rows
 
-             block_columns: do column = 1, size(block % values, 2)
-                block_rows: do item = 1, size(block % values, 1)
-                   call whole % add(int(first(row_block) + item, int64), int(first(column_block) + column, int64), block % values(item, column))
-                end do block_rows
-             end do block_columns
+             select type (block => this % matrix(row_block, column_block) % matrix)
+             type is (sparse)
 
-          end select
+                entries: do item = 1, size(block % values)
+                   call this % whole % add(first(row_block) + block % rows(item), first(column_block) + block % columns(item), block % values(item))
+                end do entries
 
-       end do join_rows
-    end do join_columns
+             type is (dense)
 
-    call whole % complete()
-    call whole % factor(singular)
+                block_columns: do column = 1, size(block % values, 2)
+                   block_rows: do item = 1, size(block % values, 1)
+                      call this % whole % add(int(first(row_block) + item, int64), int(first(column_block) + column, int64), block % values(item, column))
+                   end do block_rows
+                end do block_columns
 
-    if (singular) error stop 'direct: the second partials of L are singular'
+             end select
+
+          end do join_rows
+       end do join_columns
+
+       call this % whole % complete()
+       call this % whole % factor(singular)
+
+       if (singular) error stop 'direct: the second partials of L are singular'
+
+       this % numbers = solution % numbers
+
+    end if factoring
 
     allocate(increment, source = solution)
 
-    increment % numbers = whole % solve(-gradient % values())
-    remainder           = norm2(whole % product(increment % numbers) + gradient % values()) / max(norm2(gradient % values()), tiny(1.0_dp))
-    print '(3(a, i0), a, es9.2)', ' linear   direct, rows ', whole % num_rows, ', entries ', whole % num_entries, ', entries of the factors ', &
-         & whole % lower_first(whole % num_rows + 1) + whole % upper_first(whole % num_rows + 1) - 2, ', residual ', remainder
+    increment % numbers = this % whole % solve(-gradient % values())
+    remainder           = norm2(this % whole % product(increment % numbers) + gradient % values()) / max(norm2(gradient % values()), tiny(1.0_dp))
+    print '(3(a, i0), a, es9.2)', ' linear   direct, rows ', this % whole % num_rows, ', entries ', this % whole % num_entries, ', entries of the factors ', &
+         & this % whole % lower_first(this % whole % num_rows + 1) + this % whole % upper_first(this % whole % num_rows + 1) - 2, ', residual ', remainder
 
   end function direct_solve
 
