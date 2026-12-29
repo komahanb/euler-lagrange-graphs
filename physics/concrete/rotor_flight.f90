@@ -14,46 +14,76 @@
 ! of the control. These forms join by themselves, so no law is needed at
 ! an end of a piece.
 !
+! The blade bends out of the plane of the disk, and in it, which is its
+! lag. The arm bends in the plane by a stiffness that gives the
+! published first frequency, 0.782 in a turn. The second is then 4.64,
+! and the published one is 4.59. The blade is set up from the disk by
+! 2.5 degrees.
+!
 ! The laws of the blade are one statement, that the work in a virtual
 ! motion is zero over a turn. The work has the inertia, the tension of
 ! the turning blade, its pull on a section that is twisted, the
-! stiffnesses, the mass centre of a section away from its axis, and the
-! air. The rate of every motion, integrated over the turn, is zero, so
-! the motion repeats. The azimuth is zero where the blade is aft.
+! stiffnesses about the two axes of a section, which turn with its
+! pitch, the mass centre of a section away from its axis, and the air.
+! A blade that moves forward in the plane turns faster, so its tension
+! grows by twice the momentum outboard. The rate of every motion,
+! integrated over the turn, is zero, so the motion repeats. The azimuth
+! is zero where the blade is aft.
 !
 ! The angle of the lift is that of the section less the ratio of the air
-! across it to that in its plane, which is small. The lift rises with
-! the speed of the air as Prandtl and Glauert state it. The inflow is
-! that of Glauert for the thrust, and it grows from the front of the
-! disk to its rear as Drees states it. The drag is a square function of
-! the angle.
+! across it to that in its plane, which is small. A section that turns
+! about its axis meets the air as at three quarters of its chord, and
+! the air that moves with the section loads it too, both as Theodorsen
+! states them. The inclined blade turns its sections about their axes,
+! since the rotor turns. The lift follows the motion at once: the delay
+! by the wake of a section is left out. The lift rises with the speed of
+! the air as Prandtl and Glauert state it. The inflow is that of Glauert
+! for the thrust, and it grows from the front of the disk to its rear as
+! Drees states it. The drag is a square function of the angle.
 !
 ! The pitch is that of the section, plus a part with the cosine of the
 ! azimuth and a part with its sine. The trim fixes them: the thrust is
 ! as given, and the lift has no mean moment on the hub about its two
-! axes. Two questions are asked, and they differ by one law:
+! axes. Two questions are asked:
 !
 !      the mean power of a blade that is twisted by -8 degrees from the
 !          axis to the tip, and its derivatives in the speed of the
 !          flight and in that twist;
 !      the pitch at every place of the airfoil that needs the least
-!          power, and the derivative of that power in the speed.
+!          power, and the derivative of that power in the speed. The
+!          arm keeps its pitch of the first question, in that derivative
+!          too. With the pitch of the arm tied to that of the airfoil,
+!          there is no least power at a pitch of a few degrees: the
+!          pitch beside the arm grows with every degree of the basis.
 !
-! The least power is 0.6 per cent below the first. The trim of the test
-! was 3.80 degrees at three quarters of the radius, and 1.92 and -1.34
-! degrees with the cosine and the sine. Here it is 3.92, 0.88 and -0.50.
-! The blade does not move in the plane of the disk here, and the wake is
-! only the mean inflow.
+! The least power is 0.6 per cent below the first.
 !
-! The reference is a separate computation of the same model, by 12
-! cosines and sines in the azimuth and polynomials of the degree 11
-! along the airfoil. The second derivative of the power is positive
-! there in every change that the laws permit, so the power is a least
-! one. The basis has 2 cells of the degree 6 in each coordinate. The
-! power, its derivatives and the trim agree within 2.2e-4, and within
-! 3e-5 with the degree 7, which takes twice the time. The twist of the
-! tip at the least power agrees within 7.8e-4 only, for the power is
-! almost the same with other twists near it.
+! Against the test: the lag of the tip has a part once in a turn of 6.4
+! mm, most aft at the azimuth 194 degrees. The four blades of the test
+! had 8.6 to 10.2 mm at 195 to 198 degrees. The mean lag does not agree:
+! it is 3.8 mm forward here, and about 37 mm aft in the test. Other
+! computations of this test have a like offset, of a third of the chord.
+! The trim of the test was 3.80 degrees at three quarters of the radius,
+! and 1.92 and -1.34 degrees with the cosine and the sine. Here it is
+! 3.83, 0.85 and -0.79. The wake is only the mean inflow here.
+!
+! The work leaves out small loads of the mass centre and of the inertia
+! of a section in the lag, and the inertia of the air that turns with a
+! section. The air is that at the radius of a level blade. By the places
+! of all particles of the blade, with the air at those places, the power
+! is 8e-4 smaller, relative, the pitch differs by 0.01 degrees, and the
+! lag by 1 per cent. The weight is left out too: it would change the
+! pitch by 0.03 degrees.
+!
+! The reference is a separate computation, whose loads of the blade are
+! the slopes of one energy. The first question has 10 cosines and sines
+! in the azimuth, and polynomials of the degree 11 along the airfoil.
+! The second has 8 of them, the same polynomials, and a pitch of the
+! degree 9. The second derivative of the power is positive there in
+! every change that the laws permit, so the power is a least one. The
+! basis has 2 cells of the degree 6 in each coordinate, and every number
+! that is tested agrees within 2.6e-4. The twist of the tip at the least
+! power is not tested, since the reference still moves by 3e-3.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -72,54 +102,60 @@ program rotor_flight
   ! The units are the radius, the rate of the turn, and the mass of a
   ! metre of the airfoil. Of two values the first is that of the arm and
   ! the second that of the airfoil
-  real(dp)                 , parameter           :: half_turn            = acos(-1.0_dp)                                                                                                              ! pi
-  real(dp)                 , parameter           :: radius               = 2.0_dp                                                                                                                     ! of the rotor, in m
-  real(dp)                 , parameter           :: turn_rate            = 109.0_dp                                                                                                                   ! in radians a second
-  real(dp)                 , parameter           :: mass_unit            = 0.95_dp                                                                                                                    ! in kg/m
-  real(dp)                 , parameter           :: stiffness_unit       = mass_unit * turn_rate ** 2 * radius ** 4                                                                                   ! in N m^2
-  real(dp)                 , parameter           :: root_ratio           = 0.22_dp                                                                                                                    ! where the airfoil starts, over the radius
-  real(dp)                 , parameter           :: arm_length           = root_ratio - 0.0375_dp                                                                                                     ! from the bearing, over the radius
-  real(dp)                 , parameter           :: chord                = 0.121_dp / radius                                                                                                          ! over the radius
-  real(dp)                 , parameter           :: mass(2)              = [1.6_dp, 0.95_dp] / mass_unit                                                                                              ! of a unit of length
-  real(dp)                 , parameter           :: mass_moment(2)       = mass * [0.0015_dp, -0.0055_dp] / radius                                                                                    ! about the axis of a section, forward
-  real(dp)                 , parameter           :: flat_inertia(2)      = [5.0e-5_dp, 1.7e-5_dp] / (mass_unit * radius ** 2)                                                                         ! of a section, of the places across its chord
-  real(dp)                 , parameter           :: chord_inertia(2)     = [4.2e-4_dp, 7.3e-4_dp] / (mass_unit * radius ** 2)                                                                         ! of a section, of the places along its chord
-  real(dp)                 , parameter           :: bending_stiffness(2) = [975.0_dp, 250.0_dp] / stiffness_unit                                                                                      ! across the chord
-  real(dp)                 , parameter           :: twist_stiffness(2)   = [375.0_dp, 160.0_dp] / stiffness_unit                                                                                      ! about the axis
-  real(dp)                 , parameter           :: pull_factor(2)       = [2.6e-4_dp, 4.65811965811966e-4_dp] / radius ** 2                                                                          ! the second moment of a section over its area
-  real(dp)                 , parameter           :: control_stiffness    = 400.0_dp * radius / stiffness_unit                                                                                         ! of the spring at the bearing
-  real(dp)                 , parameter           :: air_density          = 1.225_dp                                                                                                                   ! in kg/m^3
-  real(dp)                 , parameter           :: air_factor           = air_density * chord * radius ** 2 / (2 * mass_unit)                                                                        ! of every load of the air
-  real(dp)                 , parameter           :: tip_mach             = turn_rate * radius / 340.1_dp                                                                                              ! the speed of the tip over that of sound
-  real(dp)                 , parameter           :: lift_slope           = 6.9146_dp * sqrt(1.0_dp - 0.4808_dp ** 2)                                                                                  ! of a section, in air at rest
-  real(dp)                 , parameter           :: zero_lift            = -1.1_dp * half_turn / 180                                                                                                  ! the angle without lift
-  real(dp)                 , parameter           :: moment_factor        = -0.0078_dp * chord                                                                                                         ! of a section, about a quarter of its chord
-  real(dp)                 , parameter           :: axis_lead            = 0.00535_dp / radius                                                                                                        ! of the axis, before a quarter of the chord
-  real(dp)                 , parameter           :: drag_factor(3)       = [0.01017_dp, -0.00252_dp, 0.2509_dp]                                                                                       ! of a section, of the powers 0, 1 and 2 of its angle
-  real(dp)                 , parameter           :: tilt                 = 4.5_dp * half_turn / 180                                                                                                   ! of the shaft, aft
-  real(dp)                 , parameter           :: thrust               = 3300.0_dp / (mass_unit * turn_rate ** 2 * radius ** 2)                                                                     ! of the four blades
-  real(dp)                 , parameter           :: given_advance        = 0.15_dp                                                                                                                    ! the speed of the flight over that of the tip
-  real(dp)                 , parameter           :: given_twist          = -8.0_dp * half_turn / 180                                                                                                  ! from the axis to the tip
-  real(dp)                 , parameter           :: power_unit           = 4 * mass_unit * (turn_rate * radius) ** 3 / 1000                                                                           ! of the four blades, in kW
-  real(dp)                 , parameter           :: tolerance            = 1.0e-3_dp                                                                                                                  ! of each number, relative
-  integer                  , parameter           :: num_numbers(2)       = [7, 5]                                                                                                                     ! of each question
-  character(len=*)         , parameter           :: number_name(7)       = ['power        ', 'tip_twist    ', 'kappa_advance', 'cosine_pitch ', 'sine_pitch   ', 'kappa_twist  ', 'collective   ']    ! as printed
-  character(len=*)         , parameter           :: motion_name(6)       = ['joint_deflection', 'joint_slope     ', 'joint_twist     ', 'bearing_twist   ', 'blade_bend      ', 'blade_twist     ']   ! the last two along the airfoil too
+  real(dp)                 , parameter           :: half_turn            = acos(-1.0_dp)                                                                                                                                                                                                              ! pi
+  real(dp)                 , parameter           :: radius               = 2.0_dp                                                                                                                                                                                                                     ! of the rotor, in m
+  real(dp)                 , parameter           :: turn_rate            = 109.0_dp                                                                                                                                                                                                                   ! in radians a second
+  real(dp)                 , parameter           :: mass_unit            = 0.95_dp                                                                                                                                                                                                                    ! in kg/m
+  real(dp)                 , parameter           :: stiffness_unit       = mass_unit * turn_rate ** 2 * radius ** 4                                                                                                                                                                                   ! in N m^2
+  real(dp)                 , parameter           :: root_ratio           = 0.22_dp                                                                                                                                                                                                                    ! where the airfoil starts, over the radius
+  real(dp)                 , parameter           :: arm_length           = root_ratio - 0.0375_dp                                                                                                                                                                                                     ! from the bearing, over the radius
+  real(dp)                 , parameter           :: chord                = 0.121_dp / radius                                                                                                                                                                                                          ! over the radius
+  real(dp)                 , parameter           :: mass(2)              = [1.6_dp, 0.95_dp] / mass_unit                                                                                                                                                                                              ! of a unit of length
+  real(dp)                 , parameter           :: mass_moment(2)       = mass * [0.0015_dp, -0.0055_dp] / radius                                                                                                                                                                                    ! about the axis of a section, forward
+  real(dp)                 , parameter           :: flat_inertia(2)      = [5.0e-5_dp, 1.7e-5_dp] / (mass_unit * radius ** 2)                                                                                                                                                                         ! of a section, of the places across its chord
+  real(dp)                 , parameter           :: chord_inertia(2)     = [4.2e-4_dp, 7.3e-4_dp] / (mass_unit * radius ** 2)                                                                                                                                                                         ! of a section, of the places along its chord
+  real(dp)                 , parameter           :: bending_stiffness(2) = [975.0_dp, 250.0_dp] / stiffness_unit                                                                                                                                                                                      ! across the chord
+  real(dp)                 , parameter           :: lag_stiffness(2)     = [4760.0_dp, 5200.0_dp] / stiffness_unit                                                                                                                                                                                    ! along the chord
+  real(dp)                 , parameter           :: twist_stiffness(2)   = [375.0_dp, 160.0_dp] / stiffness_unit                                                                                                                                                                                      ! about the axis
+  real(dp)                 , parameter           :: pull_factor(2)       = [2.6e-4_dp, 4.65811965811966e-4_dp] / radius ** 2                                                                                                                                                                          ! the second moment of a section over its area
+  real(dp)                 , parameter           :: control_stiffness    = 400.0_dp * radius / stiffness_unit                                                                                                                                                                                         ! of the spring at the bearing
+  real(dp)                 , parameter           :: air_density          = 1.225_dp                                                                                                                                                                                                                   ! in kg/m^3
+  real(dp)                 , parameter           :: air_factor           = air_density * chord * radius ** 2 / (2 * mass_unit)                                                                                                                                                                        ! of every load of the air
+  real(dp)                 , parameter           :: tip_mach             = turn_rate * radius / 340.1_dp                                                                                                                                                                                              ! the speed of the tip over that of sound
+  real(dp)                 , parameter           :: lift_slope           = 6.9146_dp * sqrt(1.0_dp - 0.4808_dp ** 2)                                                                                                                                                                                  ! of a section, in air at rest
+  real(dp)                 , parameter           :: zero_lift            = -1.1_dp * half_turn / 180                                                                                                                                                                                                  ! the angle without lift
+  real(dp)                 , parameter           :: moment_factor        = -0.0078_dp * chord                                                                                                                                                                                                         ! of a section, about a quarter of its chord
+  real(dp)                 , parameter           :: axis_lead            = 0.00535_dp / radius                                                                                                                                                                                                        ! of the axis, before a quarter of the chord
+  real(dp)                 , parameter           :: axis_middle          = axis_lead + chord / 4                                                                                                                                                                                                      ! of the axis, before the middle of the chord
+  real(dp)                 , parameter           :: air_mass             = half_turn * chord / 2                                                                                                                                                                                                      ! that moves with a section, over the factor of the loads
+  real(dp)                 , parameter           :: drag_factor(3)       = [0.01017_dp, -0.00252_dp, 0.2509_dp]                                                                                                                                                                                       ! of a section, of the powers 0, 1 and 2 of its angle
+  real(dp)                 , parameter           :: precone              = 2.5_dp * half_turn / 180                                                                                                                                                                                                   ! by which the blade is set up from the disk
+  real(dp)                 , parameter           :: tilt                 = 4.5_dp * half_turn / 180                                                                                                                                                                                                   ! of the shaft, aft
+  real(dp)                 , parameter           :: thrust               = 3300.0_dp / (mass_unit * turn_rate ** 2 * radius ** 2)                                                                                                                                                                     ! of the four blades
+  real(dp)                 , parameter           :: given_advance        = 0.15_dp                                                                                                                                                                                                                    ! the speed of the flight over that of the tip
+  real(dp)                 , parameter           :: given_twist          = -8.0_dp * half_turn / 180                                                                                                                                                                                                  ! from the axis to the tip
+  real(dp)                 , parameter           :: power_unit           = 4 * mass_unit * (turn_rate * radius) ** 3 / 1000                                                                                                                                                                           ! of the four blades, in kW
+  real(dp)                 , parameter           :: tolerance            = 1.0e-3_dp                                                                                                                                                                                                                  ! of each number, relative
+  integer                  , parameter           :: num_numbers(2)       = [10, 7]                                                                                                                                                                                                                    ! of each question
+  character(len=*)         , parameter           :: number_name(10)      = ['power        ', 'tip_lag      ', 'cosine_lag   ', 'sine_lag     ', 'kappa_advance', 'cosine_pitch ', 'sine_pitch   ', 'tip_twist    ', 'kappa_twist  ', 'collective   ']                                                 ! as printed
+  character(len=*)         , parameter           :: motion_name(9)       = ['joint_deflection    ', 'joint_slope         ', 'blade_bend          ', 'lag_joint_deflection', 'lag_joint_slope     ', 'lag_blade_bend      ', 'joint_twist         ', 'bearing_twist       ', 'blade_twist         ']   ! those of the blade along the airfoil too
   type(continuous_manifold)                      :: circle, line, design
   class(manifold)          , allocatable, target :: turn, blade, omega, start, tip
   class(field)             , allocatable         :: azimuth, place, advance, inflow, collective, twist, arm_pitch, section_pitch, control_pitch
-  class(field)             , allocatable         :: level_speed, axial_speed, total_speed, downwash, tangential, normal, slope, incidence, lift, torque
-  class(field)             , allocatable         :: movement, tip_twist, objective, solution, amount, quantity, rest
+  class(field)             , allocatable         :: level_speed, axial_speed, total_speed, downwash, tangential, normal, slope, incidence, lift, drag, section_angle, section_rate, air_momentum, moment_arm
+  class(field)             , allocatable         :: movement, lag, objective, solution, amount, quantity, rest
   class(lagrangian)        , allocatable         :: problem
   integer                                        :: question, item
-  real(dp)                                       :: reference(7, 2), stationary_values(7)
+  real(dp)                                       :: reference(10, 2), stationary_values(10), given_arm_pitch
 
-  ! The power in kW, the mean twist of the tip in degrees, the
-  ! derivative in the speed, the pitch with the cosine and with the
-  ! sine, the derivative in the twist, and the pitch at three quarters
-  ! of the radius
-  reference(:, 1) = [19.156041901_dp, -1.654593867_dp, -118.717055_dp, 0.0153221896_dp, -0.0087234631_dp, -1.954566055_dp, 0.0684536891_dp]
-  reference(:, 2) = [19.036106807_dp, -0.796216866_dp, -120.259464_dp, 0.0227527109_dp, -0.0159034373_dp, 0.0_dp, 0.0_dp]
+  ! The power in kW; the lag of the tip over the radius, forward, by
+  ! its mean and by its parts with the cosine and the sine; the
+  ! derivative in the speed; the pitch with the cosine and with the
+  ! sine; the mean twist of the tip in degrees; the derivative in the
+  ! twist; and the pitch at three quarters of the radius
+  reference(:, 1)  = [19.0148657990_dp, 0.0019194429_dp, 0.0030946442_dp, 0.0007669972_dp, -120.5361845_dp, 0.0149082976_dp, -0.0138525525_dp, -1.666136344_dp, -1.69409160_dp, 0.0668461843_dp]
+  reference(:7, 2) = [18.8961544877_dp, 0.0017521809_dp, 0.0035153104_dp, 0.0007289947_dp, -121.6976984_dp, 0.0222172456_dp, -0.0174949360_dp]
+  reference(8:, 2) = 0.0_dp
 
   ! The turn, the airfoil, their product, and the ends of the airfoil
   azimuth = circle % coordinate('azimuth')
@@ -150,17 +186,30 @@ program rotor_flight
 
   ! The air past a section, in its plane and across it
   movement   = deflection(2, '')
-  tangential = place + level_speed * sine(azimuth)
-  normal     = downwash + movement % derivative(azimuth) + level_speed * cosine(azimuth) * movement % derivative(place)
+  lag        = deflection(2, 'lag_')
+  tangential = place + level_speed * sine(azimuth) + lag % derivative(azimuth) + level_speed * cosine(azimuth) * lag % derivative(place)
+  normal     = downwash + movement % derivative(azimuth) + level_speed * cosine(azimuth) * (precone + movement % derivative(place))
 
-  ! The angle of the lift times the first speed, and the loads
+  ! The angle of a section, and the rate at which it turns about its
+  ! axis, which has a part of the turn of the rotor where the blade is
+  ! inclined
+  section_angle = section_pitch + control_pitch + rotation(2, '')
+  section_rate  = section_angle % derivative(azimuth) + precone + movement % derivative(place)
+
+  ! The angle of the lift times the first speed, which is that at three
+  ! quarters of the chord, and the loads
   slope     = lift_slope / root(1.0_dp - (tip_mach * tangential) ** 2)
-  incidence = (section_pitch + control_pitch + rotation(2, '') - zero_lift) * tangential - normal
+  incidence = (section_angle - zero_lift) * tangential - normal + (axis_lead + chord / 2) * section_rate
   lift      = slope * incidence * tangential
-  torque    = place * (drag_factor(1) * tangential ** 2 + drag_factor(2) * tangential * (incidence + zero_lift * tangential) &
-       &    + drag_factor(3) * (incidence + zero_lift * tangential) ** 2 + slope * incidence * normal)
-  objective = integral(power_unit * air_factor / (2 * half_turn) * torque, omega)
-  tip_twist = integral(90 / half_turn ** 2 * rotation(2, ''), tip)
+  drag      = drag_factor(1) * tangential ** 2 + drag_factor(2) * tangential * (incidence + zero_lift * tangential) &
+       &    + drag_factor(3) * (incidence + zero_lift * tangential) ** 2 + slope * incidence * normal
+
+  ! The momentum of the air that moves with a section, by the flow at
+  ! the middle of the chord. Its rate is a load across the chord, whose
+  ! work is that of the momentum in the rate of the motion, with its
+  ! sign changed, since the motion repeats after a turn
+  air_momentum = air_mass * ((section_angle - zero_lift) * tangential - normal + axis_middle * section_rate)
+  objective    = integral(power_unit * air_factor / (2 * half_turn) * place * (drag - air_momentum * section_angle % derivative(azimuth)), omega)
 
   questions: do question = 1, 2
 
@@ -168,9 +217,8 @@ program rotor_flight
 
      ! The flight, the inflow, the pitch of the arm, and the motion that
      ! repeats after a turn
-     problem = objective + design % field('kappa_advance') * design % residual(advance - given_advance) &
-          & + design % field('kappa_inflow') * design % residual(inflow * total_speed - thrust * mass_unit / (2 * half_turn * air_density * radius ** 2)) &
-          & + start % field('lambda_arm') * start % residual(section_pitch - arm_pitch)
+     problem = objective + design % field('kappa_advance') * design % residual(given_advance - advance) &
+          & + design % field('kappa_inflow') * design % residual(inflow * total_speed - thrust * mass_unit / (2 * half_turn * air_density * radius ** 2))
 
      motions: do item = 1, size(motion_name)
 
@@ -179,6 +227,9 @@ program rotor_flight
 
      end do motions
 
+     call add_tip('lag_')
+     call add_tip('virtual_lag_')
+
      rest = design % residual(advance - given_advance) + design % residual(inflow - 0.015_dp) + design % residual(arm_pitch - 0.07_dp) + blade % residual(section_pitch - 0.07_dp)
 
      ! The work of the two pieces and of the control in a virtual motion
@@ -186,22 +237,28 @@ program rotor_flight
      call problem % add(integral(control_stiffness * motion('bearing_twist') * motion('virtual_bearing_twist'), turn))
 
      ! The trim: the thrust, and no moment on the hub about its two axes
-     call problem % add(integral(design % field('kappa_thrust') * (lift - thrust / (4 * air_factor * (1.0_dp - root_ratio))) &
-          & + (design % field('kappa_cosine') * cosine(azimuth) + design % field('kappa_sine') * sine(azimuth)) * place * lift, omega))
+     moment_arm = (design % field('kappa_cosine') * cosine(azimuth) + design % field('kappa_sine') * sine(azimuth)) * place
 
-     ! The pitch of the first question; that of the second is free
+     call problem % add(integral(design % field('kappa_thrust') * (lift - thrust / (4 * air_factor * (1.0_dp - root_ratio))) &
+          & + moment_arm * lift - air_momentum * moment_arm % derivative(azimuth), omega))
+
+     ! The pitch of the first question. The second keeps that of the
+     ! arm, and the pitch of the airfoil is free
      given_pitch: if (question == 1) then
 
         call problem % add(blade % field('lambda_pitch') * blade % residual(section_pitch - collective - twist * (place - 0.75_dp)))
-        call problem % add(design % field('kappa_twist') * design % residual(twist - given_twist))
+        call problem % add(start % field('lambda_arm') * start % residual(section_pitch - arm_pitch))
+        call problem % add(design % field('kappa_twist') * design % residual(given_twist - twist))
         call rest % add(design % residual(twist - given_twist) + design % residual(collective - 0.07_dp))
 
+     else
+        call problem % add(design % field('kappa_arm') * design % residual(given_arm_pitch - arm_pitch))
      end if given_pitch
 
      solution = problem % fields()
      call problem % minimize(solution, guess = rest)
 
-     ! A derivative is the multiplier of its law, with its sign changed
+     ! A derivative is the multiplier of its law
      stationary_values = 0.0_dp
 
      numbers: do item = 1, num_numbers(question)
@@ -209,15 +266,21 @@ program rotor_flight
         if (allocated(quantity)) deallocate(quantity)
 
         if (item == 1) quantity = objective
-        if (item == 2) quantity = tip_twist
-        if (item > 2)  quantity = design % field(number_name(item))
+        if (item == 2) quantity = integral(lag / (2 * half_turn), tip)
+        if (item == 3) quantity = integral(cosine(azimuth) * lag / half_turn, tip)
+        if (item == 4) quantity = integral(sine(azimuth) * lag / half_turn, tip)
+        if (item == 8) quantity = integral(90 / half_turn ** 2 * rotation(2, ''), tip)
+        if (.not. allocated(quantity)) quantity = design % field(number_name(item))
 
         amount                  = quantity % value(solution)
-        stationary_values(item) = merge(-1.0_dp, 1.0_dp, number_name(item)(1:5) == 'kappa') * sum(amount % values())
+        stationary_values(item) = sum(amount % values())
 
         print '(a, i2, 2x, a, f16.9, a, es9.1)', ' rotor in flight, question', question, number_name(item), stationary_values(item), '   relative error', abs(stationary_values(item) / reference(item, question) - 1.0_dp)
 
      end do numbers
+
+     if (question == 1) amount = arm_pitch % value(solution)
+     if (question == 1) given_arm_pitch = sum(amount % values())
 
      if (any(abs(stationary_values - reference(:, question)) > tolerance * abs(reference(:, question)))) error stop ' FAIL : the rotor in flight'
 
@@ -266,16 +329,34 @@ contains
   end subroutine add_period
 
   !=====================================================================!
-  ! The deflection of a piece. That of the arm is the cubic that starts
+  ! Adds the law that gives the bend of a motion at the tip to a field
+  ! of the azimuth alone.
+  !=====================================================================!
+
+  impure subroutine add_tip(prefix)
+
+    character(len=*), intent(in)  :: prefix
+    class(field)    , allocatable :: bend
+
+    bend = motion(prefix // 'blade_bend')
+
+    call problem % add(tip % field('lambda_' // prefix // 'tip_bend') * tip % residual(bend - motion(prefix // 'tip_bend')))
+
+  end subroutine add_tip
+
+  !=====================================================================!
+  ! The deflection of a piece, out of the plane of the disk, or in it
+  ! with the prefix of the lag. That of the arm is the cubic that starts
   ! at the bearing without a slope, and that of the airfoil goes on from
-  ! the joint.
+  ! the joint. The bend enters as the slope of a product, so the sum of
+  ! the deflection along the airfoil needs no integral.
   !=====================================================================!
 
   impure function deflection(piece, prefix) result(amount)
 
     integer         , intent(in)  :: piece
     character(len=*), intent(in)  :: prefix
-    class(field)    , allocatable :: amount, reach
+    class(field)    , allocatable :: amount, reach, bend
 
     pieces: if (piece == 1) then
 
@@ -285,11 +366,42 @@ contains
     else
 
        reach  = place - root_ratio
-       amount = motion(prefix // 'joint_deflection') + reach * motion(prefix // 'joint_slope') + reach ** 2 * motion(prefix // 'blade_bend')
+       bend   = reach ** 3 * motion(prefix // 'blade_bend')
+       amount = motion(prefix // 'joint_deflection') + reach * motion(prefix // 'joint_slope') + bend % derivative(place)
 
     end if pieces
 
   end function deflection
+
+  !=====================================================================!
+  ! The deflection times the mass, summed from a section of a piece to
+  ! the tip.
+  !=====================================================================!
+
+  impure function outboard_moment(piece, prefix) result(amount)
+
+    integer         , intent(in)  :: piece
+    character(len=*), intent(in)  :: prefix
+    class(field)    , allocatable :: amount, reach
+    real(dp)        , parameter   :: length = 1.0_dp - root_ratio   ! of the airfoil
+
+    ! The whole airfoil
+    amount = mass(2) * length * (motion(prefix // 'joint_deflection') + length / 2 * motion(prefix // 'joint_slope') + length ** 2 * motion(prefix // 'tip_bend'))
+
+    pieces: if (piece == 1) then
+
+       reach = (place - root_ratio) / length
+       call amount % add(mass(1) * arm_length * ((0.5_dp - reach ** 3 + reach ** 4 / 2.0_dp) * motion(prefix // 'joint_deflection') &
+            & + arm_length / 12 * (4.0_dp * reach ** 3 - 3.0_dp * reach ** 4 - 1.0_dp) * motion(prefix // 'joint_slope')))
+
+    else
+
+       reach = place - root_ratio
+       call amount % add(-mass(2) * reach * (motion(prefix // 'joint_deflection') + reach / 2.0_dp * motion(prefix // 'joint_slope') + reach ** 2 * motion(prefix // 'blade_bend')))
+
+    end if pieces
+
+  end function outboard_moment
 
   !=====================================================================!
   ! The angle by which the sections of a piece twist. That of the arm is
@@ -312,13 +424,16 @@ contains
 
   !=====================================================================!
   ! The work of a piece in the virtual motion, for a unit of the place.
-  ! The arm is read along the same place, from the bearing to the joint.
+  ! The arm is read along the same place, from the bearing to the joint,
+  ! so a slope along the radius is the scale times that in the place.
   !=====================================================================!
 
-  impure function virtual_work(piece) result(work)
+  impure function virtual_work(piece) result(amount)
 
     integer     , intent(in)  :: piece
-    class(field), allocatable :: work, position, tension, angle, state, section_twist, virtual_state, virtual_twist
+    class(field), allocatable :: amount, work, position, tension, angle, state, lag_state, section_twist, flap_slope, lag_slope, outboard
+    class(field), allocatable :: virtual_state, virtual_lag, virtual_twist, virtual_flap_slope, virtual_lag_slope, virtual_outboard, air_motion
+    class(field), allocatable :: flat_curvature, chord_curvature, flap_curvature, lag_curvature, virtual_flap_curvature, virtual_lag_curvature
     real(dp)                  :: scale
 
     ! The place of a section over the radius, the tension there, and the
@@ -335,33 +450,66 @@ contains
        scale    = 1.0_dp
        position = place
        tension  = mass(2) / 2 * (1.0_dp - position ** 2)
-       angle    = section_pitch + control_pitch + rotation(piece, '')
+       angle    = section_angle
 
     end if pieces
 
     state         = deflection(piece, '')
+    lag_state     = deflection(piece, 'lag_')
     section_twist = rotation(piece, '')
     virtual_state = deflection(piece, 'virtual_')
+    virtual_lag   = deflection(piece, 'virtual_lag_')
     virtual_twist = rotation(piece, 'virtual_')
 
+    ! The slopes along the radius
+    flap_slope         = precone + scale * state % derivative(place)
+    lag_slope          = scale * lag_state % derivative(place)
+    virtual_flap_slope = scale * virtual_state % derivative(place)
+    virtual_lag_slope  = scale * virtual_lag % derivative(place)
+
     ! The inertia
-    work = -mass(piece) / scale * state % derivative(azimuth) * virtual_state % derivative(azimuth) &
-         & - (chord_inertia(piece) + flat_inertia(piece)) / scale * angle % derivative(azimuth) * virtual_twist % derivative(azimuth) &
-         & - mass_moment(piece) / scale * (angle % derivative(azimuth) * virtual_state % derivative(azimuth) + state % derivative(azimuth) * virtual_twist % derivative(azimuth))
+    work = -mass(piece) * (state % derivative(azimuth) * virtual_state % derivative(azimuth) + lag_state % derivative(azimuth) * virtual_lag % derivative(azimuth)) &
+         & - (chord_inertia(piece) + flat_inertia(piece)) * angle % derivative(azimuth) * virtual_twist % derivative(azimuth) &
+         & - mass_moment(piece) * (angle % derivative(azimuth) * virtual_state % derivative(azimuth) + state % derivative(azimuth) * virtual_twist % derivative(azimuth))
 
     ! The turn of the rotor, which pulls the blade straight and the
-    ! sections flat
-    call work % add(scale * tension * state % derivative(place) * virtual_state % derivative(place) &
-         & + (chord_inertia(piece) - flat_inertia(piece)) / scale * angle * virtual_twist &
-         & + mass_moment(piece) * position * (state % derivative(place) * virtual_twist + angle * virtual_state % derivative(place)) &
-         & + scale * pull_factor(piece) * tension * angle % derivative(place) * virtual_twist % derivative(place))
+    ! sections flat, and pushes them out from the axis
+    call work % add(tension * (flap_slope * virtual_flap_slope + lag_slope * virtual_lag_slope) - mass(piece) * lag_state * virtual_lag &
+         & + (chord_inertia(piece) - flat_inertia(piece)) * angle * virtual_twist &
+         & + mass_moment(piece) * (position * (flap_slope * virtual_twist + angle * virtual_flap_slope + virtual_lag_slope) - virtual_lag) &
+         & + scale ** 2 * pull_factor(piece) * tension * angle % derivative(place) * virtual_twist % derivative(place))
 
-    ! The stiffnesses
-    call work % add(scale ** 3 * bending_stiffness(piece) * state % derivative(place, place) * virtual_state % derivative(place, place) &
-         & + scale * twist_stiffness(piece) * section_twist % derivative(place) * virtual_twist % derivative(place))
+    ! The turn and the rate of the lag, which change that tension
+    outboard         = outboard_moment(piece, 'lag_')
+    virtual_outboard = outboard_moment(piece, 'virtual_lag_')
 
-    ! The air, whose lift acts behind the axis
-    if (piece == 2) call work % add(-air_factor * (lift * virtual_state + (moment_factor * tangential ** 2 - axis_lead * lift) * virtual_twist))
+    call work % add(2.0_dp * outboard % derivative(azimuth) * (flap_slope * virtual_flap_slope + lag_slope * virtual_lag_slope) &
+         & + (flap_slope ** 2 + lag_slope ** 2) * virtual_outboard % derivative(azimuth))
+
+    ! The curvatures across the chord and along it, and the stiffnesses
+    flap_curvature         = scale ** 2 * state % derivative(place, place)
+    lag_curvature          = scale ** 2 * lag_state % derivative(place, place)
+    virtual_flap_curvature = scale ** 2 * virtual_state % derivative(place, place)
+    virtual_lag_curvature  = scale ** 2 * virtual_lag % derivative(place, place)
+    flat_curvature         = flap_curvature * cosine(angle) - lag_curvature * sine(angle)
+    chord_curvature        = lag_curvature * cosine(angle) + flap_curvature * sine(angle)
+
+    call work % add(bending_stiffness(piece) * flat_curvature * (virtual_flap_curvature * cosine(angle) - virtual_lag_curvature * sine(angle) - chord_curvature * virtual_twist) &
+         & + lag_stiffness(piece) * chord_curvature * (virtual_lag_curvature * cosine(angle) + virtual_flap_curvature * sine(angle) + flat_curvature * virtual_twist) &
+         & + scale ** 2 * twist_stiffness(piece) * section_twist % derivative(place) * virtual_twist % derivative(place))
+
+    ! The air, whose lift acts behind the axis, and slows the turn of a
+    ! section
+    air: if (piece == 2) then
+
+       air_motion = virtual_state - axis_middle * virtual_twist - angle * virtual_lag
+
+       call work % add(-air_factor * (lift * virtual_state - drag * virtual_lag - air_momentum * air_motion % derivative(azimuth) &
+            & + (moment_factor * tangential ** 2 - axis_lead * lift - air_mass * chord / 4 * tangential * section_rate) * virtual_twist))
+
+    end if air
+
+    amount = work / scale
 
   end function virtual_work
 
