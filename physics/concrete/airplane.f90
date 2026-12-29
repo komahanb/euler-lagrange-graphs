@@ -152,6 +152,32 @@
 ! span. The mean of its eighth power is bounded there, which is less
 ! than the largest, so the largest is printed beside it.
 !
+! In one flight the wing is its own skin on ribs, in place of the beam.
+! The ribs run along the flight. Each keeps its section, which goes up
+! and turns, and each point of the skin moves along the span by itself.
+! So neither an axis nor a stiffness of the section is given. The skin
+! has a strain across the ribs and a shear, and no stress along the
+! ribs. The laws are one statement on the work in a virtual movement,
+! that of the multipliers:
+!
+!      sum over the skin of thickness (stress virtual strain)
+!          = the load times the virtual movement.
+!
+! The beam is turned about the axis it is given. A thin closed skin of
+! one thickness is turned about a point at about 0.14 of the chord, by
+! the flow of its shear, and the lift acts behind it. So the lift turns
+! the skin down and the beam up, and the tip of the skin meets the air
+! 0.019 radians lower than the root, that of the beam 0.012. The tip has
+! less lift, and the drag is 0.16 kN more. The stress in the middle is
+! 1.11 of that allowed in place of 1.22. More than half of this
+! difference is there under one and the same load too.
+!
+! The ribs are assumed, and their mass is not counted. With no strain
+! along them, in place of no stress, the tip would go up 8 per cent
+! less. Neither the beam nor the skin can buckle here. A flat panel of
+! this skin, 0.6 m from rib to rib, does so at about 6.5 MPa, a
+! sixteenth of the largest stress here, so a real wing needs stringers.
+!
 ! The blended airplane has no tail, so its outer wing is the elevator
 ! too. Its two fins lean outward and carry a part of the lift, and its
 ! payload is in the body of the wing. The chord falls fast beside that
@@ -176,7 +202,7 @@
 ! and the drag changes little by them: at 28.5 m and a sweep of 0.8 it
 ! is 0.1 per cent more. The largest stress is 0.98 of the one allowed.
 !
-! Eleven questions are asked of the flight:
+! Twelve questions are asked of the flight:
 !
 !      1  the drag, and its derivatives by the 52 numbers of the shape
 !         and by the thickness of the skin;
@@ -194,9 +220,10 @@
 !      8  the second, with the wing that bends;
 !      9  the span of such a wing and the thickness of the skin of the
 !         least drag, with at most the stress allowed;
-!     10  the drag of the blended airplane with a wing that bends, and
+!     10  the sixth, with the skin of the wing in place of the beam;
+!     11  the drag of the blended airplane with a wing that bends, and
 !         its derivatives by six numbers;
-!     11  the shape of this airplane with the least drag.
+!     12  the shape of this airplane with the least drag.
 !
 ! In the turn the airplane is alike on both sides, so it is computed as
 ! a straight flight with a larger weight; the curve of its path is left
@@ -211,7 +238,7 @@
 ! given, for the time. Newton takes four steps from the first guess of
 ! each. For the numbers that are free it starts near their answers,
 ! first with the bound as a law: from 18 m in place of 19 m the ninth
-! took 44 steps. The eleventh first has all ten numbers fixed, then the
+! took 44 steps. The twelfth first has all ten numbers fixed, then the
 ! span and the sweep, with the eight bounds as laws, and then none. From
 ! 28.5 m and a sweep of 0.8 it ends at the same shape, after 23 steps in
 ! place of 4.
@@ -231,7 +258,7 @@
 ! joint moves by minus the derivative of the law of the host by this
 ! number, over that by the edge, and the points of the skin with it.
 ! The settings can also ask for the least drag, by the ninth or the
-! eleventh question, and the airplane that it gives is then stated.
+! twelfth question, and the airplane that it gives is then stated.
 !
 ! The reference of the shape is a separate computation. It finds the
 ! joint at each point, cuts the skin into small triangles, and takes
@@ -248,9 +275,15 @@
 ! the thrust and the shapes are within 0.2 per cent of it, the other
 ! angles within 6e-4 radians times the load factor, and each derivative
 ! within 1.2 per cent of the largest one of its part. It searches the
-! eleventh shape by itself, by quadratic programs from the given
+! twelfth shape by itself, by quadratic programs from the given
 ! airplane, and ends within 1 mm of the span here and within 1 N of the
 ! drag.
+!
+! That of the wing by its skin cuts both skins in space into flat
+! triangles. Here the wing is laid flat along its dihedral, and one skin
+! is computed. For this the tip goes up 0.4 per cent more and turns 2
+! per cent less. For a wing without dihedral the two agree to 4 parts in
+! 10,000.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -352,13 +385,13 @@ program airplane
   character(len=8) , parameter           :: balance(6)                        = ['attack  ', 'elevator', 'thrust  ', 'bank    ', 'aileron ', 'rudder  ']                                                                                                                                                                                                                                        ! the fields of the balance
   character(len=13), parameter           :: guess_names(9)                    = [character(len=13) :: 'attack', 'thrust', 'mass', 'mass_aft', 'wing_lift_1', 'skin_area', 'skin_area_aft', 'upward_change', 'wing_change_1']                                                                                                                                                                    ! the fields that need a first guess
   real(dp)         , parameter           :: guess_values(9, 2)                = reshape([0.08_dp, 1.6_dp, 62.0_dp, 1017.0_dp, 1.0_dp, 790.0_dp, 14900.0_dp, 380.0_dp, 12.0_dp, 0.025_dp, 3.0_dp, 79.0_dp, 1480.0_dp, 0.8_dp, 1790.0_dp, 37900.0_dp, 1300.0_dp, 27.0_dp], [9, 2])                                                                                                                ! of the plain airplane and of the blended one
-  integer          , parameter           :: num_questions                     = 11                                                                                                                                                                                                                                                                                                              ! of the flight, each with a reference
+  integer          , parameter           :: num_questions                     = 12                                                                                                                                                                                                                                                                                                              ! of the flight, each with a reference
   integer          , parameter           :: given_question                    = num_questions + 1                                                                                                                                                                                                                                                                                               ! the one of the settings
-  logical                                :: is_symmetric(given_question)      = [.true., .false., .false., .false., .true., .true., .true., .false., .true., .true., .true., .true.]                                                                                                                                                                                                            ! about the middle
-  integer                                :: flown_airplane(given_question)    = [(merge(1, num_airplanes, item < 10), item = 1, given_question)]                                                                                                                                                                                                                                                ! of the first library, in each question
-  logical                                :: is_port(given_question)           = [.false., .false., .true., .true., .false., .false., .false., .false., .false., .false., .false., .false.]                                                                                                                                                                                                      ! whether the port engine runs alone
-  logical                                :: is_elastic(given_question)        = [.false., .false., .false., .false., .false., .true., .true., .true., .true., .true., .true., .true.]                                                                                                                                                                                                           ! the wing
-  real(dp)                               :: sideslip(given_question)          = [0.0_dp, quarter_turn / 18, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, quarter_turn / 18, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp]                                                                                                                                                                                          ! in radians
+  logical                                :: is_symmetric(given_question)      = [.true., .false., .false., .false., .true., .true., .true., .false., .true., .true., .true., .true., .true.]                                                                                                                                                                                                    ! about the middle
+  integer                                :: flown_airplane(given_question)    = [(merge(1, num_airplanes, item < 11), item = 1, given_question)]                                                                                                                                                                                                                                                ! of the first library, in each question
+  logical                                :: is_port(given_question)           = [.false., .false., .true., .true., .false., .false., .false., .false., .false., .false., .false., .false., .false.]                                                                                                                                                                                             ! whether the port engine runs alone
+  character(len=5)                       :: structures(given_question)        = [character(len=5) :: 'rigid', 'rigid', 'rigid', 'rigid', 'rigid', 'beam', 'beam', 'beam', 'beam', 'skin', 'beam', 'beam', 'beam']                                                                                                                                                                               ! the model of the wing: rigid, a beam, or its skin
+  real(dp)                               :: sideslip(given_question)          = [0.0_dp, quarter_turn / 18, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, quarter_turn / 18, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp]                                                                                                                                                                                  ! in radians
   real(dp)                               :: load_factor(given_question)       = [(merge(2.5_dp, 1.0_dp, item == 7), item = 1, given_question)]                                                                                                                                                                                                                                                  ! the lift over the weight
   class(manifold)  , allocatable, target :: omega, root_section, tip_section
   class(field)     , allocatable         :: place, sine_place, attack, elevator, thrust, mass, mass_aft, mass_up, forward_change, upward_change, pitching_change
@@ -439,15 +472,17 @@ program airplane
   flight_reference(:, 7)  = [90.0358674_dp, 0.23049304_dp, -0.08232632_dp, 4.566995_dp, 0.0_dp, 0.0_dp, 0.0_dp, -3.7931839_dp, 0.17682168_dp, -6.59866266_dp, 0.47562646_dp, 0.69624766_dp, 4.48299326_dp]
   flight_reference(:, 8)  = [35.08926939_dp, 0.09239669_dp, -0.03375254_dp, 1.74687381_dp, -0.00582622_dp, 0.0410411_dp, -0.17116666_dp, -0.58020707_dp, 0.10531992_dp, -0.63814335_dp, 0.36895298_dp, 0.32327349_dp, 0.74614814_dp]
   flight_reference(:, 9)  = [35.91561372_dp, 0.09040694_dp, -0.0385731_dp, 1.78088355_dp, 0.0_dp, 0.0_dp, 0.0_dp, 11.4_dp, 30.2_dp, 18.99111816_dp, 6.2_dp, 7.0_dp, 8.88934829_dp]
-  flight_reference(:, 10) = [59.79283774_dp, 0.02533575_dp, 0.03823047_dp, 2.95368066_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.81708557_dp, 2.06461608_dp, 0.64090765_dp, 2.68657342_dp, 14.19303496_dp, 0.60640683_dp]
-  flight_reference(:, 11) = [52.3041531_dp, 0.03380513_dp, -0.002146_dp, 2.58439771_dp, 0.0_dp, 0.0_dp, 0.0_dp, 26.843853_dp, 6.0_dp, 35.619623_dp, 7.638626_dp, 0.26_dp, 2.0_dp]
+  flight_reference(:, 10) = [35.09911_dp, 0.0950968_dp, -0.0339055_dp, 1.7411567_dp, 0.0_dp, 0.0_dp, 0.0_dp, -0.638241_dp, 0.103781_dp, -0.624338_dp, 0.350638_dp, 0.326605_dp, 0.720332_dp]
+  flight_reference(:, 11) = [59.79283774_dp, 0.02533575_dp, 0.03823047_dp, 2.95368066_dp, 0.0_dp, 0.0_dp, 0.0_dp, 0.81708557_dp, 2.06461608_dp, 0.64090765_dp, 2.68657342_dp, 14.19303496_dp, 0.60640683_dp]
+  flight_reference(:, 12) = [52.3041531_dp, 0.03380513_dp, -0.002146_dp, 2.58439771_dp, 0.0_dp, 0.0_dp, 0.0_dp, 26.843853_dp, 6.0_dp, 35.619623_dp, 7.638626_dp, 0.26_dp, 2.0_dp]
   tip_reference(:, 1, 6)  = [0.48315572_dp, 0.00406389_dp, 1.22349903_dp]
   tip_reference(:, 1, 7)  = [1.1744449_dp, 0.0098808_dp, 2.9679668_dp]
   tip_reference(:, 1, 8)  = [0.4971247_dp, 0.0041157_dp, 1.2260125_dp]
   tip_reference(:, 2, 8)  = [0.4667998_dp, 0.0039976_dp, 1.2173397_dp]
   tip_reference(:, 1, 9)  = [0.49657572_dp, 0.00344989_dp, 1.0_dp]
-  tip_reference(:, 1, 10) = [0.3565513_dp, 0.0024618_dp, 0.5114900_dp]
-  tip_reference(:, 1, 11) = [0.7575612_dp, 0.0143562_dp, 0.9823122_dp]
+  tip_reference(:, 1, 10) = [0.4876056_dp, -0.019625_dp, 1.13_dp]
+  tip_reference(:, 1, 11) = [0.3565513_dp, 0.0024618_dp, 0.5114900_dp]
+  tip_reference(:, 1, 12) = [0.7575612_dp, 0.0143562_dp, 0.9823122_dp]
 
   ! What is allowed of each: of the drag, the attack, the thrust and the
   ! shape a part, of the other angles and of the derivatives a value,
@@ -459,8 +494,9 @@ program airplane
   tolerance(8:, 6)  = 1.0e-2_dp
   tolerance(8:, 7)  = 1.0e-2_dp * maxval(abs(flight_reference(8:, 7)))
   tolerance(8:, 8)  = 1.0e-2_dp
-  tolerance(8:, 10) = 1.0e-2_dp * maxval(abs(flight_reference(8:, 10)))
-  tolerance(:, 11)  = [2.0e-3_dp, 1.0e-4_dp, 1.0e-4_dp, 1.0e-3_dp, 0.0_dp, 0.0_dp, 0.0_dp, 1.0e-2_dp, 1.0e-6_dp, 1.0e-2_dp, 1.0e-2_dp, 1.0e-6_dp, 1.0e-6_dp]
+  tolerance(8:, 10) = 1.0e-2_dp
+  tolerance(8:, 11) = 1.0e-2_dp * maxval(abs(flight_reference(8:, 11)))
+  tolerance(:, 12)  = [2.0e-3_dp, 1.0e-4_dp, 1.0e-4_dp, 1.0e-3_dp, 0.0_dp, 0.0_dp, 0.0_dp, 1.0e-2_dp, 1.0e-6_dp, 1.0e-2_dp, 1.0e-2_dp, 1.0e-6_dp, 1.0e-6_dp]
 
   ! Without settings the program checks itself against its references.
   ! With them it states one airplane and sends its records
@@ -1152,8 +1188,7 @@ contains
     call guess % add(reach % residual(edge - start_distance(part, sine(angle) ** 2, sine(angle) * cosine(angle) ** 3)))
     call state_crossing(part, edge, sine(angle) ** 2, sine(angle) * cosine(angle) ** 3, slope_aft, slope_sideways, slope_up, chord, thickness, aft_slope, lateral_slope, crossing)
 
-    axial_turn   = 2.0_dp * chord * sine(angle) * cosine(angle)
-    lateral_turn = chord * thickness * (cosine(angle) ** 4 - 3.0_dp * sine(angle) ** 2 * cosine(angle) ** 2)
+    call state_turn(angle, chord, thickness, axial_turn, lateral_turn)
 
     directions: if (is_upright(joint_surface(part))) then
        advance = -1.0_dp * (slope_aft * axial_turn + slope_sideways * lateral_turn) / crossing
@@ -1324,7 +1359,7 @@ contains
     class(field)    , allocatable, intent(out) :: element, axial, sideways, height
     character(len=:), allocatable              :: name
     integer                                    :: first, last
-    class(field)    , allocatable              :: angle, edge, span, distance, stretch, closing, closing_slope, outside, place, relative, axial_turn, lateral_turn, axial_slope, lateral_slope, across, along
+    class(field)    , allocatable              :: angle, edge, span, distance, stretch, closing, closing_slope, outside, place, half_thickness, axial_turn, lateral_turn, axial_slope, lateral_slope, across, along
     class(field)    , allocatable              :: front, level, chord, thickness, front_slope, level_slope, chord_slope, thickness_slope
 
     name  = trim(surfaces(part))
@@ -1358,18 +1393,15 @@ contains
     ! The skin turns with the angle and moves with the distance
     call state_section(part, distance, front, level, chord, thickness, front_slope, level_slope, chord_slope, thickness_slope)
 
-    angle         = half_turn * (x - 0.5_dp)
-    relative      = sine(angle) * cosine(angle) ** 3
-    axial_turn    = 2.0_dp * chord * sine(angle) * cosine(angle)
-    lateral_turn  = chord * thickness * closing * (cosine(angle) ** 4 - 3.0_dp * sine(angle) ** 2 * cosine(angle) ** 2)
-    axial_slope   = stretch * (front_slope + chord_slope * sine(angle) ** 2)
-    lateral_slope = stretch * (level_slope + (chord_slope * thickness + chord * thickness_slope) * relative * closing) + chord * thickness * relative * closing_slope
+    angle = half_turn * (x - 0.5_dp)
+    call state_directions(angle, stretch, closing, closing_slope, front_slope, chord, thickness, chord_slope, thickness_slope, half_thickness, axial_turn, lateral_turn, axial_slope, lateral_slope)
+    call lateral_slope % add(stretch * level_slope)
 
     axial   = front + chord * sine(angle) ** 2
     element = surface_multiplicity(part) * half_turn * root(stretch ** 2 * (axial_turn ** 2 + lateral_turn ** 2) + (axial_turn * lateral_slope - axial_slope * lateral_turn) ** 2)
 
     ! Up and sideways change places for a surface whose span goes up
-    across = level + chord * thickness * relative * closing
+    across = level + half_thickness
     along  = shape_number(name // '_root') + distance
 
     directions: if (is_upright(part)) then
@@ -1385,6 +1417,46 @@ contains
     end if directions
 
   end subroutine state_surface_skin
+
+  !=====================================================================!
+  ! The half thickness of a surface at an angle around its section, and
+  ! the two directions of its skin there, aft and across: with the
+  ! angle, and with the coordinate along the span.
+  !=====================================================================!
+
+  impure subroutine state_directions(angle, stretch, closing, closing_slope, front_slope, chord, thickness, chord_slope, thickness_slope, height, axial_turn, height_turn, axial_slope, height_slope)
+
+    class(field), intent(in)               :: angle                                       ! around the section
+    class(field), intent(in)               :: stretch, closing                            ! the length along the span by the coordinate, and how far the section is open
+    class(field), intent(in)               :: closing_slope                               ! by the coordinate
+    class(field), intent(in)               :: chord, thickness                            ! of the section
+    class(field), intent(in)               :: front_slope, chord_slope, thickness_slope   ! along the span
+    class(field), allocatable, intent(out) :: height, axial_turn, height_turn, axial_slope, height_slope
+    class(field), allocatable              :: relative
+
+    relative     = sine(angle) * cosine(angle) ** 3
+    height       = chord * thickness * relative * closing
+    axial_slope  = stretch * (front_slope + chord_slope * sine(angle) ** 2)
+    height_slope = stretch * (chord_slope * thickness + chord * thickness_slope) * relative * closing + chord * thickness * relative * closing_slope
+
+    call state_turn(angle, chord, thickness * closing, axial_turn, height_turn)
+
+  end subroutine state_directions
+
+  !=====================================================================!
+  ! How the skin of a section runs with the angle around it, aft and
+  ! across.
+  !=====================================================================!
+
+  impure subroutine state_turn(angle, chord, thickness, axial_turn, height_turn)
+
+    class(field), intent(in)               :: angle, chord, thickness
+    class(field), allocatable, intent(out) :: axial_turn, height_turn
+
+    axial_turn  = 2.0_dp * chord * sine(angle) * cosine(angle)
+    height_turn = chord * thickness * (cosine(angle) ** 4 - 3.0_dp * sine(angle) ** 2 * cosine(angle) ** 2)
+
+  end subroutine state_turn
 
   !=====================================================================!
   ! Takes off the skin of a host inside the joint. An element of it is
@@ -1957,7 +2029,7 @@ contains
        start_values(:2) = [19.0_dp, 8.9_dp]
        num_early_stages = 2
 
-    case (11)
+    case (12)
 
        free_numbers     = shape_names
        start_values     = shape_values
@@ -1988,7 +2060,7 @@ contains
 
     case (9)
        call add_bound('stress', design % field('stress_square') - 1.0_dp, .true.)
-    case (11)
+    case (12)
 
        call add_followers()
        call bound_numbers()
@@ -2181,6 +2253,8 @@ contains
     class(field)    , allocatable :: line_aft, line_side, line_up                                                                                   ! the direction of the span
     class(field)    , allocatable :: normal_side, normal_up                                                                                         ! and that of the lift
     class(field)    , allocatable :: slope, incline, wing_span, angle, resistance, wake, measure
+    class(field)    , allocatable :: air, weight                                                                                                    ! the load on the wing
+    character(len=:), allocatable :: half                                                                                                           ! of the airplane, '_port' or blank
     class(field)    , allocatable :: lift, lift_change, downwash, downwash_change, air_side, air_up, force_aft, force_side, force_up
 
     name     = trim(surfaces(item))
@@ -2227,7 +2301,21 @@ contains
        ! Without a tail the outer wing is the elevator too
        if (.not. is_symmetric(question)) call angle % add(side * design % field('aileron') * place ** 2 * (1.5_dp - place))
        if (.not. has_surface(2)) call angle % add(elevator * place ** 2 * (1.5_dp - place))
-       if (is_elastic(question)) call add_beam(trim(halves(merge(1, 2, side > 0))), span, aft, line_aft, normal_side, normal_up, incline, local_chord, thickness, lift, angle)
+
+       ! The load along the normal for a unit of the span: the air, and
+       ! the weight by the mass of the skin
+       elasticity: if (structures(question) /= 'rigid') then
+
+          half   = trim(halves(merge(1, 2, side > 0.0_dp)))
+          air    = lift * (incline * flow_aft + line_aft * (normal_side * flow_up - sin(sideslip(question)) * normal_up))
+          weight = skin_mass * gravity * skin_thickness * normal_up * weight_up
+
+          if (.not. is_symmetric(question)) call weight % add(skin_mass * gravity * skin_thickness * normal_side * weight_side)
+
+          if (structures(question) == 'beam') call add_beam(half, span, aft, incline, local_chord, thickness, air, weight, angle)
+          if (structures(question) == 'skin') call add_elastic_skin(half, span, slope, incline, air, weight, angle)
+
+       end if elasticity
 
     case (2)
 
@@ -2322,20 +2410,17 @@ contains
   ! on the wing before it bends.
   !=====================================================================!
 
-  impure subroutine add_beam(half, span, aft, line_aft, normal_side, normal_up, incline, local_chord, thickness, lift, angle)
+  impure subroutine add_beam(half, span, aft, incline, local_chord, thickness, air, weight, angle)
 
     character(len=*), intent(in)    :: half          ! of the airplane, '_port' or blank
     class(field)    , intent(in)    :: span          ! of the wing
     class(field)    , intent(in)    :: aft           ! the line of the lift
-    class(field)    , intent(in)    :: line_aft      ! how far aft that line runs, toward starboard
-    class(field)    , intent(in)    :: normal_side   ! the direction of the lift, to starboard
-    class(field)    , intent(in)    :: normal_up     ! and up
     class(field)    , intent(in)    :: incline       ! the length of a unit of the span across the flight
     class(field)    , intent(in)    :: local_chord   ! of each section
     class(field)    , intent(in)    :: thickness     ! of each section, over its chord
-    class(field)    , intent(in)    :: lift          ! the circulation
+    class(field)    , intent(in)    :: air, weight   ! the load along the normal, by the span and by the area of the skin
     class(field)    , intent(inout) :: angle         ! of each section to the air
-    class(field)    , allocatable   :: root_aft, root_level, tip_aft, tip_level, aft_run, length, measure, stretch, bending, air, weight, shear, moment, torque, tilt, twist, rise, stress
+    class(field)    , allocatable   :: root_aft, root_level, tip_aft, tip_level, aft_run, length, measure, stretch, bending, shear, moment, torque, tilt, twist, rise, stress
 
     ! The axis, a straight line, and the stiffness that bends
     call state_axis(0.0_dp * span, root_aft, root_level)
@@ -2347,21 +2432,15 @@ contains
     stretch = quarter_turn * sine_place * length
     measure = quarter_turn * sine_place * span
 
-    ! The load along the normal: the air, and the weight of two skins,
-    ! whose thickness is in mm
-    air    = lift * (incline * flow_aft + line_aft * (normal_side * flow_up - sin(sideslip(question)) * normal_up))
-    weight = normal_up * weight_up
-
-    if (.not. is_symmetric(question)) call weight % add(normal_side * weight_side)
-
     shear  = omega % field('shear' // half)
     moment = omega % field('moment' // half)
     torque = omega % field('torque' // half)
     tilt   = omega % field('tilt' // half)
     twist  = omega % field('twist' // half)
 
-    ! From the tip, where x is 0: the load, summed
-    call aircraft % add(omega % field('lambda_shear' // half) * omega % residual(shear % derivative(x) - measure * (air + 2 * skin_mass * gravity * skin_thickness * local_chord * weight)) &
+    ! From the tip, where x is 0: the load, summed, with the weight of
+    ! two skins
+    call aircraft % add(omega % field('lambda_shear' // half) * omega % residual(shear % derivative(x) - measure * (air + 2.0_dp * local_chord * weight)) &
          & + omega % field('lambda_moment' // half) * omega % residual(moment % derivative(x) - stretch * shear) &
          & + omega % field('lambda_torque' // half) * omega % residual(torque % derivative(x) - measure * air * (root_aft + aft_run * place - aft) * span / length))
     call aircraft % add(tip_section % field('tip_shear' // half) * tip_section % residual(shear))
@@ -2399,6 +2478,97 @@ contains
     call angle % add(span / length * twist - aft_run / length * tilt)
 
   end subroutine add_beam
+
+  !=====================================================================!
+  ! States the laws of the wing as its own skin on ribs, and adds to the
+  ! angle of each section how much it turns. The ribs run along the
+  ! flight. Each keeps its section, which goes up and turns, and every
+  ! point of the skin moves along the span by itself. The wing is laid
+  ! flat along its dihedral, so the lower skin moves against the upper
+  ! one, and the upper one is computed.
+  !=====================================================================!
+
+  impure subroutine add_elastic_skin(half, span, slope, incline, air, weight, angle)
+
+    character(len=*), intent(in)    :: half                                                ! of the airplane, '_port' or blank
+    class(field)    , intent(in)    :: span                                                ! of the wing
+    class(field)    , intent(in)    :: slope                                               ! how far aft the line of the lift runs, by the span
+    class(field)    , intent(in)    :: incline                                             ! the length of a unit of the span across the flight
+    class(field)    , intent(in)    :: air, weight                                         ! the load along the normal, by the span and by the area of the skin
+    class(field)    , intent(inout) :: angle                                               ! of each section to the air
+    class(field)    , allocatable   :: front, level, chord, thickness, front_slope, level_slope, chord_slope, thickness_slope
+    class(field)    , allocatable   :: closing, height, arm, stretch, chordwise_square, skew, element, tension, traction, stress
+    class(field)    , allocatable   :: axial_turn, height_turn, axial_slope, height_slope, chordwise_torsion, spanwise_torsion
+    class(field)    , allocatable   :: along, rise, twist, twisting, bending, chordwise_strain, spanwise_strain, extension, shear
+    character(len=8), parameter     :: motions(2) = [character(len=8) :: '', 'virtual_']   ! the movement, and that of the multipliers
+    character(len=:), allocatable   :: name
+    integer                         :: item
+
+    call state_section(1, span * place, front, level, chord, thickness, front_slope, level_slope, chord_slope, thickness_slope)
+
+    ! The upper skin, its two directions, around the section and toward
+    ! the tip, and how far a point is behind the line of the lift
+    stretch = quarter_turn * sine_place * span
+    closing = root((1.0_dp + place ** 2) * (1.0_dp + place ** 4)) / incline
+
+    call state_directions(quarter_turn * y, stretch, sine_place * closing, -4.0_dp * quarter_turn * place ** 7 / (incline ** 2 * closing), front_slope, chord, thickness, chord_slope, thickness_slope, &
+         & height, axial_turn, height_turn, axial_slope, height_slope)
+
+    arm               = chord * (sine(quarter_turn * y) ** 2 - 0.25_dp)
+    chordwise_torsion = axial_turn * height - height_turn * arm
+    spanwise_torsion  = axial_slope * height - height_slope * arm
+
+    ! The element of the skin, by the angle of the section and by x
+    chordwise_square = axial_turn ** 2 + height_turn ** 2
+    skew             = axial_turn * axial_slope + height_turn * height_slope
+    element          = root((incline * stretch) ** 2 * chordwise_square + (axial_turn * height_slope - axial_slope * height_turn) ** 2)
+
+    movements: do item = 1, 2
+
+       ! The movement along the span is zero at the nose, at the rear
+       ! edge and in the middle, where the ribs do not move
+       name  = trim(motions(item))
+       along = place * sine(quarter_turn * y) * cosine(quarter_turn * y) ** 2 * square % field(name // 'along' // half)
+       rise  = omega % field(name // 'rise' // half)
+       twist = omega % field(name // 'twist' // half)
+
+       call aircraft % add(root_section % field(name // 'root_rise' // half) * root_section % residual(rise))
+       call aircraft % add(root_section % field(name // 'root_twist' // half) * root_section % residual(twist))
+
+       ! How the points move apart around the section and toward the tip
+       twisting         = -1.0_dp * twist % derivative(x)
+       bending          = stretch * slope * twist - rise % derivative(x)
+       chordwise_strain = incline * stretch * along % derivative(y) / quarter_turn + chordwise_torsion * twisting + height_turn * bending
+       spanwise_strain  = -1.0_dp * incline * stretch * along % derivative(x) + spanwise_torsion * twisting + height_slope * bending
+
+       ! The strain across the ribs, and the shear
+       extension = (chordwise_square * spanwise_strain - skew * chordwise_strain) / element ** 2
+       shear     = chordwise_strain / element
+
+       work: if (item == 1) then
+
+          ! The stress over the largest allowed, zero along the ribs
+          tension  = young_modulus / largest_stress * extension
+          traction = young_modulus / largest_stress / (2 * (1.0_dp + poisson)) * shear
+          stress   = tension ** 2 + 3.0_dp * traction ** 2
+          call angle % add(twist)
+
+       else
+
+          ! The work of the two skins, whose thickness is in mm, of
+          ! their weight, and of the air, in the virtual movement
+          call aircraft % add(integral(2 * quarter_turn * element * (largest_stress / pressure * 1.0e-3_dp * skin_thickness * (tension * extension + traction * shear) - weight * (rise - arm * twist)), square))
+          call aircraft % add(integral(-1.0_dp * stretch * air * rise, omega))
+
+       end if work
+
+    end do movements
+
+    ! The square of the stress is a field of the skin. As a law its
+    ! multiplier would have the smaller basis of the derivatives in it
+    call aircraft % add(integral(square % field('nu_stress' // half) * (square % field('stress' // half) - stress), square))
+
+  end subroutine add_elastic_skin
 
   !=====================================================================!
   ! The axis of the wing at a distance along its span, at 3/8 of the
@@ -2451,18 +2621,19 @@ contains
 
     ! How far the tip of the wing goes up, how much it turns, and the
     ! largest stress over the one allowed
-    deflections: do item = 1, merge(merge(1, 2, is_symmetric(question)), 0, is_elastic(question))
+    deflections: do item = 1, merge(merge(1, 2, is_symmetric(question)), 0, structures(question) /= 'rigid')
 
        half = trim(halves(item))
 
        if (is_blended) stress = omega % field('stress' // half)
        if (.not. is_blended) stress = design % field('stress_square' // half)
+       if (structures(question) == 'skin') stress = square % field('stress' // half)
 
        amounts = stress % value(former)
        tip     = [integral_value(omega % field('rise' // half), tip_section), integral_value(omega % field('twist' // half), tip_section), sqrt(maxval(amounts % values()))]
        print '(a, 3f12.8)', merge('   the tip goes up and turns by, and the stress', '   the same of the port half                   ', item == 1), tip
 
-       if (any(abs(tip / tip_reference(:, item, question) - 1) > 1.0e-2_dp)) error stop ' FAIL : the bending of the wing'
+       if (any(abs(tip / tip_reference(:, item, question) - 1) > merge(2.5e-2_dp, 1.0e-2_dp, structures(question) == 'skin'))) error stop ' FAIL : the bending of the wing'
 
     end do deflections
 
@@ -2572,7 +2743,7 @@ contains
 
     flown_airplane([question, given_question]) = given_airplane
     is_port([question, given_question])        = setup % word('engines') == 'port'
-    is_elastic([question, given_question])     = setup % word('structure') == 'beam'
+    structures([question, given_question])     = setup % word('structure')
     sideslip([question, given_question])       = setup % number('sideslip') * quarter_turn / 90
     load_factor([question, given_question])    = setup % number('load_factor')
     is_symmetric([question, given_question])   = setup % word('engines') == 'both' .and. .not. abs(setup % number('sideslip')) > 0.0_dp
@@ -3026,7 +3197,7 @@ contains
     call link % put('circulation', speed * span_values(lift))
     call link % put('downwash', speed * span_values(downwash))
 
-    beams: if (is_elastic(question)) then
+    beams: if (structures(question) == 'beam') then
 
        call link % put('deflection', span_values(omega % field('rise' // half)))
        call link % put('twist', span_values(omega % field('twist' // half)))
