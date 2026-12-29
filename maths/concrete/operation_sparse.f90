@@ -362,10 +362,12 @@ contains
 
     class(sparse), intent(inout) :: this
     logical      , intent(out)   :: singular
-    integer      , allocatable   :: place(:)   ! the pivot of each row, zero before it has one
+    integer      , allocatable   :: place(:)                        ! the pivot of each row, zero before it has one
     integer                      :: stack(this % num_rows), next(this % num_rows), last(this % num_rows), reached(this % num_rows)
     integer                      :: mark(this % num_rows), degree(this % num_rows)
     real(dp)                     :: column_values(this % num_rows), largest, size_of_column
+    integer                      :: last_reached(this % num_rows)   ! the last entry that the search reads of a column, zero for all
+    logical                      :: is_full                         ! whether no entry of a column is zero
     integer                      :: item, entry, row, column, top, depth, num_lower, num_upper, pivot_row
 
     call this % order_columns()
@@ -473,10 +475,7 @@ contains
           if (place(row) == 0 .or. column_values(row) == 0.0_dp) cycle eliminations
 
           associate (from => this % lower_first(place(row)), till => this % lower_first(place(row) + 1) - 1)
-
-            updates: do depth = from, till
-               column_values(this % lower_row(depth)) = column_values(this % lower_row(depth)) - this % lower(depth) * column_values(row)
-            end do updates
+            call subtract(till - from + 1, this % lower_row(from:till), this % lower(from:till), column_values(row), column_values)
           end associate
 
        end do eliminations
@@ -522,6 +521,9 @@ contains
        if (num_lower + this % num_rows > size(this % lower)) call grow(this % lower_row, this % lower, 2 * num_lower + this % num_rows)
        if (num_upper + this % num_rows > size(this % upper)) call grow(this % upper_row, this % upper, 2 * num_upper + this % num_rows)
 
+       last_reached(item) = 0
+       is_full            = .true.
+
        places: do entry = top, this % num_rows
 
           row = reached(entry)
@@ -538,9 +540,30 @@ contains
              this % lower_row(num_lower) = row
              this % lower(num_lower)     = column_values(row) / column_values(pivot_row)
 
+          else if (row /= pivot_row) then
+             is_full = .false.
           end if side
 
        end do places
+
+       ! The search needs no more of an earlier column than its rows
+       ! with a pivot, once the pivot of this one is a row of it: this
+       ! column reaches the others, if none of its entries is zero
+       shortenings: do entry = this % upper_first(item), num_upper
+
+          column = this % upper_row(entry)
+
+          if (last_reached(column) > 0 .or. .not. is_full) cycle shortenings
+
+          associate (from => this % lower_first(column), till => this % lower_first(column + 1) - 1)
+
+            call shorten(this % lower_row(from:till), this % lower(from:till), pivot_row, row)
+
+            if (row > 0) last_reached(column) = from - 1 + row
+
+          end associate
+
+       end do shortenings
 
        ! The pivot is the last entry of its column of the upper factor
        num_upper                   = num_upper + 1
@@ -580,9 +603,67 @@ contains
 
       finish_of = 0
 
-      if (place(row) > 0) finish_of = this % lower_first(place(row) + 1) - 1
+      if (place(row) == 0) return
+
+      finish_of = this % lower_first(place(row) + 1) - 1
+
+      if (last_reached(place(row)) > 0) finish_of = last_reached(place(row))
 
     end function finish_of
+
+    !===================================================================!
+    ! Puts the rows of a column of the lower factor that have a pivot
+    ! before the others, where the search ends, if the new pivot is one
+    ! of them.
+    !===================================================================!
+
+    pure subroutine shorten(rows, lower, pivot_row, num_placed)
+
+      integer , intent(inout) :: rows(:)
+      real(dp), intent(inout) :: lower(:)
+      integer , intent(in)    :: pivot_row
+      integer , intent(out)   :: num_placed
+      integer                 :: item, row
+      real(dp)                :: weight
+
+      num_placed = 0
+
+      if (.not. any(rows == pivot_row)) return
+
+      entries: do item = 1, size(rows)
+
+         if (place(rows(item)) == 0 .and. rows(item) /= pivot_row) cycle entries
+
+         num_placed        = num_placed + 1
+         row               = rows(item)
+         weight            = lower(item)
+         rows(item)        = rows(num_placed)
+         lower(item)       = lower(num_placed)
+         rows(num_placed)  = row
+         lower(num_placed) = weight
+
+      end do entries
+
+    end subroutine shorten
+
+    !===================================================================!
+    ! Subtracts a column of the lower factor, times a multiplier. Nearly
+    ! all of the time of a factorization is spent here, so the arrays
+    ! have their extent as an argument, and are read by their address.
+    !===================================================================!
+
+    pure subroutine subtract(num_values, rows, lower, multiplier, column_values)
+
+      integer , intent(in)    :: num_values, rows(num_values)
+      real(dp), intent(in)    :: lower(num_values), multiplier
+      real(dp), intent(inout) :: column_values(*)
+      integer                 :: item
+
+      values: do item = 1, num_values
+         column_values(rows(item)) = column_values(rows(item)) - lower(item) * multiplier
+      end do values
+
+    end subroutine subtract
 
     !===================================================================!
     ! More room for the entries of a factor.

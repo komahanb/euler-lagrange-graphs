@@ -185,9 +185,8 @@ contains
       real(dp)        , intent(inout), optional    :: partial(:)
       type(sparse)    , intent(inout), optional    :: second_partials
       real(dp)        , allocatable                :: points(:,:), weights(:), variable_values(:,:), integrand_values(:), gradient(:,:), hessian(:,:,:)
-      real(dp)        , allocatable                :: derivative(:,:), weighted(:,:), products(:,:)
       integer         , allocatable                :: places(:,:), num_local(:)
-      integer                                      :: row, column, point, first, second
+      integer                                      :: row, first, second
       logical                                      :: first_cell
 
       call cell_points(line, cell, points, weights)
@@ -249,31 +248,74 @@ contains
            partial(to) = partial(to) + matmul(weights * gradient(:, row), derivatives(:, 1:num_local(row), row))
          end associate
 
-         if (.not. present(second_partials)) cycle rows
-
-         columns: do column = 1, size(reads)
-
-            if (reads(column) < 0) cycle columns
-            if (all(hessian(:, row, column) == 0.0_dp) .and. all(hessian(:, column, row) == 0.0_dp)) cycle columns
-
-            derivative = derivatives(:, 1:num_local(column), column)
-            weighted   = derivatives(:, 1:num_local(row), row)
-
-            scaling: do point = 1, size(weights)
-               weighted(point, :) = weighted(point, :) * weights(point) * hessian(point, row, column)
-            end do scaling
-
-            products = matmul(transpose(weighted), derivative)
-
-            local_columns: do second = 1, num_local(column)
-               local_rows: do first = 1, num_local(row)
-                  call second_partials % add(int(places(first, row), int64), int(places(second, column), int64), products(first, second))
-               end do local_rows
-            end do local_columns
-         end do columns
       end do rows
 
+      if (.not. present(second_partials)) return
+
+      row_fields: do first = 1, size(names)
+         column_fields: do second = 1, size(names)
+            call add_block(first, second, reads, num_local, places, derivatives, weights, hessian, second_partials)
+         end do column_fields
+      end do row_fields
+
     end subroutine add_cell
+
+    !===================================================================!
+    ! Adds the second partials in the numbers of two fields over one
+    ! cell. The formula reads a field by its value and its derivatives,
+    ! which all have the same numbers, so they are summed before the
+    ! entries are added.
+    !===================================================================!
+
+    pure subroutine add_block(row_field, column_field, reads, num_local, places, derivatives, weights, hessian, second_partials)
+
+      integer     , intent(in)    :: row_field, column_field, reads(:), num_local(:), places(:,:)
+      real(dp)    , intent(in)    :: derivatives(:,:,:), weights(:), hessian(:,:,:)
+      type(sparse), intent(inout) :: second_partials
+      real(dp)    , allocatable   :: products(:,:), weighted(:,:)
+      integer                     :: row, column, point, first, second, last_row, last_column
+      logical                     :: is_read
+
+      last_row    = findloc(reads, row_field, dim = 1, back = .true.)
+      last_column = findloc(reads, column_field, dim = 1, back = .true.)
+      is_read     = .false.
+
+      if (last_row == 0 .or. last_column == 0) return
+
+      allocate(products(num_local(last_row), num_local(last_column)), source = 0.0_dp)
+      allocate(weighted(size(weights), num_local(last_column)))
+
+      rows: do row = 1, last_row
+
+         if (reads(row) /= row_field) cycle rows
+
+         weighted = 0.0_dp
+
+         columns: do column = 1, last_column
+
+            if (reads(column) /= column_field) cycle columns
+            if (all(hessian(:, row, column) == 0.0_dp) .and. all(hessian(:, column, row) == 0.0_dp)) cycle columns
+
+            is_read = .true.
+
+            points: do point = 1, size(weights)
+               weighted(point, :) = weighted(point, :) + weights(point) * hessian(point, row, column) * derivatives(point, 1:num_local(column), column)
+            end do points
+         end do columns
+
+         products = products + matmul(transpose(derivatives(:, 1:num_local(row), row)), weighted)
+
+      end do rows
+
+      if (.not. is_read) return
+
+      local_columns: do second = 1, num_local(last_column)
+         local_rows: do first = 1, num_local(last_row)
+            call second_partials % add(int(places(first, last_row), int64), int(places(second, last_column), int64), products(first, second))
+         end do local_rows
+      end do local_columns
+
+    end subroutine add_block
 
     !===================================================================!
     ! The points of a cell and their weights: the products of those

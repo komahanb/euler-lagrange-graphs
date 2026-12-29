@@ -64,22 +64,56 @@ program test_kernels
 
      end do lines
 
-     call matrix % complete()
-     exact = [(sin(0.1_dp * item), item = 1, matrix % num_rows)]
-     right = matrix % product(exact)
-     call cpu_time(start)
-     call matrix % factor(singular)
-     solution = matrix % solve(right)
-     call cpu_time(finish)
-     print '(a, i7, a, es9.1, a, f7.2, a)', ' rows', matrix % num_rows, ' error', maxval(abs(solution - exact)), ' time', finish - start, ' s'
-
-     if (singular .or. maxval(abs(solution - exact)) > 1.0e-12_dp) error stop ' FAIL : the direct solve'
+     call test_solve('of a grid         ')
 
   end do grids
+
+  ! A matrix of whole numbers, whose elimination gives entries that are
+  ! zero exactly, which the factor leaves out
+  whole_numbers: do width = 40, 120, 40
+
+     call matrix % reserve(int(width, int64), int(width, int64), int(2 * width * width, int64))
+
+     whole_columns: do column = 1, width
+
+        call matrix % add(int(column, int64), int(column, int64), real(2 + mod(column, 2), dp))
+
+        whole_rows: do row = 1, column - 1
+           if (mod(row * row + column + row * column, 11) == 0) call couple(row, column, real(1 - 2 * mod(row + column, 2), dp))
+        end do whole_rows
+     end do whole_columns
+
+     call test_solve('of whole numbers  ')
+
+  end do whole_numbers
 
   print '(a)', ' PASS : the quadrature, the polynomials and the direct solve'
 
 contains
+
+  !=====================================================================!
+  ! Solves by the matrix with a right side whose solution is known.
+  !=====================================================================!
+
+  impure subroutine test_solve(name)
+
+    character(len=*), intent(in) :: name
+
+    call matrix % complete()
+    exact = [(sin(0.1_dp * item), item = 1, matrix % num_rows)]
+    right = matrix % product(exact)
+    call cpu_time(start)
+    call matrix % factor(singular)
+
+    if (singular) error stop ' FAIL : a matrix is singular'
+
+    solution = matrix % solve(right)
+    call cpu_time(finish)
+    print '(3a, i7, a, es9.1, a, f7.2, a)', ' matrix ', name, ' rows', matrix % num_rows, ' error', maxval(abs(solution - exact)), ' time', finish - start, ' s'
+
+    if (maxval(abs(solution - exact)) > 1.0e-12_dp) error stop ' FAIL : the direct solve'
+
+  end subroutine test_solve
 
   !=====================================================================!
   ! Adds one weight at the place (left, right) and at (right, left).
