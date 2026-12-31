@@ -46,7 +46,7 @@ done
 
 # The kernels, and the fields and the Lagrangian that are bound to them
 compile maths/concrete operation_discrete_field operation_expression
-compile maths/concrete operation_discrete_lagrangian operation_discrete_field
+compile maths/concrete operation_discrete_lagrangian
 compile maths/concrete operation_polynomial operation_discrete_field operation_sparse
 compile maths/concrete operation_continuous_field operation_expression operation_polynomial operation_sparse
 compile maths/concrete operation_continuous_evaluation operation_continuous_field operation_expression \

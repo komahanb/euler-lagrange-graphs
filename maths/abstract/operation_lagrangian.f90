@@ -100,14 +100,16 @@ module operation_lagrangian
      procedure, private         :: add_objective
      procedure, private         :: join_laws
 
-     ! The facts the Lagrangian states, beside the one of every field:
-     ! its partial is dL/dz, over the three blocks alike
-     procedure(fields_interface)        , deferred :: fields                   ! its fields, as one
-     procedure(second_partial_interface), deferred :: second_partial           ! the action on direction
-     procedure(entries_interface)       , deferred :: block_entries            ! block (row_block, column_block) of the second partials
-     procedure(entries_interface)       , deferred :: preconditioner_entries   ! its leading part
-     procedure(estimate_interface)      , deferred :: estimate                 ! the error of the discretization
-     procedure(structure_interface)     , deferred :: structure                ! the entries' places, all blocks
+     ! The facts the Lagrangian states. A kind states its own, and one
+     ! that was restricted has those of the whole one, by whole
+     procedure :: whole                  => lagrangian_whole                    ! the Lagrangian that it was restricted from
+     procedure :: fields                 => lagrangian_fields                   ! its fields, as one
+     procedure :: partial                => lagrangian_partial                  ! dL/dz, over the three blocks alike
+     procedure :: second_partial         => lagrangian_second_partial           ! the action on direction
+     procedure :: block_entries          => lagrangian_block_entries            ! block (row_block, column_block) of the second partials
+     procedure :: preconditioner_entries => lagrangian_preconditioner_entries   ! its leading part
+     procedure :: estimate               => lagrangian_estimate                 ! the error of the discretization
+     procedure :: structure              => lagrangian_structure                ! the entries' places, all blocks
 
      ! The minimization, by the minimizer and the partitioner given, or
      ! by those of least cost; the basis is enriched by the residual of
@@ -207,39 +209,6 @@ module operation_lagrangian
   abstract interface
 
      !----------------------------------------------------------------!
-     ! Interface for the fields, deduced from the statement: the
-     ! multipliers lambda in MULTIPLIERS, the field that the law of each
-     ! term fixes in FIXED, and every other field that the objective or
-     ! the constraints read in FREE. A field read twice is one field.
-     ! An inequality that reads a fixed field is refused, since an
-     ! inequality is a condition on the free block alone.
-     !----------------------------------------------------------------!
-
-     impure function fields_interface(this) result(solution)
-
-       import :: lagrangian, field
-
-       class(lagrangian), intent(in)  :: this
-       class(field)     , allocatable :: solution
-
-     end function fields_interface
-
-     !----------------------------------------------------------------!
-     ! Interface for the action of the second partials of the
-     ! Lagrangian on direction.
-     !----------------------------------------------------------------!
-
-     impure function second_partial_interface(this, solution, direction) result(action)
-
-       import :: lagrangian, field
-
-       class(lagrangian), intent(in)  :: this
-       class(field)     , intent(in)  :: solution, direction
-       class(field)     , allocatable :: action
-
-     end function second_partial_interface
-
-     !----------------------------------------------------------------!
      ! Interface for the entries of block (row_block, column_block) at
      ! the solution, added into block, the block's matrix in its form,
      ! in the block's own rows and columns.
@@ -255,59 +224,6 @@ module operation_lagrangian
        class(matrix)    , intent(inout) :: block
 
      end subroutine entries_interface
-
-     !----------------------------------------------------------------!
-     ! Interface for the adjoint estimate of the discretization error
-     ! in the objective at the solution: the residual weighted by the
-     ! multipliers.
-     !----------------------------------------------------------------!
-
-     impure function estimate_interface(this, solution) result(estimate)
-
-       import :: lagrangian, field, dp
-
-       class(lagrangian), intent(in) :: this
-       class(field)     , intent(in) :: solution
-       real(dp)                      :: estimate
-
-     end function estimate_interface
-
-     !----------------------------------------------------------------!
-     ! Interface for the structure of the second partials, without their
-     ! values: the fields in the global numbering (side A), and the
-     ! entries of every block, the free one included (side B), each
-     ! entry incident on its row and its column. Each field has
-     ! as many side-A members as number_of_basis_functions of the basis
-     ! of its own manifold, read through its own manifold pointer, so a
-     ! field on another manifold is counted by its own basis. It is
-     ! read afresh from the fields' manifolds at every call and kept by
-     ! no one across an enrichment, so its side-A members are the values
-     ! of the fields on the current basis, and extent, nonzeros and
-     ! field_cost, which read it or its partition, agree with the basis.
-     !
-     ! An entry's row and column are the roles of its incidences: +1 on
-     ! its row and -1 on its column. An entry on the diagonal has one
-     ! incidence, +1, on the field that is both its row and its
-     ! column.
-     !
-     ! The structure marks the blocks itself. Its first level of parts
-     ! is the three blocks, MULTIPLIERS, FIXED and FREE: part a owns
-     ! the fields of block a. The extent of block a is the number of
-     ! side-A members that part row_block owns. The nonzeros of block
-     ! (row_block, column_block) are the entries whose row part a owns
-     ! and whose column part b owns. The processor partition nests
-     ! inside each block, through inner(part). This is the coupling
-     ! that a partitioner reads.
-     !----------------------------------------------------------------!
-
-     impure function structure_interface(this) result(structure)
-
-       import :: lagrangian, incidence_graph
-
-       class(lagrangian)     , intent(in)  :: this
-       class(incidence_graph), allocatable :: structure
-
-     end function structure_interface
 
      !----------------------------------------------------------------!
      ! Interface for the stationary point of the Lagrangian, starting
@@ -879,6 +795,177 @@ contains
     allocate(mapped, source = this % map(omega, is_restriction = .false.))
 
   end function lagrangian_prolongation
+
+  !=====================================================================!
+  ! The Lagrangian that this one was restricted from: it, prolonged onto
+  ! the manifold that its points are on. A Lagrangian that was
+  ! restricted is that one at the fields prolonged, L_h(z_h) = L(P z_h).
+  ! So by the chain rule each fact that it states is that of the whole
+  ! one there, restricted back: the seven after this are written once
+  ! here, and a kind that was not restricted states its own.
+  !=====================================================================!
+
+  impure function lagrangian_whole(this) result(whole)
+
+    class(lagrangian), intent(in)  :: this
+    class(field)     , allocatable :: whole, multipliers
+
+    if (.not. allocated(this % lambda)) error stop 'lagrangian_whole: that of a Lagrangian without a law is not written yet'
+
+    allocate(multipliers, source = this % lambda % whole())
+    allocate(whole, source = this % prolongation(multipliers % manifold))
+
+  end function lagrangian_whole
+
+  !=====================================================================!
+  ! The fields, deduced from the statement: the multipliers lambda in
+  ! MULTIPLIERS, the field that the law of each term fixes in FIXED, and
+  ! every other field that the objective or the constraints read in
+  ! FREE. A field read twice is one field. An inequality that reads a
+  ! fixed field is refused, since an inequality is a condition on the
+  ! free block alone.
+  !=====================================================================!
+
+  recursive impure function lagrangian_fields(this) result(solution)
+
+    class(lagrangian), intent(in)  :: this
+    class(field)     , allocatable :: solution, whole_solution
+    class(lagrangian), allocatable :: problem
+
+    problem = this % whole()
+    allocate(whole_solution, source = problem % fields())
+    allocate(solution, source = whole_solution % restriction(this % manifold))
+
+  end function lagrangian_fields
+
+  !=====================================================================!
+  ! The partial of the Lagrangian at the solution, dL/dz, over the three
+  ! blocks alike.
+  !=====================================================================!
+
+  recursive impure function lagrangian_partial(this, solution) result(gradient)
+
+    class(lagrangian), intent(in)  :: this
+    class(field)     , intent(in)  :: solution
+    class(field)     , allocatable :: gradient, whole_gradient
+    class(lagrangian), allocatable :: problem
+
+    problem = this % whole()
+    allocate(whole_gradient, source = problem % partial(solution % prolongation(problem % manifold)))
+    allocate(gradient, source = whole_gradient % restriction(this % manifold))
+
+  end function lagrangian_partial
+
+  !=====================================================================!
+  ! The action of the second partials of the Lagrangian on direction.
+  !=====================================================================!
+
+  recursive impure function lagrangian_second_partial(this, solution, direction) result(action)
+
+    class(lagrangian), intent(in)  :: this
+    class(field)     , intent(in)  :: solution, direction
+    class(field)     , allocatable :: action, whole_action
+    class(lagrangian), allocatable :: problem
+
+    problem = this % whole()
+    allocate(whole_action, source = problem % second_partial(solution % prolongation(problem % manifold), direction % prolongation(problem % manifold)))
+    allocate(action, source = whole_action % restriction(this % manifold))
+
+  end function lagrangian_second_partial
+
+  !=====================================================================!
+  ! The entries of block (row_block, column_block) at the solution,
+  ! added into block, the block's matrix in its form, in the block's own
+  ! rows and columns.
+  !=====================================================================!
+
+  recursive impure subroutine lagrangian_block_entries(this, solution, row_block, column_block, block)
+
+    class(lagrangian), intent(in)    :: this
+    class(field)     , intent(in)    :: solution
+    integer          , intent(in)    :: row_block, column_block
+    class(matrix)    , intent(inout) :: block
+    class(lagrangian), allocatable   :: problem
+
+    problem = this % whole()
+    call problem % block_entries(solution % prolongation(problem % manifold), row_block, column_block, block)
+
+  end subroutine lagrangian_block_entries
+
+  !=====================================================================!
+  ! The entries of the leading part of block (row_block, column_block)
+  ! at the solution, added into block.
+  !=====================================================================!
+
+  recursive impure subroutine lagrangian_preconditioner_entries(this, solution, row_block, column_block, block)
+
+    class(lagrangian), intent(in)    :: this
+    class(field)     , intent(in)    :: solution
+    integer          , intent(in)    :: row_block, column_block
+    class(matrix)    , intent(inout) :: block
+    class(lagrangian), allocatable   :: problem
+
+    problem = this % whole()
+    call problem % preconditioner_entries(solution % prolongation(problem % manifold), row_block, column_block, block)
+
+  end subroutine lagrangian_preconditioner_entries
+
+  !=====================================================================!
+  ! The adjoint estimate of the discretization error in the objective at
+  ! the solution: the residual weighted by the multipliers.
+  !=====================================================================!
+
+  recursive impure function lagrangian_estimate(this, solution) result(estimate)
+
+    class(lagrangian), intent(in)  :: this
+    class(field)     , intent(in)  :: solution
+    real(dp)                       :: estimate
+    class(lagrangian), allocatable :: problem
+
+    problem  = this % whole()
+    estimate = problem % estimate(solution % prolongation(problem % manifold))
+
+  end function lagrangian_estimate
+
+  !=====================================================================!
+  ! The structure of the second partials, without their values: the
+  ! fields in the global numbering (side A), and the entries of every
+  ! block, the free one included (side B), each entry incident on its
+  ! row and its column. Each field has as many side-A members as
+  ! number_of_basis_functions of the basis of its own manifold, read
+  ! through its own manifold pointer, so a field on another manifold is
+  ! counted by its own basis. It is read afresh from the fields'
+  ! manifolds at every call and kept by no one across an enrichment, so
+  ! its side-A members are the values of the fields on the current
+  ! basis, and extent, nonzeros and field_cost, which read it or its
+  ! partition, agree with the basis.
+  !
+  ! An entry's row and column are the roles of its incidences: +1 on its
+  ! row and -1 on its column. An entry on the diagonal has one
+  ! incidence, +1, on the field that is both its row and its column.
+  !
+  ! The structure marks the blocks itself. Its first level of parts is
+  ! the three blocks, MULTIPLIERS, FIXED and FREE: part a owns the
+  ! fields of block a. The extent of block a is the number of side-A
+  ! members that part row_block owns. The nonzeros of block (row_block,
+  ! column_block) are the entries whose row part a owns and whose column
+  ! part b owns. The processor partition nests inside each block,
+  ! through inner(part). This is the coupling that a partitioner reads.
+  !
+  ! That of a Lagrangian that was restricted is that of the whole one,
+  ! since each of its numbers is that of one basis function.
+  !=====================================================================!
+
+  recursive impure function lagrangian_structure(this) result(structure)
+
+    class(lagrangian)     , intent(in)  :: this
+    class(incidence_graph), allocatable :: structure
+    class(lagrangian)     , allocatable :: problem
+
+    problem = this % whole()
+    allocate(structure, source = problem % structure())
+
+  end function lagrangian_structure
 
   !=====================================================================!
   ! The Lagrangian, where its fields have the values of those of the

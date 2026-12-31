@@ -292,6 +292,13 @@ module operation_field
   ! the normal:
   !
   !      < df/dx, 1 >  on M   =   < f, n_x >  on the boundary of M.
+  !
+  ! A manifold may be the points of another, its origin, as the
+  ! unisolvent points of a basis are. What is asked of the points is
+  ! asked of the manifold that they are on, and restricted. So the inner
+  ! product, the integral, the coordinates, the fields, the normal and
+  ! the region of the points are written once here, and a kind that is
+  ! not the points of another states its own.
   !=====================================================================!
 
   type, abstract :: manifold
@@ -299,21 +306,22 @@ module operation_field
      class(basis)   , allocatable :: basis             ! a family, or nodal on the discrete manifold
      class(residual), allocatable :: laws              ! that its points satisfy, in order
      class(manifold), allocatable :: joined            ! the next portion of a sum
+     class(manifold), allocatable :: origin            ! the manifold that its points are on, in the positive orientation
      integer                      :: orientation = 1   ! or -1, the opposite, or 0, cancelled
 
    contains
 
-     procedure(inner_product_interface), deferred :: inner_product
-     procedure                                    :: integral => manifold_integral   ! of a field over it, a field without a coordinate
-     procedure(integral_interface)     , deferred :: portion_integral                ! over one portion, in the positive orientation
-     procedure(bound_interface)        , deferred :: bound                           ! its region, by its laws
+     procedure :: inner_product    => manifold_inner_product      ! of two fields on it
+     procedure :: integral         => manifold_integral           ! of a field over it, a field without a coordinate
+     procedure :: portion_integral => manifold_portion_integral   ! over one portion, in the positive orientation
+     procedure :: bound            => manifold_bound              ! its region, by its laws
 
      ! The fields of the manifold, and the laws stated on it
-     procedure(coordinate_interface), deferred :: coordinate                          ! a coordinate, by its name
-     procedure(field_interface)     , deferred :: field                               ! a field, by its name
-     procedure(normal_interface)    , deferred :: normal                              ! a component of its unit normal
-     procedure(law_interface)       , deferred :: residual                            ! the law that an equation is zero here
-     procedure                                 :: inequality => manifold_inequality   ! the law that it is at most zero here
+     procedure                          :: coordinate => manifold_coordinate   ! a coordinate, by its name
+     procedure                          :: field      => manifold_field        ! a field, by its name
+     procedure                          :: normal     => manifold_normal       ! a component of its unit normal
+     procedure(law_interface), deferred :: residual                            ! the law that an equation is zero here
+     procedure                          :: inequality => manifold_inequality   ! the law that it is at most zero here
 
      ! The portions of the manifold
      procedure                                      :: slice    => manifold_slice      ! the points that satisfy an equation
@@ -393,6 +401,13 @@ module operation_field
   ! The specific procedures of the operators are private and not
   ! non_overridable: gfortran calls a non_overridable one through an
   ! empty address when the operands are class(field).
+  !
+  ! A field may be the restriction of another. It then states whole
+  ! alone: the field that it was restricted from, with its own numbers.
+  ! What is not an operation on its numbers is that of the whole field,
+  ! restricted back. So its slope, its partial, its value, the values
+  ! that it provides and its restriction onto other points are written
+  ! once here, and a kind that was not restricted states its own.
   !=====================================================================!
 
   type, abstract :: field
@@ -413,15 +428,16 @@ module operation_field
      procedure(transform_interface), deferred        :: transform                                  ! this = a function of this
      procedure                                       :: equals          => field_equals            ! whether other is the same field
      procedure                                       :: derivative      => field_derivative        ! along one coordinate or several
-     procedure(slope_interface)    , deferred        :: slope                                      ! along one coordinate
-     procedure(partial_interface)  , deferred        :: partial                                    ! in a field
+     procedure                                       :: slope           => field_slope             ! along one coordinate
+     procedure                                       :: partial         => field_partial           ! in a field
      procedure                                       :: dot             => field_dot               ! the products of the components, summed
-     procedure(value_interface)    , deferred        :: value                                      ! this, where the fields are those of the solution
+     procedure                                       :: value           => field_value             ! this, where the fields are those of the solution
      procedure                                       :: values          => field_values            ! its numbers, point after point
      procedure                                       :: combine_numbers => field_combine_numbers   ! this = factor * this + other, both of numbers
-     procedure(provide_interface)  , deferred        :: provide_values                             ! to the fields of the solution
-     procedure(map_interface)      , deferred        :: restriction                                ! this, restricted onto omega
+     procedure                                       :: provide_values  => field_provide_values    ! to the fields of the solution
+     procedure                                       :: restriction     => field_restriction       ! this, restricted onto omega
      procedure(map_interface)      , deferred        :: prolongation                               ! this, prolonged onto omega
+     procedure                                       :: whole           => field_whole             ! this, on the manifold that it was restricted from
      procedure                     , non_overridable :: cost            => field_cost              ! one exchange of a part's halo
 
      ! The operators, for two fields, a field and a real, and a real
@@ -491,44 +507,26 @@ module operation_field
 
    contains
 
-     procedure, non_overridable :: num_laws     => residual_num_laws       ! of this one and those it joins
-     procedure, non_overridable :: law          => residual_law            ! one of them, with those after it
-     procedure, non_overridable :: construct    => residual_construct      ! the law of an equation on a slice
-     procedure, non_overridable :: add          => residual_add            ! the laws of other, joined
-     procedure, non_overridable :: multiply     => residual_multiply       ! the equations, scaled
-     procedure, non_overridable :: add_constant => residual_add_constant   ! refused: only a law joins a law
-     procedure, non_overridable :: transform    => residual_transform      ! the equations, one by one
-     procedure, non_overridable :: equals       => residual_equals         ! the equations, one by one
-     procedure, non_overridable :: slope        => residual_slope          ! the equations, one by one
-     procedure, non_overridable :: partial      => residual_partial        ! the equations, one by one
-     procedure, non_overridable :: value        => residual_value          ! the equations, one by one
-     procedure, non_overridable :: values       => residual_values         ! the equations, one after another
-     procedure, non_overridable :: restriction  => residual_restriction    ! each law, on omega
-     procedure, non_overridable :: prolongation => residual_prolongation   ! each law, on omega
-     procedure, private         :: map          => residual_map            ! each law restricted or prolonged
+     procedure, non_overridable :: num_laws       => residual_num_laws         ! of this one and those it joins
+     procedure, non_overridable :: law            => residual_law              ! one of them, with those after it
+     procedure, non_overridable :: construct      => residual_construct        ! the law of an equation on a slice
+     procedure, non_overridable :: add            => residual_add              ! the laws of other, joined
+     procedure, non_overridable :: multiply       => residual_multiply         ! the equations, scaled
+     procedure, non_overridable :: add_constant   => residual_add_constant     ! refused: only a law joins a law
+     procedure, non_overridable :: transform      => residual_transform        ! the equations, one by one
+     procedure, non_overridable :: equals         => residual_equals           ! the equations, one by one
+     procedure, non_overridable :: slope          => residual_slope            ! the equations, one by one
+     procedure, non_overridable :: partial        => residual_partial          ! the equations, one by one
+     procedure, non_overridable :: value          => residual_value            ! the equations, one by one
+     procedure, non_overridable :: values         => residual_values           ! the equations, one after another
+     procedure                  :: provide_values => residual_provide_values   ! the values where the laws hold
+     procedure, non_overridable :: restriction    => residual_restriction      ! each law, on omega
+     procedure, non_overridable :: prolongation   => residual_prolongation     ! each law, on omega
+     procedure, private         :: map            => residual_map              ! each law restricted or prolonged
 
   end type residual
 
   abstract interface
-
-     !----------------------------------------------------------------!
-     ! Interface for the inner product of left and right over the
-     ! manifold: the integral of left * right, by the integral of the
-     ! manifold. It is a quadrature at points the inner product owns,
-     ! enough to integrate exactly. These quadrature points may
-     ! coincide with the unisolvent points of the basis, but nothing
-     ! requires it.
-     !----------------------------------------------------------------!
-
-     impure function inner_product_interface(this, left, right) result(product)
-
-       import :: manifold, field, dp
-
-       class(manifold), intent(in) :: this
-       class(field)   , intent(in) :: left, right
-       real(dp)                    :: product
-
-     end function inner_product_interface
 
      !----------------------------------------------------------------!
      ! Interface for the enrichment of the basis, as its family allows:
@@ -584,81 +582,6 @@ module operation_field
        integer(int64)             :: number_of_basis_functions
 
      end function number_of_basis_functions_interface
-
-     !----------------------------------------------------------------!
-     ! Interface for the region of this manifold, by all its laws, one
-     ! after another. When second_factor is given, the last laws are
-     ! those of this second factor of a product, whose coordinates are
-     ! not those of the first. A factor that has a basis keeps it along
-     ! its coordinates, so the basis of a product is the product of
-     ! the bases.
-     !
-     ! When end_law is given, the region is the end that this law gives
-     ! to that of the others. The orientation is then that of the end:
-     ! an upper end keeps it, a lower one reverses it, and so does each
-     ! line before that of the law. It is 0 when the law gives no end:
-     ! another law ends the line before it, or the line is a point.
-     !----------------------------------------------------------------!
-
-     impure subroutine bound_interface(this, second_factor, end_law)
-
-       import :: manifold
-
-       class(manifold), intent(inout), target   :: this
-       class(manifold), intent(in)   , optional :: second_factor
-       integer        , intent(in)   , optional :: end_law
-
-     end subroutine bound_interface
-
-     !----------------------------------------------------------------!
-     ! Interface for the integral of a field over the manifold: a field
-     ! without a coordinate, which is an objective. A Lagrangian is a
-     ! field too: its integral is its objective and, for each law, the
-     ! integral of the law times its multiplier over the slice of the
-     ! law.
-     !----------------------------------------------------------------!
-
-     impure function integral_interface(this, integrand) result(total)
-
-       import :: manifold, field
-
-       class(manifold), intent(in), target :: this
-       class(field)   , intent(in)         :: integrand
-       class(field)   , allocatable        :: total
-
-     end function integral_interface
-
-     !----------------------------------------------------------------!
-     ! Interface for a coordinate of the manifold, by its name.
-     !----------------------------------------------------------------!
-
-     impure function coordinate_interface(this, name) result(coordinate)
-
-       import :: manifold, field
-
-       class(manifold) , intent(in), target :: this
-       character(len=*), intent(in)         :: name
-       class(field)    , allocatable        :: coordinate
-
-     end function coordinate_interface
-
-     !----------------------------------------------------------------!
-     ! Interface for a field of the manifold, by its name, of
-     ! num_components components, or of one when it is absent. One name
-     ! is one field. Whether it is fixed or free is told by the laws
-     ! that read it, so by the Lagrangian, and not by the field.
-     !----------------------------------------------------------------!
-
-     impure function field_interface(this, name, num_components) result(quantity)
-
-       import :: manifold, field
-
-       class(manifold) , intent(in), target   :: this
-       character(len=*), intent(in)           :: name
-       integer         , intent(in), optional :: num_components
-       class(field)    , allocatable          :: quantity
-
-     end function field_interface
 
      !----------------------------------------------------------------!
      ! Interface for the points of this manifold at given coordinates.
@@ -720,30 +643,6 @@ module operation_field
        class(incidence_graph), allocatable :: structure
 
      end function structure_interface
-
-     !----------------------------------------------------------------!
-     ! Interface for the component of the unit normal along a
-     ! coordinate, a field of this manifold. The normal of a slice is
-     ! along the gradient of its equation. That of a boundary points
-     ! outward and lies in the manifold that the boundary belongs to:
-     ! that of the ends of a line lies along the line. In each case, the
-     ! normal and then the orientation of the slice or of the boundary
-     ! give the orientation of the manifold it was taken from, and this
-     ! rule also gives the normal of a parametrization among the
-     ! coordinates, of a negative, which is the opposite one, and of a
-     ! product: that of face * time points outward, and that of time *
-     ! face inward.
-     !----------------------------------------------------------------!
-
-     impure function normal_interface(this, coordinate) result(component)
-
-       import :: manifold, field
-
-       class(manifold), intent(in), target :: this
-       class(field)   , intent(in)         :: coordinate
-       class(field)   , allocatable        :: component
-
-     end function normal_interface
 
      !----------------------------------------------------------------!
      ! Interface for the law that an equation is zero on this manifold.
@@ -808,72 +707,6 @@ module operation_field
        class(field), intent(in), optional :: other
 
      end subroutine transform_interface
-
-     !----------------------------------------------------------------!
-     ! Interface for the derivative of this field along one coordinate.
-     ! That along several is written once, in field.
-     !----------------------------------------------------------------!
-
-     impure function slope_interface(this, coordinate) result(slope)
-
-       import :: field
-
-       class(field), intent(in)  :: this, coordinate
-       class(field), allocatable :: slope
-
-     end function slope_interface
-
-     !----------------------------------------------------------------!
-     ! Interface for the partial derivative of this field in the
-     ! fields that it reads, taken at the values that they have in the
-     ! solution. That of a Lagrangian, in all of its fields, is dL/dz,
-     ! over the three blocks alike. Stationarity is the
-     ! condition that it vanishes, which Newton drives to the estimate.
-     ! That of a density, in one field, is the law of that field
-     ! inside the manifold: a derivative of the field is moved by
-     ! parts onto the partial in it, and the terms on the boundary are
-     ! left out.
-     !----------------------------------------------------------------!
-
-     impure function partial_interface(this, solution) result(gradient)
-
-       import :: field
-
-       class(field), intent(in)  :: this, solution
-       class(field), allocatable :: gradient
-
-     end function partial_interface
-
-     !----------------------------------------------------------------!
-     ! Interface for this field, where each field that it reads has the
-     ! values that it has in the solution, or in an estimate of one. A
-     ! field reads its own values: u % value(solution).
-     !----------------------------------------------------------------!
-
-     impure function value_interface(this, solution) result(value)
-
-       import :: field
-
-       class(field), intent(in)  :: this, solution
-       class(field), allocatable :: value
-
-     end function value_interface
-
-     !----------------------------------------------------------------!
-     ! Interface for the values that this field gives to the fields
-     ! of the solution: another solution gives its own, laws give those
-     ! where they hold, and a Lagrangian gives those of its minimum. A
-     ! field of the solution that is not given keeps its values.
-     !----------------------------------------------------------------!
-
-     impure subroutine provide_interface(this, solution)
-
-       import :: field
-
-       class(field), intent(in)    :: this
-       class(field), intent(inout) :: solution
-
-     end subroutine provide_interface
 
      !----------------------------------------------------------------!
      ! Interface for the field on omega. Restriction R onto the
@@ -1186,6 +1019,163 @@ contains
     solution % outcome % adjoint_error = merge(gap, 0.0_dp, gap > epsilon(1.0_dp) * sqrt(this % inner_product(solution, solution)))
 
   end function enrich
+
+  !=====================================================================!
+  ! The inner product of left and right over the manifold: the integral
+  ! of left * right, by the integral of the manifold. It is a quadrature
+  ! at points the inner product owns, enough to integrate exactly. These
+  ! quadrature points may coincide with the unisolvent points of the
+  ! basis, but nothing requires it.
+  !
+  ! That of the points of a manifold is M_h = P^T M P: that of the two
+  ! fields, prolonged. So R^T M_h = M P, and the points need no weights.
+  !=====================================================================!
+
+  recursive impure function manifold_inner_product(this, left, right) result(product)
+
+    class(manifold), intent(in) :: this
+    class(field)   , intent(in) :: left, right
+    real(dp)                    :: product
+
+    if (.not. allocated(this % origin)) error stop 'manifold_inner_product: that of a manifold that is not the points of another is its own'
+
+    product = this % orientation * this % origin % inner_product(left % prolongation(this % origin), right % prolongation(this % origin))
+
+    if (allocated(this % joined)) product = product + this % joined % inner_product(left, right)
+
+  end function manifold_inner_product
+
+  !=====================================================================!
+  ! The integral of a field over one portion of the manifold: a field
+  ! without a coordinate, which is an objective. A Lagrangian is a field
+  ! too: its integral is its objective and, for each law, the integral
+  ! of the law times its multiplier over the slice of the law. That over
+  ! the points of a manifold is that of the field prolonged.
+  !=====================================================================!
+
+  recursive impure function manifold_portion_integral(this, integrand) result(total)
+
+    class(manifold), intent(in), target :: this
+    class(field)   , intent(in)         :: integrand
+    class(field)   , allocatable        :: total, whole
+
+    if (.not. allocated(this % origin)) error stop 'manifold_portion_integral: that of a manifold that is not the points of another is its own'
+
+    allocate(whole, source = this % origin % portion_integral(integrand % prolongation(this % origin)))
+    allocate(total, source = whole % restriction(this))
+
+  end function manifold_portion_integral
+
+  !=====================================================================!
+  ! The region of this manifold, by all its laws, one after another.
+  ! When second_factor is given, the last laws are those of this second
+  ! factor of a product, whose coordinates are not those of the first. A
+  ! factor that has a basis keeps it along its coordinates, so the basis
+  ! of a product is the product of the bases.
+  !
+  ! When end_law is given, the region is the end that this law gives to
+  ! that of the others. The orientation is then that of the end: an
+  ! upper end keeps it, a lower one reverses it, and so does each line
+  ! before that of the law. It is 0 when the law gives no end: another
+  ! law ends the line before it, or the line is a point.
+  !
+  ! The region of the points of a manifold is that of the manifold that
+  ! they are on, by the same laws, prolonged.
+  !=====================================================================!
+
+  recursive impure subroutine manifold_bound(this, second_factor, end_law)
+
+    class(manifold), intent(inout), target   :: this
+    class(manifold), intent(in)   , optional :: second_factor
+    integer        , intent(in)   , optional :: end_law
+
+    if (.not. allocated(this % origin)) error stop 'manifold_bound: that of a manifold that is not the points of another is its own'
+
+    if (allocated(this % laws)) this % origin % laws = this % laws % prolongation(this % origin)
+
+    this % origin % orientation = this % orientation
+
+    factors: if (.not. present(second_factor)) then
+       call this % origin % bound(end_law = end_law)
+    else
+
+       if (.not. allocated(second_factor % origin)) error stop 'manifold_bound: that of points and a continuous manifold is not written yet'
+
+       call this % origin % bound(second_factor % origin)
+
+    end if factors
+
+    this % orientation          = this % origin % orientation
+    this % origin % orientation = 1
+
+  end subroutine manifold_bound
+
+  !=====================================================================!
+  ! A coordinate of the manifold, by its name. That of the points of a
+  ! manifold is that of the manifold, restricted.
+  !=====================================================================!
+
+  recursive impure function manifold_coordinate(this, name) result(coordinate)
+
+    class(manifold) , intent(in), target :: this
+    character(len=*), intent(in)         :: name
+    class(field)    , allocatable        :: coordinate, whole
+
+    if (.not. allocated(this % origin)) error stop 'manifold_coordinate: that of a manifold that is not the points of another is its own'
+
+    allocate(whole, source = this % origin % coordinate(name))
+    allocate(coordinate, source = whole % restriction(this))
+
+  end function manifold_coordinate
+
+  !=====================================================================!
+  ! A field of the manifold, by its name, of num_components components,
+  ! or of one when it is absent. One name is one field. Whether it is
+  ! fixed or free is told by the laws that read it, so by the
+  ! Lagrangian, and not by the field. That of the points of a manifold
+  ! is that of the manifold, restricted.
+  !=====================================================================!
+
+  recursive impure function manifold_field(this, name, num_components) result(quantity)
+
+    class(manifold) , intent(in), target   :: this
+    character(len=*), intent(in)           :: name
+    integer         , intent(in), optional :: num_components
+    class(field)    , allocatable          :: quantity, whole
+
+    if (.not. allocated(this % origin)) error stop 'manifold_field: that of a manifold that is not the points of another is its own'
+
+    allocate(whole, source = this % origin % field(name, num_components))
+    allocate(quantity, source = whole % restriction(this))
+
+  end function manifold_field
+
+  !=====================================================================!
+  ! The component of the unit normal along a coordinate, a field of this
+  ! manifold. The normal of a slice is along the gradient of its
+  ! equation. That of a boundary points outward and lies in the manifold
+  ! that the boundary belongs to: that of the ends of a line lies along
+  ! the line. In each case, the normal and then the orientation of the
+  ! slice or of the boundary give the orientation of the manifold it was
+  ! taken from, and this rule also gives the normal of a parametrization
+  ! among the coordinates, of a negative, which is the opposite one, and
+  ! of a product: that of face * time points outward, and that of time *
+  ! face inward. That of the points of a manifold is that of the
+  ! manifold, restricted.
+  !=====================================================================!
+
+  recursive impure function manifold_normal(this, coordinate) result(component)
+
+    class(manifold), intent(in), target :: this
+    class(field)   , intent(in)         :: coordinate
+    class(field)   , allocatable        :: component, whole
+
+    if (.not. allocated(this % origin)) error stop 'manifold_normal: that of a manifold that is not the points of another is its own'
+
+    allocate(whole, source = this % origin % normal(coordinate % prolongation(this % origin)))
+    allocate(component, source = whole % restriction(this))
+
+  end function manifold_normal
 
   !=====================================================================!
   ! The integral of integrand over this manifold: the sum of those over
@@ -1746,6 +1736,121 @@ contains
   end function field_derivative
 
   !=====================================================================!
+  ! This field on the manifold that it was restricted from, with the
+  ! numbers that this field has. A kind that is restricted from another
+  ! states it; a kind that is not states the facts made of it.
+  !=====================================================================!
+
+  impure function field_whole(this) result(whole)
+
+    class(field), intent(in)  :: this
+    class(field), allocatable :: whole
+
+    error stop 'field_whole: a field that was not restricted from another states its own slope, partial, value and restriction'
+
+  end function field_whole
+
+  !=====================================================================!
+  ! The derivative of this field along one coordinate. That along
+  ! several is written once, in derivative. That of a field that was
+  ! restricted is that of the whole one, restricted back.
+  !=====================================================================!
+
+  recursive impure function field_slope(this, coordinate) result(slope)
+
+    class(field), intent(in)  :: this, coordinate
+    class(field), allocatable :: slope
+    class(field), allocatable :: prolonged, mapped
+
+    allocate(prolonged, source = this % whole())
+    allocate(mapped, source = prolonged % slope(coordinate % prolongation(prolonged % manifold)))
+    allocate(slope, source = mapped % restriction(this % manifold))
+
+  end function field_slope
+
+  !=====================================================================!
+  ! The partial derivative of this field in the fields that it reads,
+  ! taken at the values that they have in the solution. That of a
+  ! Lagrangian, in all of its fields, is dL/dz, over the three blocks
+  ! alike. Stationarity is the condition that it vanishes, which Newton
+  ! drives to the estimate. That of a density, in one field, is the law
+  ! of that field inside the manifold: a derivative of the field is
+  ! moved by parts onto the partial in it, and the terms on the boundary
+  ! are left out. That of a field that was restricted is that of the
+  ! whole one, restricted back.
+  !=====================================================================!
+
+  recursive impure function field_partial(this, solution) result(gradient)
+
+    class(field), intent(in)  :: this, solution
+    class(field), allocatable :: gradient
+    class(field), allocatable :: prolonged, mapped
+
+    allocate(prolonged, source = this % whole())
+    allocate(mapped, source = prolonged % partial(solution % prolongation(prolonged % manifold)))
+    allocate(gradient, source = mapped % restriction(this % manifold))
+
+  end function field_partial
+
+  !=====================================================================!
+  ! This field, where each field that it reads has the values that it
+  ! has in the solution, or in an estimate of one. A field reads its own
+  ! values: u % value(solution). That of a field that was restricted is
+  ! that of the whole one, restricted back.
+  !=====================================================================!
+
+  recursive impure function field_value(this, solution) result(value)
+
+    class(field), intent(in)  :: this, solution
+    class(field), allocatable :: value
+    class(field), allocatable :: prolonged, mapped
+
+    allocate(prolonged, source = this % whole())
+    allocate(mapped, source = prolonged % value(solution % prolongation(prolonged % manifold)))
+    allocate(value, source = mapped % restriction(this % manifold))
+
+  end function field_value
+
+  !=====================================================================!
+  ! Gives the fields of the solution the values of this field: another
+  ! solution gives its own, laws give those where they hold, and a
+  ! Lagrangian gives those of its minimum. A field of the solution that
+  ! is not given keeps its values. A field that was restricted gives
+  ! those of the whole one.
+  !=====================================================================!
+
+  recursive impure subroutine field_provide_values(this, solution)
+
+    class(field), intent(in)    :: this
+    class(field), intent(inout) :: solution
+    class(field), allocatable   :: prolonged
+
+    allocate(prolonged, source = this % whole())
+    call prolonged % provide_values(solution)
+
+  end subroutine field_provide_values
+
+  !=====================================================================!
+  ! Restricts this field onto omega. Restriction R onto the unisolvent
+  ! points of a basis evaluates a continuous field at each unisolvent
+  ! point. On the manifold of the field itself, it is the identity. A
+  ! field that was restricted is restricted onto other points from the
+  ! whole one.
+  !=====================================================================!
+
+  recursive impure function field_restriction(this, omega) result(mapped)
+
+    class(field)   , intent(in)         :: this
+    class(manifold), intent(in), target :: omega
+    class(field)   , allocatable        :: mapped
+    class(field)   , allocatable        :: prolonged
+
+    allocate(prolonged, source = this % whole())
+    allocate(mapped, source = prolonged % restriction(omega))
+
+  end function field_restriction
+
+  !=====================================================================!
   ! Scales the numbers of this field by factor, and adds those of
   ! another field, when it is present.
   !=====================================================================!
@@ -2119,6 +2224,25 @@ contains
     if (allocated(this % joined))   values = [values, this % joined % values()]
 
   end function residual_values
+
+  !=====================================================================!
+  ! Gives the fields of the solution the values where these laws hold.
+  ! A kind states its own. Those of laws that were restricted are those
+  ! of the whole laws, at the whole solution.
+  !=====================================================================!
+
+  recursive impure subroutine residual_provide_values(this, solution)
+
+    class(residual), intent(in)    :: this
+    class(field)   , intent(inout) :: solution
+    class(field)   , allocatable   :: laws, values
+
+    allocate(values, source = solution % whole())
+    allocate(laws, source = this % prolongation(values % manifold))
+    call laws % provide_values(values)
+    solution % numbers = values % values()
+
+  end subroutine residual_provide_values
 
   !=====================================================================!
   ! Restricts or prolongs each law onto omega: its equation, on the

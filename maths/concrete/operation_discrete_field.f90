@@ -23,8 +23,9 @@ module operation_discrete_field
   ! Type that models a discrete field, the restriction of a field onto
   ! points: its coefficients in a nodal basis. An expression has none
   ! until its fields have values, so the operators act on the
-  ! expression that was restricted. What is not an operation on the
-  ! numbers is that of the field prolonged, restricted back.
+  ! expression that was restricted, its origin. What is not an operation
+  ! on the numbers is that of the whole field, restricted back, which
+  ! is written once, in field.
   !=====================================================================!
 
   type, extends(field) :: discrete_field
@@ -33,16 +34,12 @@ module operation_discrete_field
      logical                   :: differentiated = .false.   ! some numbers are derivatives there
 
    contains
-     procedure :: add            => discrete_add
-     procedure :: multiply       => discrete_multiply
-     procedure :: transform      => discrete_transform
-     procedure :: slope          => discrete_slope
-     procedure :: equals         => discrete_equals
-     procedure :: partial        => discrete_partial
-     procedure :: value          => discrete_value
-     procedure :: provide_values => discrete_provide_values
-     procedure :: restriction    => discrete_restriction
-     procedure :: prolongation   => discrete_prolongation
+     procedure :: add          => discrete_add
+     procedure :: multiply     => discrete_multiply
+     procedure :: transform    => discrete_transform
+     procedure :: equals       => discrete_equals
+     procedure :: prolongation => discrete_prolongation
+     procedure :: whole        => discrete_whole
   end type discrete_field
 
   !=====================================================================!
@@ -51,30 +48,19 @@ module operation_discrete_field
   !=====================================================================!
 
   type, extends(residual) :: discrete_residual
-   contains
-     procedure :: provide_values => discrete_law_values
   end type discrete_residual
 
   !=====================================================================!
   ! Type that models the discrete manifold: the points of a manifold,
   ! where its basis is unisolvent. Its own basis is nodal. What is asked
-  ! of the points is asked of the manifold that they are on, and
-  ! restricted.
+  ! of the points is asked of the manifold that they are on, its origin,
+  ! and restricted, which is written once, in manifold.
   !=====================================================================!
 
   type, extends(manifold) :: discrete_manifold
-
-     class(manifold), allocatable :: origin   ! the manifold that its points are on, in the positive orientation
-
    contains
-     procedure :: inner_product    => discrete_inner_product
-     procedure :: portion_integral => discrete_integral
      procedure :: projection_error => discrete_projection_error
-     procedure :: coordinate       => discrete_coordinate
-     procedure :: field            => discrete_manifold_field
-     procedure :: normal           => discrete_normal
      procedure :: residual         => discrete_law
-     procedure :: bound            => discrete_bound
      procedure :: parametrization  => discrete_parametrization
      procedure :: wireframe        => discrete_wireframe
      procedure :: structure        => discrete_structure
@@ -217,23 +203,6 @@ contains
   end subroutine discrete_transform
 
   !=====================================================================!
-  ! The derivative of a discrete field along a coordinate.
-  !=====================================================================!
-
-  impure function discrete_slope(this, coordinate) result(slope)
-
-    class(discrete_field), intent(in)  :: this
-    class(field)         , intent(in)  :: coordinate
-    class(field)         , allocatable :: slope
-    class(field)         , allocatable :: prolonged, mapped
-
-    allocate(prolonged, source = this % prolongation(this % origin % manifold))
-    allocate(mapped, source = prolonged % slope(coordinate % prolongation(this % origin % manifold)))
-    allocate(slope, source = mapped % restriction(this % manifold))
-
-  end function discrete_slope
-
-  !=====================================================================!
   ! Whether other is the same field: two expressions are, when those
   ! that were restricted are.
   !=====================================================================!
@@ -262,117 +231,20 @@ contains
   end function discrete_equals
 
   !=====================================================================!
-  ! The partial derivative of this discrete field in another field.
+  ! This discrete field on the manifold that it was restricted from: its
+  ! origin, with the numbers that this field has.
   !=====================================================================!
 
-  impure function discrete_partial(this, solution) result(gradient)
+  impure function discrete_whole(this) result(whole)
 
     class(discrete_field), intent(in)  :: this
-    class(field)         , intent(in)  :: solution
-    class(field)         , allocatable :: gradient
-    class(field)         , allocatable :: prolonged, mapped
+    class(field)         , allocatable :: whole
 
-    allocate(prolonged, source = this % prolongation(this % origin % manifold))
-    allocate(mapped, source = prolonged % partial(solution % prolongation(this % origin % manifold)))
-    allocate(gradient, source = mapped % restriction(this % manifold))
+    if (.not. allocated(this % origin)) error stop 'discrete_whole: that of a field made on the points is not written yet'
 
-  end function discrete_partial
+    allocate(whole, source = this % prolongation(this % origin % manifold))
 
-  !=====================================================================!
-  ! This discrete field, where its fields have the values of those of
-  ! the solution.
-  !=====================================================================!
-
-  impure function discrete_value(this, solution) result(value)
-
-    class(discrete_field), intent(in)  :: this
-    class(field)         , intent(in)  :: solution
-    class(field)         , allocatable :: value
-    class(field)         , allocatable :: prolonged, mapped
-
-    allocate(prolonged, source = this % prolongation(this % origin % manifold))
-    allocate(mapped, source = prolonged % value(solution % prolongation(this % origin % manifold)))
-    allocate(value, source = mapped % restriction(this % manifold))
-
-  end function discrete_value
-
-  !=====================================================================!
-  ! Gives the fields of the solution the values of this discrete
-  ! field: those of the field that it was restricted from.
-  !=====================================================================!
-
-  impure subroutine discrete_provide_values(this, solution)
-
-    class(discrete_field), intent(in)    :: this
-    class(field)         , intent(inout) :: solution
-    class(field)         , allocatable   :: origin_values
-
-    if (.not. allocated(this % origin)) error stop 'discrete_provide_values: that of a field made on the points is not written yet'
-
-    allocate(origin_values, source = this % prolongation(this % origin % manifold))
-    call origin_values % provide_values(solution)
-
-  end subroutine discrete_provide_values
-
-  !=====================================================================!
-  ! Gives the fields of the solution the values where these laws
-  ! hold.
-  !=====================================================================!
-
-  impure subroutine discrete_law_values(this, solution)
-
-    class(discrete_residual), intent(in)    :: this
-    class(field)            , intent(inout) :: solution
-    class(field)            , allocatable   :: laws, values
-
-    select type (solution)
-    class is (discrete_field)
-
-       allocate(laws, source = this % prolongation(solution % origin % manifold))
-       allocate(values, source = solution % prolongation(solution % origin % manifold))
-       call laws % provide_values(values)
-       solution % numbers = values % values()
-
-    class default
-
-       error stop 'discrete_law_values: the solution is a discrete field'
-
-    end select
-
-  end subroutine discrete_law_values
-
-  !=====================================================================!
-  ! Restricts this discrete field onto omega, other points.
-  !=====================================================================!
-
-  impure function discrete_restriction(this, omega) result(mapped)
-
-    class(discrete_field), intent(in)         :: this
-    class(manifold)      , intent(in), target :: omega
-    class(field)         , allocatable        :: mapped
-    class(field)         , allocatable        :: prolonged
-
-    allocate(prolonged, source = this % prolongation(this % origin % manifold))
-    allocate(mapped, source = prolonged % restriction(omega))
-
-  end function discrete_restriction
-
-  !=====================================================================!
-  ! The discrete inner product M_h = P^T M P: that of the two fields,
-  ! prolonged. So R^T M_h = M P, and the points need no weights.
-  !=====================================================================!
-
-  recursive impure function discrete_inner_product(this, left, right) result(product)
-
-    class(discrete_manifold), intent(in) :: this
-    class(field)            , intent(in) :: left, right
-    real(dp)                             :: product
-
-    product = this % orientation * this % origin % inner_product(left % prolongation(this % origin), right % prolongation(this % origin))
-
-    if (allocated(this % joined)) product = product + this % joined % inner_product(left, right)
-
-  end function discrete_inner_product
+  end function discrete_whole
 
   !=====================================================================!
   ! The projection error on the discrete manifold: zero, since the
@@ -388,53 +260,6 @@ contains
     distance = 0.0_dp
 
   end function discrete_projection_error
-
-  !=====================================================================!
-  ! The integral of integrand over one portion of the discrete manifold:
-  ! that of the field prolonged.
-  !=====================================================================!
-
-  impure function discrete_integral(this, integrand) result(total)
-
-    class(discrete_manifold), intent(in), target :: this
-    class(field)            , intent(in)         :: integrand
-    class(field)            , allocatable        :: total, whole
-
-    allocate(whole, source = this % origin % portion_integral(integrand % prolongation(this % origin)))
-    allocate(total, source = whole % restriction(this))
-
-  end function discrete_integral
-
-  !=====================================================================!
-  ! A coordinate of the discrete manifold, by its name.
-  !=====================================================================!
-
-  impure function discrete_coordinate(this, name) result(coordinate)
-
-    class(discrete_manifold), intent(in), target :: this
-    character(len=*)        , intent(in)         :: name
-    class(field)            , allocatable        :: coordinate, whole
-
-    allocate(whole, source = this % origin % coordinate(name))
-    allocate(coordinate, source = whole % restriction(this))
-
-  end function discrete_coordinate
-
-  !=====================================================================!
-  ! A field of the discrete manifold, by its name.
-  !=====================================================================!
-
-  impure function discrete_manifold_field(this, name, num_components) result(quantity)
-
-    class(discrete_manifold), intent(in), target   :: this
-    character(len=*)        , intent(in)           :: name
-    integer                 , intent(in), optional :: num_components
-    class(field)            , allocatable          :: quantity, whole
-
-    allocate(whole, source = this % origin % field(name, num_components))
-    allocate(quantity, source = whole % restriction(this))
-
-  end function discrete_manifold_field
 
   !=====================================================================!
   ! The points of the discrete manifold at given coordinates.
@@ -480,21 +305,6 @@ contains
   end function discrete_structure
 
   !=====================================================================!
-  ! A component of the unit normal of the discrete manifold.
-  !=====================================================================!
-
-  impure function discrete_normal(this, coordinate) result(component)
-
-    class(discrete_manifold), intent(in), target :: this
-    class(field)            , intent(in)         :: coordinate
-    class(field)            , allocatable        :: component, whole
-
-    allocate(whole, source = this % origin % normal(coordinate % prolongation(this % origin)))
-    allocate(component, source = whole % restriction(this))
-
-  end function discrete_normal
-
-  !=====================================================================!
   ! The law that an equation is zero on the discrete manifold.
   !=====================================================================!
 
@@ -508,41 +318,6 @@ contains
     call law % construct(equation, this)
 
   end function discrete_law
-
-  !=====================================================================!
-  ! The region of the discrete manifold: that of the manifold that its
-  ! points are on, by the same laws, prolonged.
-  !=====================================================================!
-
-  impure subroutine discrete_bound(this, second_factor, end_law)
-
-    class(discrete_manifold), intent(inout), target   :: this
-    class(manifold)         , intent(in)   , optional :: second_factor
-    integer                 , intent(in)   , optional :: end_law
-
-    if (allocated(this % laws)) this % origin % laws = this % laws % prolongation(this % origin)
-
-    this % origin % orientation = this % orientation
-
-    factors: if (.not. present(second_factor)) then
-       call this % origin % bound(end_law = end_law)
-    else
-
-       select type (second_factor)
-       class is (discrete_manifold)
-          call this % origin % bound(second_factor % origin)
-       class default
-
-          error stop 'discrete_bound: that of points and a continuous manifold is not written yet'
-
-       end select
-
-    end if factors
-
-    this % orientation          = this % origin % orientation
-    this % origin % orientation = 1
-
-  end subroutine discrete_bound
 
   !=====================================================================!
   ! A nodal basis enriches nothing.
