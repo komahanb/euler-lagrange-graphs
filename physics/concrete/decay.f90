@@ -112,6 +112,14 @@ program decay
 
   end do sides
 
+  ! The value of the Lagrangian is that of its objective, where the laws
+  ! hold
+  amount = problem % value(solution)
+  total  = sum(amount % values())
+  amount = objective % value(solution)
+
+  if (abs(total - sum(amount % values())) > 1.0e-13_dp * abs(total)) error stop ' FAIL : the value of the Lagrangian'
+
   ! The guess from a Lagrangian: that of the same laws has the same
   ! minimum
   amount = problem % fields()

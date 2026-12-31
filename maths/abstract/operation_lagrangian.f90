@@ -969,16 +969,18 @@ contains
 
   !=====================================================================!
   ! The Lagrangian, where its fields have the values of those of the
-  ! solution: the objective, and each law with its multiplier.
+  ! solution: the objective, and each law with its multiplier. It is the
+  ! value of its integral, the one whose partial is dL/dz.
   !=====================================================================!
 
   impure function lagrangian_value(this, solution) result(value)
 
     class(lagrangian), intent(in)  :: this
     class(field)     , intent(in)  :: solution
-    class(field)     , allocatable :: value
+    class(field)     , allocatable :: value, total
 
-    error stop 'lagrangian_value: its body is not written yet; the interface states only its contract'
+    allocate(total, source = this % manifold % portion_integral(this))
+    allocate(value, source = total % value(solution))
 
   end function lagrangian_value
 

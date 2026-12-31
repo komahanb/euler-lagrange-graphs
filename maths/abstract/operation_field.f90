@@ -407,7 +407,11 @@ module operation_field
   ! What is not an operation on its numbers is that of the whole field,
   ! restricted back. So its slope, its partial, its value, the values
   ! that it provides and its restriction onto other points are written
-  ! once here, and a kind that was not restricted states its own.
+  ! once here, and a kind that was not restricted states its own. The
+  ! field that it was restricted from is a component of the kind, and
+  ! not of this type: gfortran 15 calls an empty address when it
+  ! releases what a function made of a field that has a component of
+  ! class(field).
   !=====================================================================!
 
   type, abstract :: field

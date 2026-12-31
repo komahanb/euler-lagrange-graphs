@@ -77,7 +77,8 @@ contains
 
   !=====================================================================!
   ! The role of the incidence between a member of one side and a member
-  ! of the other side incident on it.
+  ! of the other side incident on it. One processor has no link, so no
+  ! member is incident on another, and there is no role to give.
   !=====================================================================!
 
   pure function machine_incidence_role(this, side, member, opposite_member) result(role)
@@ -89,7 +90,7 @@ contains
 
     role = 0
 
-    error stop 'machine_incidence_role: its body is not written yet; the interface states only its contract'
+    error stop 'machine_incidence_role: the two members are not incident, since one processor has no link'
 
   end function machine_incidence_role
 
@@ -155,7 +156,8 @@ contains
   end function machine_halo
 
   !=====================================================================!
-  ! The graph of one part.
+  ! The graph of one part: its processor, which is the machine of one
+  ! processor itself.
   !=====================================================================!
 
   impure function machine_inner(this, part) result(graph)
@@ -164,7 +166,9 @@ contains
     integer(int64)        , intent(in)  :: part
     class(incidence_graph), allocatable :: graph
 
-    error stop 'machine_inner: its body is not written yet; the interface states only its contract'
+    if (part < 1 .or. part > this % num_parts()) error stop 'machine_inner: the machine has no such part'
+
+    allocate(graph, source = this)
 
   end function machine_inner
 
