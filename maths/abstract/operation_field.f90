@@ -177,6 +177,25 @@ module operation_field
   private
   public :: outcome, manifold, basis, field, residual
   public :: assignment(=)
+  public :: SUM, PRODUCT, QUOTIENT, GREATER, POWER
+  public :: SINE, COSINE, EXPONENTIAL, LOGARITHM, TANGENT, ROOT, HEAVISIDE, NORMALIZED_COSH
+
+  ! The operations of transform: first those of two operands, then, from
+  ! POWER on, those of one. A node of an expression has the same
+  ! numbers, after those of its variables and its constants
+  integer, parameter :: SUM             = 5    ! left + right
+  integer, parameter :: PRODUCT         = 6    ! left * right
+  integer, parameter :: QUOTIENT        = 7    ! left / right
+  integer, parameter :: GREATER         = 8    ! the greater of two
+  integer, parameter :: POWER           = 9    ! left to its number
+  integer, parameter :: SINE            = 10   ! of the left operand
+  integer, parameter :: COSINE          = 11   ! of the left operand
+  integer, parameter :: EXPONENTIAL     = 12   ! of the left operand
+  integer, parameter :: LOGARITHM       = 13   ! the natural one
+  integer, parameter :: TANGENT         = 14   ! the hyperbolic one
+  integer, parameter :: ROOT            = 15   ! the square root
+  integer, parameter :: HEAVISIDE       = 16   ! one where the left operand is positive, else zero
+  integer, parameter :: NORMALIZED_COSH = 17   ! 2 (cosh(x) - 1) / x ** 2, or its derivative of the order in its number
 
   !=====================================================================!
   ! Type that models what a minimizer reports about the solution
@@ -773,8 +792,8 @@ module operation_field
      !----------------------------------------------------------------!
      ! Interface for an operation on this field at each point: this =
      ! operation(this), or this = operation(this, number), or this =
-     ! operation(this, other). operation is that of a node of an
-     ! expression, as SINE, POWER or PRODUCT. A child states this one
+     ! operation(this, other). operation is one of those of this
+     ! module, as SINE, POWER or PRODUCT. A child states this one
      ! alone: the sum with a constant, the power, the product, the
      ! quotient and the functions of a field are made of it.
      !----------------------------------------------------------------!
@@ -907,51 +926,6 @@ module operation_field
        class(field), intent(in)  :: left, right
        class(field), allocatable :: difference
      end function field_difference
-
-     !----------------------------------------------------------------!
-     ! Interface for the sum of this field and a constant: this = this +
-     ! value. Added to an empty field, which is zero, value makes the
-     ! constant field. The bodies of this and of the three after it are
-     ! in operation_field_transform, since they name the operations of
-     ! an expression.
-     !----------------------------------------------------------------!
-
-     module pure subroutine field_add_constant(this, value)
-       class(field), intent(inout) :: this
-       real(dp)    , intent(in)    :: value
-     end subroutine field_add_constant
-
-     !----------------------------------------------------------------!
-     ! Interface for the product with another field at each point: this
-     ! = this * other, where other is on the manifold of this. A
-     ! Lagrangian joins the laws of other, so it is impure.
-     !----------------------------------------------------------------!
-
-     module impure subroutine field_multiply_field(this, other)
-       class(field), intent(inout) :: this
-       class(field), intent(in)    :: other
-     end subroutine field_multiply_field
-
-     !----------------------------------------------------------------!
-     ! Interface for the quotient with another field at each point: this
-     ! = this / other.
-     !----------------------------------------------------------------!
-
-     module impure subroutine field_divide_field(this, other)
-       class(field), intent(inout) :: this
-       class(field), intent(in)    :: other
-     end subroutine field_divide_field
-
-     !----------------------------------------------------------------!
-     ! Interface for the power of this field at each point: this = this
-     ! ** exponent. An exponent that is a whole number multiplies, so
-     ! the values may be negative.
-     !----------------------------------------------------------------!
-
-     module pure subroutine field_raise(this, exponent)
-       class(field), intent(inout) :: this
-       real(dp)    , intent(in)    :: exponent
-     end subroutine field_raise
 
      !----------------------------------------------------------------!
      ! Interface for left * right; its body is in
@@ -1690,6 +1664,64 @@ contains
     call move_alloc(copy, left)
 
   end subroutine assign_residual
+
+  !=====================================================================!
+  ! Adds a constant to this field at each point: this = this + value.
+  ! Added to an empty field, which is zero, value makes the constant
+  ! field.
+  !=====================================================================!
+
+  pure subroutine field_add_constant(this, value)
+
+    class(field), intent(inout) :: this
+    real(dp)    , intent(in)    :: value
+
+    call this % transform(SUM, number = value)
+
+  end subroutine field_add_constant
+
+  !=====================================================================!
+  ! Multiplies this field by other at each point: this = this * other,
+  ! where other is on the manifold of this. A Lagrangian joins the laws
+  ! of other, so it is impure.
+  !=====================================================================!
+
+  impure subroutine field_multiply_field(this, other)
+
+    class(field), intent(inout) :: this
+    class(field), intent(in)    :: other
+
+    call this % transform(PRODUCT, other = other)
+
+  end subroutine field_multiply_field
+
+  !=====================================================================!
+  ! Divides this field by other at each point: this = this / other.
+  !=====================================================================!
+
+  impure subroutine field_divide_field(this, other)
+
+    class(field), intent(inout) :: this
+    class(field), intent(in)    :: other
+
+    call this % transform(QUOTIENT, other = other)
+
+  end subroutine field_divide_field
+
+  !=====================================================================!
+  ! Raises this field to exponent at each point: this = this **
+  ! exponent. An exponent that is a whole number multiplies, so the
+  ! values may be negative.
+  !=====================================================================!
+
+  pure subroutine field_raise(this, exponent)
+
+    class(field), intent(inout) :: this
+    real(dp)    , intent(in)    :: exponent
+
+    call this % transform(POWER, number = exponent)
+
+  end subroutine field_raise
 
   !=====================================================================!
   ! The derivative of a field along a coordinate, or along several, one

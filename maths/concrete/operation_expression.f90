@@ -31,35 +31,24 @@
 module operation_expression
 
   use iso_fortran_env, only : dp => real64
+  use operation_field, only : SUM, PRODUCT, QUOTIENT, GREATER, POWER, SINE, COSINE, EXPONENTIAL, LOGARITHM, TANGENT, ROOT, &
+       & HEAVISIDE, NORMALIZED_COSH
 
   implicit none
 
   private
   public :: expression, NAME_LENGTH
-  public :: CONSTANT, COORDINATE, FIELD, DERIVATIVE, SUM, PRODUCT, QUOTIENT, POWER
-  public :: SINE, COSINE, EXPONENTIAL, LOGARITHM, TANGENT, ROOT, GREATER, HEAVISIDE, NORMALIZED_COSH
+  public :: CONSTANT, COORDINATE, FIELD, DERIVATIVE
 
   integer, parameter :: NAME_LENGTH = 64   ! of a coordinate or a field
 
-  ! The operations: first the variables and the constants, then the
-  ! operators, then the functions of one operand
-  integer, parameter :: CONSTANT        = 1    ! its number
-  integer, parameter :: COORDINATE      = 2    ! left is its name
-  integer, parameter :: FIELD           = 3    ! left is its name
-  integer, parameter :: DERIVATIVE      = 4    ! left is a node, right a name
-  integer, parameter :: SUM             = 5    ! left + right
-  integer, parameter :: PRODUCT         = 6    ! left * right
-  integer, parameter :: QUOTIENT        = 7    ! left / right
-  integer, parameter :: GREATER         = 8    ! the greater of two
-  integer, parameter :: POWER           = 9    ! left to its number
-  integer, parameter :: SINE            = 10   ! of the left operand
-  integer, parameter :: COSINE          = 11   ! of the left operand
-  integer, parameter :: EXPONENTIAL     = 12   ! of the left operand
-  integer, parameter :: LOGARITHM       = 13   ! the natural one
-  integer, parameter :: TANGENT         = 14   ! the hyperbolic one
-  integer, parameter :: ROOT            = 15   ! the square root
-  integer, parameter :: HEAVISIDE       = 16   ! one where the left operand is positive, else zero
-  integer, parameter :: NORMALIZED_COSH = 17   ! 2 (cosh(x) - 1) / x ** 2, or its derivative of the order in its number
+  ! The operations of a node that are its own: the variables and the
+  ! constants. The operations of a field follow them, from SUM on
+  ! (operation_field)
+  integer, parameter :: CONSTANT   = 1   ! its number
+  integer, parameter :: COORDINATE = 2   ! left is its name
+  integer, parameter :: FIELD      = 3   ! left is its name
+  integer, parameter :: DERIVATIVE = 4   ! left is a node, right a name
 
   !=====================================================================!
   ! Type that models an expression: its nodes, and the root, the node

@@ -9,7 +9,7 @@
 submodule (operation_continuous_field) operation_continuous_integral
 
   use operation_lagrangian, only : lagrangian
-  use operation_expression, only : GREATER
+  use operation_field     , only : GREATER
 
   implicit none
 

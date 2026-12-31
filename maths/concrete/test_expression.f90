@@ -9,8 +9,8 @@
 program test_expression
 
   use iso_fortran_env     , only : dp => real64
-  use operation_expression, only : expression, FIELD, COORDINATE, PRODUCT, SUM, QUOTIENT, SINE, ROOT, EXPONENTIAL, &
-       & GREATER, HEAVISIDE, NORMALIZED_COSH
+  use operation_field     , only : PRODUCT, SUM, QUOTIENT, SINE, ROOT, EXPONENTIAL, GREATER, HEAVISIDE, NORMALIZED_COSH
+  use operation_expression, only : expression, FIELD, COORDINATE
 
   implicit none
 

@@ -20,114 +20,158 @@
 module operation_field_functions
 
   use iso_fortran_env, only : dp => real64
-  use operation_field, only : manifold, field
+  use operation_field, only : manifold, field, GREATER, SINE_NODE => SINE, COSINE_NODE => COSINE, EXPONENTIAL_NODE => EXPONENTIAL, &
+       & LOGARITHM_NODE => LOGARITHM, TANGENT_NODE => TANGENT, ROOT_NODE => ROOT, HEAVISIDE_NODE => HEAVISIDE, &
+       & NORMALIZED_COSH_NODE => NORMALIZED_COSH
 
   implicit none
 
   private
   public :: integral, sin, cos, exp, log, tanh, sqrt, max, heaviside, normalized_cosh
 
-  interface
+contains
 
-     !----------------------------------------------------------------!
-     ! Interface for the integral of integrand over omega, or over any
-     ! portion of it; its body is in operation_field_integral, since it
-     ! reads the kind of the field. Those of the functions are in
-     ! operation_elementary_functions.
-     !----------------------------------------------------------------!
+  !=====================================================================!
+  ! The integral of integrand over omega, or over any portion of it.
+  !=====================================================================!
 
-     module impure function integral(integrand, omega) result(total)
-       class(field)   , intent(in)         :: integrand
-       class(manifold), intent(in), target :: omega
-       class(field)   , allocatable        :: total
-     end function integral
+  impure function integral(integrand, omega) result(total)
 
-     !----------------------------------------------------------------!
-     ! Interface for the sine of angle at each point.
-     !----------------------------------------------------------------!
+    class(field)   , intent(in)         :: integrand
+    class(manifold), intent(in), target :: omega
+    class(field)   , allocatable        :: total
 
-     module impure function sin(angle) result(sine)
-       class(field), intent(in)  :: angle
-       class(field), allocatable :: sine
-     end function sin
+    allocate(total, source = omega % integral(integrand))
 
-     !----------------------------------------------------------------!
-     ! Interface for the cosine of angle at each point.
-     !----------------------------------------------------------------!
+  end function integral
 
-     module impure function cos(angle) result(cosine)
-       class(field), intent(in)  :: angle
-       class(field), allocatable :: cosine
-     end function cos
+  !=====================================================================!
+  ! The sine of angle at each point.
+  !=====================================================================!
 
-     !----------------------------------------------------------------!
-     ! Interface for the exponential of exponent at each point.
-     !----------------------------------------------------------------!
+  impure function sin(angle) result(sine)
 
-     module impure function exp(exponent) result(power)
-       class(field), intent(in)  :: exponent
-       class(field), allocatable :: power
-     end function exp
+    class(field), intent(in)  :: angle
+    class(field), allocatable :: sine
 
-     !----------------------------------------------------------------!
-     ! Interface for the natural logarithm of argument at each point.
-     !----------------------------------------------------------------!
+    allocate(sine, source = angle)
+    call sine % transform(SINE_NODE)
 
-     module impure function log(argument) result(logarithm)
-       class(field), intent(in)  :: argument
-       class(field), allocatable :: logarithm
-     end function log
+  end function sin
 
-     !----------------------------------------------------------------!
-     ! Interface for the hyperbolic tangent of argument at each point.
-     !----------------------------------------------------------------!
+  !=====================================================================!
+  ! The cosine of angle at each point.
+  !=====================================================================!
 
-     module impure function tanh(argument) result(tangent)
-       class(field), intent(in)  :: argument
-       class(field), allocatable :: tangent
-     end function tanh
+  impure function cos(angle) result(cosine)
 
-     !----------------------------------------------------------------!
-     ! Interface for the square root of square at each point.
-     !----------------------------------------------------------------!
+    class(field), intent(in)  :: angle
+    class(field), allocatable :: cosine
 
-     module impure function sqrt(square) result(root)
-       class(field), intent(in)  :: square
-       class(field), allocatable :: root
-     end function sqrt
+    allocate(cosine, source = angle)
+    call cosine % transform(COSINE_NODE)
 
-     !----------------------------------------------------------------!
-     ! Interface for the larger of bound and argument at each point.
-     !----------------------------------------------------------------!
+  end function cos
 
-     module impure function max(bound, argument) result(larger)
-       real(dp)    , intent(in)  :: bound
-       class(field), intent(in)  :: argument
-       class(field), allocatable :: larger
-     end function max
+  !=====================================================================!
+  ! The exponential of exponent at each point.
+  !=====================================================================!
 
-     !----------------------------------------------------------------!
-     ! Interface for the unit step of argument at each point: one where
-     ! it is positive, and zero elsewhere. A step of a field stops
-     ! the program.
-     !----------------------------------------------------------------!
+  impure function exp(exponent) result(power)
 
-     module impure function heaviside(argument) result(step)
-       class(field), intent(in)  :: argument
-       class(field), allocatable :: step
-     end function heaviside
+    class(field), intent(in)  :: exponent
+    class(field), allocatable :: power
 
-     !----------------------------------------------------------------!
-     ! Interface for the normalized hyperbolic cosine at each point,
-     ! 2 (cosh(argument) - 1) / argument ** 2, one where argument is
-     ! zero.
-     !----------------------------------------------------------------!
+    allocate(power, source = exponent)
+    call power % transform(EXPONENTIAL_NODE)
 
-     module impure function normalized_cosh(argument) result(ratio)
-       class(field), intent(in)  :: argument
-       class(field), allocatable :: ratio
-     end function normalized_cosh
+  end function exp
 
-  end interface
+  !=====================================================================!
+  ! The natural logarithm of argument at each point.
+  !=====================================================================!
+
+  impure function log(argument) result(logarithm)
+
+    class(field), intent(in)  :: argument
+    class(field), allocatable :: logarithm
+
+    allocate(logarithm, source = argument)
+    call logarithm % transform(LOGARITHM_NODE)
+
+  end function log
+
+  !=====================================================================!
+  ! The hyperbolic tangent of argument at each point.
+  !=====================================================================!
+
+  impure function tanh(argument) result(tangent)
+
+    class(field), intent(in)  :: argument
+    class(field), allocatable :: tangent
+
+    allocate(tangent, source = argument)
+    call tangent % transform(TANGENT_NODE)
+
+  end function tanh
+
+  !=====================================================================!
+  ! The square root of square at each point.
+  !=====================================================================!
+
+  impure function sqrt(square) result(root)
+
+    class(field), intent(in)  :: square
+    class(field), allocatable :: root
+
+    allocate(root, source = square)
+    call root % transform(ROOT_NODE)
+
+  end function sqrt
+
+  !=====================================================================!
+  ! The larger of bound and argument at each point.
+  !=====================================================================!
+
+  impure function max(bound, argument) result(larger)
+
+    real(dp)    , intent(in)  :: bound
+    class(field), intent(in)  :: argument
+    class(field), allocatable :: larger
+
+    allocate(larger, source = argument)
+    call larger % transform(GREATER, bound)
+
+  end function max
+
+  !=====================================================================!
+  ! The unit step of argument at each point: one where it is positive,
+  ! and zero elsewhere.
+  !=====================================================================!
+
+  impure function heaviside(argument) result(step)
+
+    class(field), intent(in)  :: argument
+    class(field), allocatable :: step
+
+    allocate(step, source = argument)
+    call step % transform(HEAVISIDE_NODE)
+
+  end function heaviside
+
+  !=====================================================================!
+  ! The normalized hyperbolic cosine at each point, 2 (cosh(argument) -
+  ! 1) / argument ** 2, which is one where argument is zero.
+  !=====================================================================!
+
+  impure function normalized_cosh(argument) result(ratio)
+
+    class(field), intent(in)  :: argument
+    class(field), allocatable :: ratio
+
+    allocate(ratio, source = argument)
+    call ratio % transform(NORMALIZED_COSH_NODE)
+
+  end function normalized_cosh
 
 end module operation_field_functions

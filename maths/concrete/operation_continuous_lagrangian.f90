@@ -8,12 +8,12 @@
 module operation_continuous_lagrangian
 
   use iso_fortran_env           , only : dp => real64, int64
-  use operation_field           , only : manifold, field
+  use operation_field           , only : manifold, field, GREATER, ROOT, LOGARITHM, SINE, ADDITION => SUM
   use operation_matrix          , only : matrix
   use operation_lagrangian      , only : lagrangian, MULTIPLIERS, FREE
   use graph_incidence           , only : incidence_graph, GRAPH_SIDE_A
   use graph_structure           , only : structure
-  use operation_expression      , only : CONSTANT, GREATER, ROOT, LOGARITHM, SINE, ADDITION => SUM
+  use operation_expression      , only : CONSTANT
   use operation_polynomial      , only : polynomial, quadrature
   use operation_sparse          , only : sparse
   use operation_continuous_field, only : continuous_field, continuous_residual

@@ -10,11 +10,10 @@ module operation_continuous_field
 
   use iso_fortran_env     , only : dp => real64, int64
   use graph_incidence     , only : incidence_graph
-  use operation_field     , only : manifold, field, residual
+  use operation_field     , only : manifold, field, residual, ADDITION => SUM, MULTIPLICATION => PRODUCT, STEP => HEAVISIDE
   use operation_polynomial, only : polynomial
   use operation_sparse    , only : sparse
-  use operation_expression, only : expression, NAME_LENGTH, ADDITION => SUM, MULTIPLICATION => PRODUCT, &
-       & FIELD_NODE => FIELD, COORDINATE_NODE => COORDINATE, STEP => HEAVISIDE
+  use operation_expression, only : expression, NAME_LENGTH, FIELD_NODE => FIELD, COORDINATE_NODE => COORDINATE
 
   implicit none
 
