@@ -239,6 +239,14 @@ program decay
 
   if (maxval(abs(measure - [2.0_dp / 3, 0.0_dp, 2.0_dp / 3])) > 1.0e-14_dp) error stop ' FAIL : the boundary of a plate'
 
+  ! The wireframe of the plate is the lines between its cells and around
+  ! it. With 16 cells along each side there are 17 lines across each:
+  ! those along t have length one, and those along x two
+  ends       = plate % wireframe()
+  measure(1) = ends % inner_product(one, one)
+
+  if (abs(measure(1) - 51.0_dp) > 1.0e-12_dp) error stop ' FAIL : the wireframe of a plate'
+
   ! The points of omega give its coordinate, and its first instant
   guess      = points % coordinate('t')
   start      = points % slice(guess)

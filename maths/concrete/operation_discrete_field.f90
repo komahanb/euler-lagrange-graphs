@@ -60,6 +60,9 @@ module operation_discrete_field
    contains
      procedure :: projection_error => discrete_projection_error
      procedure :: residual         => discrete_law
+     procedure :: parametrization  => discrete_parametrization
+     procedure :: wireframe        => discrete_wireframe
+     procedure :: structure        => discrete_structure
   end type discrete_manifold
 
   !=====================================================================!
@@ -300,5 +303,48 @@ contains
     error stop 'nodal_number_of_basis_functions: its body is not written yet; the interface states only its contract'
 
   end function nodal_number_of_basis_functions
+
+  !=====================================================================!
+  ! The points of the discrete manifold at given coordinates.
+  !=====================================================================!
+
+  impure function discrete_parametrization(this, first, second, third, fourth) result(points)
+
+    class(discrete_manifold), intent(in)           :: this
+    class(field)            , intent(in)           :: first
+    class(field)            , intent(in), optional :: second, third, fourth
+    class(manifold)         , allocatable          :: points
+
+    error stop 'discrete_parametrization: its body is not written yet; the interface states only its contract'
+
+  end function discrete_parametrization
+
+  !=====================================================================!
+  ! Where the cells of the discrete manifold end and meet: the faces of
+  ! volumes, the edges of surfaces, or the points of lines.
+  !=====================================================================!
+
+  impure function discrete_wireframe(this) result(portion)
+
+    class(discrete_manifold), intent(in)  :: this
+    class(manifold)         , allocatable :: portion
+
+    error stop 'discrete_wireframe: its body is not written yet; the interface states only its contract'
+
+  end function discrete_wireframe
+
+  !=====================================================================!
+  ! Which pieces of the discrete manifold meet at which part of its
+  ! wireframe.
+  !=====================================================================!
+
+  impure function discrete_structure(this) result(structure)
+
+    class(discrete_manifold), intent(in)  :: this
+    class(incidence_graph)  , allocatable :: structure
+
+    error stop 'discrete_structure: its body is not written yet; the interface states only its contract'
+
+  end function discrete_structure
 
 end module operation_discrete_field

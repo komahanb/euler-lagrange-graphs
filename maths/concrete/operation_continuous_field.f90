@@ -32,14 +32,17 @@ module operation_continuous_field
      type(polynomial)          , allocatable :: line(:)   ! its cells along each coordinate, or one point; no cells where its basis gives them
 
    contains
-     procedure :: add_coordinate => continuous_add_coordinate   ! its name, its line, and the family on it
-     procedure :: inner_product  => continuous_inner_product
-     procedure :: integral       => continuous_integral
-     procedure :: coordinate     => continuous_coordinate
-     procedure :: field          => continuous_manifold_field
-     procedure :: normal         => continuous_normal
-     procedure :: residual       => continuous_law
-     procedure :: bound          => continuous_bound
+     procedure :: add_coordinate  => continuous_add_coordinate   ! its name, its line, and the family on it
+     procedure :: inner_product   => continuous_inner_product
+     procedure :: integral        => continuous_integral
+     procedure :: coordinate      => continuous_coordinate
+     procedure :: field           => continuous_manifold_field
+     procedure :: normal          => continuous_normal
+     procedure :: residual        => continuous_law
+     procedure :: bound           => continuous_bound
+     procedure :: parametrization => continuous_parametrization
+     procedure :: wireframe       => continuous_wireframe
+     procedure :: structure       => continuous_structure
   end type continuous_manifold
 
   !=====================================================================!
@@ -1097,5 +1100,107 @@ contains
     call law % construct(equation, this)
 
   end function continuous_law
+
+  !=====================================================================!
+  ! The points of the continuous manifold at given coordinates.
+  !=====================================================================!
+
+  impure function continuous_parametrization(this, first, second, third, fourth) result(points)
+
+    class(continuous_manifold), intent(in)           :: this
+    class(field)              , intent(in)           :: first
+    class(field)              , intent(in), optional :: second, third, fourth
+    class(manifold)           , allocatable          :: points
+
+    error stop 'continuous_parametrization: its body is not written yet; the interface states only its contract'
+
+  end function continuous_parametrization
+
+  !=====================================================================!
+  ! Where the pieces of the continuous manifold end and meet. Its pieces
+  ! are the cells of its basis, or itself alone where it has none. So
+  ! that of a line is the ends of its cells, and that of a surface the
+  ! lines between its cells and around it, each once, as a mesh is
+  ! drawn.
+  !=====================================================================!
+
+  recursive impure function continuous_wireframe(this) result(portion)
+
+    class(continuous_manifold), intent(in)  :: this
+    class(manifold)           , allocatable :: portion, lines, piece
+    class(field)              , allocatable :: coordinate
+    type(continuous_manifold) , allocatable :: alone
+    type(polynomial)                        :: cells
+    integer                                 :: direction, item
+
+    allocate(alone, source = this)
+    alone % orientation = 1
+
+    if (allocated(alone % joined)) deallocate(alone % joined)
+
+    axes: do direction = 1, size(this % axis)
+
+       if (this % line(direction) % first == this % line(direction) % last) cycle axes
+
+       cells = this % line(direction)
+
+       own_cells: if (cells % num_cells == 0) then
+
+          cells % num_cells = 1
+
+          select type (basis => this % basis)
+          class is (polynomial)
+
+             cells % num_cells = basis % num_cells
+
+             if (allocated(basis % corner)) cells % corner = basis % corner
+
+          end select
+
+       end if own_cells
+
+       coordinate = alone % coordinate(trim(this % axis(direction)))
+
+       ends: do item = 0, cells % num_cells
+
+          piece               = alone % slice(coordinate - cells % point(max(item, 1), merge(1.0_dp, -1.0_dp, item > 0)))
+          piece % orientation = 1
+
+          joined_pieces: if (allocated(portion)) then
+
+             lines = portion % sum(piece)
+             call move_alloc(lines, portion)
+
+          else
+             call move_alloc(piece, portion)
+          end if joined_pieces
+
+       end do ends
+    end do axes
+
+    if (.not. allocated(portion)) error stop 'continuous_wireframe: a point has no piece'
+
+    other_portions: if (allocated(this % joined)) then
+
+       lines = portion % sum(this % joined % wireframe())
+       call move_alloc(lines, portion)
+
+    end if other_portions
+
+  end function continuous_wireframe
+
+  !=====================================================================!
+  ! Which pieces of the continuous manifold meet at which part of its
+  ! wireframe.
+  !=====================================================================!
+
+  impure function continuous_structure(this) result(structure)
+
+    class(continuous_manifold), intent(in)  :: this
+    class(incidence_graph)    , allocatable :: structure
+
+    error stop 'continuous_structure: its body is not written yet; the interface states only its contract'
+
+  end function continuous_structure
 
 end module operation_continuous_field

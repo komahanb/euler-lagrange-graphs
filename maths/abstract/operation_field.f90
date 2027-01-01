@@ -270,18 +270,27 @@ module operation_field
   ! its portions, each joined to the one before it, and the integral
   ! over it is the sum of theirs, each with its orientation.
   !
-  ! A portion of a manifold is a manifold too, defined by an equation:
-  ! slice takes the points where it is zero, one dimension less, or at
-  ! most zero, of the same dimension and ending where it is zero. Points
-  ! at given coordinates are a slice too, of the product with the
-  ! parameters, where each coordinate is its formula.
+  ! A portion of a manifold is a manifold too, defined in one of two
+  ! ways. The implicit one is by an equation: slice takes the points
+  ! where it is zero, one dimension less, or at most zero, of the same
+  ! dimension and ending where it is zero. The explicit one is by a
+  ! formula: parametrization takes the points whose coordinates are the
+  ! given fields of another manifold, whose own coordinates are the
+  ! parameters.
   !
-  ! A procedure is here only when no other states it. So A less B is the
-  ! sum with the negative of B, and A with itself is a product.
+  ! A less B is the sum with the negative of B, and A with itself is a
+  ! product, so neither has a procedure of its own.
   !
-  ! boundary is where the manifold ends. When A and B share no more than
-  ! their boundaries, that of A + B is the sum of the two. That of A * B
-  ! is boundary(A) * B plus A * boundary(B), or minus when A has an odd
+  ! boundary is where the manifold ends. A manifold is made of pieces:
+  ! those that its laws bound, or the cells of a discrete manifold. Its
+  ! wireframe is where the pieces end and meet, one dimension less, and
+  ! structure tells which pieces meet at which part of it. So a surface
+  ! has a wireframe of lines, a volume one of surfaces, and a line one
+  ! of points. The lines that are drawn for a volume are the wireframe
+  ! of its boundary. The boundary is the parts of the wireframe that
+  ! belong to one piece alone. When A and B share no more than their
+  ! boundaries, that of A + B is the sum of the two. That of A * B is
+  ! boundary(A) * B plus A * boundary(B), or minus when A has an odd
   ! dimension.
   !
   ! One inner product measures every portion. That of one with one is
@@ -322,8 +331,11 @@ module operation_field
      procedure                          :: inequality => manifold_inequality   ! the law that it is at most zero here
 
      ! The portions of the manifold
-     procedure :: slice    => manifold_slice      ! the points that satisfy an equation
-     procedure :: boundary => manifold_boundary   ! where the manifold ends
+     procedure                                      :: slice    => manifold_slice      ! the points that satisfy an equation
+     procedure                                      :: boundary => manifold_boundary   ! where the manifold ends
+     procedure(parametrization_interface), deferred :: parametrization                 ! the points at given coordinates
+     procedure(portion_interface)        , deferred :: wireframe                       ! where its pieces end and meet
+     procedure(structure_interface)      , deferred :: structure                       ! which pieces meet where
 
      ! The manifolds made of others
      procedure                  :: sum      => manifold_sum
@@ -575,6 +587,67 @@ module operation_field
        integer(int64)             :: number_of_basis_functions
 
      end function number_of_basis_functions_interface
+
+     !----------------------------------------------------------------!
+     ! Interface for the points of this manifold at given coordinates.
+     ! There is one field for each coordinate of this manifold, in their
+     ! order. All are fields of one other manifold, whose coordinates
+     ! are the parameters: plane % parametrization(r cos(a), r sin(a))
+     ! is a circle, whose parameter is the angle a. The points take the
+     ! orientation of the parameters, so a mirror image has the opposite
+     ! one, and joins what it mirrors by -. Two parts of the parameters
+     ! may have the same points, as the two ends of the circle do; they
+     ! are added as two manifolds are.
+     !----------------------------------------------------------------!
+
+     impure function parametrization_interface(this, first, second, third, fourth) result(points)
+
+       import :: manifold, field
+
+       class(manifold), intent(in)           :: this
+       class(field)   , intent(in)           :: first
+       class(field)   , intent(in), optional :: second, third, fourth
+       class(manifold), allocatable          :: points
+
+     end function parametrization_interface
+
+     !----------------------------------------------------------------!
+     ! Interface for the boundary or the wireframe of the manifold, of
+     ! one dimension less. The boundary has no boundary of its own. The
+     ! wireframe has each of its parts once, however many pieces meet
+     ! there. Followed by the orientation of the boundary, the outward
+     ! normal gives that of the manifold.
+     !----------------------------------------------------------------!
+
+     impure function portion_interface(this) result(portion)
+
+       import :: manifold
+
+       class(manifold), intent(in)  :: this
+       class(manifold), allocatable :: portion
+
+     end function portion_interface
+
+     !----------------------------------------------------------------!
+     ! Interface for the structure of the pieces of the manifold, side
+     ! A, and the parts of its wireframe, side B: the faces of cells, or
+     ! the edges of surfaces. Two pieces that meet at a face have
+     ! opposite roles there, so what leaves one enters the other: the
+     ! face leaves its tail, of role +1, and enters its head, of role
+     ! -1. So a line has the role +1 at the point where it ends and -1
+     ! at the point where it starts. A face with one piece alone is on
+     ! the boundary. The mesh of a discrete manifold is a kind of
+     ! incidence graph.
+     !----------------------------------------------------------------!
+
+     impure function structure_interface(this) result(structure)
+
+       import :: manifold, incidence_graph
+
+       class(manifold)       , intent(in)  :: this
+       class(incidence_graph), allocatable :: structure
+
+     end function structure_interface
 
      !----------------------------------------------------------------!
      ! Interface for the law that an equation is zero on this manifold.
