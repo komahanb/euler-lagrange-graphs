@@ -3,15 +3,18 @@
 ! against the partial with the linear solver, driving stationarity,
 ! the condition that the partial vanishes, until the change
 ! that a step makes in the Lagrangian, which is the error of the
-! iteration in the objective, is below the Lagrangian's estimate of its
-! discretization error in the objective. Both are errors in the
-! objective, so they compare directly; there is no tolerance. An
-! estimate larger than the objective tells nothing, and is not read.
+! iteration in the objective, is below the projection error of the
+! Lagrangian, its discretization error in the objective. Both are
+! errors in the objective, so they compare directly; there is no
+! tolerance. A
+! projection error larger than the objective tells nothing, and is not
+! read.
 ! Laws without an objective have no such error, so the steps go on until
 ! the solution is stationary.
 !
-! The estimate costs more than the step itself. So it is made only where
-! it is read: after a whole step whose change is no larger than the
+! The projection error costs more than the step itself. So it is made
+! only where it is read: after a whole step whose change is no larger
+! than the
 ! objective, and where the solution is stationary.
 !
 ! A step is halved until it makes the size of the partial fall. The
@@ -23,11 +26,11 @@
 ! direct solver has the factors. No step where the partial grows is the
 ! last.
 !
-! Each step prints a line: the size of the partial of L and the estimate
-! of the error of J, both before the step, the change of L that the step
+! Each step prints a line: the size of the partial of L and the
+! projection error, both before the step, the change of L that the step
 ! makes, and the length of the step that is taken, of the whole one. The
-! estimate is a dash where it is not read. The linear solver prints a
-! line of its own before it for each solve.
+! projection error is a dash where it is not read. The linear solver
+! prints a line of its own before it for each solve.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -59,7 +62,9 @@ contains
   !=====================================================================!
   ! Minimizes the Lagrangian from the solution by Newton's method. A
   ! step is halved until the stationarity falls, unless it is whole and
-  ! at most a quarter of it remains.
+  ! at most a quarter of it remains. Where no step makes it fall, the
+  ! solution is left where it stands, and its outcome states that it is
+  ! not stationary.
   !=====================================================================!
 
   impure subroutine newton_minimize(this, problem, solution)
@@ -74,7 +79,7 @@ contains
     logical                               :: has_inequality                                     ! among the laws
     logical                               :: is_decisive                                        ! whether the step may be the last
     logical                               :: is_falling                                         ! whether the step makes the partial smaller
-    character(len=14)                     :: estimate_text
+    character(len=14)                     :: error_text
     character(len=*) , parameter          :: step_form = '(a, i4, es14.5, a, es14.5, es15.3)'   ! of the line of a step
 
     allocate(gradient, source = problem % partial(solution))
@@ -88,7 +93,8 @@ contains
 
     end do laws
 
-    num_steps = 0
+    num_steps                          = 0
+    solution % outcome % is_stationary = .false.
     print '(a)', ' newton  step    size of dL    error of J   change of L length of step'
 
     steps: do
@@ -110,13 +116,14 @@ contains
        ! step below the root of rounding the solution is stationary
        stationary: if (step_size <= sqrt(epsilon(1.0_dp)) * solution_size) then
 
-          solution % outcome % estimate = abs(problem % estimate(solution))
-          write(estimate_text, '(es14.5)') solution % outcome % estimate
-          print step_form, ' newton  ', num_steps, solution % outcome % stationarity, estimate_text, change, length
+          solution % outcome % projection_error = abs(problem % projection_error(solution, solution % outcome % rounding))
+          write(error_text, '(es14.5)') solution % outcome % projection_error
+          print step_form, ' newton  ', num_steps, solution % outcome % stationarity, error_text, change, length
           print '(a, i0, a)', ' newton   stops at step ', num_steps, ': the solution is stationary to rounding'
           call solution % add(increment)
-          gradient                          = problem % partial(solution)
-          solution % outcome % stationarity = sqrt(gradient % manifold % inner_product(gradient, gradient))
+          gradient                           = problem % partial(solution)
+          solution % outcome % stationarity  = sqrt(gradient % manifold % inner_product(gradient, gradient))
+          solution % outcome % is_stationary = .true.
           return
 
        end if stationary
@@ -143,42 +150,49 @@ contains
           call increment % multiply(0.5_dp)
           length = 0.5_dp * length
 
-          if (length < sqrt(epsilon(1.0_dp))) &
-               & error stop 'newton: no step makes the partial of L fall, and the solution is not stationary'
+          no_advance: if (length < sqrt(epsilon(1.0_dp))) then
+
+             solution % outcome % projection_error = huge(1.0_dp)
+             print step_form, ' newton  ', num_steps, solution % outcome % stationarity, '             -', change, length
+             print '(a, i0, a)', ' newton   stops at step ', num_steps, ': no step makes the partial of L fall'
+             return
+
+          end if no_advance
 
        end do halvings
 
        ! Stop when the error of the iteration is below the error of the
        ! discretization. Both are read only where the full step makes
        ! the partial fall: far from the solution neither is an error.
-       ! Nor is an estimate that is larger than the objective. An
+       ! Nor is a projection error that is larger than the objective. An
        ! inequality has to hold whatever the objective loses by it, so
        ! with one the steps go on until the solution is stationary
        objective      = problem % objective % value(trial)
        objective_size = maxval(abs(objective % values()))
        is_decisive    = is_falling .and. length >= 1.0_dp   ! the whole step was taken
-       is_decisive    = is_decisive .and. change <= objective_size   ! or no estimate is large enough
+       is_decisive    = is_decisive .and. change <= objective_size   ! or no projection error is large enough
        is_decisive    = is_decisive .and. objective_size > 0.0_dp   ! or there is no objective to be in error
        is_decisive    = is_decisive .and. .not. has_inequality
-       estimate_text  = '             -'
+       error_text     = '             -'
 
-       ! The sign of the estimate is the direction of the error, not its
-       ! size
+       ! The sign of the projection error is the direction of the error,
+       ! not its size
        estimation: if (is_decisive) then
 
-          solution % outcome % estimate = abs(problem % estimate(solution))
-          write(estimate_text, '(es14.5)') solution % outcome % estimate
-          is_decisive = change <= solution % outcome % estimate .and. solution % outcome % estimate <= objective_size
+          solution % outcome % projection_error = abs(problem % projection_error(solution, solution % outcome % rounding))
+          write(error_text, '(es14.5)') solution % outcome % projection_error
+          is_decisive = change <= solution % outcome % projection_error .and. solution % outcome % projection_error <= objective_size
 
        end if estimation
 
-       print step_form, ' newton  ', num_steps, solution % outcome % stationarity, estimate_text, change, length
+       print step_form, ' newton  ', num_steps, solution % outcome % stationarity, error_text, change, length
        call solution % add(increment)
 
        if (is_decisive) exit steps
 
     end do steps
 
+    solution % outcome % is_stationary = .true.
     print '(a, i0, a)', ' newton   stops at step ', num_steps, ': the change of L is below the error of J'
 
   end subroutine newton_minimize

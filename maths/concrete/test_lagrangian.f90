@@ -75,7 +75,7 @@ contains
 
     coordinate = whole % coordinate(name)
     portion    = whole % slice(whole % inequality(-coordinate) + whole % inequality(coordinate - last))
-    allocate(portion % basis, source = polynomial(0.0_dp, 1.0_dp, num_cells, degree, 0))
+    allocate(portion % basis, source = polynomial(0.0_dp, 1.0_dp, num_cells, degree, 0, is_locked = .true.))
 
   end function line
 

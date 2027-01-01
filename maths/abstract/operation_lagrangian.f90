@@ -18,9 +18,9 @@
 !
 ! The Lagrangian states facts: its partial over all three blocks alike,
 ! the action of its second partials, their entries into a
-! matrix that the solver owns, the estimate of its own discretization
-! error, and the structure of its second partials, which the
-! partitioner and the cost model read. It names no hardware.
+! matrix that the solver owns, its projection error, which is its
+! own discretization error, and the structure of its second partials,
+! which the partitioner and the cost model read. It names no hardware.
 !
 ! The Lagrangian, the minimizer, the partitioner and the network name
 ! each other (problem % minimize(solution, given_minimizer,
@@ -115,7 +115,7 @@ module operation_lagrangian
      procedure :: second_partial         => lagrangian_second_partial           ! the action on direction
      procedure :: block_entries          => lagrangian_block_entries            ! block (row_block, column_block) of the second partials
      procedure :: preconditioner_entries => lagrangian_preconditioner_entries   ! its leading part
-     procedure :: estimate               => lagrangian_estimate                 ! the error of the discretization
+     procedure :: projection_error       => lagrangian_projection_error         ! what the basis leaves out, in the objective
      procedure :: structure              => lagrangian_structure                ! the entries' places, all blocks
 
      ! The minimization, by the minimizer and the partitioner given, or
@@ -236,7 +236,8 @@ module operation_lagrangian
      ! Interface for the stationary point of the Lagrangian, starting
      ! from the solution. On return it has the values at that point, in
      ! FIXED, FREE and MULTIPLIERS, and its outcome is the
-     ! stationarity, the estimate and the adjoint error left; nothing
+     ! stationarity, the projection error and the adjoint error left;
+     ! nothing
      ! else is returned.
      !----------------------------------------------------------------!
 
@@ -887,23 +888,28 @@ contains
   end subroutine lagrangian_preconditioner_entries
 
   !=====================================================================!
-  ! The adjoint estimate of the discretization error in the objective at
-  ! the solution: the residual weighted by the multipliers.
+  ! The projection error of the Lagrangian at the solution: what the
+  ! basis leaves out of the solution of the basis of one degree more,
+  ! over the three blocks alike, measured in the second partials of L.
+  ! It is the discretization error in the objective. It is never below
+  ! the rounding of the terms that the Lagrangian adds, which is
+  ! returned when it is asked for.
   !=====================================================================!
 
-  recursive impure function lagrangian_estimate(this, solution) result(estimate)
+  recursive impure function lagrangian_projection_error(this, solution, rounding) result(projection_error)
 
-    class(lagrangian), intent(in)  :: this
-    class(field)     , intent(in)  :: solution
-    real(dp)                       :: estimate
-    class(lagrangian), allocatable :: problem
+    class(lagrangian), intent(in)            :: this
+    class(field)     , intent(in)            :: solution
+    real(dp)         , intent(out), optional :: rounding
+    real(dp)                                 :: projection_error
+    class(lagrangian), allocatable           :: problem
 
-    if (.not. allocated(this % manifold % origin)) error stop 'lagrangian_estimate: that of a Lagrangian on a manifold that is not the points of another is its own'
+    if (.not. allocated(this % manifold % origin)) error stop 'lagrangian_projection_error: that of a Lagrangian on a manifold that is not the points of another is its own'
 
-    problem  = this % prolongation(this % manifold % origin)
-    estimate = problem % estimate(solution % prolongation(problem % manifold))
+    problem          = this % prolongation(this % manifold % origin)
+    projection_error = problem % projection_error(solution % prolongation(problem % manifold), rounding)
 
-  end function lagrangian_estimate
+  end function lagrangian_projection_error
 
   !=====================================================================!
   ! The structure of the second partials, without their values: the

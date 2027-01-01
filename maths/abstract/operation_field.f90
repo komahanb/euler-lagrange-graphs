@@ -200,16 +200,20 @@ module operation_field
   !=====================================================================!
   ! Type that models what a minimizer reports about the solution
   ! besides its values (the fields and the multipliers): the
-  ! norm of the stationarity, the estimate of the discretization error
-  ! in the objective, which is zero until a discretization estimates
-  ! it, and the adjoint error that enrich found, zero when it is at
-  ! round-off.
+  ! norm of the stationarity, the projection error of the Lagrangian,
+  ! which is the discretization error in the objective and is zero
+  ! until a Lagrangian states it, and the adjoint error that the
+  ! enrichment found, zero when it is at round-off. Where the minimizer
+  ! could not advance, the solution is not stationary, and what the
+  ! basis leaves out is not known.
   !=====================================================================!
 
   type :: outcome
-     real(dp) :: stationarity  = huge(1.0_dp)   ! the norm of the stationarity
-     real(dp) :: estimate      = 0.0_dp         ! the discretization error in the objective
-     real(dp) :: adjoint_error = 0.0_dp         ! that enrich found, above round-off
+     logical  :: is_stationary    = .false.        ! whether the minimizer reached stationarity
+     real(dp) :: stationarity     = huge(1.0_dp)   ! the norm of the stationarity
+     real(dp) :: projection_error = 0.0_dp         ! what the basis leaves out, in the objective
+     real(dp) :: rounding         = 0.0_dp         ! of the terms that the Lagrangian adds: the objective is known no better
+     real(dp) :: adjoint_error    = 0.0_dp         ! that enrich found, above round-off
   end type outcome
 
   !=====================================================================!
@@ -529,12 +533,14 @@ module operation_field
 
      !----------------------------------------------------------------!
      ! Interface for the enrichment of the basis, as its family allows:
-     ! in order, by knot insertion, or in modes. The residual of the
-     ! Lagrangian, the gradient, drives it against the goal error: the
-     ! basis enriches each member (an element, a knot span, a mode)
-     ! whose share of <solution, gradient> exceeds an equal share of
-     ! the goal error. There is no knob. True when the basis enriched
-     ! anywhere; a nodal basis enriches nothing.
+     ! in order, by knot insertion, or in modes. The goal error is the
+     ! projection error of the Lagrangian at the solution, what the
+     ! basis leaves out: the basis enriches each member (an element, a
+     ! knot span, a mode) whose share of it exceeds an equal share. On
+     ! the basis of the solution the gradient is zero at the minimum,
+     ! so the share of <solution, gradient> tells nothing there. There
+     ! is no knob. True when the basis enriched anywhere; a locked
+     ! basis, and a nodal one, enrich nothing.
      !----------------------------------------------------------------!
 
      impure function enrich_interface(this, solution, gradient, goal_error) result(enriched)
@@ -934,34 +940,23 @@ contains
   end function closure_error
 
   !=====================================================================!
-  ! One enrichment of the basis, written once, for the solution on this
-  ! manifold against the goal error. When the projection error of the
-  ! solution is at round-off, there is nothing to enrich and enrich
-  ! returns false. Otherwise the basis enriches by the residual, the
-  ! gradient, and enrich returns whether it did; a nodal basis enriches
-  ! nothing.
+  ! Enriches the basis of the manifold once, where it leaves anything
+  ! out of the solution. The goal error is the projection error of the
+  ! Lagrangian at the solution: what the basis leaves out of the
+  ! solution of the basis of one degree more. The projection error of
+  ! the manifold cannot drive the enrichment, since a solution that is
+  ! on the basis is its own projection. True when the basis enriched
+  ! anywhere.
   !
-  ! The basis enriches in place, so enrich is the only place that holds
-  ! both bases: while the basis enriches, the solution keeps the basis
-  ! it is on in a copy of the manifold. There is one unisolvent point
-  ! per basis function, and an enrichment adds basis functions, so the
-  ! old points are never unisolvent on the enriched basis: enrich calls
-  ! unisolvent_points again and restricts the solution, on the basis it
-  ! is on, onto the new points. inverse_error on the new pick checks
-  ! only that it holds R P = I to round-off. Then, before it returns,
-  ! enrich prolongs the solution from the new points onto the enriched
-  ! basis, so the next minimization starts from the solution on the
-  ! enriched basis: the solution is put on the enriched manifold first,
-  ! which resizes it to the enriched basis, since a field reads the
-  ! number of its values from its manifold's basis, and the prolonged
-  ! field, on the same manifold and basis, is added to it; add changes
-  ! no basis.
-  !
-  ! When adjoint_error is above round-off, enrich reports it in the
-  ! outcome of the solution.
+  ! While the basis enriches, the solution keeps the basis it is on, in
+  ! a copy of the manifold. The fields of the solution on the enriched
+  ! basis are stated by the Lagrangian, whose laws give each field its
+  ! degree and its continuity, so the minimization takes the solution
+  ! onto the enriched basis, and checks the new unisolvent points there.
   !
   ! enrich does not loop over enrichments: the minimization is the only
-  ! loop over enrichments, and it stops on the estimate.
+  ! loop over enrichments, and it stops on the projection error of the
+  ! Lagrangian.
   !=====================================================================!
 
   impure function enrich(this, solution, gradient, goal_error) result(enriched)
@@ -971,51 +966,23 @@ contains
     class(field)   , intent(in)            :: gradient
     real(dp)       , intent(in)            :: goal_error
     logical                                :: enriched
-    class(manifold), allocatable, target   :: unisolvent_points
-    class(field)   , allocatable           :: nodal_solution
-    real(dp)                               :: gap
 
-    ! Nothing to enrich when the projection error of the solution is at
-    ! round-off
+    ! Nothing to enrich where the basis leaves nothing out: the goal
+    ! error is at the rounding of the objective
     enriched = .false.
 
-    if (this % projection_error(solution) <= epsilon(1.0_dp) * sqrt(this % inner_product(solution, solution))) return
+    if (goal_error <= solution % outcome % rounding) return
 
-    ! the solution keeps the basis it is on, in a copy of the manifold,
-    ! while the basis enriches where a member's share of <solution,
-    ! gradient> exceeds an equal share of the goal error
+    ! The solution keeps the basis it is on, in a copy of the manifold,
+    ! while the basis enriches
     allocate(solution % manifold, source = this)
+
     enriched = this % basis % enrich(solution, gradient, goal_error)
 
-    ! The unisolvent points of the enriched basis, picked again, and
-    ! the solution on them, from the basis it is on
-    if (enriched) unisolvent_points = this % basis % unisolvent_points(this)
-    if (enriched) nodal_solution                = solution % restriction(unisolvent_points)
-
-    ! The copy goes, and the solution is on the manifold again: its
-    ! values are as many as the enriched basis has, read through that
-    ! connection
+    ! The copy goes, and the solution is on the manifold again
     deallocate(solution % manifold)
+
     solution % manifold => this
-
-    if (.not. enriched) return
-
-    ! The new pick holds the left inverse, R P = I, to round-off
-    if (this % inverse_error(nodal_solution) > epsilon(1.0_dp) * sqrt(unisolvent_points % inner_product(nodal_solution, nodal_solution))) &
-         & error stop 'enrich: the unisolvent points do not hold R P = I'
-
-    ! the solution, restricted onto the new unisolvent points,
-    ! prolonged onto the enriched basis: the solution, resized through
-    ! its manifold, is on the enriched basis, and the prolonged field
-    ! is on it too, so both are on one basis when it is added
-    call solution % multiply(0.0_dp)
-    call solution % add(nodal_solution % prolongation(this))
-
-    ! Adjointness, R^T M_h = M P. Where its error is above round-off, it
-    ! is reported in solution % outcome
-    gap = this % adjoint_error(solution, nodal_solution)
-
-    solution % outcome % adjoint_error = merge(gap, 0.0_dp, gap > epsilon(1.0_dp) * sqrt(this % inner_product(solution, solution)))
 
   end function enrich
 
@@ -1746,7 +1713,8 @@ contains
   ! taken at the values that they have in the solution. That of a
   ! Lagrangian, in all of its fields, is dL/dz, over the three blocks
   ! alike. Stationarity is the condition that it vanishes, which Newton
-  ! drives to the estimate. That of a density, in one field, is the law
+  ! drives to the projection error. That of a density, in one field, is
+  ! the law
   ! of that field inside the manifold: a derivative of the field is
   ! moved by parts onto the partial in it, and the terms on the boundary
   ! are left out. That of a field that was restricted is that of the

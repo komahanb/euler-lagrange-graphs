@@ -31,7 +31,7 @@ module operation_continuous_lagrangian
      procedure :: second_partial         => continuous_second_partial
      procedure :: block_entries          => continuous_block_entries
      procedure :: preconditioner_entries => continuous_preconditioner_entries
-     procedure :: estimate               => continuous_estimate
+     procedure :: projection_error       => continuous_projection_error
      procedure :: structure              => continuous_structure
   end type continuous_lagrangian
 
@@ -190,8 +190,8 @@ contains
   end subroutine continuous_preconditioner_entries
 
   !=====================================================================!
-  ! The estimate of the discretization error of the continuous
-  ! Lagrangian in the objective.
+  ! The projection error of the continuous Lagrangian: its
+  ! discretization error in the objective.
   !
   ! On its own basis, the residual weighted by the multipliers is zero
   ! once the laws hold there, so it tells nothing. Here the solution is
@@ -205,23 +205,22 @@ contains
   ! adds, since the objective is known no better than that.
   !=====================================================================!
 
-  impure function continuous_estimate(this, solution) result(estimate)
+  impure function continuous_projection_error(this, solution, rounding) result(projection_error)
 
-    class(continuous_lagrangian), intent(in)  :: this
-    class(field)                , intent(in)  :: solution
-    real(dp)                                  :: estimate
-    type(continuous_field)                    :: whole
-    type(continuous_field)      , allocatable :: finer
-    type(polynomial)                          :: coarse, fine
-    type(sparse)                              :: matrix, values
-    real(dp)                    , allocatable :: partial(:), place(:), weight(:), transfer(:,:)
-    real(dp)                    , allocatable :: field_numbers(:), given_numbers(:,:,:), finer_numbers(:,:,:)
-    real(dp)                                  :: value, change(0:1), rounding(0:1)
-    integer                                   :: raised, item, direction, point, cell, stride, range(2)
-    logical                                   :: singular
+    class(continuous_lagrangian), intent(in)            :: this
+    class(field)                , intent(in)            :: solution
+    real(dp)                    , intent(out), optional :: rounding
+    real(dp)                                            :: projection_error
+    type(continuous_field)                              :: whole
+    type(continuous_field)      , allocatable           :: finer
+    type(sparse)                                        :: matrix
+    real(dp)                    , allocatable           :: partial(:)
+    real(dp)                                            :: value, change(0:1), term_rounding(0:1)
+    integer                                             :: raised, item, range(2)
+    logical                                             :: singular
 
-    change   = 0.0_dp
-    rounding = 0.0_dp
+    change        = 0.0_dp
+    term_rounding = 0.0_dp
 
     select type (solution)
     class is (continuous_field)
@@ -234,79 +233,28 @@ contains
 
           allocate(finer, source = solution)
           finer % num_points = solution % num_points + raised
-          finer % numbers    = [real(dp) ::]
-
+          ! The lines of every field, of the degree of the solution and
+          ! of one more, and the numbers that have the same values
           fields: do item = 1, size(solution % portion)
-
-             ! Along each coordinate in turn, the numbers of the
-             ! finer basis that have the same values. All cells are
-             ! equal, so those of the first cell tell the others
-             range         = solution % number_range(item)
-             field_numbers = solution % numbers(range(1):range(2))
-             stride        = 1
-
-             axes: do direction = 1, size(solution % portion(item) % axis)
-
-                coarse        = solution % portion(item) % line(direction)
-                fine          = coarse
-                fine % degree = coarse % degree + raised
-
-                finer % portion(item) % line(direction) = fine
-
-                place  = [(0.0_dp, point = 0, fine % degree)]
-                weight = place
-                call quadrature(place, weight)
-                place    = fine % first + 0.5_dp * (place + 1.0_dp) * (fine % last - fine % first) / fine % num_cells
-                transfer = fine % derivative(1, place, 0)
-                call values % reserve(size(place, kind = int64), size(place, kind = int64), size(transfer, kind = int64))
-
-                value_columns: do cell = 1, size(transfer, 2)
-                   value_rows: do point = 1, size(transfer, 1)
-                      call values % add(int(point, int64), int(cell, int64), transfer(point, cell))
-                   end do value_rows
-                end do value_columns
-
-                call values % complete()
-                call values % factor(singular)
-                transfer = coarse % derivative(1, place, 0)
-
-                functions: do point = 1, size(transfer, 2)
-                   transfer(:, point) = values % solve(transfer(:, point))
-                end do functions
-
-                given_numbers = reshape(field_numbers, [stride, int(coarse % number_of_basis_functions()), &
-                     &                                 size(field_numbers) / stride / int(coarse % number_of_basis_functions())])
-
-                if (allocated(finer_numbers)) deallocate(finer_numbers)
-
-                allocate(finer_numbers(stride, fine % number_of_basis_functions(), size(given_numbers, 3)))
-
-                cells: do cell = 1, fine % num_cells
-                   other_axes: do point = 1, size(given_numbers, 3)
-                      finer_numbers(:, fine % first_function(cell):fine % first_function(cell) + fine % degree, point) = &
-                           & matmul(given_numbers(:, coarse % first_function(cell):coarse % first_function(cell) + coarse % degree, point), &
-                           &        transpose(transfer))
-                   end do other_axes
-                end do cells
-
-                field_numbers = reshape(finer_numbers, [size(finer_numbers)])
-                stride        = stride * int(fine % number_of_basis_functions())
-
-             end do axes
-
-             finer % numbers = [finer % numbers, field_numbers]
-
+             finer % portion(item) % line % degree = solution % portion(item) % line % degree + raised
           end do fields
+
+          range = finer % number_range(size(finer % portion))
+
+          deallocate(finer % numbers)
+          allocate(finer % numbers(range(2)), source = 0.0_dp)
+
+          call solution % provide_values(finer)
 
           if (allocated(partial)) deallocate(partial)
 
           allocate(partial(size(finer % numbers)))
           call whole % evaluate(finer, value, partial, matrix)
           call matrix % complete()
-          rounding(raised) = 0.5_dp * epsilon(1.0_dp) * dot_product(abs(finer % numbers), matrix % magnitude(finer % numbers))
+          term_rounding(raised) = 0.5_dp * epsilon(1.0_dp) * dot_product(abs(finer % numbers), matrix % magnitude(finer % numbers))
           call matrix % factor(singular)
 
-          if (singular) error stop 'estimate: the second partials of L are singular'
+          if (singular) error stop 'continuous_projection_error: the second partials of L are singular'
 
           change(raised) = -0.5_dp * dot_product(partial, matrix % solve(partial))
 
@@ -314,11 +262,13 @@ contains
 
     end select
 
-    estimate = change(1) - change(0)
+    projection_error = change(1) - change(0)
 
-    if (abs(estimate) < maxval(rounding)) estimate = maxval(rounding)
+    if (abs(projection_error) < maxval(term_rounding)) projection_error = maxval(term_rounding)
 
-  end function continuous_estimate
+    if (present(rounding)) rounding = maxval(term_rounding)
+
+  end function continuous_projection_error
 
   !=====================================================================!
   ! The structure of the second partials of the continuous Lagrangian,

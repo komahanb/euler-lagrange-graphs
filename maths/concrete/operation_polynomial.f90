@@ -43,11 +43,12 @@ module operation_polynomial
 
   type, extends(basis) :: polynomial
 
-     real(dp) :: first      = 0.0_dp   ! where the line starts
-     real(dp) :: last       = 1.0_dp   ! where the line ends
-     integer  :: num_cells  = 1        ! of equal length
-     integer  :: degree     = 1        ! of the functions on each cell
-     integer  :: continuity = 0        ! the derivatives that join from cell to cell; -1 for none
+     real(dp) :: first      = 0.0_dp    ! where the line starts
+     real(dp) :: last       = 1.0_dp    ! where the line ends
+     integer  :: num_cells  = 1         ! of equal length
+     integer  :: degree     = 1         ! of the functions on each cell
+     integer  :: continuity = 0         ! the derivatives that join from cell to cell; -1 for none
+     logical  :: is_locked  = .false.   ! whether the basis enriches nothing
 
    contains
 
@@ -327,7 +328,11 @@ contains
   end subroutine legendre
 
   !=====================================================================!
-  ! Enriches the polynomial family in order, element by element.
+  ! Enriches the polynomial family in order. Its cells have one degree,
+  ! so where the goal error shows that the basis leaves anything out,
+  ! the degree of all the cells is raised by one; the shares of the
+  ! cells are not read, since no cell is enriched alone. A locked basis
+  ! enriches nothing.
   !=====================================================================!
 
   impure function polynomial_enrich(this, solution, gradient, goal_error) result(enriched)
@@ -337,9 +342,9 @@ contains
     real(dp)         , intent(in)    :: goal_error
     logical                          :: enriched
 
-    enriched = .false.
+    enriched = goal_error > 0.0_dp .and. .not. this % is_locked
 
-    error stop 'polynomial_enrich: its body is not written yet; the interface states only its contract'
+    if (enriched) this % degree = this % degree + 1
 
   end function polynomial_enrich
 
