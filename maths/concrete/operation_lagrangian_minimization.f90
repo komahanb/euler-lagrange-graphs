@@ -14,13 +14,18 @@
 ! the structure read from the manifold, and nothing on the solver side
 ! outlives the basis it was made on. There is no reset and no flag.
 !
-! The manifold then does one enrichment of its basis by the residual of
-! the Lagrangian against the estimate as the goal error: the solution
-! is restricted onto the new unisolvent points and prolonged onto the
-! enriched basis, so the next minimization starts from it. This is the
+! The manifold then does one enrichment of its basis against the
+! projection error of the Lagrangian as the goal error. The Lagrangian
+! states its fields on the enriched basis, and they take the values of
+! the solution, so the next minimization starts from it. The new
+! unisolvent points are checked: they give R P = I to round-off, and an
+! adjoint error above round-off is reported in the outcome. This is the
 ! only loop over enrichments, and its only stopping test is the
-! estimate: it stops when the estimate no longer falls, or when the
-! basis enriches nothing.
+! projection error: it stops when the projection error no longer falls,
+! or when the basis enriches nothing. An enrichment after which the
+! projection error did not fall is undone, so the basis that is left is
+! the last one that made it fall, and a minimization from a solution
+! that leaves nothing out leaves the basis as it was.
 !
 ! Nothing here fills the second partials: a solver fills the blocks it
 ! holds, each in its form.
@@ -30,6 +35,8 @@
 
 submodule (operation_lagrangian) operation_lagrangian_minimization
 
+  use operation_field      , only : basis
+  use graph_incidence      , only : incidence_graph, GRAPH_SIDE_A
   use operation_machine    , only : machine
   use operation_least_time , only : least_time
   use operation_newton     , only : newton
@@ -42,22 +49,26 @@ contains
   !=====================================================================!
   ! Minimizes the Lagrangian from the solution, or from the values that
   ! guess gives to the solution: one minimization on each basis, for as
-  ! long as the estimate falls.
+  ! long as the projection error falls.
   !=====================================================================!
 
   recursive module impure subroutine minimize(this, solution, given_minimizer, given_partitioner, guess, given_network)
 
-    class(lagrangian) , intent(in)              :: this
-    class(field)      , intent(inout), target   :: solution
-    class(minimizer)  , intent(in), optional    :: given_minimizer
-    class(partitioner), intent(in), optional    :: given_partitioner
-    class(field)      , intent(in), optional    :: guess
-    class(network)    , intent(inout), optional :: given_network
-    type(machine)                               :: hardware
-    type(minimum_cut)                           :: default_partitioner
-    class(minimizer)  , allocatable             :: basis_minimizer
-    type(memory)                                :: demand
-    real(dp)                                    :: previous_estimate
+    class(lagrangian)     , intent(in)              :: this
+    class(field)          , intent(inout), target   :: solution
+    class(minimizer)      , intent(in), optional    :: given_minimizer
+    class(partitioner)    , intent(in), optional    :: given_partitioner
+    class(field)          , intent(in), optional    :: guess
+    class(network)        , intent(inout), optional :: given_network
+    type(machine)                                   :: hardware
+    type(minimum_cut)                               :: default_partitioner
+    class(minimizer)      , allocatable             :: basis_minimizer
+    type(memory)                                    :: demand
+    class(manifold)       , allocatable, target     :: unisolvent_points
+    class(field)          , allocatable             :: enriched_solution, nodal_solution, previous_solution
+    class(basis)          , allocatable             :: previous_basis
+    class(incidence_graph), allocatable             :: members
+    real(dp)                                        :: previous_error, gap
 
     ! A network beside the problem is added to it, and the sum is
     ! minimized here
@@ -70,7 +81,7 @@ contains
 
     if (present(guess)) call guess % provide_values(solution)
 
-    previous_estimate = huge(1.0_dp)
+    previous_error = huge(1.0_dp)
 
     enrichments: do
 
@@ -89,14 +100,79 @@ contains
 
        if (.not. hardware % admits(demand, solution)) error stop 'minimize: the machine has too little memory for the minimizer'
 
+       ! The projection error is that of this minimization: one that
+       ! the minimizer does not read is zero, and enriches nothing
+       solution % outcome % projection_error = 0.0_dp
+       solution % outcome % rounding         = 0.0_dp
+
        call basis_minimizer % minimize(this, solution)
        deallocate(basis_minimizer, solution % share)
 
-       if (solution % outcome % estimate >= previous_estimate) exit enrichments
+       ! An enrichment that made no fall of the projection error is
+       ! undone: the basis before it, and the solution on it, are left
+       no_fall: if (solution % outcome % projection_error >= previous_error) then
 
-       previous_estimate = solution % outcome % estimate
+          deallocate(this % manifold % basis)
+          allocate(this % manifold % basis, source = previous_basis)
 
-       if (.not. this % manifold % enrich(solution, this % partial(solution), solution % outcome % estimate)) exit enrichments
+          call solution % multiply(0.0_dp)
+          call solution % add(previous_solution)
+
+          solution % outcome = previous_solution % outcome
+
+          exit enrichments
+
+       end if no_fall
+
+       previous_error = solution % outcome % projection_error
+
+       if (allocated(previous_basis)) deallocate(previous_basis, previous_solution)
+
+       allocate(previous_basis, source = this % manifold % basis)
+       allocate(previous_solution, source = solution)
+
+       if (.not. this % manifold % enrich(solution, this % partial(solution), solution % outcome % projection_error)) exit enrichments
+
+       ! The fields of the Lagrangian on the enriched basis take the
+       ! values of the solution, and the solution takes their basis
+       allocate(enriched_solution, source = this % fields())
+       allocate(members, source = this % structure())
+
+       ! An enrichment that does not reach the fields is undone. The
+       ! fields of an objective alone are on the basis of its solution,
+       ! so they have as many numbers as before. The fields of a
+       ! Lagrangian on several manifolds are not all on the basis that
+       ! was enriched, and the enrichment of the others is not written
+       ! yet
+       several: if (members % count(GRAPH_SIDE_A) /= size(enriched_solution % numbers) .or. size(enriched_solution % numbers) == size(solution % numbers)) then
+
+          deallocate(this % manifold % basis)
+          allocate(this % manifold % basis, source = previous_basis)
+
+          exit enrichments
+
+       end if several
+
+       deallocate(members)
+
+       call solution % provide_values(enriched_solution)
+       call solution % multiply(0.0_dp)
+       call solution % add(enriched_solution)
+
+       ! The new unisolvent points give the left inverse, R P = I, to
+       ! round-off. Adjointness, R^T M_h = M P: where its error is above
+       ! round-off, it is reported in the outcome of the solution
+       allocate(unisolvent_points, source = this % manifold % basis % unisolvent_points(this % manifold))
+       allocate(nodal_solution, source = solution % restriction(unisolvent_points))
+
+       if (this % manifold % inverse_error(nodal_solution) > epsilon(1.0_dp) * sqrt(unisolvent_points % inner_product(nodal_solution, nodal_solution))) &
+            & error stop 'minimize: the unisolvent points do not hold R P = I'
+
+       gap = this % manifold % adjoint_error(solution, nodal_solution)
+
+       solution % outcome % adjoint_error = merge(gap, 0.0_dp, gap > epsilon(1.0_dp) * sqrt(this % manifold % inner_product(solution, solution)))
+
+       deallocate(enriched_solution, nodal_solution, unisolvent_points)
 
     end do enrichments
 

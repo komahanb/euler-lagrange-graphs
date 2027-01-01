@@ -327,7 +327,10 @@ contains
   end subroutine legendre
 
   !=====================================================================!
-  ! Enriches the polynomial family in order, element by element.
+  ! Enriches the polynomial family in order. Its cells have one degree,
+  ! so where the goal error shows that the basis leaves anything out,
+  ! the degree of all the cells is raised by one; the shares of the
+  ! cells are not read, since no cell is enriched alone.
   !=====================================================================!
 
   impure function polynomial_enrich(this, solution, gradient, goal_error) result(enriched)
@@ -337,9 +340,9 @@ contains
     real(dp)         , intent(in)    :: goal_error
     logical                          :: enriched
 
-    enriched = .false.
+    enriched = goal_error > 0.0_dp
 
-    error stop 'polynomial_enrich: its body is not written yet; the interface states only its contract'
+    if (enriched) this % degree = this % degree + 1
 
   end function polynomial_enrich
 

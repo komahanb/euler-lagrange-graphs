@@ -152,7 +152,7 @@ program van_der_pol
   if (maxval(abs(action % values() - amount % values())) > 0.0_dp) error stop ' FAIL : the laws, restricted and prolonged'
 
   ! The Lagrangian on the points, and back: its value, its partial, its
-  ! estimate and its minimum are those of the Lagrangian
+  ! projection error and its minimum are those of the Lagrangian
   nodal_problem = problem % restriction(points)
   amount        = problem % value(solution)
   action        = nodal_problem % value(nodal_solution)
@@ -164,7 +164,7 @@ program van_der_pol
 
   if (any(abs(action % values() - amount % values()) > 0.0_dp)) error stop ' FAIL : the partial of the Lagrangian on the points'
 
-  if (abs(nodal_problem % estimate(nodal_solution) - problem % estimate(solution)) > 0.0_dp) error stop ' FAIL : the estimate on the points'
+  if (abs(nodal_problem % projection_error(nodal_solution) - problem % projection_error(solution)) > 0.0_dp) error stop ' FAIL : the projection error on the points'
 
   action = nodal_problem % fields()
   call nodal_problem % minimize(action, guess = nodal_solution)

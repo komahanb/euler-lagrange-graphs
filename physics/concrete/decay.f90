@@ -30,7 +30,7 @@ program decay
   class(lagrangian)        , allocatable         :: problem, nodal_problem, bounded_problem
   type(newton)                                   :: solver
   integer                                        :: degree, level
-  real(dp)                                       :: error(3), slope_error(3), estimate(3), exact, slope, order(2), values(1), total, measure(3)
+  real(dp)                                       :: error(3), slope_error(3), left_out(3), exact, slope, order(2), values(1), total, measure(3)
 
   exact = (1 - exp(-4.0_dp)) / 4
   slope = exp(-4.0_dp) / 2 - (1 - exp(-4.0_dp)) / 8
@@ -53,7 +53,7 @@ program decay
   problem = objective + lambda * omega % residual(u % derivative(instant) + decay_rate * u) &
        & + nu * first % residual(u - 1.0_dp) + kappa * design % residual(decay_rate - 2.0_dp)
 
-  print '(a)', ' decay by the contract, the errors of J and of dJ/ds, and the estimate of the error of J'
+  print '(a)', ' decay by the contract, the errors of J and of dJ/ds, and the projection error of the Lagrangian'
 
   degrees: do degree = 1, 3
      levels: do level = 1, 3
@@ -71,14 +71,14 @@ program decay
         amount             = kappa % value(solution)
         values             = amount % values()
         slope_error(level) = abs(-values(1) - slope)
-        estimate(level)    = solution % outcome % estimate
+        left_out(level)    = solution % outcome % projection_error
 
      end do levels
 
      order(1) = log(error(2) / error(3)) / log(2.0_dp)
      order(2) = log(slope_error(2) / slope_error(3)) / log(2.0_dp)
      print '(a, i2, 3es10.2, a, f5.2, a, 3es10.2, a, f5.2, a, 3es10.2)', '  degree', degree, error, ' order', order(1), &
-          & '  |', slope_error, ' order', order(2), '  |', estimate
+          & '  |', slope_error, ' order', order(2), '  |', left_out
 
      if (any(order < 2 * degree - 0.2_dp)) error stop ' FAIL : the order of decay'
 
@@ -87,12 +87,12 @@ program decay
   ! The same, with nothing chosen but the basis it starts on
   deallocate(omega % basis)
   allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 16, 3, 0))
-  points   = omega % basis % unisolvent_points(omega)
   solution = problem % fields()
   call problem % minimize(solution)
+  points = omega % basis % unisolvent_points(omega)
   amount = objective % value(solution)
   values = amount % values()
-  print '(a, 2es10.2)', ' by problem % minimize(solution), the error of J and its estimate', abs(values(1) - exact), solution % outcome % estimate
+  print '(a, 2es10.2)', ' by problem % minimize(solution), the error of J and the projection error', abs(values(1) - exact), solution % outcome % projection_error
 
   if (abs(values(1) - exact) > 1.1_dp * error(3)) error stop ' FAIL : the default minimization of decay'
 
@@ -166,7 +166,8 @@ program decay
   end associate
 
   ! The problem on the points: its inner product, the action of its
-  ! second partials, its estimate and its minimum are those of the
+  ! second partials, its projection error and its minimum are those of
+  ! the
   ! problem
   nodal_problem = problem % restriction(points)
 
@@ -176,7 +177,7 @@ program decay
   action = nodal_problem % second_partial(guess, guess)
 
   if (any(abs(action % values() - amount % values()) > 0.0_dp)) error stop ' FAIL : the second partials on the points'
-  if (abs(nodal_problem % estimate(guess) - problem % estimate(solution)) > 0.0_dp) error stop ' FAIL : the estimate on the points'
+  if (abs(nodal_problem % projection_error(guess) - problem % projection_error(solution)) > 0.0_dp) error stop ' FAIL : the projection error on the points'
 
   amount = nodal_problem % fields()
   call nodal_problem % minimize(amount)
@@ -282,9 +283,9 @@ program decay
 
   end do bound_levels
 
-  print '(a, 3es10.2, a, es10.2)', ' the decay below an upper bound, the errors of J', measure, ' and the last estimate', solution % outcome % estimate
+  print '(a, 3es10.2, a, es10.2)', ' the decay below an upper bound, the errors of J', measure, ' and the last projection error', solution % outcome % projection_error
 
-  if (measure(3) > 2.0e-5_dp .or. measure(3) > 2 * solution % outcome % estimate) error stop ' FAIL : the decay below an upper bound'
+  if (measure(3) > 2.0e-5_dp .or. measure(3) > 2 * solution % outcome % projection_error) error stop ' FAIL : the decay below an upper bound'
 
   ! The speed e of a line u = 1 + e t that is nearest to 1 + t: 1 when
   ! e is at most 2, and the bound 1/2 when e is at most that. There the

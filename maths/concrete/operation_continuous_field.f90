@@ -11,7 +11,7 @@ module operation_continuous_field
   use iso_fortran_env     , only : dp => real64, int64
   use graph_incidence     , only : incidence_graph
   use operation_field     , only : manifold, field, residual, ADDITION => SUM, MULTIPLICATION => PRODUCT, STEP => HEAVISIDE
-  use operation_polynomial, only : polynomial
+  use operation_polynomial, only : polynomial, quadrature
   use operation_sparse    , only : sparse
   use operation_expression, only : expression, NAME_LENGTH, FIELD_NODE => FIELD, COORDINATE_NODE => COORDINATE
 
@@ -237,6 +237,7 @@ contains
 
     class(continuous_field), intent(inout) :: this
     class(field)           , intent(in)    :: other
+    integer                                :: item
 
     select type (other)
     class is (continuous_field)
@@ -244,7 +245,25 @@ contains
        if (.not. associated(this % manifold)) this % manifold => other % manifold
 
        numbers: if (allocated(this % numbers) .or. allocated(other % numbers)) then
+
+          ! A solution of zeros takes the basis of the solution that is
+          ! added to it: the lines of each field, and the quadrature
+          resized: if (allocated(this % numbers) .and. allocated(other % numbers) .and. allocated(this % portion) .and. allocated(other % portion)) then
+
+             if (size(this % numbers) == size(other % numbers)) exit resized
+             if (any(this % numbers /= 0.0_dp) .or. size(this % portion) /= size(other % portion)) error stop 'continuous_add: two solutions on two bases are not added'
+
+             lines: do item = 1, size(other % portion)
+                this % portion(item) % line = other % portion(item) % line
+             end do lines
+
+             this % num_points = other % num_points
+             this % numbers    = 0.0_dp * other % numbers
+
+          end if resized
+
           call this % combine_numbers(1.0_dp, other)
+
        else
 
           call this % formula % combine(ADDITION, other % formula)
@@ -601,8 +620,11 @@ contains
 
   !=====================================================================!
   ! Gives the fields of the solution the numbers that they have in
-  ! this field. They are matched by name, on the same basis. On points,
-  ! add restricts this field first.
+  ! this field. They are matched by name. On the same basis the numbers
+  ! are the same. On a basis of the same cells and of a higher degree
+  ! they are the numbers that have the same values, along each
+  ! coordinate in turn: all cells are equal, so those of the first cell
+  ! tell the others. On points, add restricts this field first.
   !=====================================================================!
 
   impure subroutine continuous_provide_values(this, solution)
@@ -610,8 +632,12 @@ contains
     class(continuous_field)   , intent(in)    :: this
     class(field)              , intent(inout) :: solution
     character(len=NAME_LENGTH), allocatable   :: names(:)
-    integer                                   :: item, place, range(2), solution_range(2)
-    logical                                   :: is_same_basis
+    type(polynomial)                          :: coarse, fine
+    type(sparse)                              :: values
+    real(dp)                  , allocatable   :: place(:), weight(:), transfer(:,:)
+    real(dp)                  , allocatable   :: field_numbers(:), given_numbers(:,:,:), finer_numbers(:,:,:)
+    integer                                   :: item, member, direction, point, cell, stride, range(2), solution_range(2)
+    logical                                   :: singular
 
     select type (solution)
     class is (continuous_field)
@@ -620,25 +646,75 @@ contains
 
        fields: do item = 1, size(names)
 
-          place = findloc(solution % names() == names(item), .true., dim = 1)
+          member = findloc(solution % names() == names(item), .true., dim = 1)
 
-          if (place == 0) cycle fields
-
-          ! The two bases are compared along each coordinate
-          associate (own => this % portion(item) % line, other => solution % portion(place) % line)
-
-            is_same_basis = all(own % num_cells == other % num_cells)   ! as many cells
-            is_same_basis = is_same_basis .and. all(own % degree == other % degree)   ! the same degree
-            is_same_basis = is_same_basis .and. all(own % continuity == other % continuity)   ! as many derivatives joined
-
-          end associate
-
-          if (.not. is_same_basis) error stop 'continuous_provide_values: a solution on another basis is not written yet'
+          if (member == 0) cycle fields
 
           range          = this % number_range(item)
-          solution_range = solution % number_range(place)
+          solution_range = solution % number_range(member)
+          field_numbers  = this % numbers(range(1):range(2))
+          stride         = 1
 
-          solution % numbers(solution_range(1):solution_range(2)) = this % numbers(range(1):range(2))
+          axes: do direction = 1, size(this % portion(item) % axis)
+
+             coarse = this % portion(item) % line(direction)
+             fine   = solution % portion(member) % line(direction)
+
+             if (coarse % num_cells /= fine % num_cells .or. coarse % continuity /= fine % continuity .or. coarse % degree > fine % degree) &
+                  & error stop 'continuous_provide_values: only a solution on the same cells and a degree no lower is written yet'
+
+             same_basis: if (coarse % degree < fine % degree) then
+
+                place  = [(0.0_dp, point = 0, fine % degree)]
+                weight = place
+                call quadrature(place, weight)
+
+                place    = fine % first + 0.5_dp * (place + 1.0_dp) * (fine % last - fine % first) / fine % num_cells
+                transfer = fine % derivative(1, place, 0)
+
+                call values % reserve(size(place, kind = int64), size(place, kind = int64), size(transfer, kind = int64))
+
+                value_columns: do cell = 1, size(transfer, 2)
+                   value_rows: do point = 1, size(transfer, 1)
+                      call values % add(int(point, int64), int(cell, int64), transfer(point, cell))
+                   end do value_rows
+                end do value_columns
+
+                call values % complete()
+                call values % factor(singular)
+
+                if (singular) error stop 'continuous_provide_values: the points do not tell the functions of a cell apart'
+
+                transfer = coarse % derivative(1, place, 0)
+
+                functions: do point = 1, size(transfer, 2)
+                   transfer(:, point) = values % solve(transfer(:, point))
+                end do functions
+
+                given_numbers = reshape(field_numbers, [stride, int(coarse % number_of_basis_functions()), &
+                     &                                 size(field_numbers) / stride / int(coarse % number_of_basis_functions())])
+
+                if (allocated(finer_numbers)) deallocate(finer_numbers)
+
+                allocate(finer_numbers(stride, fine % number_of_basis_functions(), size(given_numbers, 3)))
+
+                cells: do cell = 1, fine % num_cells
+                   other_axes: do point = 1, size(given_numbers, 3)
+                      finer_numbers(:, fine % first_function(cell):fine % first_function(cell) + fine % degree, point) = &
+                           & matmul(given_numbers(:, coarse % first_function(cell):coarse % first_function(cell) + coarse % degree, point), &
+                           &        transpose(transfer))
+                   end do other_axes
+                end do cells
+
+                field_numbers = reshape(finer_numbers, [size(finer_numbers)])
+
+             end if same_basis
+
+             stride = stride * int(fine % number_of_basis_functions())
+
+          end do axes
+
+          solution % numbers(solution_range(1):solution_range(2)) = field_numbers
 
        end do fields
 
