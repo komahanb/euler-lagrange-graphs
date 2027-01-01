@@ -402,16 +402,13 @@ module operation_field
   ! non_overridable: gfortran calls a non_overridable one through an
   ! empty address when the operands are class(field).
   !
-  ! A field may be the restriction of another. It then states whole
-  ! alone: the field that it was restricted from, with its own numbers.
-  ! What is not an operation on its numbers is that of the whole field,
-  ! restricted back. So its slope, its partial, its value, the values
-  ! that it provides and its restriction onto other points are written
-  ! once here, and a kind that was not restricted states its own. The
-  ! field that it was restricted from is a component of the kind, and
-  ! not of this type: gfortran 15 calls an empty address when it
-  ! releases what a function made of a field that has a component of
-  ! class(field).
+  ! A field on the points of a manifold is the restriction of one on
+  ! that manifold. What is not an operation on its numbers is that of
+  ! the field prolonged onto the manifold that its points are on, the
+  ! origin of its manifold, restricted back. So its slope, its partial,
+  ! its value, the values that it provides and its restriction onto
+  ! other points are written once here, and a kind on a manifold that
+  ! is not the points of another states its own.
   !=====================================================================!
 
   type, abstract :: field
@@ -441,7 +438,6 @@ module operation_field
      procedure                                       :: provide_values  => field_provide_values    ! to the fields of the solution
      procedure                                       :: restriction     => field_restriction       ! this, restricted onto omega
      procedure(map_interface)      , deferred        :: prolongation                               ! this, prolonged onto omega
-     procedure                                       :: whole           => field_whole             ! this, on the manifold that it was restricted from
      procedure                     , non_overridable :: cost            => field_cost              ! one exchange of a part's halo
 
      ! The operators, for two fields, a field and a real, and a real
@@ -1740,21 +1736,6 @@ contains
   end function field_derivative
 
   !=====================================================================!
-  ! This field on the manifold that it was restricted from, with the
-  ! numbers that this field has. A kind that is restricted from another
-  ! states it; a kind that is not states the facts made of it.
-  !=====================================================================!
-
-  impure function field_whole(this) result(whole)
-
-    class(field), intent(in)  :: this
-    class(field), allocatable :: whole
-
-    error stop 'field_whole: a field that was not restricted from another states its own slope, partial, value and restriction'
-
-  end function field_whole
-
-  !=====================================================================!
   ! The derivative of this field along one coordinate. That along
   ! several is written once, in derivative. That of a field that was
   ! restricted is that of the whole one, restricted back.
@@ -1766,7 +1747,9 @@ contains
     class(field), allocatable :: slope
     class(field), allocatable :: prolonged, mapped
 
-    allocate(prolonged, source = this % whole())
+    if (.not. allocated(this % manifold % origin)) error stop 'field_slope: that of a field on a manifold that is not the points of another is its own'
+
+    allocate(prolonged, source = this % prolongation(this % manifold % origin))
     allocate(mapped, source = prolonged % slope(coordinate % prolongation(prolonged % manifold)))
     allocate(slope, source = mapped % restriction(this % manifold))
 
@@ -1790,7 +1773,9 @@ contains
     class(field), allocatable :: gradient
     class(field), allocatable :: prolonged, mapped
 
-    allocate(prolonged, source = this % whole())
+    if (.not. allocated(this % manifold % origin)) error stop 'field_partial: that of a field on a manifold that is not the points of another is its own'
+
+    allocate(prolonged, source = this % prolongation(this % manifold % origin))
     allocate(mapped, source = prolonged % partial(solution % prolongation(prolonged % manifold)))
     allocate(gradient, source = mapped % restriction(this % manifold))
 
@@ -1809,7 +1794,9 @@ contains
     class(field), allocatable :: value
     class(field), allocatable :: prolonged, mapped
 
-    allocate(prolonged, source = this % whole())
+    if (.not. allocated(this % manifold % origin)) error stop 'field_value: that of a field on a manifold that is not the points of another is its own'
+
+    allocate(prolonged, source = this % prolongation(this % manifold % origin))
     allocate(mapped, source = prolonged % value(solution % prolongation(prolonged % manifold)))
     allocate(value, source = mapped % restriction(this % manifold))
 
@@ -1829,7 +1816,9 @@ contains
     class(field), intent(inout) :: solution
     class(field), allocatable   :: prolonged
 
-    allocate(prolonged, source = this % whole())
+    if (.not. allocated(this % manifold % origin)) error stop 'field_provide_values: those of a field on a manifold that is not the points of another are its own'
+
+    allocate(prolonged, source = this % prolongation(this % manifold % origin))
     call prolonged % provide_values(solution)
 
   end subroutine field_provide_values
@@ -1849,7 +1838,9 @@ contains
     class(field)   , allocatable        :: mapped
     class(field)   , allocatable        :: prolonged
 
-    allocate(prolonged, source = this % whole())
+    if (.not. allocated(this % manifold % origin)) error stop 'field_restriction: that of a field on a manifold that is not the points of another is its own'
+
+    allocate(prolonged, source = this % prolongation(this % manifold % origin))
     allocate(mapped, source = prolonged % restriction(omega))
 
   end function field_restriction
@@ -2231,8 +2222,9 @@ contains
 
   !=====================================================================!
   ! Gives the fields of the solution the values where these laws hold.
-  ! A kind states its own. Those of laws that were restricted are those
-  ! of the whole laws, at the whole solution.
+  ! A kind states its own. Those of laws on the points of a manifold
+  ! are those of the laws prolonged onto that manifold, the origin of
+  ! the manifold of the solution, at the solution prolonged.
   !=====================================================================!
 
   recursive impure subroutine residual_provide_values(this, solution)
@@ -2241,7 +2233,9 @@ contains
     class(field)   , intent(inout) :: solution
     class(field)   , allocatable   :: laws, values
 
-    allocate(values, source = solution % whole())
+    if (.not. allocated(solution % manifold % origin)) error stop 'residual_provide_values: those of laws on a manifold that is not the points of another are their own'
+
+    allocate(values, source = solution % prolongation(solution % manifold % origin))
     allocate(laws, source = this % prolongation(values % manifold))
     call laws % provide_values(values)
     solution % numbers = values % values()

@@ -72,6 +72,14 @@ module operation_lagrangian
   ! laws need not hold, so it is not the one meant here. A term alone
   ! has no objective, so it is neither multiplied by another
   ! Lagrangian, nor divided by one, nor raised.
+  !
+  ! A Lagrangian on the points of a manifold is the one prolonged onto
+  ! the manifold that its points are on, the origin of its manifold, at
+  ! the fields prolonged: L_h(z_h) = L(P z_h). So by the chain rule each
+  ! fact that it states is that of the prolonged one there, restricted
+  ! back. Its partial is so by field, and the six others are written
+  ! once here; a kind on a manifold that is not the points of another
+  ! states its own.
   !=====================================================================!
 
   type, abstract, extends(field) :: lagrangian
@@ -100,11 +108,11 @@ module operation_lagrangian
      procedure, private         :: add_objective
      procedure, private         :: join_laws
 
-     ! The facts the Lagrangian states. A kind states its own, and one
-     ! that was restricted has those of the whole one, by whole
-     procedure :: whole                  => lagrangian_whole                    ! the Lagrangian that it was restricted from
+     ! The facts the Lagrangian states, beside its partial, dL/dz over
+     ! the three blocks alike, which is bound in field. A kind states
+     ! its own, and one on the points of a manifold has those of the
+     ! one prolonged onto that manifold
      procedure :: fields                 => lagrangian_fields                   ! its fields, as one
-     procedure :: partial                => lagrangian_partial                  ! dL/dz, over the three blocks alike
      procedure :: second_partial         => lagrangian_second_partial           ! the action on direction
      procedure :: block_entries          => lagrangian_block_entries            ! block (row_block, column_block) of the second partials
      procedure :: preconditioner_entries => lagrangian_preconditioner_entries   ! its leading part
@@ -797,27 +805,6 @@ contains
   end function lagrangian_prolongation
 
   !=====================================================================!
-  ! The Lagrangian that this one was restricted from: it, prolonged onto
-  ! the manifold that its points are on. A Lagrangian that was
-  ! restricted is that one at the fields prolonged, L_h(z_h) = L(P z_h).
-  ! So by the chain rule each fact that it states is that of the whole
-  ! one there, restricted back: the seven after this are written once
-  ! here, and a kind that was not restricted states its own.
-  !=====================================================================!
-
-  impure function lagrangian_whole(this) result(whole)
-
-    class(lagrangian), intent(in)  :: this
-    class(field)     , allocatable :: whole, multipliers
-
-    if (.not. allocated(this % lambda)) error stop 'lagrangian_whole: that of a Lagrangian without a law is not written yet'
-
-    allocate(multipliers, source = this % lambda % whole())
-    allocate(whole, source = this % prolongation(multipliers % manifold))
-
-  end function lagrangian_whole
-
-  !=====================================================================!
   ! The fields, deduced from the statement: the multipliers lambda in
   ! MULTIPLIERS, the field that the law of each term fixes in FIXED, and
   ! every other field that the objective or the constraints read in
@@ -832,29 +819,13 @@ contains
     class(field)     , allocatable :: solution, whole_solution
     class(lagrangian), allocatable :: problem
 
-    problem = this % whole()
+    if (.not. allocated(this % manifold % origin)) error stop 'lagrangian_fields: those of a Lagrangian on a manifold that is not the points of another are its own'
+
+    problem = this % prolongation(this % manifold % origin)
     allocate(whole_solution, source = problem % fields())
     allocate(solution, source = whole_solution % restriction(this % manifold))
 
   end function lagrangian_fields
-
-  !=====================================================================!
-  ! The partial of the Lagrangian at the solution, dL/dz, over the three
-  ! blocks alike.
-  !=====================================================================!
-
-  recursive impure function lagrangian_partial(this, solution) result(gradient)
-
-    class(lagrangian), intent(in)  :: this
-    class(field)     , intent(in)  :: solution
-    class(field)     , allocatable :: gradient, whole_gradient
-    class(lagrangian), allocatable :: problem
-
-    problem = this % whole()
-    allocate(whole_gradient, source = problem % partial(solution % prolongation(problem % manifold)))
-    allocate(gradient, source = whole_gradient % restriction(this % manifold))
-
-  end function lagrangian_partial
 
   !=====================================================================!
   ! The action of the second partials of the Lagrangian on direction.
@@ -867,7 +838,9 @@ contains
     class(field)     , allocatable :: action, whole_action
     class(lagrangian), allocatable :: problem
 
-    problem = this % whole()
+    if (.not. allocated(this % manifold % origin)) error stop 'lagrangian_second_partial: that of a Lagrangian on a manifold that is not the points of another is its own'
+
+    problem = this % prolongation(this % manifold % origin)
     allocate(whole_action, source = problem % second_partial(solution % prolongation(problem % manifold), direction % prolongation(problem % manifold)))
     allocate(action, source = whole_action % restriction(this % manifold))
 
@@ -887,7 +860,9 @@ contains
     class(matrix)    , intent(inout) :: block
     class(lagrangian), allocatable   :: problem
 
-    problem = this % whole()
+    if (.not. allocated(this % manifold % origin)) error stop 'lagrangian_block_entries: those of a Lagrangian on a manifold that is not the points of another are its own'
+
+    problem = this % prolongation(this % manifold % origin)
     call problem % block_entries(solution % prolongation(problem % manifold), row_block, column_block, block)
 
   end subroutine lagrangian_block_entries
@@ -905,7 +880,9 @@ contains
     class(matrix)    , intent(inout) :: block
     class(lagrangian), allocatable   :: problem
 
-    problem = this % whole()
+    if (.not. allocated(this % manifold % origin)) error stop 'lagrangian_preconditioner_entries: those of a Lagrangian on a manifold that is not the points of another are its own'
+
+    problem = this % prolongation(this % manifold % origin)
     call problem % preconditioner_entries(solution % prolongation(problem % manifold), row_block, column_block, block)
 
   end subroutine lagrangian_preconditioner_entries
@@ -922,7 +899,9 @@ contains
     real(dp)                       :: estimate
     class(lagrangian), allocatable :: problem
 
-    problem  = this % whole()
+    if (.not. allocated(this % manifold % origin)) error stop 'lagrangian_estimate: that of a Lagrangian on a manifold that is not the points of another is its own'
+
+    problem  = this % prolongation(this % manifold % origin)
     estimate = problem % estimate(solution % prolongation(problem % manifold))
 
   end function lagrangian_estimate
@@ -962,7 +941,9 @@ contains
     class(incidence_graph), allocatable :: structure
     class(lagrangian)     , allocatable :: problem
 
-    problem = this % whole()
+    if (.not. allocated(this % manifold % origin)) error stop 'lagrangian_structure: that of a Lagrangian on a manifold that is not the points of another is its own'
+
+    problem = this % prolongation(this % manifold % origin)
     allocate(structure, source = problem % structure())
 
   end function lagrangian_structure

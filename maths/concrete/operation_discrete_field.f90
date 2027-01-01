@@ -39,7 +39,6 @@ module operation_discrete_field
      procedure :: transform    => discrete_transform
      procedure :: equals       => discrete_equals
      procedure :: prolongation => discrete_prolongation
-     procedure :: whole        => discrete_whole
   end type discrete_field
 
   !=====================================================================!
@@ -229,22 +228,6 @@ contains
     end select
 
   end function discrete_equals
-
-  !=====================================================================!
-  ! This discrete field on the manifold that it was restricted from: its
-  ! origin, with the numbers that this field has.
-  !=====================================================================!
-
-  impure function discrete_whole(this) result(whole)
-
-    class(discrete_field), intent(in)  :: this
-    class(field)         , allocatable :: whole
-
-    if (.not. allocated(this % origin)) error stop 'discrete_whole: that of a field made on the points is not written yet'
-
-    allocate(whole, source = this % prolongation(this % origin % manifold))
-
-  end function discrete_whole
 
   !=====================================================================!
   ! The projection error on the discrete manifold: zero, since the
