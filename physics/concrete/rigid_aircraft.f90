@@ -118,7 +118,7 @@ program rigid_aircraft
   omega   = time % slice(time % inequality(-instant) + time % inequality(instant - final_time))
   first   = omega % slice(instant)
 
-  allocate(omega % basis, source = polynomial(0.0_dp, final_time, 4, 11, 0))
+  allocate(omega % basis, source = polynomial(0.0_dp, final_time, 4, 11, 0, is_locked = .true.))
 
   ! The numbers: the speed at the start, and the trim, with the thrust
   ! for a unit of mass

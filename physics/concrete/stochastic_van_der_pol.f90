@@ -83,7 +83,7 @@ program stochastic_van_der_pol
        & + omega % field('lambda_j') * omega % residual(energy % derivative(instant) - (u ** 2 + v ** 2) / 2.0_dp) &
        & + first % field('nu_u') * first % residual(u - 2.0_dp) + first % field('nu_v') * first % residual(v) + first % field('nu_j') * first % residual(energy)
 
-  allocate(last % basis, source = polynomial(0.0_dp, 1.0_dp, 2, 5, 0))
+  allocate(last % basis, source = polynomial(0.0_dp, 1.0_dp, 2, 5, 0, is_locked = .true.))
 
   ! The mean alone, whose solution is the first guess of the others;
   ! then the whole objective with e fixed; then with e free. In the

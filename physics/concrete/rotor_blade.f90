@@ -107,7 +107,7 @@ program rotor_blade
   tip    = span % slice(radius - tip_radius)
   place  = (radius - hub_radius) / length
 
-  allocate(span % basis, source = polynomial(0.0_dp, 1.0_dp, 8, 5, 0))
+  allocate(span % basis, source = polynomial(0.0_dp, 1.0_dp, 8, 5, 0, is_locked = .true.))
 
   ! The fields: the tension in 1e5 N, the moment and the shear in
   ! 1e3 N m and 1e3 N, the thickness in cm

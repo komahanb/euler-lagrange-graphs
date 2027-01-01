@@ -120,7 +120,7 @@ program triple_pendulum
 
   end do angles
 
-  allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 8, 6, 0))
+  allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 8, 6, 0, is_locked = .true.))
 
   ! The motion with no gravity is a steady turn, known in full
   rest = design % residual(mass_factor - 1.0_dp) + design % residual(lift_factor - 1.0_dp) + omega % residual(omega % field(trim(angle_name(1))) - instant)

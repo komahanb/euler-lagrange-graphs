@@ -93,7 +93,7 @@ program elastic_beams
   right     = plane % slice(x - length)
   hub_start = duration % slice(instant)
 
-  allocate(material % basis, plane % basis, source = polynomial(0.0_dp, 1.0_dp, 2, 6, 0))
+  allocate(material % basis, plane % basis, source = polynomial(0.0_dp, 1.0_dp, 2, 6, 0, is_locked = .true.))
 
   ! The deflection, the turn of the sections and the angle of the hub,
   ! each with its rate

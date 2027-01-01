@@ -78,7 +78,7 @@ program cantilever_sheet
   fixed_end = plane % slice(x)
   middle    = plane % slice(y)
 
-  allocate(plane % basis, source = polynomial(0.0_dp, 1.0_dp, 2, 5, 0))
+  allocate(plane % basis, source = polynomial(0.0_dp, 1.0_dp, 2, 5, 0, is_locked = .true.))
 
   ! The displacements and the thickness
   u                 = plane % field('u')

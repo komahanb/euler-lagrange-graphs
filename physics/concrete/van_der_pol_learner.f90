@@ -88,7 +88,7 @@ program van_der_pol_learner
   omega   = time % slice(time % inequality(-instant) + time % inequality(instant - 6.0_dp))
   first   = omega % slice(instant)
 
-  allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 12, 5, 0))
+  allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 12, 5, 0, is_locked = .true.))
 
   teacher      = omega % field('teacher')
   teacher_rate = omega % field('teacher_rate')

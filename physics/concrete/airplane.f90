@@ -475,7 +475,7 @@ program airplane
   turn   = y_line % slice(y_line % inequality(-y) + y_line % inequality(y - 1.0_dp))
   square = reach * turn
 
-  allocate(square % basis, source = polynomial(0.0_dp, 1.0_dp, 2, 4, 0))
+  allocate(square % basis, source = polynomial(0.0_dp, 1.0_dp, 2, 4, 0, is_locked = .true.))
 
   ! The span of a surface in flight: the place is 0 at its root and 1 at
   ! its tip
@@ -487,7 +487,7 @@ program airplane
   root_edge    = square % slice(x - 1.0_dp)
   root_point   = root_edge % slice(y - stress_angle)
 
-  allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 2, 6, 0))
+  allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 2, 6, 0, is_locked = .true.))
 
   ! The fields that every flight has, with the mass in t
   attack          = design % field('attack')
@@ -1865,9 +1865,9 @@ contains
 
        ! The blend turns fast across the wing, and needs more cells
        deallocate(square % basis)
-       allocate(square % basis, source = polynomial(0.0_dp, 1.0_dp, 4, 4, 0))
+       allocate(square % basis, source = polynomial(0.0_dp, 1.0_dp, 4, 4, 0, is_locked = .true.))
        deallocate(omega % basis)
-       allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 4, 6, 0))
+       allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 4, 6, 0, is_locked = .true.))
 
        printed_numbers = [character(len=14) :: 'wing_span', 'wing_chord', 'wing_length', 'wing_width', 'wing_depth', 'skin_thickness']
 

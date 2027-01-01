@@ -124,8 +124,8 @@ program elastic_hypotheses
   root = blade_span % slice(x)
   tip  = blade_span % slice(x - blade_length)
 
-  allocate(volume % basis, source = polynomial(0.0_dp, 1.0_dp, 1, 4, 0))
-  allocate(blade_volume % basis, source = polynomial(0.0_dp, 1.0_dp, 1, 10, 0))
+  allocate(volume % basis, source = polynomial(0.0_dp, 1.0_dp, 1, 4, 0, is_locked = .true.))
+  allocate(blade_volume % basis, source = polynomial(0.0_dp, 1.0_dp, 1, 10, 0, is_locked = .true.))
 
   thickness = design % field('thickness')
   height    = thickness * level

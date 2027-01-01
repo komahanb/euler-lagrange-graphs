@@ -102,7 +102,7 @@ program orbiting_satellite
   first   = omega % slice(instant)
   last    = omega % slice(instant - final_time)
 
-  allocate(omega % basis, source = polynomial(0.0_dp, final_time, 8, 8, 0))
+  allocate(omega % basis, source = polynomial(0.0_dp, final_time, 8, 8, 0, is_locked = .true.))
 
   ! The fields that every flight has, and the turn of the long body
   x            = omega % field('x')

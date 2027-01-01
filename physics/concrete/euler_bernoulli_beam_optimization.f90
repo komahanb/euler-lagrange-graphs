@@ -154,7 +154,7 @@ program euler_bernoulli_beam_optimization
 
      if (allocated(omega % basis)) deallocate(omega % basis)
 
-     allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, level + 1, 3, 0))
+     allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, level + 1, 3, 0, is_locked = .true.))
 
      ! The first motion alone, and the two together
      motion_sums: do harmonic = 1, 2
@@ -188,7 +188,7 @@ program euler_bernoulli_beam_optimization
 
   ! The bound on s1, and the law that fixes it there, on two cells
   deallocate(omega % basis)
-  allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 2, 3, 0))
+  allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 2, 3, 0, is_locked = .true.))
 
   conditions: do level = 1, 2
 
@@ -217,7 +217,7 @@ program euler_bernoulli_beam_optimization
 
   ! The least mean stiffness, with its multiplier fixed and then free
   deallocate(omega % basis, objective, joined_guess)
-  allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 2, 6, 0))
+  allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 2, 6, 0, is_locked = .true.))
 
   objective    = integral((1.0_dp + slope / 2.0_dp + curvature / 3.0_dp) / length + rho * ((deflection - target_deflection) ** 2 / 2.0_dp - given_misfit / length), omega)
   joined_guess = guess + design % residual(slope - given_design(1)) + design % residual(curvature - given_design(2)) + design % residual(rho - given_multiplier)

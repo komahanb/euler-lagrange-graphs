@@ -168,7 +168,7 @@ program flower_stem
 
      if (allocated(omega % basis)) deallocate(omega % basis)
 
-     allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 2 ** min(item, 3), 4, 0))
+     allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 2 ** min(item, 3), 4, 0, is_locked = .true.))
 
      if (allocated(former)) deallocate(guess)
      if (allocated(former)) allocate(guess, source = former)

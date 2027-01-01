@@ -71,7 +71,7 @@ program satellite_attitude
   first   = omega % slice(instant)
   last    = omega % slice(instant - final_time)
 
-  allocate(omega % basis, source = polynomial(0.0_dp, final_time, 4, 6, 0))
+  allocate(omega % basis, source = polynomial(0.0_dp, final_time, 4, 6, 0, is_locked = .true.))
 
   ! The scalar of the attitude. The guess is a smooth turn about the
   ! first axis alone

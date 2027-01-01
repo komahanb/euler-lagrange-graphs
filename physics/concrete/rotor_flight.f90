@@ -202,7 +202,7 @@ program rotor_flight
   start   = blade % slice(place - root_ratio)
   tip     = omega % slice(place - 1.0_dp)
 
-  allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 2, 6, 0))
+  allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 2, 6, 0, is_locked = .true.))
 
   advance       = design % field('advance')
   inflow        = design % field('inflow')

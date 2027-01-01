@@ -163,7 +163,7 @@ program gas_stream
   middle   = omega % slice(angle - quarter_turn)
   crest    = middle % slice(nearness - 1.0_dp)
 
-  allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 2, 8, 0))
+  allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 2, 8, 0, is_locked = .true.))
 
   change      = omega % field('change')
   mach        = design % field('mach')
@@ -376,7 +376,7 @@ contains
     plane   = reach * round
     surface = plane % slice(nearness - 1.0_dp)
 
-    allocate(plane % basis, source = polynomial(0.0_dp, 1.0_dp, 2, 6, 0))
+    allocate(plane % basis, source = polynomial(0.0_dp, 1.0_dp, 2, 6, 0, is_locked = .true.))
 
     station     = angle
     circulation = design % field('circulation')
@@ -556,8 +556,8 @@ contains
     upper   = turn % slice(turn % inequality(first_station - station) + turn % inequality(station - last_station))
     angle   = place + width / 2.0_dp * (exponential(station) - exponential(-station))
 
-    allocate(layer % basis, source = polynomial(0.0_dp, 1.0_dp, 1, 8, 0))
-    allocate(upper % basis, source = polynomial(0.0_dp, 1.0_dp, 6, 7, 0))
+    allocate(layer % basis, source = polynomial(0.0_dp, 1.0_dp, 1, 8, 0, is_locked = .true.))
+    allocate(upper % basis, source = polynomial(0.0_dp, 1.0_dp, 6, 7, 0, is_locked = .true.))
 
     plane   = layer * upper
     surface = plane % slice(nearness - 1.0_dp)

@@ -229,7 +229,7 @@ program van_der_pol
   ! before and then with a network beside the motion
   call state_motion(6.0_dp)
 
-  allocate(omega % basis, source = polynomial(0.0_dp, final_time, 40, 5, 0))
+  allocate(omega % basis, source = polynomial(0.0_dp, final_time, 40, 5, 0, is_locked = .true.))
 
   trials: do trial = 1, 2
 

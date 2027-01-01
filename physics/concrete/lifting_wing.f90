@@ -137,7 +137,7 @@ program lifting_wing
   wing   = disk % slice(radius - 1.0_dp)
   mirror = disk % slice(angle)
 
-  allocate(disk % basis, source = polynomial(0.0_dp, 1.0_dp, 1, 8, 0))
+  allocate(disk % basis, source = polynomial(0.0_dp, 1.0_dp, 1, 8, 0, is_locked = .true.))
 
   ! The fields, the drag, and the lift and the moment at a place
   stream          = disk % field('stream')

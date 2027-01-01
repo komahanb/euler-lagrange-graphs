@@ -168,7 +168,7 @@ contains
     edge     = omega % slice(ratio)
     start    = duration % slice(stage)
 
-    allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 4, 7, 0))
+    allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 4, 7, 0, is_locked = .true.))
 
     circulation = duration % field('circulation')
 

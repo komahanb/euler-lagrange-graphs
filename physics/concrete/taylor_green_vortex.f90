@@ -82,7 +82,7 @@ program taylor_green_vortex
   bottom   = omega % slice(y)
   top      = omega % slice(y - side)
 
-  allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 1, 5, 0))
+  allocate(omega % basis, source = polynomial(0.0_dp, 1.0_dp, 1, 5, 0, is_locked = .true.))
 
   stream    = omega % field('stream')
   vorticity = omega % field('vorticity')

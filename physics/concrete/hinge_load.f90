@@ -149,7 +149,7 @@ program hinge_load
   hinge_space = strip * front
   weld_space  = strip * box
 
-  allocate(deck % basis, source = polynomial(0.0_dp, 1.0_dp, 1, 5, 0))
+  allocate(deck % basis, source = polynomial(0.0_dp, 1.0_dp, 1, 5, 0, is_locked = .true.))
 
   ! The displacements, each named by its body and its direction. Those
   ! of the door are along it and off it, so that they turn with it
