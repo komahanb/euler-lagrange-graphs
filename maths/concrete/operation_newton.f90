@@ -62,7 +62,9 @@ contains
   !=====================================================================!
   ! Minimizes the Lagrangian from the solution by Newton's method. A
   ! step is halved until the stationarity falls, unless it is whole and
-  ! at most a quarter of it remains.
+  ! at most a quarter of it remains. Where no step makes it fall, the
+  ! solution is left where it stands, and its outcome states that it is
+  ! not stationary.
   !=====================================================================!
 
   impure subroutine newton_minimize(this, problem, solution)
@@ -91,7 +93,8 @@ contains
 
     end do laws
 
-    num_steps = 0
+    num_steps                          = 0
+    solution % outcome % is_stationary = .false.
     print '(a)', ' newton  step    size of dL    error of J   change of L length of step'
 
     steps: do
@@ -118,8 +121,9 @@ contains
           print step_form, ' newton  ', num_steps, solution % outcome % stationarity, error_text, change, length
           print '(a, i0, a)', ' newton   stops at step ', num_steps, ': the solution is stationary to rounding'
           call solution % add(increment)
-          gradient                          = problem % partial(solution)
-          solution % outcome % stationarity = sqrt(gradient % manifold % inner_product(gradient, gradient))
+          gradient                           = problem % partial(solution)
+          solution % outcome % stationarity  = sqrt(gradient % manifold % inner_product(gradient, gradient))
+          solution % outcome % is_stationary = .true.
           return
 
        end if stationary
@@ -146,8 +150,14 @@ contains
           call increment % multiply(0.5_dp)
           length = 0.5_dp * length
 
-          if (length < sqrt(epsilon(1.0_dp))) &
-               & error stop 'newton: no step makes the partial of L fall, and the solution is not stationary'
+          no_advance: if (length < sqrt(epsilon(1.0_dp))) then
+
+             solution % outcome % projection_error = huge(1.0_dp)
+             print step_form, ' newton  ', num_steps, solution % outcome % stationarity, '             -', change, length
+             print '(a, i0, a)', ' newton   stops at step ', num_steps, ': no step makes the partial of L fall'
+             return
+
+          end if no_advance
 
        end do halvings
 
@@ -182,6 +192,7 @@ contains
 
     end do steps
 
+    solution % outcome % is_stationary = .true.
     print '(a, i0, a)', ' newton   stops at step ', num_steps, ': the change of L is below the error of J'
 
   end subroutine newton_minimize

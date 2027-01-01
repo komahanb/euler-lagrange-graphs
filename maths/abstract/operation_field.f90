@@ -203,10 +203,13 @@ module operation_field
   ! norm of the stationarity, the projection error of the Lagrangian,
   ! which is the discretization error in the objective and is zero
   ! until a Lagrangian states it, and the adjoint error that the
-  ! enrichment found, zero when it is at round-off.
+  ! enrichment found, zero when it is at round-off. Where the minimizer
+  ! could not advance, the solution is not stationary, and what the
+  ! basis leaves out is not known.
   !=====================================================================!
 
   type :: outcome
+     logical  :: is_stationary    = .false.        ! whether the minimizer reached stationarity
      real(dp) :: stationarity     = huge(1.0_dp)   ! the norm of the stationarity
      real(dp) :: projection_error = 0.0_dp         ! what the basis leaves out, in the objective
      real(dp) :: rounding         = 0.0_dp         ! of the terms that the Lagrangian adds: the objective is known no better
@@ -537,8 +540,8 @@ module operation_field
      ! knot span, a mode) whose share of it exceeds an equal share. On
      ! the basis of the solution the gradient is zero at the minimum,
      ! so the share of <solution, gradient> tells nothing there. There
-     ! is no knob. True when the basis enriched anywhere; a nodal basis
-     ! enriches nothing.
+     ! is no knob. True when the basis enriched anywhere; a locked
+     ! basis, and a nodal one, enrich nothing.
      !----------------------------------------------------------------!
 
      impure function enrich_interface(this, solution, gradient, goal_error) result(enriched)

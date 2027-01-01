@@ -19,13 +19,21 @@
 ! states its fields on the enriched basis, and they take the values of
 ! the solution, so the next minimization starts from it. The new
 ! unisolvent points are checked: they give R P = I to round-off, and an
-! adjoint error above round-off is reported in the outcome. This is the
-! only loop over enrichments, and its only stopping test is the
-! projection error: it stops when the projection error no longer falls,
-! or when the basis enriches nothing. An enrichment after which the
-! projection error did not fall is undone, so the basis that is left is
-! the last one that made it fall, and a minimization from a solution
-! that leaves nothing out leaves the basis as it was.
+! adjoint error above round-off is reported in the outcome. So the
+! minimization is of the form and of the factors: the basis is the
+! form, and the coefficients on it are the factors. On a locked basis
+! the form is given, and the coefficients that the minimizer found are
+! the solution.
+!
+! This is the only loop over enrichments, and its only stopping test is
+! the projection error: it stops when the projection error no longer
+! falls, or when the basis enriches nothing. Where the minimizer could
+! not advance, the projection error is not known, so the basis enriches
+! once more, from where the solution stands, for as long as the machine
+! has the memory. An enrichment after which the projection error did
+! not fall is undone, so the basis that is left is the last one that
+! made it fall, and a minimization from a solution that leaves nothing
+! out leaves the basis as it was.
 !
 ! Nothing here fills the second partials: a solver fills the blocks it
 ! holds, each in its form.
@@ -69,6 +77,7 @@ contains
     class(basis)          , allocatable             :: previous_basis
     class(incidence_graph), allocatable             :: members
     real(dp)                                        :: previous_error, gap
+    logical                                         :: is_undone   ! the last enrichment
 
     ! A network beside the problem is added to it, and the sum is
     ! minimized here
@@ -82,6 +91,7 @@ contains
     if (present(guess)) call guess % provide_values(solution)
 
     previous_error = huge(1.0_dp)
+    is_undone      = .false.
 
     enrichments: do
 
@@ -98,7 +108,16 @@ contains
        ! machine
        demand = basis_minimizer % demand(this, solution)
 
-       if (.not. hardware % admits(demand, solution)) error stop 'minimize: the machine has too little memory for the minimizer'
+       memory_ends: if (.not. hardware % admits(demand, solution)) then
+
+          if (.not. allocated(previous_solution)) error stop 'minimize: the machine has too little memory for the minimizer'
+
+          deallocate(basis_minimizer, solution % share)
+
+          is_undone = .true.
+          exit enrichments
+
+       end if memory_ends
 
        ! The projection error is that of this minimization: one that
        ! the minimizer does not read is zero, and enriches nothing
@@ -108,28 +127,22 @@ contains
        call basis_minimizer % minimize(this, solution)
        deallocate(basis_minimizer, solution % share)
 
-       ! An enrichment that made no fall of the projection error is
-       ! undone: the basis before it, and the solution on it, are left
-       no_fall: if (solution % outcome % projection_error >= previous_error) then
+       is_undone = solution % outcome % is_stationary .and. solution % outcome % projection_error >= previous_error
 
-          deallocate(this % manifold % basis)
-          allocate(this % manifold % basis, source = previous_basis)
+       if (is_undone) exit enrichments
 
-          call solution % multiply(0.0_dp)
-          call solution % add(previous_solution)
+       ! The last basis on which the solution is stationary, or the last
+       ! one where it was on none
+       former: if (solution % outcome % is_stationary .or. previous_error >= huge(1.0_dp)) then
 
-          solution % outcome = previous_solution % outcome
+          previous_error = solution % outcome % projection_error
 
-          exit enrichments
+          if (allocated(previous_basis)) deallocate(previous_basis, previous_solution)
 
-       end if no_fall
+          allocate(previous_basis, source = this % manifold % basis)
+          allocate(previous_solution, source = solution)
 
-       previous_error = solution % outcome % projection_error
-
-       if (allocated(previous_basis)) deallocate(previous_basis, previous_solution)
-
-       allocate(previous_basis, source = this % manifold % basis)
-       allocate(previous_solution, source = solution)
+       end if former
 
        if (.not. this % manifold % enrich(solution, this % partial(solution), solution % outcome % projection_error)) exit enrichments
 
@@ -144,14 +157,9 @@ contains
        ! Lagrangian on several manifolds are not all on the basis that
        ! was enriched, and the enrichment of the others is not written
        ! yet
-       several: if (members % count(GRAPH_SIDE_A) /= size(enriched_solution % numbers) .or. size(enriched_solution % numbers) == size(solution % numbers)) then
+       is_undone = members % count(GRAPH_SIDE_A) /= size(enriched_solution % numbers) .or. size(enriched_solution % numbers) == size(solution % numbers)
 
-          deallocate(this % manifold % basis)
-          allocate(this % manifold % basis, source = previous_basis)
-
-          exit enrichments
-
-       end if several
+       if (is_undone) exit enrichments
 
        deallocate(members)
 
@@ -175,6 +183,20 @@ contains
        deallocate(enriched_solution, nodal_solution, unisolvent_points)
 
     end do enrichments
+
+    ! The basis before the enrichment that is undone, and the solution
+    ! on it, are left
+    undone: if (is_undone) then
+
+       deallocate(this % manifold % basis)
+       allocate(this % manifold % basis, source = previous_basis)
+
+       call solution % multiply(0.0_dp)
+       call solution % add(previous_solution)
+
+       solution % outcome = previous_solution % outcome
+
+    end if undone
 
   end subroutine minimize
 

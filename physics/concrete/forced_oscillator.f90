@@ -65,7 +65,7 @@ program forced_oscillator
 
            if (allocated(omega % basis)) deallocate(omega % basis)
 
-           allocate(omega % basis, source = polynomial(0.0_dp, final_time, 4 * 2 ** level, degree, 0))
+           allocate(omega % basis, source = polynomial(0.0_dp, final_time, 4 * 2 ** level, degree, 0, is_locked = .true.))
            solution = problem % fields()
            call problem % minimize(solution)
 
