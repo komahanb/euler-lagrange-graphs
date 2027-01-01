@@ -4,10 +4,12 @@
 !      u'' - e (1 - u ** 2) u' + u = 0,   u(0) = 2,   u'(0) = 0.
 !
 ! The line of time is from 0 to 2, and the objective is the integral of
-! (u ** 2 + u' ** 2) / 2. The damping e is the design. Four questions
+! (u ** 2 + u' ** 2) / 2. The damping e is the design. Five questions
 ! are asked of the one statement:
 !
 !      the motion at e = 1, its objective J and dJ/de;
+!      the motion, the laws and the Lagrangian on the unisolvent points
+!      of the basis, each restricted onto them and prolonged;
 !      the damping of least J, once the law that fixes e is removed;
 !      the motion of two oscillators, joined by a spring of stiffness k
 !      whose force is a field, with J and dJ/dk;
@@ -60,10 +62,11 @@ program van_der_pol
   real(dp)                 , parameter           :: dampings(8)      = [0.5_dp, 2.7_dp, 1.3_dp, 3.5_dp, 2.1_dp, 0.8_dp, 3.0_dp, 1.6_dp]   ! e of the family
   type(continuous_manifold)                      :: time, design
   type(network)                                  :: learner, spring_learner
-  class(manifold)          , allocatable, target :: omega, first
+  class(manifold)          , allocatable, target :: omega, first, points
   class(field)             , allocatable         :: instant, u, damping, lambda, nu, mu, kappa, objective, solution, rest, given_motion, difference
   class(field)             , allocatable         :: second, force, stiffness, lambda_second, lambda_force, nu_second, mu_second, kappa_stiffness, energy_sum
-  class(lagrangian)        , allocatable         :: motion, problem
+  class(field)             , allocatable         :: nodal_solution, nodal_laws, amount, action
+  class(lagrangian)        , allocatable         :: motion, problem, nodal_problem
   integer                                        :: degree, level
   integer                                        :: trial, member
   logical                                        :: is_learning                                                                           ! whether the network is beside the motion
@@ -108,6 +111,70 @@ program van_der_pol
      if (slope_error(3) > 1.0e-5_dp) error stop ' FAIL : dJ/de'
 
   end do degrees
+
+  ! The motion on the unisolvent points of the basis, and back: the
+  ! numbers are the same, and the errors of restriction and prolongation
+  ! are zero
+  points         = omega % basis % unisolvent_points(omega)
+  nodal_solution = solution % restriction(points)
+  difference     = nodal_solution % prolongation(omega)
+
+  call difference % multiply(-1.0_dp)
+  call difference % add(solution)
+
+  print '(a, 4es10.2)', ' the motion on the points and back, its difference and the inverse, projection and adjoint errors', &
+       & maxval(abs(difference % values())), omega % inverse_error(nodal_solution), omega % projection_error(solution), omega % adjoint_error(solution, nodal_solution)
+
+  if (maxval(abs(difference % values())) > 0.0_dp) error stop ' FAIL : the motion, restricted and prolonged'
+
+  if (omega % inverse_error(nodal_solution) > 0.0_dp) error stop ' FAIL : the inverse error of the motion'
+
+  if (omega % projection_error(solution) > 0.0_dp) error stop ' FAIL : the projection error of the motion'
+
+  if (omega % adjoint_error(solution, nodal_solution) > 1.0e-12_dp * omega % inner_product(solution, solution)) error stop ' FAIL : the adjoint error of the motion'
+
+  ! The laws of the first guess on the points, and back: each gives the
+  ! values that the laws give
+  amount = problem % fields()
+  call rest % provide_values(amount)
+
+  nodal_laws = rest % restriction(points)
+  action     = amount % restriction(points)
+  call action % multiply(0.0_dp)
+  call nodal_laws % provide_values(action)
+
+  if (maxval(abs(action % values() - amount % values())) > 0.0_dp) error stop ' FAIL : the values that the laws give on the points'
+
+  difference = nodal_laws % prolongation(omega)
+  action     = problem % fields()
+  call difference % provide_values(action)
+
+  if (maxval(abs(action % values() - amount % values())) > 0.0_dp) error stop ' FAIL : the laws, restricted and prolonged'
+
+  ! The Lagrangian on the points, and back: its value, its partial, its
+  ! estimate and its minimum are those of the Lagrangian
+  nodal_problem = problem % restriction(points)
+  amount        = problem % value(solution)
+  action        = nodal_problem % value(nodal_solution)
+
+  if (abs(sum(action % values()) - sum(amount % values())) > 0.0_dp) error stop ' FAIL : the value of the Lagrangian on the points'
+
+  amount = problem % partial(solution)
+  action = nodal_problem % partial(nodal_solution)
+
+  if (any(abs(action % values() - amount % values()) > 0.0_dp)) error stop ' FAIL : the partial of the Lagrangian on the points'
+
+  if (abs(nodal_problem % estimate(nodal_solution) - problem % estimate(solution)) > 0.0_dp) error stop ' FAIL : the estimate on the points'
+
+  action = nodal_problem % fields()
+  call nodal_problem % minimize(action, guess = nodal_solution)
+
+  if (maxval(abs(action % values() - nodal_solution % values())) > 1.0e-10_dp) error stop ' FAIL : the minimization on the points'
+
+  difference = nodal_problem % prolongation(omega)
+  action     = difference % partial(solution)
+
+  if (any(abs(action % values() - amount % values()) > 0.0_dp)) error stop ' FAIL : the Lagrangian, restricted and prolonged'
 
   ! The damping of least J: the law that fixed the damping is removed.
   ! The first guess is the motion at the damping it fixed, since at rest
