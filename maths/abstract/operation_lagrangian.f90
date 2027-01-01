@@ -101,7 +101,6 @@ module operation_lagrangian
      procedure, non_overridable :: slope          => lagrangian_slope            ! the slope of the objective and of each law
      procedure, non_overridable :: restriction    => lagrangian_restriction      ! the objective, the laws and the multipliers, on omega
      procedure, non_overridable :: prolongation   => lagrangian_prolongation     ! the objective, the laws and the multipliers, on omega
-     procedure, non_overridable :: value          => lagrangian_value            ! the objective and each term, at the values of the solution
      procedure, non_overridable :: values         => lagrangian_values           ! the number of the objective
      procedure, non_overridable :: provide_values => lagrangian_provide_values   ! those of its minimum
      procedure, private         :: map            => lagrangian_map              ! restricted or prolonged
@@ -947,23 +946,6 @@ contains
     allocate(structure, source = problem % structure())
 
   end function lagrangian_structure
-
-  !=====================================================================!
-  ! The Lagrangian, where its fields have the values of those of the
-  ! solution: the objective, and each law with its multiplier. It is the
-  ! value of its integral, the one whose partial is dL/dz.
-  !=====================================================================!
-
-  impure function lagrangian_value(this, solution) result(value)
-
-    class(lagrangian), intent(in)  :: this
-    class(field)     , intent(in)  :: solution
-    class(field)     , allocatable :: value, total
-
-    allocate(total, source = this % manifold % portion_integral(this))
-    allocate(value, source = total % value(solution))
-
-  end function lagrangian_value
 
   !=====================================================================!
   ! Gives the fields of the solution the values that they have at the

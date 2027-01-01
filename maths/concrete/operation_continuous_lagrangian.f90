@@ -26,6 +26,7 @@ module operation_continuous_lagrangian
   type, extends(lagrangian) :: continuous_lagrangian
    contains
      procedure :: fields                 => continuous_lagrangian_fields
+     procedure :: value                  => continuous_value
      procedure :: partial                => continuous_partial
      procedure :: second_partial         => continuous_second_partial
      procedure :: block_entries          => continuous_block_entries
@@ -51,6 +52,22 @@ module operation_continuous_lagrangian
 contains
 
   !=====================================================================!
+  ! The value of the continuous Lagrangian at the solution: that of its
+  ! integral, the one whose partial is dL/dz.
+  !=====================================================================!
+
+  recursive impure function continuous_value(this, solution) result(value)
+
+    class(continuous_lagrangian), intent(in)  :: this
+    class(field)                , intent(in)  :: solution
+    class(field)                , allocatable :: value, total
+
+    allocate(total, source = this % manifold % integral(this))
+    allocate(value, source = total % value(solution))
+
+  end function continuous_value
+
+  !=====================================================================!
   ! The partial of the continuous Lagrangian at the solution, dL/dz.
   !=====================================================================!
 
@@ -60,7 +77,7 @@ contains
     class(field)                , intent(in)  :: solution
     class(field)                , allocatable :: gradient, total
 
-    allocate(total, source = this % manifold % portion_integral(this))
+    allocate(total, source = this % manifold % integral(this))
     allocate(gradient, source = total % partial(solution))
 
   end function continuous_partial
@@ -84,7 +101,7 @@ contains
     class is (continuous_field)
 
        ! The second partials are made with the first
-       call whole % add(this % manifold % portion_integral(this))
+       call whole % add(this % manifold % integral(this))
        allocate(product, source = solution)
        allocate(partial(size(solution % numbers)))
        call whole % evaluate(solution, value, partial, matrix)
@@ -118,7 +135,7 @@ contains
     select type (solution)
     class is (continuous_field)
 
-       call whole % add(this % manifold % portion_integral(this))
+       call whole % add(this % manifold % integral(this))
        allocate(partial(size(solution % numbers)))
        call whole % evaluate(solution, value, partial, second_partials)
        call second_partials % complete()
@@ -209,7 +226,7 @@ contains
     select type (solution)
     class is (continuous_field)
 
-       call whole % add(this % manifold % portion_integral(this))
+       call whole % add(this % manifold % integral(this))
 
        bases: do raised = 0, 1
 
@@ -335,7 +352,7 @@ contains
        ! The larger of two operands reads one of them at a number, and
        ! their sum has the places of both. The constants too are without
        ! a relation, so that no two parts of a term cancel
-       call whole % add(this % manifold % portion_integral(this))
+       call whole % add(this % manifold % integral(this))
 
        portions: do item = 1, size(whole % integrand)
 

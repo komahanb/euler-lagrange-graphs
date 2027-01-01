@@ -94,8 +94,9 @@ contains
 
     impure subroutine read_bases()
 
-      type(continuous_field) :: member
-      integer                :: item
+      type(continuous_manifold), target :: portion
+      type(continuous_field)            :: member
+      integer                           :: item
 
       select type (objective => this % objective)
       class is (continuous_field)
@@ -106,8 +107,10 @@ contains
 
             if (objective % portion(item) % orientation /= 0) cycle portions
 
-            member % formula = objective % integrand(item)
-            call solution % add(objective % portion(item) % portion_integral(member))
+            portion               = objective % portion(item)
+            portion % orientation = 1
+            member % formula      = objective % integrand(item)
+            call solution % add(portion % integral(member))
 
          end do portions
 
@@ -521,7 +524,7 @@ contains
       end do axes
 
       call member % formula % append_leaf(FIELD_NODE, names(item))
-      call solution % add(portion % portion_integral(member))
+      call solution % add(portion % integral(member))
 
     end subroutine add_field
 

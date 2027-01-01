@@ -32,17 +32,17 @@ module operation_continuous_field
      type(polynomial)          , allocatable :: line(:)   ! its cells along each coordinate, or one point; no cells where its basis gives them
 
    contains
-     procedure :: add_coordinate   => continuous_add_coordinate   ! its name, its line, and the family on it
-     procedure :: inner_product    => continuous_inner_product
-     procedure :: portion_integral => continuous_integral
-     procedure :: coordinate       => continuous_coordinate
-     procedure :: field            => continuous_manifold_field
-     procedure :: normal           => continuous_normal
-     procedure :: residual         => continuous_law
-     procedure :: bound            => continuous_bound
-     procedure :: parametrization  => continuous_parametrization
-     procedure :: wireframe        => continuous_wireframe
-     procedure :: structure        => continuous_structure
+     procedure :: add_coordinate  => continuous_add_coordinate   ! its name, its line, and the family on it
+     procedure :: inner_product   => continuous_inner_product
+     procedure :: integral        => continuous_integral
+     procedure :: coordinate      => continuous_coordinate
+     procedure :: field           => continuous_manifold_field
+     procedure :: normal          => continuous_normal
+     procedure :: residual        => continuous_law
+     procedure :: bound           => continuous_bound
+     procedure :: parametrization => continuous_parametrization
+     procedure :: wireframe       => continuous_wireframe
+     procedure :: structure       => continuous_structure
   end type continuous_manifold
 
   !=====================================================================!
@@ -116,12 +116,12 @@ module operation_continuous_field
      end subroutine continuous_evaluate
 
      !----------------------------------------------------------------!
-     ! Interface for the integral of integrand over one portion of the
-     ! continuous manifold; its body is in
-     ! operation_continuous_integral, since it reads a Lagrangian.
+     ! Interface for the integral of integrand over the continuous
+     ! manifold; its body is in operation_continuous_integral, since
+     ! it reads a Lagrangian.
      !----------------------------------------------------------------!
 
-     module impure function continuous_integral(this, integrand) result(total)
+     recursive module impure function continuous_integral(this, integrand) result(total)
        class(continuous_manifold), intent(in), target :: this
        class(field)              , intent(in)         :: integrand
        class(field)              , allocatable        :: total
@@ -740,7 +740,7 @@ contains
                 integrand % formula = left % integrand(item)
                 call integrand % formula % raise(2.0_dp)
                 call integrand % formula % combine(MULTIPLICATION, half)
-                call total % add(left % portion(item) % portion_integral(integrand))
+                call total % add(left % portion(item) % integral(integrand))
 
              end do fields
 

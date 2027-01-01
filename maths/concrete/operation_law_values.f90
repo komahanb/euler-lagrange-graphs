@@ -63,7 +63,7 @@ contains
 
       if (law % inequality) error stop 'continuous_law_values: an inequality gives no value'
 
-      call objective % add(law % slice % portion_integral(law % equation ** 2 / 2.0_dp))
+      call objective % add(law % slice % integral(law % equation ** 2 / 2.0_dp))
 
       if (allocated(law % joined)) call add_equations(law % joined)
 

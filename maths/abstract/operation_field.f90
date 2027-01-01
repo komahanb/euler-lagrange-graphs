@@ -311,10 +311,9 @@ module operation_field
 
    contains
 
-     procedure :: inner_product    => manifold_inner_product      ! of two fields on it
-     procedure :: integral         => manifold_integral           ! of a field over it, a field without a coordinate
-     procedure :: portion_integral => manifold_portion_integral   ! over one portion, in the positive orientation
-     procedure :: bound            => manifold_bound              ! its region, by its laws
+     procedure :: inner_product => manifold_inner_product   ! of two fields on it
+     procedure :: integral      => manifold_integral        ! of a field over it, a field without a coordinate
+     procedure :: bound         => manifold_bound           ! its region, by its laws
 
      ! The fields of the manifold, and the laws stated on it
      procedure                          :: coordinate => manifold_coordinate   ! a coordinate, by its name
@@ -1046,27 +1045,6 @@ contains
   end function manifold_inner_product
 
   !=====================================================================!
-  ! The integral of a field over one portion of the manifold: a field
-  ! without a coordinate, which is an objective. A Lagrangian is a field
-  ! too: its integral is its objective and, for each law, the integral
-  ! of the law times its multiplier over the slice of the law. That over
-  ! the points of a manifold is that of the field prolonged.
-  !=====================================================================!
-
-  recursive impure function manifold_portion_integral(this, integrand) result(total)
-
-    class(manifold), intent(in), target :: this
-    class(field)   , intent(in)         :: integrand
-    class(field)   , allocatable        :: total, whole
-
-    if (.not. allocated(this % origin)) error stop 'manifold_portion_integral: that of a manifold that is not the points of another is its own'
-
-    allocate(whole, source = this % origin % portion_integral(integrand % prolongation(this % origin)))
-    allocate(total, source = whole % restriction(this))
-
-  end function manifold_portion_integral
-
-  !=====================================================================!
   ! The region of this manifold, by all its laws, one after another.
   ! When second_factor is given, the last laws are those of this second
   ! factor of a product, whose coordinates are not those of the first. A
@@ -1178,17 +1156,25 @@ contains
   end function manifold_normal
 
   !=====================================================================!
-  ! The integral of integrand over this manifold: the sum of those over
-  ! its portions, each with the sign of its orientation.
+  ! The integral of a field over this manifold: a field without a
+  ! coordinate, which is an objective. That over a sum is the sum of
+  ! those over its portions, each with the sign of its orientation. A
+  ! Lagrangian is a field too: its integral is its objective and, for
+  ! each law, the integral of the law times its multiplier over the
+  ! slice of the law. That over the points of a manifold is that of the
+  ! field prolonged.
   !=====================================================================!
 
   recursive impure function manifold_integral(this, integrand) result(total)
 
     class(manifold), intent(in), target :: this
     class(field)   , intent(in)         :: integrand
-    class(field)   , allocatable        :: total
+    class(field)   , allocatable        :: total, whole
 
-    allocate(total, source = this % portion_integral(integrand))
+    if (.not. allocated(this % origin)) error stop 'manifold_integral: that of a manifold that is not the points of another is its own'
+
+    allocate(whole, source = this % origin % integral(integrand % prolongation(this % origin)))
+    allocate(total, source = whole % restriction(this))
 
     if (this % orientation /= 1) call total % multiply(real(this % orientation, dp))
     if (allocated(this % joined)) call total % add(this % joined % integral(integrand))

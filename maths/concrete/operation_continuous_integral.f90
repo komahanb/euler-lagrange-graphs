@@ -1,7 +1,6 @@
 !=====================================================================!
-! The integral over a portion of the continuous manifold: of a field,
-! or of a Lagrangian, which is a field whose terms have portions of
-! their own.
+! The integral over the continuous manifold: of a field, or of a
+! Lagrangian, which is a field whose terms have slices of their own.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -16,14 +15,14 @@ submodule (operation_continuous_field) operation_continuous_integral
 contains
 
   !=====================================================================!
-  ! The integral of integrand over one portion of the continuous
-  ! manifold. It keeps the integrand and the lines that it is
-  ! integrated on. That of a Lagrangian is its objective, and the
-  ! integral of each law times its multiplier over the slice of the
-  ! law.
+  ! The integral of integrand over the continuous manifold: the
+  ! integrand and the lines that it is integrated on, for each portion
+  ! of a sum with the sign of its orientation. That of a Lagrangian is
+  ! its objective, and the integral of each law times its multiplier
+  ! over the slice of the law.
   !=====================================================================!
 
-  module impure function continuous_integral(this, integrand) result(total)
+  recursive module impure function continuous_integral(this, integrand) result(total)
 
     class(continuous_manifold), intent(in), target :: this
     class(field)              , intent(in)         :: integrand
@@ -50,6 +49,9 @@ contains
        else
           allocate(functional % portion(1) % axis(0), functional % portion(1) % line(0))
        end if coordinates
+
+       if (this % orientation /= 1) call functional % multiply(real(this % orientation, dp))
+       if (allocated(this % joined)) call functional % add(this % joined % integral(integrand))
 
     class is (lagrangian)
 
@@ -119,7 +121,7 @@ contains
 
          end select
 
-         call functional % add(law % slice % portion_integral(term))
+         call functional % add(law % slice % integral(term))
 
       end do laws
 
