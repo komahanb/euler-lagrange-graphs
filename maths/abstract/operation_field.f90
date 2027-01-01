@@ -209,11 +209,12 @@ module operation_field
   !=====================================================================!
 
   type :: outcome
-     logical  :: is_stationary    = .false.        ! whether the minimizer reached stationarity
-     real(dp) :: stationarity     = huge(1.0_dp)   ! the norm of the stationarity
-     real(dp) :: projection_error = 0.0_dp         ! what the basis leaves out, in the objective
-     real(dp) :: rounding         = 0.0_dp         ! of the terms that the Lagrangian adds: the objective is known no better
-     real(dp) :: adjoint_error    = 0.0_dp         ! that enrich found, above round-off
+     logical               :: is_stationary    = .false.        ! whether the minimizer reached stationarity
+     real(dp)              :: stationarity     = huge(1.0_dp)   ! the norm of the stationarity
+     real(dp)              :: projection_error = 0.0_dp         ! what the basis leaves out, in the objective
+     real(dp)              :: rounding         = 0.0_dp         ! of the terms that the Lagrangian adds: the objective is known no better
+     real(dp)              :: adjoint_error    = 0.0_dp         ! that enrich found, above round-off
+     real(dp), allocatable :: share(:)                          ! of each member of the basis in the projection error
   end type outcome
 
   !=====================================================================!
@@ -533,23 +534,23 @@ module operation_field
 
      !----------------------------------------------------------------!
      ! Interface for the enrichment of the basis, as its family allows:
-     ! in order, by knot insertion, or in modes. The goal error is the
-     ! projection error of the Lagrangian at the solution, what the
-     ! basis leaves out: the basis enriches each member (an element, a
-     ! knot span, a mode) whose share of it exceeds an equal share. On
-     ! the basis of the solution the gradient is zero at the minimum,
-     ! so the share of <solution, gradient> tells nothing there. There
-     ! is no knob. True when the basis enriched anywhere; a locked
-     ! basis, and a nodal one, enrich nothing.
+     ! in order, by knot insertion, or in modes. share has, for each
+     ! member of the basis (an element, a knot span, a mode), its share
+     ! of the projection error of the Lagrangian, which is what the
+     ! basis leaves out. The members whose share exceeds an equal share
+     ! are the support of the error. Where the support is small, the
+     ! basis enriches there alone, and where it is wide, everywhere: of
+     ! the two, the one that adds fewer functions. There is no knob.
+     ! True when the basis enriched anywhere; a locked basis, and a
+     ! nodal one, enrich nothing.
      !----------------------------------------------------------------!
 
-     impure function enrich_interface(this, solution, gradient, goal_error) result(enriched)
+     impure function enrich_interface(this, share) result(enriched)
 
-       import :: basis, field, dp
+       import :: basis, dp
 
        class(basis), intent(inout) :: this
-       class(field), intent(in)    :: solution, gradient
-       real(dp)    , intent(in)    :: goal_error
+       real(dp)    , intent(in)    :: share(:)
        logical                     :: enriched
 
      end function enrich_interface
@@ -948,41 +949,29 @@ contains
   ! on the basis is its own projection. True when the basis enriched
   ! anywhere.
   !
-  ! While the basis enriches, the solution keeps the basis it is on, in
-  ! a copy of the manifold. The fields of the solution on the enriched
-  ! basis are stated by the Lagrangian, whose laws give each field its
-  ! degree and its continuity, so the minimization takes the solution
-  ! onto the enriched basis, and checks the new unisolvent points there.
+  ! The fields of the solution on the enriched basis are stated by the
+  ! Lagrangian, whose laws give each field its degree and its
+  ! continuity, so the minimization takes the solution onto the enriched
+  ! basis, and checks the new unisolvent points there.
   !
   ! enrich does not loop over enrichments: the minimization is the only
   ! loop over enrichments, and it stops on the projection error of the
   ! Lagrangian.
   !=====================================================================!
 
-  impure function enrich(this, solution, gradient, goal_error) result(enriched)
+  impure function enrich(this, solution) result(enriched)
 
-    class(manifold), intent(inout), target :: this
-    class(field)   , intent(inout)         :: solution
-    class(field)   , intent(in)            :: gradient
-    real(dp)       , intent(in)            :: goal_error
-    logical                                :: enriched
+    class(manifold), intent(inout) :: this
+    class(field)   , intent(in)    :: solution
+    logical                        :: enriched
 
-    ! Nothing to enrich where the basis leaves nothing out: the goal
-    ! error is at the rounding of the objective
+    ! Nothing to enrich where the basis leaves nothing out: its
+    ! projection error is at the rounding of the objective
     enriched = .false.
 
-    if (goal_error <= solution % outcome % rounding) return
+    if (solution % outcome % projection_error <= solution % outcome % rounding) return
 
-    ! The solution keeps the basis it is on, in a copy of the manifold,
-    ! while the basis enriches
-    allocate(solution % manifold, source = this)
-
-    enriched = this % basis % enrich(solution, gradient, goal_error)
-
-    ! The copy goes, and the solution is on the manifold again
-    deallocate(solution % manifold)
-
-    solution % manifold => this
+    enriched = this % basis % enrich(solution % outcome % share)
 
   end function enrich
 

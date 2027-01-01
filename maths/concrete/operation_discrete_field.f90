@@ -306,11 +306,10 @@ contains
   ! A nodal basis enriches nothing.
   !=====================================================================!
 
-  impure function nodal_enrich(this, solution, gradient, goal_error) result(enriched)
+  impure function nodal_enrich(this, share) result(enriched)
 
     class(nodal), intent(inout) :: this
-    class(field), intent(in)    :: solution, gradient
-    real(dp)    , intent(in)    :: goal_error
+    real(dp)    , intent(in)    :: share(:)
     logical                     :: enriched
 
     enriched = .false.

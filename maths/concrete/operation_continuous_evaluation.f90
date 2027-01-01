@@ -88,7 +88,8 @@ contains
       real(dp)                 , allocatable             :: derivatives(:,:,:)
       integer                  , allocatable             :: place(:,:)
       integer                                            :: cell(size(portion % axis)), count(size(portion % axis))
-      integer                                            :: direction, row, serial, num_arguments, num_cells
+      type(polynomial)                                   :: default
+      integer                                            :: direction, row, serial, num_arguments
 
       line          = portion % line
       variable      = integrand % variables()
@@ -123,8 +124,16 @@ contains
                    associate (whole => own % line(direction), along => line(place(direction, row)))
 
                      if (along % first == along % last) cycle arguments
-                     if (along % num_cells == 0) along % num_cells = whole % num_cells
-                     if (along % first /= whole % first .or. along % last /= whole % last .or. along % num_cells /= whole % num_cells) &
+
+                     unread_line: if (along % num_cells == 0) then
+
+                        along % num_cells = whole % num_cells
+
+                        if (allocated(whole % corner)) along % corner = whole % corner
+
+                     end if unread_line
+
+                     if (along % first /= whole % first .or. along % last /= whole % last .or. .not. along % has_cells_of(whole)) &
                           & error stop 'continuous_evaluate: a field read on a part of its line is not written yet'
 
                    end associate
@@ -142,18 +151,24 @@ contains
 
       ! Along a coordinate that no field of the formula has, the cells
       ! are those of the basis, or one cell where there is no basis
-      num_cells = 1
-
       family: if (associated(solution % manifold)) then
 
          select type (basis => solution % manifold % basis)
          class is (polynomial)
-            num_cells = basis % num_cells
+            default = basis
          end select
 
       end if family
 
-      line % num_cells = merge(num_cells, line % num_cells, line % num_cells == 0)
+      unread_lines: do direction = 1, size(line)
+
+         if (line(direction) % num_cells > 0) cycle unread_lines
+
+         line(direction) % num_cells = default % num_cells
+
+         if (allocated(default % corner) .and. line(direction) % first < line(direction) % last) line(direction) % corner = default % corner
+
+      end do unread_lines
 
       count = merge(1, line % num_cells, line % first == line % last)
 
@@ -175,8 +190,8 @@ contains
     end subroutine add
 
     !===================================================================!
-    ! Adds the integral of a formula over one cell. All cells are equal,
-    ! so the derivatives of the functions at the points of the first
+    ! Adds the integral of a formula over one cell. Where all cells are
+    ! equal, the derivatives of the functions at the points of the first
     ! cell are those of every other.
     !===================================================================!
 
@@ -210,6 +225,11 @@ contains
       end do widths
 
       allocate(places(maxval([num_local, 1]), size(reads)))
+
+      equal_cells: do row = 1, size(line)
+         if (allocated(line(row) % corner) .and. allocated(derivatives)) deallocate(derivatives)
+      end do equal_cells
+
       first_cell = .not. allocated(derivatives)
 
       if (first_cell) allocate(derivatives(size(weights), maxval([num_local, 1]), size(reads)))
@@ -351,12 +371,12 @@ contains
 
          end if fixed_axis
 
-         length = (line(direction) % last - line(direction) % first) / line(direction) % num_cells
+         length = line(direction) % length(cell(direction))
 
          stations: do point = 1, num_all
 
             station                  = mod((point - 1) / repeat, solution % num_points) + 1
-            points(point, direction) = line(direction) % first + length * (cell(direction) - 1 + 0.5_dp * (station_place(station) + 1.0_dp))
+            points(point, direction) = line(direction) % point(cell(direction), station_place(station))
             weights(point)           = weights(point) * 0.5_dp * length * station_weight(station)
 
          end do stations

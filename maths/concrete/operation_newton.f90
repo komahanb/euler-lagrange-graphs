@@ -74,7 +74,8 @@ contains
     class(field)     , intent(inout)      :: solution
     class(residual)  , pointer            :: law
     class(field)     , allocatable        :: gradient, increment, trial, objective, remainder
-    real(dp)                              :: change, length, step_size, solution_size, objective_size
+    real(dp)                              :: change, length, step_size, solution_size, objective_size, rounding
+    real(dp)         , allocatable        :: share(:)                                           ! of each member of the basis in the projection error
     integer                               :: num_steps, item
     logical                               :: has_inequality                                     ! among the laws
     logical                               :: is_decisive                                        ! whether the step may be the last
@@ -116,7 +117,9 @@ contains
        ! step below the root of rounding the solution is stationary
        stationary: if (step_size <= sqrt(epsilon(1.0_dp)) * solution_size) then
 
-          solution % outcome % projection_error = abs(problem % projection_error(solution, solution % outcome % rounding))
+          solution % outcome % projection_error = abs(problem % projection_error(solution, rounding, share))
+          solution % outcome % rounding         = rounding
+          solution % outcome % share            = share
           write(error_text, '(es14.5)') solution % outcome % projection_error
           print step_form, ' newton  ', num_steps, solution % outcome % stationarity, error_text, change, length
           print '(a, i0, a)', ' newton   stops at step ', num_steps, ': the solution is stationary to rounding'
@@ -153,6 +156,7 @@ contains
           no_advance: if (length < sqrt(epsilon(1.0_dp))) then
 
              solution % outcome % projection_error = huge(1.0_dp)
+             solution % outcome % share            = [real(dp) ::]
              print step_form, ' newton  ', num_steps, solution % outcome % stationarity, '             -', change, length
              print '(a, i0, a)', ' newton   stops at step ', num_steps, ': no step makes the partial of L fall'
              return
@@ -179,7 +183,9 @@ contains
        ! not its size
        estimation: if (is_decisive) then
 
-          solution % outcome % projection_error = abs(problem % projection_error(solution, solution % outcome % rounding))
+          solution % outcome % projection_error = abs(problem % projection_error(solution, rounding, share))
+          solution % outcome % rounding         = rounding
+          solution % outcome % share            = share
           write(error_text, '(es14.5)') solution % outcome % projection_error
           is_decisive = change <= solution % outcome % projection_error .and. solution % outcome % projection_error <= objective_size
 

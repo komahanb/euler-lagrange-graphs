@@ -43,12 +43,13 @@ module operation_polynomial
 
   type, extends(basis) :: polynomial
 
-     real(dp) :: first      = 0.0_dp    ! where the line starts
-     real(dp) :: last       = 1.0_dp    ! where the line ends
-     integer  :: num_cells  = 1         ! of equal length
-     integer  :: degree     = 1         ! of the functions on each cell
-     integer  :: continuity = 0         ! the derivatives that join from cell to cell; -1 for none
-     logical  :: is_locked  = .false.   ! whether the basis enriches nothing
+     real(dp)              :: first      = 0.0_dp    ! where the line starts
+     real(dp)              :: last       = 1.0_dp    ! where the line ends
+     integer               :: num_cells  = 1         ! of equal length, where no corner is given
+     integer               :: degree     = 1         ! of the functions on each cell
+     integer               :: continuity = 0         ! the derivatives that join from cell to cell; -1 for none
+     logical               :: is_locked  = .false.   ! whether the basis enriches nothing
+     real(dp), allocatable :: corner(:)              ! the ends of the cells, in order, where their lengths differ
 
    contains
 
@@ -57,6 +58,9 @@ module operation_polynomial
      procedure          :: number_of_basis_functions
      procedure          :: first_function   ! the first function of a cell
      procedure          :: cell             ! the cell that contains a point
+     procedure          :: point            ! of a cell, from its place between -1 and 1
+     procedure          :: length           ! of a cell
+     procedure          :: has_cells_of     ! whether the cells are those of another
      procedure          :: nodes            ! where each function is one
      procedure          :: derivative       ! a derivative of the functions of a cell
      procedure, private :: cell_nodes
@@ -101,10 +105,59 @@ contains
     class(polynomial), intent(in) :: this
     real(dp)         , intent(in) :: place
 
-    cell = int((place - this % first) / (this % last - this % first) * this % num_cells) + 1
+    if (allocated(this % corner))       cell = count(this % corner <= place)
+    if (.not. allocated(this % corner)) cell = int((place - this % first) / (this % last - this % first) * this % num_cells) + 1
+
     cell = min(max(cell, 1), this % num_cells)
 
   end function cell
+
+  !=====================================================================!
+  ! The length of a cell.
+  !=====================================================================!
+
+  pure function length(this, cell)
+
+    class(polynomial), intent(in) :: this
+    integer          , intent(in) :: cell
+    real(dp)                      :: length
+
+    if (allocated(this % corner))       length = this % corner(cell + 1) - this % corner(cell)
+    if (.not. allocated(this % corner)) length = (this % last - this % first) / this % num_cells
+
+  end function length
+
+  !=====================================================================!
+  ! The point of a cell, on the line, whose place in the cell is given
+  ! from -1 to 1.
+  !=====================================================================!
+
+  elemental pure function point(this, cell, place)
+
+    class(polynomial), intent(in) :: this
+    integer          , intent(in) :: cell
+    real(dp)         , intent(in) :: place
+    real(dp)                      :: point
+
+    if (allocated(this % corner))       point = this % corner(cell) + this % length(cell) * 0.5_dp * (place + 1.0_dp)
+    if (.not. allocated(this % corner)) point = this % first + this % length(cell) * (cell - 1 + 0.5_dp * (place + 1.0_dp))
+
+  end function point
+
+  !=====================================================================!
+  ! Whether the cells of this line are those of another.
+  !=====================================================================!
+
+  elemental pure function has_cells_of(this, other)
+
+    class(polynomial), intent(in) :: this, other
+    logical                       :: has_cells_of
+
+    has_cells_of = this % num_cells == other % num_cells .and. (allocated(this % corner) .eqv. allocated(other % corner))
+
+    if (has_cells_of .and. allocated(this % corner)) has_cells_of = all(this % corner == other % corner)
+
+  end function has_cells_of
 
   !=====================================================================!
   ! The nodes of the functions of a cell, on the line from -1 to 1.
@@ -128,17 +181,14 @@ contains
 
     class(polynomial), intent(in) :: this
     real(dp)                      :: nodes(this % number_of_basis_functions())
-    real(dp)                      :: length
     integer                       :: element, item
 
     if (this % continuity > 0) error stop 'nodes: the numbers of a smoother basis are not all values at nodes'
 
-    length = (this % last - this % first) / this % num_cells
-
     cells: do element = 1, this % num_cells
 
        item = this % first_function(element)
-       nodes(item:item + this % degree) = this % first + length * (element - 1 + 0.5_dp * (this % cell_nodes() + 1.0_dp))
+       nodes(item:item + this % degree) = this % point(element, this % cell_nodes())
 
     end do cells
 
@@ -209,9 +259,11 @@ contains
 
     end if smooth_basis
 
-    length = (this % last - this % first) / this % num_cells
-    place  = 2.0_dp * ((points - this % first) / length - (cell - 1)) - 1.0_dp
+    length = this % length(cell)
     node   = this % cell_nodes()
+
+    if (allocated(this % corner))       place = 2.0_dp * (points - this % corner(cell)) / length - 1.0_dp
+    if (.not. allocated(this % corner)) place = 2.0_dp * ((points - this % first) / length - (cell - 1)) - 1.0_dp
 
     functions: do column = 1, size(node)
 
@@ -328,23 +380,52 @@ contains
   end subroutine legendre
 
   !=====================================================================!
-  ! Enriches the polynomial family in order. Its cells have one degree,
-  ! so where the goal error shows that the basis leaves anything out,
-  ! the degree of all the cells is raised by one; the shares of the
-  ! cells are not read, since no cell is enriched alone. A locked basis
-  ! enriches nothing.
+  ! Enriches the polynomial family where the basis leaves something out.
+  ! The support of the error is the cells whose share exceeds an equal
+  ! share. The family enriches there alone, each of those cells halved,
+  ! or everywhere, the degree raised by one: of the two, the one that
+  ! adds fewer functions. So an error at one place, as that of a kink,
+  ! is enriched at that place, and one that is spread over the line is
+  ! enriched in order. Shares that are not known are of every cell. A
+  ! locked basis enriches nothing.
   !=====================================================================!
 
-  impure function polynomial_enrich(this, solution, gradient, goal_error) result(enriched)
+  impure function polynomial_enrich(this, share) result(enriched)
 
     class(polynomial), intent(inout) :: this
-    class(field)     , intent(in)    :: solution, gradient
-    real(dp)         , intent(in)    :: goal_error
+    real(dp)         , intent(in)    :: share(:)
     logical                          :: enriched
+    logical                          :: in_support(this % num_cells)
+    real(dp)         , allocatable   :: corner(:)
+    integer                          :: element
 
-    enriched = goal_error > 0.0_dp .and. .not. this % is_locked
+    enriched = .not. this % is_locked
 
-    if (enriched) this % degree = this % degree + 1
+    if (.not. enriched) return
+
+    in_support = .true.
+
+    if (size(share) == this % num_cells) in_support = share * this % num_cells > sum(share)
+
+    everywhere: if (count(in_support) * (this % degree - this % continuity) >= this % num_cells) then
+
+       this % degree = this % degree + 1
+       return
+
+    end if everywhere
+
+    allocate(corner(0))
+
+    halves: do element = 1, this % num_cells
+
+       corner = [corner, this % point(element, -1.0_dp)]
+
+       if (in_support(element)) corner = [corner, this % point(element, 0.0_dp)]
+
+    end do halves
+
+    this % corner    = [corner, this % last]
+    this % num_cells = size(this % corner) - 1
 
   end function polynomial_enrich
 

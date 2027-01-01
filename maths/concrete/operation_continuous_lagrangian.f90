@@ -14,7 +14,7 @@ module operation_continuous_lagrangian
   use graph_incidence           , only : incidence_graph, GRAPH_SIDE_A
   use graph_structure           , only : structure
   use operation_expression      , only : CONSTANT
-  use operation_polynomial      , only : polynomial, quadrature
+  use operation_polynomial      , only : polynomial
   use operation_sparse          , only : sparse
   use operation_continuous_field, only : continuous_field, continuous_residual
 
@@ -205,19 +205,20 @@ contains
   ! adds, since the objective is known no better than that.
   !=====================================================================!
 
-  impure function continuous_projection_error(this, solution, rounding) result(projection_error)
+  impure function continuous_projection_error(this, solution, rounding, share) result(projection_error)
 
-    class(continuous_lagrangian), intent(in)            :: this
-    class(field)                , intent(in)            :: solution
-    real(dp)                    , intent(out), optional :: rounding
-    real(dp)                                            :: projection_error
-    type(continuous_field)                              :: whole
-    type(continuous_field)      , allocatable           :: finer
-    type(sparse)                                        :: matrix
-    real(dp)                    , allocatable           :: partial(:)
-    real(dp)                                            :: value, change(0:1), term_rounding(0:1)
-    integer                                             :: raised, item, range(2)
-    logical                                             :: singular
+    class(continuous_lagrangian), intent(in)                         :: this
+    class(field)                , intent(in)                         :: solution
+    real(dp)                    , intent(out), optional              :: rounding
+    real(dp)                    , intent(out), allocatable, optional :: share(:)
+    real(dp)                                                         :: projection_error
+    type(continuous_field)                                           :: whole
+    type(continuous_field)      , allocatable                        :: finer
+    type(sparse)                                                     :: matrix
+    real(dp)                    , allocatable                        :: partial(:), step(:)
+    real(dp)                                                         :: value, change(0:1), term_rounding(0:1)
+    integer                                                          :: raised, item, range(2)
+    logical                                                          :: singular
 
     change        = 0.0_dp
     term_rounding = 0.0_dp
@@ -256,7 +257,8 @@ contains
 
           if (singular) error stop 'continuous_projection_error: the second partials of L are singular'
 
-          change(raised) = -0.5_dp * dot_product(partial, matrix % solve(partial))
+          step           = matrix % solve(partial)
+          change(raised) = -0.5_dp * dot_product(partial, step)
 
        end do bases
 
@@ -267,6 +269,69 @@ contains
     if (abs(projection_error) < maxval(term_rounding)) projection_error = maxval(term_rounding)
 
     if (present(rounding)) rounding = maxval(term_rounding)
+    if (present(share))    call divide(share)
+
+  contains
+
+    !===================================================================!
+    ! Divides the change that the step makes on the basis of one degree
+    ! more among the cells of the basis, along each coordinate that has
+    ! its cells. Each number has its part of the change, in the cell of
+    ! its function; a function of two cells has half in each.
+    !===================================================================!
+
+    impure subroutine divide(share)
+
+      real(dp), intent(out), allocatable :: share(:)
+      integer                            :: item, direction, number, stride, place, cell, range(2)
+
+      select type (basis => this % manifold % basis)
+      class is (polynomial)
+
+         allocate(share(basis % num_cells), source = 0.0_dp)
+
+         fields: do item = 1, size(finer % portion)
+
+            range  = finer % number_range(item)
+            stride = 1
+
+            axes: do direction = 1, size(finer % portion(item) % line)
+
+               associate (line => finer % portion(item) % line(direction))
+
+                 own_cells: if (line % has_cells_of(basis)) then
+
+                    numbers: do number = range(1), range(2)
+
+                       place = mod((number - range(1)) / stride, int(line % number_of_basis_functions()))
+                       cell  = min(place / (line % degree - line % continuity) + 1, line % num_cells)
+
+                       ! The function before the first of the cell's own
+                       ! ones is that of the cell before it too
+                       two_cells: if (cell > 1 .and. mod(place, line % degree - line % continuity) <= line % continuity) then
+                          share(cell - 1:cell) = share(cell - 1:cell) + 0.5_dp * partial(number) * step(number)
+                       else
+                          share(cell) = share(cell) + partial(number) * step(number)
+                       end if two_cells
+
+                    end do numbers
+
+                 end if own_cells
+
+                 stride = stride * int(line % number_of_basis_functions())
+
+               end associate
+
+            end do axes
+         end do fields
+
+         share = abs(share)
+
+      class default
+         allocate(share(0))
+      end select
+
+    end subroutine divide
 
   end function continuous_projection_error
 

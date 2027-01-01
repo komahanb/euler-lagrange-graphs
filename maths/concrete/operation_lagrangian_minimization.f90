@@ -123,6 +123,7 @@ contains
        ! the minimizer does not read is zero, and enriches nothing
        solution % outcome % projection_error = 0.0_dp
        solution % outcome % rounding         = 0.0_dp
+       solution % outcome % share            = [real(dp) ::]
 
        call basis_minimizer % minimize(this, solution)
        deallocate(basis_minimizer, solution % share)
@@ -144,7 +145,7 @@ contains
 
        end if former
 
-       if (.not. this % manifold % enrich(solution, this % partial(solution), solution % outcome % projection_error)) exit enrichments
+       if (.not. this % manifold % enrich(solution)) exit enrichments
 
        ! The fields of the Lagrangian on the enriched basis take the
        ! values of the solution, and the solution takes their basis

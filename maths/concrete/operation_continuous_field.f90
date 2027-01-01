@@ -621,10 +621,10 @@ contains
   !=====================================================================!
   ! Gives the fields of the solution the numbers that they have in
   ! this field. They are matched by name. On the same basis the numbers
-  ! are the same. On a basis of the same cells and of a higher degree
-  ! they are the numbers that have the same values, along each
-  ! coordinate in turn: all cells are equal, so those of the first cell
-  ! tell the others. On points, add restricts this field first.
+  ! are the same. On an enriched one, whose cells are in those of this
+  ! field and whose degree is no lower, they are the numbers that have
+  ! the same values, along each coordinate in turn, cell after cell. On
+  ! points, add restricts this field first.
   !=====================================================================!
 
   impure subroutine continuous_provide_values(this, solution)
@@ -634,9 +634,9 @@ contains
     character(len=NAME_LENGTH), allocatable   :: names(:)
     type(polynomial)                          :: coarse, fine
     type(sparse)                              :: values
-    real(dp)                  , allocatable   :: place(:), weight(:), transfer(:,:)
+    real(dp)                  , allocatable   :: station(:), place(:), weight(:), transfer(:,:)
     real(dp)                  , allocatable   :: field_numbers(:), given_numbers(:,:,:), finer_numbers(:,:,:)
-    integer                                   :: item, member, direction, point, cell, stride, range(2), solution_range(2)
+    integer                                   :: item, member, direction, point, cell, parent, function, stride, range(2), solution_range(2)
     logical                                   :: singular
 
     select type (solution)
@@ -660,36 +660,14 @@ contains
              coarse = this % portion(item) % line(direction)
              fine   = solution % portion(member) % line(direction)
 
-             if (coarse % num_cells /= fine % num_cells .or. coarse % continuity /= fine % continuity .or. coarse % degree > fine % degree) &
-                  & error stop 'continuous_provide_values: only a solution on the same cells and a degree no lower is written yet'
+             if (coarse % continuity /= fine % continuity .or. coarse % degree > fine % degree) &
+                  & error stop 'continuous_provide_values: only a solution of the same continuity and a degree no lower is written yet'
 
-             same_basis: if (coarse % degree < fine % degree) then
+             other_basis: if (coarse % degree < fine % degree .or. .not. coarse % has_cells_of(fine)) then
 
-                place  = [(0.0_dp, point = 0, fine % degree)]
-                weight = place
-                call quadrature(place, weight)
-
-                place    = fine % first + 0.5_dp * (place + 1.0_dp) * (fine % last - fine % first) / fine % num_cells
-                transfer = fine % derivative(1, place, 0)
-
-                call values % reserve(size(place, kind = int64), size(place, kind = int64), size(transfer, kind = int64))
-
-                value_columns: do cell = 1, size(transfer, 2)
-                   value_rows: do point = 1, size(transfer, 1)
-                      call values % add(int(point, int64), int(cell, int64), transfer(point, cell))
-                   end do value_rows
-                end do value_columns
-
-                call values % complete()
-                call values % factor(singular)
-
-                if (singular) error stop 'continuous_provide_values: the points do not tell the functions of a cell apart'
-
-                transfer = coarse % derivative(1, place, 0)
-
-                functions: do point = 1, size(transfer, 2)
-                   transfer(:, point) = values % solve(transfer(:, point))
-                end do functions
+                station = [(0.0_dp, point = 0, fine % degree)]
+                weight  = station
+                call quadrature(station, weight)
 
                 given_numbers = reshape(field_numbers, [stride, int(coarse % number_of_basis_functions()), &
                      &                                 size(field_numbers) / stride / int(coarse % number_of_basis_functions())])
@@ -699,16 +677,45 @@ contains
                 allocate(finer_numbers(stride, fine % number_of_basis_functions(), size(given_numbers, 3)))
 
                 cells: do cell = 1, fine % num_cells
+
+                   ! The cell of this field that the cell is in
+                   place  = fine % point(cell, station)
+                   parent = coarse % cell(fine % point(cell, 0.0_dp))
+
+                   if (coarse % cell(place(1)) /= parent .or. coarse % cell(place(size(place))) /= parent) &
+                        & error stop 'continuous_provide_values: a cell of the solution is in two of the field'
+
+                   transfer = fine % derivative(cell, place, 0)
+
+                   call values % reserve(size(place, kind = int64), size(place, kind = int64), size(transfer, kind = int64))
+
+                   value_columns: do function = 1, size(transfer, 2)
+                      value_rows: do point = 1, size(transfer, 1)
+                         call values % add(int(point, int64), int(function, int64), transfer(point, function))
+                      end do value_rows
+                   end do value_columns
+
+                   call values % complete()
+                   call values % factor(singular)
+
+                   if (singular) error stop 'continuous_provide_values: the points do not tell the functions of a cell apart'
+
+                   transfer = coarse % derivative(parent, place, 0)
+
+                   functions: do function = 1, size(transfer, 2)
+                      transfer(:, function) = values % solve(transfer(:, function))
+                   end do functions
+
                    other_axes: do point = 1, size(given_numbers, 3)
                       finer_numbers(:, fine % first_function(cell):fine % first_function(cell) + fine % degree, point) = &
-                           & matmul(given_numbers(:, coarse % first_function(cell):coarse % first_function(cell) + coarse % degree, point), &
+                           & matmul(given_numbers(:, coarse % first_function(parent):coarse % first_function(parent) + coarse % degree, point), &
                            &        transpose(transfer))
                    end do other_axes
                 end do cells
 
                 field_numbers = reshape(finer_numbers, [size(finer_numbers)])
 
-             end if same_basis
+             end if other_basis
 
              stride = stride * int(fine % number_of_basis_functions())
 

@@ -893,21 +893,23 @@ contains
   ! over the three blocks alike, measured in the second partials of L.
   ! It is the discretization error in the objective. It is never below
   ! the rounding of the terms that the Lagrangian adds, which is
-  ! returned when it is asked for.
+  ! returned when it is asked for, as is the share of each member of the
+  ! basis in the error.
   !=====================================================================!
 
-  recursive impure function lagrangian_projection_error(this, solution, rounding) result(projection_error)
+  recursive impure function lagrangian_projection_error(this, solution, rounding, share) result(projection_error)
 
-    class(lagrangian), intent(in)            :: this
-    class(field)     , intent(in)            :: solution
-    real(dp)         , intent(out), optional :: rounding
-    real(dp)                                 :: projection_error
-    class(lagrangian), allocatable           :: problem
+    class(lagrangian), intent(in)                         :: this
+    class(field)     , intent(in)                         :: solution
+    real(dp)         , intent(out), optional              :: rounding
+    real(dp)         , allocatable, intent(out), optional :: share(:)
+    real(dp)                                              :: projection_error
+    class(lagrangian), allocatable                        :: problem
 
     if (.not. allocated(this % manifold % origin)) error stop 'lagrangian_projection_error: that of a Lagrangian on a manifold that is not the points of another is its own'
 
     problem          = this % prolongation(this % manifold % origin)
-    projection_error = problem % projection_error(solution % prolongation(problem % manifold), rounding)
+    projection_error = problem % projection_error(solution % prolongation(problem % manifold), rounding, share)
 
   end function lagrangian_projection_error
 
