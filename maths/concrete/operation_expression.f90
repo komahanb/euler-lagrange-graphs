@@ -73,14 +73,17 @@ module operation_expression
      procedure :: combine         ! this and other, by an operator
      procedure :: transform       ! this, by any operation
      procedure :: raise           ! this, to a number
+     procedure :: replace         ! a coordinate, by an expression
 
      ! Calculus
-     procedure          :: differentiate   ! along a coordinate, or in a variable
-     procedure          :: variables       ! the nodes of its variables
-     procedure, private :: reads           ! whether the root reads each node
-     procedure          :: leaf_name       ! of the field of a variable, or of a coordinate
-     procedure          :: orders          ! the orders of a variable, along coordinates
-     procedure          :: evaluate        ! value, gradient and hessian at points
+     procedure          :: differentiate      ! along a coordinate, or in a variable
+     procedure          :: variables          ! the nodes of its variables
+     procedure          :: reads_coordinate   ! whether one of them is the coordinate named
+     procedure, private :: reads              ! whether the root reads each node
+     procedure          :: leaf_name          ! of the field of a variable, or of a coordinate
+     procedure          :: orders             ! the orders of a variable, along coordinates
+     procedure          :: evaluate           ! value, gradient and hessian at points
+     procedure, private :: append_nodes       ! those of another expression
      procedure, private :: append_slope
      procedure, private :: append_operator
 
@@ -233,16 +236,85 @@ contains
     integer          , intent(in)    :: operation
     class(expression), intent(in)    :: other
     integer                          :: place(other % num_nodes)
-    integer                          :: item, left, right, first
+    integer                          :: first
 
     if (operation == SUM .and. other % root == 0) return
 
     first = this % root
+    call this % append_nodes(other, place)
+
+    operands: if (operation == SUM .and. first == 0) then
+       this % root = place(other % root)
+    else
+       call this % append_operator(operation, first, place(other % root), this % root)
+    end if operands
+
+  end subroutine combine
+
+  !=====================================================================!
+  ! Replaces a coordinate by another expression, wherever this one reads
+  ! it. A field that has the coordinate as an argument is refused, since
+  ! its values there are not known by a formula.
+  !=====================================================================!
+
+  pure subroutine replace(this, name, other)
+
+    class(expression), intent(inout) :: this
+    character(len=*) , intent(in)    :: name
+    class(expression), intent(in)    :: other
+    type(expression)                 :: replaced
+    integer                          :: place(this % num_nodes)
+    integer                          :: item
+
+    variables: do item = 1, this % num_nodes
+
+       if (this % node(1, item) /= FIELD) cycle variables
+       if (has_argument(this % name(this % node(2, item)), name)) error stop 'replace: that of an argument of a field is not written yet'
+
+    end do variables
+
+    allocate(replaced % node, source = other % node)
+    allocate(replaced % number, source = other % number)
+
+    if (allocated(other % name)) replaced % name = other % name
+
+    replaced % num_nodes = other % num_nodes
+    replaced % root      = other % root
+    call replaced % append_nodes(this, place, name)
+    this % num_nodes = replaced % num_nodes
+    this % root      = place(this % root)
+    call move_alloc(replaced % node, this % node)
+    call move_alloc(replaced % number, this % number)
+    call move_alloc(replaced % name, this % name)
+
+  end subroutine replace
+
+  !=====================================================================!
+  ! Appends the nodes of another expression, and returns the place of
+  ! each. When name is given, the coordinate of that name is the root of
+  ! this expression.
+  !=====================================================================!
+
+  pure subroutine append_nodes(this, other, place, name)
+
+    class(expression), intent(inout)        :: this
+    class(expression), intent(in)           :: other
+    integer          , intent(inout)        :: place(:)
+    character(len=*) , intent(in), optional :: name
+    integer                                 :: item, left, right
 
     nodes: do item = 1, other % num_nodes
 
        left  = other % node(2, item)
        right = other % node(3, item)
+
+       given_coordinate: if (present(name) .and. other % node(1, item) == COORDINATE) then
+
+          place(item) = this % root
+
+          if (other % name(left) == name) cycle nodes
+
+       end if given_coordinate
 
        names: if (any(other % node(1, item) == [COORDINATE, FIELD])) then
           call this % append_name(other % name(other % node(2, item)), left)
@@ -260,13 +332,7 @@ contains
 
     end do nodes
 
-    operands: if (operation == SUM .and. first == 0) then
-       this % root = place(other % root)
-    else
-       call this % append_operator(operation, first, place(other % root), this % root)
-    end if operands
-
-  end subroutine combine
+  end subroutine append_nodes
 
   !=====================================================================!
   ! Transforms this expression by an operation: a function of it, or an
@@ -580,6 +646,23 @@ contains
     end associate
 
   end function variables
+
+  !=====================================================================!
+  ! Whether this expression reads a coordinate, by its name.
+  !=====================================================================!
+
+  pure function reads_coordinate(this, name) result(reads)
+
+    class(expression), intent(in) :: this
+    character(len=*) , intent(in) :: name
+    logical                       :: reads
+    integer                       :: item
+
+    associate (variable => this % variables())
+      reads = any([(this % node(1, variable(item)) == COORDINATE .and. this % leaf_name(variable(item)) == name, item = 1, size(variable))])
+    end associate
+
+  end function reads_coordinate
 
   !=====================================================================!
   ! Whether the root reads each node. A derivative that was simplified

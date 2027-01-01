@@ -1,6 +1,8 @@
 #!/bin/bash
-# Compiles the contract, folder by folder, and runs its tests. The
-# folders are enforced by what each file is given to read:
+# Compiles the contract, folder by folder, decides the axioms of the
+# manifold, and runs its tests. Nothing that names a manifold is
+# compiled for use when an axiom is false. The folders are enforced by
+# what each file is given to read:
 #
 #   maths/abstract     reads maths/abstract alone
 #   maths/concrete     reads maths/abstract, and the concretions that
@@ -28,8 +30,20 @@ compile() {
     $compiler $given -J "$build/$file" -c "$here/$folder/$file.f90" -o "$build/$file.o"
 }
 
+# The errors of the axioms of the manifold, as the type reads them. The
+# bodies that compute them are compiled as if they were zero; then the
+# type is compiled again with what was computed, and is refused when one
+# is not zero
+mkdir -p "$build/maths/abstract" "$build/proved"
+cat > "$build/maths/abstract/manifold_axioms.f90" << 'ASSUMED'
+module manifold_axioms
+  implicit none
+  integer, parameter :: axiom_error(9) = 0
+end module manifold_axioms
+ASSUMED
+$compiler -J "$build/maths/abstract" -c "$build/maths/abstract/manifold_axioms.f90" -o "$build/manifold_axioms.o"
+
 # The abstractions of mathematics, in dependency order
-mkdir -p "$build/maths/abstract"
 for file in graph_incidence operation_cost operation_memory operation_field \
             operation_matrix operation_hardware operation_lagrangian \
             operation_network operation_field_arithmetic operation_field_functions operation_linear_solver; do
@@ -107,6 +121,18 @@ check() {
     done
     [ "$failures" -eq 0 ]
 }
+
+# The axioms, decided by the bodies above. The type is then compiled
+# again with the errors that they gave, and the programs read that one
+program maths/concrete axioms
+"$build/programs/axioms/axioms" "$build/proved/manifold_axioms.f90" | sed -E '/^ (newton|linear)  /d' \
+    || { echo " FALSE : an axiom that the bodies do not decide"; exit 1; }
+$compiler -J "$build/proved" -c "$build/proved/manifold_axioms.f90" -o "$build/manifold_axioms.o"
+$compiler -I"$build/proved" -I"$build/maths/abstract" -J "$build/proved" -c "$here/maths/abstract/operation_field.f90" -o "$build/operation_field.o" \
+    || { echo " FALSE : there is no manifold, since an axiom above is not true"; exit 1; }
+mv "$build"/proved/*.mod "$build/maths/abstract"
+echo " PASS : the axioms of the manifold are true"
+
 program physics/concrete front_end
 echo " PASS : the front end links"
 check physics/concrete decay forced_oscillator pais_uhlenbeck mass_on_circle van_der_pol van_der_pol_pendulum \

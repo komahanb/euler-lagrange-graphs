@@ -16,7 +16,7 @@ program decay
   use iso_fortran_env           , only : dp => real64
   use operation_field           , only : field, manifold
   use operation_continuous_field, only : continuous_manifold
-  use operation_field_functions , only : integral, sine => sin, larger => max
+  use operation_field_functions , only : integral, sine => sin, cosine => cos, larger => max
   use operation_polynomial      , only : polynomial
   use operation_lagrangian      , only : lagrangian, assignment(=)
   use operation_newton          , only : newton
@@ -24,9 +24,10 @@ program decay
 
   implicit none
 
-  type(continuous_manifold), target              :: time, design, space
-  class(manifold)          , allocatable, target :: omega, first, points, half, breadth, plate, factor, last, ends, empty, start
-  class(field)             , allocatable         :: instant, u, decay_rate, lambda, nu, kappa, objective, solution, amount, action, guess, length, one, height, support, area
+  real(dp)                 , parameter           :: PI = acos(-1.0_dp)   ! half a turn
+  type(continuous_manifold), target              :: time, design, space, surface
+  class(manifold)          , allocatable, target :: omega, first, points, half, breadth, plate, factor, last, ends, empty, start, turn, circle
+  class(field)             , allocatable         :: instant, u, decay_rate, lambda, nu, kappa, objective, solution, amount, action, guess, length, one, height, support, area, angle
   class(lagrangian)        , allocatable         :: problem, nodal_problem, bounded_problem
   type(newton)                                   :: solver
   integer                                        :: degree, level
@@ -246,6 +247,43 @@ program decay
   measure(1) = ends % inner_product(one, one)
 
   if (abs(measure(1) - 51.0_dp) > 1.0e-12_dp) error stop ' FAIL : the wireframe of a plate'
+
+  ! A circle of the radius 2, a disc and a sphere, by their parameters:
+  ! their length and their areas, and where the cells of the disc meet.
+  ! With 4 cells along the radius and 8 around there are 5 circles, and
+  ! 9 radii
+  turn    = space % slice(space % inequality(-space % coordinate('a')) + space % inequality(space % coordinate('a') - 2.0_dp * PI))
+  half    = space % slice(space % inequality(-space % coordinate('b')) + space % inequality(space % coordinate('b') - PI))
+  breadth = space % slice(space % inequality(-space % coordinate('r')) + space % inequality(space % coordinate('r') - 2.0_dp))
+  allocate(turn % basis, source = polynomial(0.0_dp, 2.0_dp * PI, 8, 1, 0))
+  allocate(half % basis, source = polynomial(0.0_dp, PI, 4, 1, 0))
+  allocate(breadth % basis, source = polynomial(0.0_dp, 2.0_dp, 4, 1, 0))
+  angle  = turn % coordinate('a')
+  action = half % coordinate('b')
+  call surface % add_coordinate('x', -huge(1.0_dp), huge(1.0_dp), polynomial(num_cells = 0))
+  call surface % add_coordinate('y', -huge(1.0_dp), huge(1.0_dp), polynomial(num_cells = 0))
+  circle     = surface % parametrization(2.0_dp * cosine(angle), 2.0_dp * sine(angle))
+  measure(1) = circle % inner_product(one, one) - 4 * PI
+  plate      = breadth * turn
+  length     = plate % coordinate('r')
+  angle      = plate % coordinate('a')
+  circle     = surface % parametrization(length * cosine(angle), length * sine(angle))
+  measure(2) = circle % inner_product(one, one) - 4 * PI
+  ends       = circle % wireframe()
+  measure(3) = ends % inner_product(one, one) - 2 * PI * 5.0_dp - 9 * 2.0_dp
+
+  if (maxval(abs(measure)) > 1.0e-12_dp) error stop ' FAIL : the circle and the disc'
+
+  call surface % add_coordinate('z', -huge(1.0_dp), huge(1.0_dp), polynomial(num_cells = 0))
+  plate      = half * turn
+  angle      = plate % coordinate('a')
+  action     = plate % coordinate('b')
+  circle     = surface % parametrization(2.0_dp * sine(action) * cosine(angle), 2.0_dp * sine(action) * sine(angle), 2.0_dp * cosine(action))
+  measure(1) = circle % inner_product(one, one) - 16 * PI
+  length     = circle % coordinate('z')
+  measure(2) = circle % inner_product(length, length) - 64 * PI / 3
+
+  if (maxval(abs(measure(:2))) > 1.0e-12_dp) error stop ' FAIL : the sphere'
 
   ! The points of omega give its coordinate, and its first instant
   guess      = points % coordinate('t')

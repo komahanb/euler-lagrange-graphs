@@ -1,5 +1,5 @@
 !=====================================================================!
-! The restriction of a continuous field onto a discrete manifold.
+! The restriction of a continuous field onto another manifold.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -18,7 +18,8 @@ contains
   ! family is one at its own point, so on its own points the values are
   ! the numbers. On a smoother basis the numbers of a point are the
   ! value there and its derivatives. An expression has no numbers until
-  ! its fields have, so its restriction keeps the expression.
+  ! its fields have, so its restriction keeps the expression, and so
+  ! does that onto a slice, an end or a portion of its manifold.
   !=====================================================================!
 
   module impure function continuous_restriction(this, omega) result(mapped)
@@ -52,13 +53,16 @@ contains
 
        end if numbers
 
+       call move_alloc(nodal_field, mapped)
+
     class default
 
-       error stop 'continuous_restriction: that onto a continuous manifold is not written yet'
+       if (allocated(this % numbers)) error stop 'continuous_restriction: that of a solution onto a continuous manifold is not written yet'
+
+       allocate(mapped, source = this)
+       mapped % manifold => omega
 
     end select
-
-    call move_alloc(nodal_field, mapped)
 
   end function continuous_restriction
 

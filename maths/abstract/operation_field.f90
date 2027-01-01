@@ -47,12 +47,54 @@
 ! before they read the right side, so the result is wrong. omega =
 ! omega * line is the same case. tools/check_format.py refuses both.
 !
-! Four errors tell whether a manifold and its basis can be trusted. Each
-! is one call on any kind of manifold, written once, and zero to
-! round-off where its property is satisfied. Use them before a result is
-! believed, and again after a mesh, a basis, a scheme or a shape is
-! changed. The tables state what each one checks on the manifolds of an
-! application.
+! The axioms of the manifold say what its procedures are to each other.
+! Each is an error, one call on any kind of manifold, written once from
+! those procedures, and zero where the axiom is true:
+!
+!  axiom                  what is the same                 ties
+!  ---------------------- -------------------------------- ------------
+!  inverse_error          R P = I                          restriction,
+!                                                          prolongation
+!  adjoint_error          R^T M_h = M P                    the two and
+!                                                          the inner
+!                                                          product
+!  unit_error             a point counts one, and a law    inner
+!                         is zero on its own slice         product,
+!                                                          residual
+!  closure_error          < du/dx, 1 > = < u, n_x >        derivative,
+!                                                          boundary,
+!                                                          normal
+!  sum_error              A + (-B) is A less B, and        sum,
+!                         A + (-A) is empty                negative
+!  product_error          < f g, 1 > on A * B is that of   product,
+!                         f on A times that of g on B,     quotient
+!                         and (A * B) / B is A
+!  slice_error            the part of A where g <= 0 ends  slice,
+!                         where A does, and where g = 0    inequality
+!  parametrization_error  A at the places that cover it    parametriza-
+!                         is A                             tion
+!  structure_error        the faces of the pieces, each    structure,
+!                         with its role, add up to the     wireframe
+!                         boundary.
+!
+! They are part of the type. Before this module is compiled for use, the
+! bodies of maths/concrete compute each axiom at points that are
+! unisolvent for it (maths/concrete/axioms.f90), and give the errors to
+! the module manifold_axioms, as integers. The integers of a manifold
+! have a kind only where all of them are zero. So when an axiom is
+! false, or a procedure that it reads is removed or has no body, there
+! is no manifold, and nothing that names one is compiled.
+!
+! They leave no choice for the integral: a point counts one, the closure
+! gives a line from its two ends, the product gives the rest, and the
+! sum and the parametrization join and place it. A procedure that no
+! axiom reads is a composition of others, or an axiom is missing.
+!
+! Four errors tell whether a manifold and its basis can be trusted in an
+! application, projection_error and the first three above. Use them
+! before a result is believed, and again after a mesh, a basis, a scheme
+! or a shape is changed. The tables state what each one checks on the
+! manifolds of an application.
 !
 ! inverse_error(nodal_field): restriction undoes prolongation, R P = I.
 ! A field given by its values gives the same values back.
@@ -129,7 +171,9 @@
 !
 ! closure_error(whole_field, x): the manifold is closed by its
 ! boundary. The integral of a derivative is that of the values on the
-! boundary, < du/dx, 1 > = < u, n_x >, which is Gauss's theorem.
+! boundary, < du/dx, 1 > = < u, n_x >, which is Gauss's theorem. Each
+! face has its orientation, which tells where the manifold ends from
+! where it starts, so the normal does not tell it again.
 !
 !  manifold      zero when                  a larger value shows
 !  ------------- -------------------------- --------------------------
@@ -169,8 +213,9 @@
 module operation_field
 
   use iso_fortran_env, only : dp => real64, int64
-  use graph_incidence, only : incidence_graph, GRAPH_SIDE_A
+  use graph_incidence, only : incidence_graph, GRAPH_SIDE_A, GRAPH_SIDE_B
   use operation_cost , only : cost
+  use manifold_axioms, only : axiom_error
 
   implicit none
 
@@ -311,11 +356,14 @@ module operation_field
 
   type, abstract :: manifold
 
-     class(basis)   , allocatable :: basis             ! a family, or nodal on the discrete manifold
-     class(residual), allocatable :: laws              ! that its points satisfy, in order
-     class(manifold), allocatable :: joined            ! the next portion of a sum
-     class(manifold), allocatable :: omega             ! the manifold that its points are on, in the positive orientation
-     integer                      :: orientation = 1   ! or -1, the opposite, or 0, cancelled
+     class(basis)   , allocatable :: basis    ! a family, or nodal on the discrete manifold
+     class(residual), allocatable :: laws     ! that its points satisfy, in order
+     class(manifold), allocatable :: joined   ! the next portion of a sum
+     class(manifold), allocatable :: omega    ! the manifold that its points are on, in the positive orientation
+
+     ! There is a manifold only where its axioms are true: an integer
+     ! has no kind -1
+     integer(kind = merge(kind(1), -1, all(axiom_error == 0))) :: orientation = 1   ! or -1, the opposite, or 0, empty or cancelled
 
    contains
 
@@ -331,21 +379,31 @@ module operation_field
      procedure                          :: inequality => manifold_inequality   ! the law that it is at most zero here
 
      ! The portions of the manifold
-     procedure                                      :: slice    => manifold_slice      ! the points that satisfy an equation
-     procedure                                      :: boundary => manifold_boundary   ! where the manifold ends
-     procedure(parametrization_interface), deferred :: parametrization                 ! the points at given coordinates
-     procedure(portion_interface)        , deferred :: wireframe                       ! where its pieces end and meet
-     procedure(structure_interface)      , deferred :: structure                       ! which pieces meet where
+     procedure :: slice           => manifold_slice             ! the points that satisfy an equation
+     procedure :: boundary        => manifold_boundary          ! where the manifold ends
+     procedure :: parametrization => manifold_parametrization   ! the points at given coordinates
+     procedure :: wireframe       => manifold_wireframe         ! where its pieces end and meet
+     procedure :: structure       => manifold_structure         ! which pieces meet where
 
      ! The manifolds made of others
-     procedure                  :: sum      => manifold_sum
-     procedure                  :: negative => manifold_negative   ! the opposite orientation
-     procedure                  :: product  => manifold_product
-     procedure                  :: quotient => manifold_quotient
-     procedure, non_overridable :: inverse_error
-     procedure, non_overridable :: adjoint_error
-     procedure                  :: projection_error
-     procedure, non_overridable :: closure_error
+     procedure :: sum      => manifold_sum
+     procedure :: negative => manifold_negative   ! the opposite orientation
+     procedure :: product  => manifold_product
+     procedure :: quotient => manifold_quotient
+
+     ! The axioms, zero where the procedures above are true together
+     procedure, non_overridable :: inverse_error           ! R P = I
+     procedure, non_overridable :: adjoint_error           ! R^T M_h = M P
+     procedure, non_overridable :: unit_error              ! a point counts one, and a law is zero on its slice
+     procedure, non_overridable :: closure_error           ! a derivative over it, and the values on its boundary
+     procedure, non_overridable :: sum_error               ! sum and negative
+     procedure, non_overridable :: product_error           ! product and quotient
+     procedure, non_overridable :: slice_error             ! slice and inequality
+     procedure, non_overridable :: parametrization_error   ! parametrization and coordinates
+     procedure, non_overridable :: structure_error         ! structure and wireframe
+
+     ! What its basis leaves out of a field, which need not be zero
+     procedure :: projection_error
 
      ! The operators on manifolds
      generic :: operator(+)  => sum
@@ -587,67 +645,6 @@ module operation_field
        integer(int64)             :: number_of_basis_functions
 
      end function number_of_basis_functions_interface
-
-     !----------------------------------------------------------------!
-     ! Interface for the points of this manifold at given coordinates.
-     ! There is one field for each coordinate of this manifold, in their
-     ! order. All are fields of one other manifold, whose coordinates
-     ! are the parameters: plane % parametrization(r cos(a), r sin(a))
-     ! is a circle, whose parameter is the angle a. The points take the
-     ! orientation of the parameters, so a mirror image has the opposite
-     ! one, and joins what it mirrors by -. Two parts of the parameters
-     ! may have the same points, as the two ends of the circle do; they
-     ! are added as two manifolds are.
-     !----------------------------------------------------------------!
-
-     impure function parametrization_interface(this, first, second, third, fourth) result(points)
-
-       import :: manifold, field
-
-       class(manifold), intent(in)           :: this
-       class(field)   , intent(in)           :: first
-       class(field)   , intent(in), optional :: second, third, fourth
-       class(manifold), allocatable          :: points
-
-     end function parametrization_interface
-
-     !----------------------------------------------------------------!
-     ! Interface for the boundary or the wireframe of the manifold, of
-     ! one dimension less. The boundary has no boundary of its own. The
-     ! wireframe has each of its parts once, however many pieces meet
-     ! there. Followed by the orientation of the boundary, the outward
-     ! normal gives that of the manifold.
-     !----------------------------------------------------------------!
-
-     impure function portion_interface(this) result(portion)
-
-       import :: manifold
-
-       class(manifold), intent(in)  :: this
-       class(manifold), allocatable :: portion
-
-     end function portion_interface
-
-     !----------------------------------------------------------------!
-     ! Interface for the structure of the pieces of the manifold, side
-     ! A, and the parts of its wireframe, side B: the faces of cells, or
-     ! the edges of surfaces. Two pieces that meet at a face have
-     ! opposite roles there, so what leaves one enters the other: the
-     ! face leaves its tail, of role +1, and enters its head, of role
-     ! -1. So a line has the role +1 at the point where it ends and -1
-     ! at the point where it starts. A face with one piece alone is on
-     ! the boundary. The mesh of a discrete manifold is a kind of
-     ! incidence graph.
-     !----------------------------------------------------------------!
-
-     impure function structure_interface(this) result(structure)
-
-       import :: manifold, incidence_graph
-
-       class(manifold)       , intent(in)  :: this
-       class(incidence_graph), allocatable :: structure
-
-     end function structure_interface
 
      !----------------------------------------------------------------!
      ! Interface for the law that an equation is zero on this manifold.
@@ -902,19 +899,39 @@ contains
   end function projection_error
 
   !=====================================================================!
+  ! unit_error: a point counts one, and a law is zero on its own slice.
+  ! For this line, equation is zero at one point. There, whole_field
+  ! times equation, plus one, is one. The other axioms are of the same
+  ! number on both sides, which is also so when every number is zero.
+  !=====================================================================!
+
+  impure function unit_error(this, whole_field, equation) result(gap)
+
+    class(manifold), intent(in), target  :: this
+    class(field)   , intent(in)          :: whole_field, equation
+    real(dp)                             :: gap
+    class(manifold), allocatable, target :: point
+    class(field)   , allocatable         :: unit
+
+    point = this % slice(equation)
+    unit  = whole_field * equation + 1.0_dp
+    gap   = abs(amount(point, unit) - 1.0_dp)
+
+  end function unit_error
+
+  !=====================================================================!
   ! closure_error: Gauss's theorem, < du/dx, 1 > = < whole_field, n_x
   ! >. Differentiate whole_field along a coordinate and integrate over
   ! the manifold. Take whole_field on the boundary and integrate it
-  ! times the component of the outward normal along that coordinate.
-  ! You get the same number. The error is the gap between the two
+  ! times the component of the normal along that coordinate, face after
+  ! face. You get the same number. The error is the gap between the two
   ! numbers. It is above round-off when the derivative, the quadrature,
   ! the normal and the boundary do not belong together.
   !
   ! For whole_field = 1 the derivative is zero, so the normals of the
   ! boundary add up to zero. A skin that has no volume behind it is
-  ! checked by that sum alone, skin % inner_product(skin % normal(x),
-  ! one): for any other whole_field on a curved skin the theorem has a
-  ! term in the curvature.
+  ! checked by that sum alone: for any other whole_field on a curved
+  ! skin the theorem has a term in the curvature.
   !
   ! The sum must be zero for every shape, so its derivative by a number
   ! of the shape must be zero too. Check both where components are
@@ -928,16 +945,228 @@ contains
     class(field)   , intent(in)          :: whole_field, coordinate
     real(dp)                             :: gap
     class(manifold), allocatable, target :: ends
-    class(field)   , allocatable         :: slope, one, edge, component
+    class(field)   , allocatable         :: slope
 
-    slope     = whole_field % derivative(coordinate)
-    one       = whole_field ** 0
-    ends      = this % boundary()
-    edge      = whole_field % restriction(ends)
-    component = ends % normal(coordinate)
-    gap       = abs(this % inner_product(slope, one) - ends % inner_product(edge, component))
+    slope = whole_field % derivative(coordinate)
+    ends  = this % boundary()
+    gap   = abs(amount(this, slope) - flux(ends, whole_field, coordinate))
 
   end function closure_error
+
+  !=====================================================================!
+  ! sum_error: the integral over A + (-B) is that over A less that over
+  ! B, for this manifold A and another one B. Where the two are one
+  ! manifold, nothing is left of it: its orientation is 0.
+  !=====================================================================!
+
+  impure function sum_error(this, other, whole_field) result(gap)
+
+    class(manifold), intent(in), target  :: this, other
+    class(field)   , intent(in)          :: whole_field
+    real(dp)                             :: gap
+    class(manifold), allocatable, target :: both, nothing, opposite, own_opposite
+
+    opposite     = -other
+    own_opposite = -this
+    both         = this + opposite
+    nothing      = this + own_opposite
+    gap          = abs(amount(both, whole_field) - amount(this, whole_field) + amount(other, whole_field)) + abs(nothing % orientation)
+
+  end function sum_error
+
+  !=====================================================================!
+  ! product_error: the integral over A * B of the product of a field of
+  ! each is the product of the two integrals, for this manifold A and
+  ! another one B, and the integral over (A * B) / B is that over A.
+  !=====================================================================!
+
+  impure function product_error(this, other, whole_field, other_field) result(gap)
+
+    class(manifold), intent(in), target  :: this, other
+    class(field)   , intent(in)          :: whole_field, other_field
+    real(dp)                             :: gap, total
+    class(manifold), allocatable, target :: both, factor
+    class(field)   , allocatable         :: both_fields
+
+    both        = this * other
+    factor      = both / other
+    both_fields = whole_field * other_field
+    total       = amount(this, whole_field)
+    gap         = abs(amount(both, both_fields) - total * amount(other, other_field)) + abs(amount(factor, whole_field) - total)
+
+  end function product_error
+
+  !=====================================================================!
+  ! slice_error: the part of this manifold where an equation is at most
+  ! zero ends where the manifold does, as far as the equation is at most
+  ! zero there, and where the equation is zero, which is the slice. The
+  ! normal of the slice gives the orientation of that end.
+  !=====================================================================!
+
+  impure function slice_error(this, whole_field, equation) result(gap)
+
+    class(manifold), intent(in), target  :: this
+    class(field)   , intent(in)          :: whole_field, equation
+    real(dp)                             :: gap
+    class(manifold), allocatable, target :: part, ends, other_ends, face
+    class(residual), allocatable         :: law
+
+    allocate(law, source = this % inequality(equation))
+    part       = this % slice(law)
+    ends       = part % boundary()
+    part       = this % boundary()
+    other_ends = part % slice(law)
+    face       = this % slice(equation)
+    gap        = abs(amount(ends, whole_field) - amount(other_ends, whole_field) - flux(face, whole_field, equation))
+
+  end function slice_error
+
+  !=====================================================================!
+  ! parametrization_error: this manifold, at the places given for its
+  ! coordinates, is itself, where the places cover it once. So the
+  ! integral of a field of its coordinates is the same: the field reads
+  ! the places, and the lengths are those of the places.
+  !=====================================================================!
+
+  impure function parametrization_error(this, whole_field, first, second, third, fourth) result(gap)
+
+    class(manifold), intent(in), target   :: this
+    class(field)   , intent(in)           :: whole_field, first
+    class(field)   , intent(in), optional :: second, third, fourth
+    real(dp)                              :: gap
+    class(manifold), allocatable, target  :: points
+
+    points = this % parametrization(first, second, third, fourth)
+    gap    = abs(amount(points, whole_field) - amount(this, whole_field))
+
+  end function parametrization_error
+
+  !=====================================================================!
+  ! structure_error: the boundary of the pieces is the boundary of the
+  ! manifold. The faces of the structure are the pieces of the
+  ! wireframe, portion after portion. The roles of a face, one for each
+  ! piece that meets there, add up to zero inside and to one on the
+  ! boundary. So the portions of the wireframe, each times that sum, add
+  ! up to the boundary. A face that no piece has, or that more than two
+  ! have, or a number of faces that is not that of the wireframe, makes
+  ! the structure that of no manifold.
+  !=====================================================================!
+
+  impure function structure_error(this, whole_field) result(gap)
+
+    class(manifold)       , intent(in), target  :: this
+    class(field)          , intent(in)          :: whole_field
+    real(dp)                                    :: gap, total
+    class(manifold)       , allocatable, target :: lines, ends, alone
+    class(manifold)       , pointer             :: portion
+    class(incidence_graph), allocatable         :: pieces, faces
+    integer(int64)        , allocatable         :: meeting(:)
+    integer(int64)                              :: face, last_face, item
+    integer                                     :: role
+
+    pieces = this % structure()
+    lines  = this % wireframe()
+    ends   = this % boundary()
+    portion => lines
+    total     = 0.0_dp
+    last_face = 0
+    gap       = huge(1.0_dp)
+
+    portions: do
+
+       allocate(alone, source = portion)
+
+       if (allocated(alone % joined)) deallocate(alone % joined)
+
+       faces = alone % structure()
+
+       if (last_face + faces % count(GRAPH_SIDE_A) > pieces % count(GRAPH_SIDE_B)) return
+
+       role = 0
+
+       together: do face = last_face + 1, last_face + faces % count(GRAPH_SIDE_A)
+
+          meeting = pieces % incident(GRAPH_SIDE_B, face)
+
+          if (size(meeting) < 1 .or. size(meeting) > 2) return
+
+          roles: do item = 1, size(meeting)
+             role = role + pieces % incidence_role(GRAPH_SIDE_B, face, meeting(item))
+          end do roles
+       end do together
+
+       last_face = last_face + faces % count(GRAPH_SIDE_A)
+
+       if (role /= 0) total = total + real(role, dp) / faces % count(GRAPH_SIDE_A) * amount(alone, whole_field)
+
+       deallocate(alone)
+
+       if (.not. allocated(portion % joined)) exit portions
+
+       portion => portion % joined
+
+    end do portions
+
+    if (last_face == pieces % count(GRAPH_SIDE_B)) gap = abs(total - amount(ends, whole_field))
+
+  end function structure_error
+
+  !=====================================================================!
+  ! The integral of a field over a manifold, as a number: that of the
+  ! field restricted onto it. An empty one has none.
+  !=====================================================================!
+
+  impure function amount(portion, whole_field) result(total)
+
+    class(manifold), intent(in), target :: portion
+    class(field)   , intent(in)         :: whole_field
+    real(dp)                            :: total
+    class(field)   , allocatable        :: here, one
+
+    here  = whole_field % restriction(portion)
+    one   = here ** 0
+    total = portion % inner_product(here, one)
+
+  end function amount
+
+  !=====================================================================!
+  ! The integral of a field times the component of the normal along a
+  ! coordinate, over faces that are joined, each with its own normal.
+  !=====================================================================!
+
+  impure function flux(faces, whole_field, coordinate) result(total)
+
+    class(manifold), intent(in), target  :: faces
+    class(field)   , intent(in)          :: whole_field, coordinate
+    real(dp)                             :: total
+    class(manifold), allocatable, target :: face
+    class(manifold), pointer             :: portion
+    class(field)   , allocatable         :: edge, along, component
+
+    portion => faces
+    total = 0.0_dp
+
+    portions: do
+
+       allocate(face, source = portion)
+
+       if (allocated(face % joined)) deallocate(face % joined)
+
+       edge      = whole_field % restriction(face)
+       along     = coordinate % restriction(face)
+       component = face % normal(along)
+
+       if (face % orientation /= 0) total = total + face % inner_product(edge, component)
+
+       deallocate(face)
+
+       if (.not. allocated(portion % joined)) exit portions
+
+       portion => portion % joined
+
+    end do portions
+
+  end function flux
 
   !=====================================================================!
   ! The inner product of left and right over the manifold: the integral
@@ -1050,15 +1279,12 @@ contains
 
   !=====================================================================!
   ! The component of the unit normal along a coordinate, a field of this
-  ! manifold. The normal of a slice is along the gradient of its
-  ! equation. That of a boundary points outward and lies in the manifold
-  ! that the boundary belongs to: that of the ends of a line lies along
-  ! the line. In each case, the normal and then the orientation of the
-  ! slice or of the boundary give the orientation of the manifold it was
-  ! taken from, and this rule also gives the normal of a negative, which
-  ! is the opposite one, and of a product: that of face * time points
-  ! outward, and that of time * face inward. That of the points of a
-  ! manifold is that of the manifold, restricted.
+  ! manifold, which is a slice, or one face of a boundary. The normal of
+  ! a slice is along the gradient of its equation. That of a face has
+  ! the sign that Gauss's theorem gives it (closure_error): the face has
+  ! an orientation, which tells where the manifold ends from where it
+  ! starts, so the normal does not tell it again. That of the points of
+  ! a manifold is that of the manifold, restricted.
   !=====================================================================!
 
   recursive impure function manifold_normal(this, coordinate) result(component)
@@ -1073,6 +1299,84 @@ contains
     allocate(component, source = whole % restriction(this))
 
   end function manifold_normal
+
+  !=====================================================================!
+  ! The points of this manifold at given coordinates. There is one field
+  ! for each coordinate of this manifold, in their order. All are fields
+  ! of one other manifold, whose coordinates are the parameters: plane %
+  ! parametrization(r cos(a), r sin(a)) is a circle, whose parameter is
+  ! the angle a. The points take the orientation of the parameters, so a
+  ! mirror image has the opposite one, and joins what it mirrors by -.
+  ! Two parts of the parameters may have the same points, as the two
+  ! ends of the circle do; they are added as two manifolds are.
+  !
+  ! For the points of a manifold, the places are fields on points too:
+  ! the result is the points of the parametrization of the manifold.
+  !=====================================================================!
+
+  recursive impure function manifold_parametrization(this, first, second, third, fourth) result(points)
+
+    class(manifold), intent(in)           :: this
+    class(field)   , intent(in)           :: first
+    class(field)   , intent(in), optional :: second, third, fourth
+    class(manifold), allocatable          :: points, whole
+    class(field)   , allocatable          :: first_place, second_place, third_place, fourth_place
+
+    if (.not. allocated(this % omega)) error stop 'manifold_parametrization: that of a manifold that is not the points of another is its own'
+
+    allocate(first_place, source = first % prolongation(first % manifold % omega))
+
+    if (present(second)) allocate(second_place, source = second % prolongation(second % manifold % omega))
+    if (present(third))  allocate(third_place, source = third % prolongation(third % manifold % omega))
+    if (present(fourth)) allocate(fourth_place, source = fourth % prolongation(fourth % manifold % omega))
+
+    allocate(whole, source = this % omega % parametrization(first_place, second_place, third_place, fourth_place))
+    allocate(points, source = whole % basis % unisolvent_points(whole))
+
+  end function manifold_parametrization
+
+  !=====================================================================!
+  ! The wireframe of this manifold: where its pieces end and meet, of
+  ! one dimension less, as a mesh is drawn. It has each of its parts
+  ! once, in the positive orientation, however many pieces meet there.
+  ! That of the points of a manifold is the points of that of the
+  ! manifold.
+  !=====================================================================!
+
+  recursive impure function manifold_wireframe(this) result(portion)
+
+    class(manifold), intent(in)  :: this
+    class(manifold), allocatable :: portion, whole
+
+    if (.not. allocated(this % omega)) error stop 'manifold_wireframe: that of a manifold that is not the points of another is its own'
+
+    allocate(whole, source = this % omega % wireframe())
+    allocate(portion, source = whole % basis % unisolvent_points(whole))
+
+  end function manifold_wireframe
+
+  !=====================================================================!
+  ! The structure of the pieces of this manifold, side A, and the pieces
+  ! of its wireframe, side B, portion after portion: the faces of cells,
+  ! or the edges of surfaces. It is the connectivity of the pieces. The
+  ! role is the sign of the face in the boundary of the piece, so a line
+  ! has the role +1 at the point where it ends and -1 at the point where
+  ! it starts. Two pieces that meet at a face have opposite roles there:
+  ! what leaves one enters the other. A face with one piece alone is on
+  ! the boundary. That of the points of a manifold is that of the
+  ! manifold.
+  !=====================================================================!
+
+  recursive impure function manifold_structure(this) result(structure)
+
+    class(manifold)       , intent(in)  :: this
+    class(incidence_graph), allocatable :: structure
+
+    if (.not. allocated(this % omega)) error stop 'manifold_structure: that of a manifold that is not the points of another is its own'
+
+    allocate(structure, source = this % omega % structure())
+
+  end function manifold_structure
 
   !=====================================================================!
   ! The integral of a field over this manifold: a field without a
@@ -1103,18 +1407,19 @@ contains
   !=====================================================================!
   ! The points of this manifold that satisfy equation: zero there, or
   ! each law of a residual. They satisfy the laws of this manifold too.
+  ! That of a sum is the sum of those of its portions, without the
+  ! portions that have no such point.
   !=====================================================================!
 
   impure function manifold_slice(this, equation) result(slice)
 
-    class(manifold), intent(in)          :: this
+    class(manifold), intent(in), target  :: this
     class(field)   , intent(in)          :: equation
-    class(manifold), allocatable         :: slice
+    class(manifold), allocatable         :: slice, piece, pieces
+    class(manifold), pointer             :: portion
     class(residual), allocatable, target :: laws
     class(residual), pointer             :: law
     integer                              :: item
-
-    if (allocated(this % joined)) error stop 'manifold_slice: that of a sum is not written yet'
 
     select type (equation)
     class is (residual)
@@ -1132,15 +1437,41 @@ contains
 
     end do applications
 
-    allocate(slice, source = this)
+    portion => this
 
-    joined_laws: if (allocated(slice % laws)) then
-       call slice % laws % add(laws)
-    else
-       call move_alloc(laws, slice % laws)
-    end if joined_laws
+    portions: do
 
-    call slice % bound()
+       allocate(piece, source = portion)
+
+       if (allocated(piece % joined)) deallocate(piece % joined)
+
+       joined_laws: if (allocated(piece % laws)) then
+          call piece % laws % add(laws)
+       else
+          allocate(piece % laws, source = laws)
+       end if joined_laws
+
+       call piece % bound()
+
+       joined_pieces: if (piece % orientation == 0 .and. portion % orientation /= 0) then
+          deallocate(piece)
+       else if (.not. allocated(slice)) then
+          call move_alloc(piece, slice)
+       else
+
+          allocate(pieces, source = slice % sum(piece))
+          deallocate(piece, slice)
+          call move_alloc(pieces, slice)
+
+       end if joined_pieces
+
+       if (.not. allocated(portion % joined)) exit portions
+
+       portion => portion % joined
+
+    end do portions
+
+    if (.not. allocated(slice)) error stop 'manifold_slice: no point satisfies the laws'
 
   end function manifold_slice
 

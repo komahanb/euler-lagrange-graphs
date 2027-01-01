@@ -28,11 +28,14 @@ module operation_continuous_field
 
   type, extends(manifold) :: continuous_manifold
 
-     character(len=NAME_LENGTH), allocatable :: axis(:)   ! the names of its coordinates
-     type(polynomial)          , allocatable :: line(:)   ! its cells along each coordinate, or one point; no cells where its basis gives them
+     character(len=NAME_LENGTH), allocatable :: axis(:)     ! the names of its coordinates
+     type(polynomial)          , allocatable :: line(:)     ! its cells along each coordinate, or one point; no cells where its basis gives them
+     character(len=NAME_LENGTH), allocatable :: placed(:)   ! the coordinates that are given by a parametrization
+     type(expression)          , allocatable :: place(:)    ! the formula of each, of the parameters, which are axes
 
    contains
      procedure :: add_coordinate  => continuous_add_coordinate   ! its name, its line, and the family on it
+     procedure :: cells           => continuous_cells            ! along a coordinate: those of its line, or of the basis
      procedure :: inner_product   => continuous_inner_product
      procedure :: integral        => continuous_integral
      procedure :: coordinate      => continuous_coordinate
@@ -126,6 +129,17 @@ module operation_continuous_field
        class(field)              , intent(in)         :: integrand
        class(field)              , allocatable        :: total
      end function continuous_integral
+
+     !----------------------------------------------------------------!
+     ! Interface for the structure of the pieces of the continuous
+     ! manifold; its body is in operation_law_structure, since it makes
+     ! a structure.
+     !----------------------------------------------------------------!
+
+     module impure function continuous_structure(this) result(graph)
+       class(continuous_manifold), intent(in)  :: this
+       class(incidence_graph)    , allocatable :: graph
+     end function continuous_structure
 
      !----------------------------------------------------------------!
      ! Interface for the structure of these laws and the fields of the
@@ -768,14 +782,16 @@ contains
 
   impure function continuous_inner_product(this, left, right) result(product)
 
-    class(continuous_manifold), intent(in)  :: this
-    class(field)              , intent(in)  :: left, right
-    real(dp)                                :: product
-    type(continuous_field)                  :: total, left_square, right_square, integrand, solution
-    type(expression)                        :: half
-    real(dp)                  , allocatable :: partial(:)
-    real(dp)                                :: before, square(2)
-    integer                                 :: item
+    class(continuous_manifold), intent(in)          :: this
+    class(field)              , intent(in)          :: left, right
+    real(dp)                                        :: product
+    class(manifold)           , allocatable, target :: positive
+    class(manifold)           , pointer             :: portion
+    type(continuous_field)                          :: total, left_square, right_square, integrand, solution
+    type(expression)                                :: half
+    real(dp)                  , allocatable         :: partial(:)
+    real(dp)                                        :: before, square(2)
+    integer                                         :: item
 
     product = 0.0_dp
 
@@ -792,8 +808,24 @@ contains
              ! A formula of coordinates alone, read at a solution that
              ! has no fields
              call total % add(this % integral(left * right))
-             call left_square % add(this % integral(left ** 2))
-             call right_square % add(this % integral(right ** 2))
+
+             ! The lengths are those on every portion in the positive
+             ! orientation, or two portions could cancel them
+             allocate(positive, source = this)
+             portion => positive
+
+             portions: do
+
+                portion % orientation = abs(portion % orientation)
+
+                if (.not. allocated(portion % joined)) exit portions
+
+                portion => portion % joined
+
+             end do portions
+
+             call left_square % add(positive % integral(left ** 2))
+             call right_square % add(positive % integral(right ** 2))
              allocate(solution % integrand(0), solution % portion(0), solution % numbers(0))
              call total % evaluate(solution, product)
 
@@ -813,6 +845,10 @@ contains
           else if (allocated(left % numbers) .and. allocated(right % numbers)) then
 
              if (allocated(this % joined) .or. this % orientation /= 1) error stop 'continuous_inner_product: that of two solutions on a sum is not written yet'
+
+             given_places: if (allocated(this % placed)) then
+                if (size(this % placed) > 0) error stop 'continuous_inner_product: that of two solutions on a parametrization is not written yet'
+             end if given_places
 
              ! The integral of left * right is the partial, along right,
              ! of the integral of left ** 2 / 2
@@ -917,7 +953,10 @@ contains
   ! a line for each coordinate. Each equation is linear in one
   ! coordinate: where it is zero is a point of the line of that
   ! coordinate, and where it is at most zero is the part of the line on
-  ! one side. The cells that a line has are kept.
+  ! one side. The cells that a line has are kept. Where no point
+  ! satisfies the laws, the manifold is empty: its orientation is 0. The
+  ! law of a coordinate that a parametrization gives bounds nothing, and
+  ! the coordinate is given for as long as that law is there.
   !=====================================================================!
 
   impure subroutine continuous_bound(this, second_factor, end_law)
@@ -930,6 +969,7 @@ contains
     type(expression)                                    :: formula
     type(polynomial)                                    :: family
     integer                   , allocatable             :: variable(:)
+    logical                   , allocatable             :: is_read(:)
     integer                                             :: item, step, direction, place, num_coordinates, num_laws, second_law, end_item
     real(dp)                                            :: height(3), root
     logical                                             :: upper
@@ -938,6 +978,7 @@ contains
     call read_families(this)
 
     if (present(second_factor)) call read_families(second_factor)
+    if (present(second_factor)) call read_places(second_factor)
 
     if (allocated(this % axis)) deallocate(this % axis, this % line)
 
@@ -948,6 +989,10 @@ contains
     if (.not. allocated(this % laws)) return
 
     allocate(this % axis(0), this % line(0))
+
+    if (.not. allocated(this % placed)) allocate(this % placed(0), this % place(0))
+
+    is_read    = spread(.false., 1, size(this % placed))
     num_laws   = this % laws % num_laws()
     second_law = num_laws + 1
 
@@ -969,6 +1014,22 @@ contains
        end select
 
        variable = formula % variables()
+
+       ! The law of a given place bounds no parameter
+       place = 0
+
+       given_places: do direction = 1, size(variable)
+          place = max(place, findloc(this % placed == formula % leaf_name(variable(direction)), .true., dim = 1))
+       end do given_places
+
+       place_law: if (place > 0) then
+
+          if (is_read(place)) error stop 'continuous_bound: that by an equation of a given place is not written yet'
+
+          is_read(place) = .true.
+          cycle laws
+
+       end if place_law
 
        if (size(variable) /= 1) error stop 'continuous_bound: that by an equation of several variables is not written yet'
        if (formula % node(1, variable(1)) /= COORDINATE_NODE) error stop 'continuous_bound: that by a field is not written yet'
@@ -1020,16 +1081,24 @@ contains
 
          end if ends
 
-         if (.not. inequality .and. (root < line % first .or. root > line % last)) &
-              & error stop 'continuous_bound: the equation is zero nowhere on the manifold'
-
          if (.not. inequality .or. .not. upper) line % first = max(line % first, root)
          if (.not. inequality .or. upper)       line % last  = min(line % last, root)
-         if (line % first > line % last) error stop 'continuous_bound: no point satisfies the laws'
+
+         ! No point satisfies the laws
+         empty: if (line % first > line % last) then
+
+            this % orientation = 0
+            return
+
+         end if empty
 
        end associate
 
     end do laws
+
+    ! A place without its law went with a factor
+    this % place  = pack(this % place, is_read)
+    this % placed = pack(this % placed, is_read)
 
   contains
 
@@ -1070,10 +1139,37 @@ contains
 
     end subroutine read_families
 
+    !===================================================================!
+    ! Reads the places that the second factor gives, after those of the
+    ! first.
+    !===================================================================!
+
+    impure subroutine read_places(factor)
+
+      class(manifold), intent(in) :: factor
+
+      select type (factor)
+      class is (continuous_manifold)
+
+         if (.not. allocated(factor % placed)) return
+         if (.not. allocated(this % placed)) allocate(this % placed(0), this % place(0))
+
+         this % placed = [this % placed, factor % placed]
+         this % place  = [this % place, factor % place]
+
+      end select
+
+    end subroutine read_places
+
   end subroutine continuous_bound
 
   !=====================================================================!
-  ! A component of the unit normal of the continuous manifold.
+  ! A component of the unit normal of the continuous manifold, which is
+  ! a slice or an end across one of its coordinates. Along another
+  ! coordinate it is zero. Along that one it has the sign by which
+  ! Gauss's theorem takes the orientation of the slice: each line before
+  ! that of the coordinate reverses it, and so does a coordinate that
+  ! falls where that of the line rises.
   !=====================================================================!
 
   impure function continuous_normal(this, coordinate) result(component)
@@ -1081,8 +1177,44 @@ contains
     class(continuous_manifold), intent(in), target :: this
     class(field)              , intent(in)         :: coordinate
     class(field)              , allocatable        :: component
+    type(continuous_field)    , allocatable        :: constant
+    integer                   , allocatable        :: variable(:)
+    integer                                        :: direction
+    real(dp)                                       :: height(2), sign_of_line
 
-    error stop 'continuous_normal: its body is not written yet; the interface states only its contract'
+    if (allocated(this % joined)) error stop 'continuous_normal: each portion of a sum has its own'
+
+    given_places: if (allocated(this % placed)) then
+       if (size(this % placed) > 0) error stop 'continuous_normal: that of a parametrization is not written yet'
+    end if given_places
+
+    select type (coordinate)
+    class is (continuous_field)
+
+       variable = coordinate % formula % variables()
+
+       if (size(variable) /= 1) error stop 'continuous_normal: it is asked along one coordinate'
+
+       direction = findloc(this % axis == coordinate % formula % leaf_name(variable(1)), .true., dim = 1)
+
+       if (direction == 0) error stop 'continuous_normal: the manifold does not have this coordinate'
+
+       call coordinate % formula % evaluate(reshape([0.0_dp, 1.0_dp], [2, 1]), height)
+
+    class default
+
+       error stop 'continuous_normal: it is asked along a continuous coordinate'
+
+    end select
+
+    sign_of_line = sign(1.0_dp, height(2) - height(1)) * (-1) ** count(this % line(:direction - 1) % first < this % line(:direction - 1) % last)
+
+    if (this % line(direction) % first < this % line(direction) % last) sign_of_line = 0.0_dp
+
+    allocate(constant)
+    constant % manifold => this
+    call constant % formula % append_number(sign_of_line)
+    call move_alloc(constant, component)
 
   end function continuous_normal
 
@@ -1102,7 +1234,10 @@ contains
   end function continuous_law
 
   !=====================================================================!
-  ! The points of the continuous manifold at given coordinates.
+  ! The points of the continuous manifold at given coordinates: the
+  ! manifold of the parameters, with the formula of each coordinate.
+  ! Each place is a law too, coordinate - field = 0, so two
+  ! parametrizations of the same parameters are two manifolds.
   !=====================================================================!
 
   impure function continuous_parametrization(this, first, second, third, fourth) result(points)
@@ -1111,10 +1246,110 @@ contains
     class(field)              , intent(in)           :: first
     class(field)              , intent(in), optional :: second, third, fourth
     class(manifold)           , allocatable          :: points
+    type(continuous_manifold)                        :: parameters
+    integer                                          :: direction, place
 
-    error stop 'continuous_parametrization: its body is not written yet; the interface states only its contract'
+    if (.not. allocated(this % axis)) error stop 'continuous_parametrization: the manifold has no coordinate'
+
+    select type (domain => first % manifold)
+    class is (continuous_manifold)
+       parameters = domain
+    class default
+
+       error stop 'continuous_parametrization: the places are fields of a continuous manifold'
+
+    end select
+
+    if (.not. allocated(parameters % laws)) error stop 'continuous_parametrization: the parameters are known by their laws'
+    if (allocated(parameters % joined)) error stop 'continuous_parametrization: that by fields of a sum is not written yet'
+
+    given_places: if (allocated(parameters % placed)) then
+       if (size(parameters % placed) > 0) error stop 'continuous_parametrization: that by fields of a parametrization is not written yet'
+    end if given_places
+
+    if (allocated(parameters % place)) deallocate(parameters % place)
+
+    allocate(parameters % place(size(this % axis)))
+    parameters % placed = this % axis
+    direction           = 0
+    call put(first)
+
+    if (present(second)) call put(second)
+    if (present(third))  call put(third)
+    if (present(fourth)) call put(fourth)
+
+    if (direction /= size(this % axis)) error stop 'continuous_parametrization: there is one field for each coordinate'
+
+    readers: do direction = 1, size(parameters % axis)
+
+       if (parameters % line(direction) % first == parameters % line(direction) % last) cycle readers
+       if (.not. any([(parameters % place(place) % reads_coordinate(parameters % axis(direction)), place = 1, size(parameters % place))])) &
+            & error stop 'continuous_parametrization: a parameter moves no point'
+
+    end do readers
+
+    allocate(points, source = parameters)
+
+  contains
+
+    !===================================================================!
+    ! Puts the next coordinate at a place.
+    !===================================================================!
+
+    impure subroutine put(place)
+
+      class(field)   , intent(in)  :: place
+      class(residual), allocatable :: law
+
+      direction = direction + 1
+
+      if (direction > size(this % axis)) error stop 'continuous_parametrization: there is one field for each coordinate'
+      if (any(parameters % axis == this % axis(direction))) error stop 'continuous_parametrization: a coordinate and a parameter have one name'
+
+      select type (place)
+      class is (continuous_field)
+         parameters % place(direction) = place % formula
+      end select
+
+      allocate(law, source = this % residual(this % coordinate(trim(this % axis(direction))) - place))
+
+      if (allocated(law % slice)) deallocate(law % slice)
+
+      call parameters % laws % add(law)
+
+    end subroutine put
 
   end function continuous_parametrization
+
+  !=====================================================================!
+  ! The cells along a coordinate: those of its line, or those of the
+  ! basis, or one where there is no basis.
+  !=====================================================================!
+
+  pure function continuous_cells(this, direction) result(cells)
+
+    class(continuous_manifold), intent(in) :: this
+    integer                   , intent(in) :: direction
+    type(polynomial)                       :: cells
+
+    cells = this % line(direction)
+
+    if (cells % num_cells > 0) return
+
+    cells % num_cells = 1
+
+    if (.not. allocated(this % basis)) return
+
+    select type (basis => this % basis)
+    class is (polynomial)
+
+       cells % num_cells = basis % num_cells
+
+       if (allocated(basis % corner)) cells % corner = basis % corner
+
+    end select
+
+  end function continuous_cells
 
   !=====================================================================!
   ! Where the pieces of the continuous manifold end and meet. Its pieces
@@ -1142,23 +1377,7 @@ contains
 
        if (this % line(direction) % first == this % line(direction) % last) cycle axes
 
-       cells = this % line(direction)
-
-       own_cells: if (cells % num_cells == 0) then
-
-          cells % num_cells = 1
-
-          select type (basis => this % basis)
-          class is (polynomial)
-
-             cells % num_cells = basis % num_cells
-
-             if (allocated(basis % corner)) cells % corner = basis % corner
-
-          end select
-
-       end if own_cells
-
+       cells      = this % cells(direction)
        coordinate = alone % coordinate(trim(this % axis(direction)))
 
        ends: do item = 0, cells % num_cells
@@ -1188,19 +1407,5 @@ contains
     end if other_portions
 
   end function continuous_wireframe
-
-  !=====================================================================!
-  ! Which pieces of the continuous manifold meet at which part of its
-  ! wireframe.
-  !=====================================================================!
-
-  impure function continuous_structure(this) result(structure)
-
-    class(continuous_manifold), intent(in)  :: this
-    class(incidence_graph)    , allocatable :: structure
-
-    error stop 'continuous_structure: its body is not written yet; the interface states only its contract'
-
-  end function continuous_structure
 
 end module operation_continuous_field

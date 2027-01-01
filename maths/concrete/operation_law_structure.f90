@@ -1,8 +1,9 @@
 !=====================================================================!
-! The structure of the laws of a continuous residual and the fields that
-! they read. A field is fixed when a law fixes it, and free when none
-! does. That is a relation between laws and fields, so it is told by
-! their incidences, and neither the field nor the law keeps it.
+! The structure of the pieces of a continuous manifold and of its
+! wireframe, and that of the laws of a continuous residual and the
+! fields that they read. A field is fixed when a law fixes it, and free
+! when none does. That is a relation between laws and fields, so it is
+! told by their incidences, and neither the field nor the law keeps it.
 !
 ! Author: Komahan Boopathy (komahan@gatech.edu)
 !=====================================================================!
@@ -235,5 +236,93 @@ contains
     end function first_unfixed
 
   end function continuous_law_structure
+
+  !=====================================================================!
+  ! The structure of the pieces of a continuous manifold, which are its
+  ! cells, side A, and their faces, side B: the pieces of each portion
+  ! of its wireframe, portion after portion. The role is the sign of the
+  ! face in the boundary of the cell, +1 where the cell ends along the
+  ! first line and -1 where it starts, and each line before that of the
+  ! face reverses it. So two cells that meet have opposite roles there,
+  ! and a face with one cell alone is on the boundary. A point is one
+  ! piece, without a face.
+  !=====================================================================!
+
+  module impure function continuous_structure(this) result(graph)
+
+    class(continuous_manifold), intent(in)  :: this
+    class(incidence_graph)    , allocatable :: graph
+    type(structure)           , allocatable :: incidences
+    type(polynomial)                        :: cells
+    integer(int64)            , allocatable :: num_cells(:), member_a(:), member_b(:)
+    integer                   , allocatable :: role(:)
+    integer(int64)                          :: num_pieces, num_faces, num_together, piece, serial, together, stride, place
+    integer                                 :: direction, other, side, entry
+
+    if (allocated(this % joined)) error stop 'continuous_structure: that of a sum is not written yet'
+
+    allocate(num_cells(0))
+
+    axes: do direction = 1, size(this % axis)
+
+       if (this % line(direction) % first == this % line(direction) % last) cycle axes
+
+       cells     = this % cells(direction)
+       num_cells = [num_cells, int(cells % num_cells, int64)]
+
+    end do axes
+
+    num_pieces = product(num_cells)
+    num_faces  = 0
+    entry      = 0
+    allocate(member_a(2 * size(num_cells) * num_pieces), member_b(2 * size(num_cells) * num_pieces), role(2 * size(num_cells) * num_pieces))
+
+    directions: do direction = 1, size(num_cells)
+
+       num_together = num_pieces / num_cells(direction)   ! the faces of a portion
+
+       pieces: do piece = 1, num_pieces
+
+          ! The place of the cell along this line, and its number among
+          ! those side by side across it
+          serial   = piece - 1
+          together = 0
+          stride   = 1
+
+          others: do other = 1, size(num_cells)
+
+             if (other == direction) place = mod(serial, num_cells(other))
+
+             across: if (other /= direction) then
+
+                together = together + stride * mod(serial, num_cells(other))
+                stride   = stride * num_cells(other)
+
+             end if across
+
+             serial = serial / num_cells(other)
+
+          end do others
+
+          ! The face where the cell starts, and the one where it ends
+          faces: do side = 0, 1
+
+             entry           = entry + 1
+             member_a(entry) = piece
+             member_b(entry) = num_faces + (place + side) * num_together + together + 1
+             role(entry)     = (2 * side - 1) * (-1) ** (direction - 1)
+
+          end do faces
+       end do pieces
+
+       num_faces = num_faces + num_together * (num_cells(direction) + 1)
+
+    end do directions
+
+    allocate(incidences)
+    call incidences % construct(member_a, member_b, role, spread(1_int64, 1, int(num_pieces)), spread(1_int64, 1, int(num_faces)), 1_int64)
+    call move_alloc(incidences, graph)
+
+  end function continuous_structure
 
 end submodule operation_law_structure

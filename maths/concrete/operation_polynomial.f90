@@ -431,10 +431,11 @@ contains
 
   !=====================================================================!
   ! The unisolvent points of the polynomial family at its current order:
-  ! the discrete manifold of its nodes.
+  ! the discrete manifold of its nodes. Those of a sum are the sum of
+  ! those of its portions.
   !=====================================================================!
 
-  impure function polynomial_unisolvent_points(this, omega) result(unisolvent_points)
+  recursive impure function polynomial_unisolvent_points(this, omega) result(unisolvent_points)
 
     class(polynomial)      , intent(in)  :: this
     class(manifold)        , intent(in)  :: omega
@@ -447,8 +448,9 @@ contains
     points % omega % orientation = 1
     points % orientation         = omega % orientation
 
-    if (allocated(omega % joined)) error stop 'polynomial_unisolvent_points: those of a sum are not written yet'
-    if (allocated(omega % laws))   points % laws = omega % laws % restriction(points)
+    if (allocated(points % omega % joined)) deallocate(points % omega % joined)
+    if (allocated(omega % laws))            points % laws = omega % laws % restriction(points)
+    if (allocated(omega % joined))          allocate(points % joined, source = this % unisolvent_points(omega % joined))
 
     call move_alloc(points, unisolvent_points)
 
