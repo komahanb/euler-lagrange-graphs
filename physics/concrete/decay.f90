@@ -200,8 +200,8 @@ program decay
   ! The integral of a derivative is that on the last instant less that
   ! on the first, and a manifold less itself has no length
   last       = omega % slice(instant - 1.0_dp)
-  ends       = last - first
-  empty      = omega - omega
+  ends       = last + (-first)
+  empty      = omega + (-omega)
   guess      = instant ** 2 / (1.0_dp + instant)
   measure(1) = ends % inner_product(guess, one)
   measure(2) = omega % inner_product(guess % derivative(instant), one)

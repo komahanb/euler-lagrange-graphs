@@ -24,9 +24,9 @@ contains
     class(manifold)      , intent(in), target :: omega
     class(field)         , allocatable        :: mapped
 
-    if (.not. allocated(this % origin)) error stop 'discrete_prolongation: that of a field made on the points is not written yet'
+    if (.not. allocated(this % whole_field)) error stop 'discrete_prolongation: that of a field made on the points is not written yet'
 
-    allocate(mapped, source = this % origin)
+    allocate(mapped, source = this % whole_field)
     mapped % manifold => omega
 
     select type (mapped)

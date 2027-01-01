@@ -32,17 +32,14 @@ module operation_continuous_field
      type(polynomial)          , allocatable :: line(:)   ! its cells along each coordinate, or one point; no cells where its basis gives them
 
    contains
-     procedure :: add_coordinate  => continuous_add_coordinate   ! its name, its line, and the family on it
-     procedure :: inner_product   => continuous_inner_product
-     procedure :: integral        => continuous_integral
-     procedure :: coordinate      => continuous_coordinate
-     procedure :: field           => continuous_manifold_field
-     procedure :: normal          => continuous_normal
-     procedure :: residual        => continuous_law
-     procedure :: bound           => continuous_bound
-     procedure :: parametrization => continuous_parametrization
-     procedure :: wireframe       => continuous_wireframe
-     procedure :: structure       => continuous_structure
+     procedure :: add_coordinate => continuous_add_coordinate   ! its name, its line, and the family on it
+     procedure :: inner_product  => continuous_inner_product
+     procedure :: integral       => continuous_integral
+     procedure :: coordinate     => continuous_coordinate
+     procedure :: field          => continuous_manifold_field
+     procedure :: normal         => continuous_normal
+     procedure :: residual       => continuous_law
+     procedure :: bound          => continuous_bound
   end type continuous_manifold
 
   !=====================================================================!
@@ -1071,51 +1068,6 @@ contains
     end subroutine read_families
 
   end subroutine continuous_bound
-
-  !=====================================================================!
-  ! The points of the continuous manifold at given coordinates.
-  !=====================================================================!
-
-  impure function continuous_parametrization(this, first, second, third, fourth) result(points)
-
-    class(continuous_manifold), intent(in)           :: this
-    class(field)              , intent(in)           :: first
-    class(field)              , intent(in), optional :: second, third, fourth
-    class(manifold)           , allocatable          :: points
-
-    error stop 'continuous_parametrization: its body is not written yet; the interface states only its contract'
-
-  end function continuous_parametrization
-
-  !=====================================================================!
-  ! Where the pieces of the continuous manifold end and meet. Its pieces
-  ! are bounded by its laws, so the boundary of a cube has six faces,
-  ! its wireframe is the twelve edges, and that of the edges the eight
-  ! corners.
-  !=====================================================================!
-
-  impure function continuous_wireframe(this) result(portion)
-
-    class(continuous_manifold), intent(in)  :: this
-    class(manifold)           , allocatable :: portion
-
-    error stop 'continuous_wireframe: its body is not written yet; the interface states only its contract'
-
-  end function continuous_wireframe
-
-  !=====================================================================!
-  ! Which pieces of the continuous manifold meet at which part of its
-  ! wireframe.
-  !=====================================================================!
-
-  impure function continuous_structure(this) result(structure)
-
-    class(continuous_manifold), intent(in)  :: this
-    class(incidence_graph)    , allocatable :: structure
-
-    error stop 'continuous_structure: its body is not written yet; the interface states only its contract'
-
-  end function continuous_structure
 
   !=====================================================================!
   ! A component of the unit normal of the continuous manifold.

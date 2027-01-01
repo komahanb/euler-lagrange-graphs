@@ -145,7 +145,11 @@ contains
 
        end if former
 
-       if (.not. this % manifold % enrich(solution)) exit enrichments
+       ! Nothing to enrich where the basis leaves nothing out: the
+       ! projection error is at the rounding of the objective
+       if (solution % outcome % projection_error <= solution % outcome % rounding) exit enrichments
+
+       if (.not. this % manifold % basis % enrich(solution % outcome % share)) exit enrichments
 
        ! The fields of the Lagrangian on the enriched basis take the
        ! values of the solution, and the solution takes their basis

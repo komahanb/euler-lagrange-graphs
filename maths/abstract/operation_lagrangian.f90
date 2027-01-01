@@ -74,7 +74,7 @@ module operation_lagrangian
   ! Lagrangian, nor divided by one, nor raised.
   !
   ! A Lagrangian on the points of a manifold is the one prolonged onto
-  ! the manifold that its points are on, the origin of its manifold, at
+  ! the manifold that its points are on, the omega of its manifold, at
   ! the fields prolonged: L_h(z_h) = L(P z_h). So by the chain rule each
   ! fact that it states is that of the prolonged one there, restricted
   ! back. Its partial is so by field, and the six others are written
@@ -819,9 +819,9 @@ contains
     class(field)     , allocatable :: solution, whole_solution
     class(lagrangian), allocatable :: problem
 
-    if (.not. allocated(this % manifold % origin)) error stop 'lagrangian_fields: those of a Lagrangian on a manifold that is not the points of another are its own'
+    if (.not. allocated(this % manifold % omega)) error stop 'lagrangian_fields: those of a Lagrangian on a manifold that is not the points of another are its own'
 
-    problem = this % prolongation(this % manifold % origin)
+    problem = this % prolongation(this % manifold % omega)
     allocate(whole_solution, source = problem % fields())
     allocate(solution, source = whole_solution % restriction(this % manifold))
 
@@ -838,9 +838,9 @@ contains
     class(field)     , allocatable :: action, whole_action
     class(lagrangian), allocatable :: problem
 
-    if (.not. allocated(this % manifold % origin)) error stop 'lagrangian_second_partial: that of a Lagrangian on a manifold that is not the points of another is its own'
+    if (.not. allocated(this % manifold % omega)) error stop 'lagrangian_second_partial: that of a Lagrangian on a manifold that is not the points of another is its own'
 
-    problem = this % prolongation(this % manifold % origin)
+    problem = this % prolongation(this % manifold % omega)
     allocate(whole_action, source = problem % second_partial(solution % prolongation(problem % manifold), direction % prolongation(problem % manifold)))
     allocate(action, source = whole_action % restriction(this % manifold))
 
@@ -860,9 +860,9 @@ contains
     class(matrix)    , intent(inout) :: block
     class(lagrangian), allocatable   :: problem
 
-    if (.not. allocated(this % manifold % origin)) error stop 'lagrangian_block_entries: those of a Lagrangian on a manifold that is not the points of another are its own'
+    if (.not. allocated(this % manifold % omega)) error stop 'lagrangian_block_entries: those of a Lagrangian on a manifold that is not the points of another are its own'
 
-    problem = this % prolongation(this % manifold % origin)
+    problem = this % prolongation(this % manifold % omega)
     call problem % block_entries(solution % prolongation(problem % manifold), row_block, column_block, block)
 
   end subroutine lagrangian_block_entries
@@ -880,9 +880,9 @@ contains
     class(matrix)    , intent(inout) :: block
     class(lagrangian), allocatable   :: problem
 
-    if (.not. allocated(this % manifold % origin)) error stop 'lagrangian_preconditioner_entries: those of a Lagrangian on a manifold that is not the points of another are its own'
+    if (.not. allocated(this % manifold % omega)) error stop 'lagrangian_preconditioner_entries: those of a Lagrangian on a manifold that is not the points of another are its own'
 
-    problem = this % prolongation(this % manifold % origin)
+    problem = this % prolongation(this % manifold % omega)
     call problem % preconditioner_entries(solution % prolongation(problem % manifold), row_block, column_block, block)
 
   end subroutine lagrangian_preconditioner_entries
@@ -906,9 +906,9 @@ contains
     real(dp)                                              :: projection_error
     class(lagrangian), allocatable                        :: problem
 
-    if (.not. allocated(this % manifold % origin)) error stop 'lagrangian_projection_error: that of a Lagrangian on a manifold that is not the points of another is its own'
+    if (.not. allocated(this % manifold % omega)) error stop 'lagrangian_projection_error: that of a Lagrangian on a manifold that is not the points of another is its own'
 
-    problem          = this % prolongation(this % manifold % origin)
+    problem          = this % prolongation(this % manifold % omega)
     projection_error = problem % projection_error(solution % prolongation(problem % manifold), rounding, share)
 
   end function lagrangian_projection_error
@@ -948,9 +948,9 @@ contains
     class(incidence_graph), allocatable :: structure
     class(lagrangian)     , allocatable :: problem
 
-    if (.not. allocated(this % manifold % origin)) error stop 'lagrangian_structure: that of a Lagrangian on a manifold that is not the points of another is its own'
+    if (.not. allocated(this % manifold % omega)) error stop 'lagrangian_structure: that of a Lagrangian on a manifold that is not the points of another is its own'
 
-    problem = this % prolongation(this % manifold % origin)
+    problem = this % prolongation(this % manifold % omega)
     allocate(structure, source = problem % structure())
 
   end function lagrangian_structure

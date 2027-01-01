@@ -226,8 +226,8 @@ module operation_field
   ! the inner product on the unisolvent points. Two axioms hold: the
   ! left inverse, R P = I, and adjointness, R^T M_h = M P. P R is then
   ! the M-orthogonal projection onto the basis. The three errors of
-  ! these axioms, and enrich, are written here once, from R, P and the
-  ! two inner products alone.
+  ! these axioms are written here once, from R, P and the two inner
+  ! products alone.
   !
   ! A manifold has an orientation, the order in which its points and its
   ! coordinates are taken. The line from a to b and the line from b to a
@@ -238,21 +238,21 @@ module operation_field
   ! each. A + B joins A and B along the points they share; a part that
   ! both have is there once, and cancels when its orientations are
   ! opposite. A sum of parts that overlap depends on their order: (A +
-  ! A) - A is empty, and A + (A - A) is A.
+  ! A) + (-A) is empty, and A + (A + (-A)) is A.
   !
-  ! A - B is A + (-B), so it takes B out of A only when B is a part of
-  ! A. When the two overlap in part, the rest of B stays, reversed, and
-  ! is measured with A: wing - fuselage is not the wing without the
-  ! fuselage. A - A % slice(law) is A without its points that satisfy
-  ! the law, whether or not other points satisfy it too. The boundaries
-  ! need the rule as it is: for a part C of A, boundary(A - C) is
-  ! boundary(A) - boundary(C), where the faces that both have cancel.
+  ! A + (-B) takes B out of A only when B is a part of A. When the two
+  ! overlap in part, the rest of B stays, reversed, and is measured with
+  ! A: wing + (-fuselage) is not the wing without the fuselage. A +
+  ! (-A % slice(law)) is A without its points that satisfy the law,
+  ! whether or not other points satisfy it too. The boundaries need the
+  ! rule as it is: for a part C of A, the boundary of A + (-C) is that
+  ! of A and the negative of that of C, where the faces that both have
+  ! cancel.
   !
   ! A * B is the product, whose coordinates are those of A, then those
   ! of B. B * A has the same points, and the opposite orientation when A
   ! and B both have an odd dimension, as two lines have. A / B is the
-  ! factor whose product with B is A. A ** n is the product of A with
-  ! itself, n times.
+  ! factor whose product with B is A.
   !
   ! So lines that each start where the one before them ends make a
   ! loop, ab + bc + cd + da, which has no boundary. With dc in place of
@@ -270,24 +270,18 @@ module operation_field
   ! its portions, each joined to the one before it, and the integral
   ! over it is the sum of theirs, each with its orientation.
   !
-  ! A portion of a manifold is a manifold too, defined in one of two
-  ! ways. The implicit one is by an equation: slice takes the points
-  ! where it is zero, one dimension less, or at most zero, of the same
-  ! dimension and ending where it is zero. The explicit one is by a
-  ! formula: parametrization takes the points whose coordinates are the
-  ! given fields of another manifold, whose own coordinates are the
-  ! parameters.
+  ! A portion of a manifold is a manifold too, defined by an equation:
+  ! slice takes the points where it is zero, one dimension less, or at
+  ! most zero, of the same dimension and ending where it is zero. Points
+  ! at given coordinates are a slice too, of the product with the
+  ! parameters, where each coordinate is its formula.
   !
-  ! boundary is where the manifold ends. A manifold is made of pieces:
-  ! those that its laws bound, or the cells of a discrete manifold. Its
-  ! wireframe is where the pieces end and meet, one dimension less, and
-  ! structure tells which pieces meet at which part of it. So a surface
-  ! has a wireframe of lines, a volume one of surfaces, and a line one
-  ! of points. The lines that are drawn for a volume are the wireframe
-  ! of its boundary. The boundary is the parts of the wireframe that
-  ! belong to one piece alone. When A and B share no more than their
-  ! boundaries, that of A + B is the sum of the two. That of A * B is
-  ! boundary(A) * B plus A * boundary(B), or minus when A has an odd
+  ! A procedure is here only when no other states it. So A less B is the
+  ! sum with the negative of B, and A with itself is a product.
+  !
+  ! boundary is where the manifold ends. When A and B share no more than
+  ! their boundaries, that of A + B is the sum of the two. That of A * B
+  ! is boundary(A) * B plus A * boundary(B), or minus when A has an odd
   ! dimension.
   !
   ! One inner product measures every portion. That of one with one is
@@ -298,7 +292,7 @@ module operation_field
   !
   !      < df/dx, 1 >  on M   =   < f, n_x >  on the boundary of M.
   !
-  ! A manifold may be the points of another, its origin, as the
+  ! A manifold may be the points of another, omega, as the
   ! unisolvent points of a basis are. What is asked of the points is
   ! asked of the manifold that they are on, and restricted. So the inner
   ! product, the integral, the coordinates, the fields, the normal and
@@ -311,7 +305,7 @@ module operation_field
      class(basis)   , allocatable :: basis             ! a family, or nodal on the discrete manifold
      class(residual), allocatable :: laws              ! that its points satisfy, in order
      class(manifold), allocatable :: joined            ! the next portion of a sum
-     class(manifold), allocatable :: origin            ! the manifold that its points are on, in the positive orientation
+     class(manifold), allocatable :: omega             ! the manifold that its points are on, in the positive orientation
      integer                      :: orientation = 1   ! or -1, the opposite, or 0, cancelled
 
    contains
@@ -328,31 +322,24 @@ module operation_field
      procedure                          :: inequality => manifold_inequality   ! the law that it is at most zero here
 
      ! The portions of the manifold
-     procedure                                      :: slice    => manifold_slice      ! the points that satisfy an equation
-     procedure(parametrization_interface), deferred :: parametrization                 ! the points at given coordinates
-     procedure                                      :: boundary => manifold_boundary   ! where the manifold ends
-     procedure(portion_interface)        , deferred :: wireframe                       ! where its pieces end and meet
-     procedure(structure_interface)      , deferred :: structure                       ! which pieces meet where
+     procedure :: slice    => manifold_slice      ! the points that satisfy an equation
+     procedure :: boundary => manifold_boundary   ! where the manifold ends
 
      ! The manifolds made of others
-     procedure                  :: sum        => manifold_sum
-     procedure                  :: negative   => manifold_negative   ! the opposite orientation
-     procedure                  :: product    => manifold_product
-     procedure                  :: quotient   => manifold_quotient
-     procedure                  :: difference => manifold_difference
-     procedure                  :: power      => manifold_power
+     procedure                  :: sum      => manifold_sum
+     procedure                  :: negative => manifold_negative   ! the opposite orientation
+     procedure                  :: product  => manifold_product
+     procedure                  :: quotient => manifold_quotient
      procedure, non_overridable :: inverse_error
      procedure, non_overridable :: adjoint_error
      procedure                  :: projection_error
      procedure, non_overridable :: closure_error
-     procedure, non_overridable :: enrich
 
      ! The operators on manifolds
      generic :: operator(+)  => sum
-     generic :: operator(-)  => difference, negative
+     generic :: operator(-)  => negative
      generic :: operator(*)  => product
      generic :: operator(/)  => quotient
-     generic :: operator(**) => power
 
   end type manifold
 
@@ -365,7 +352,7 @@ module operation_field
   ! basis is the basis of the discrete manifold: one function per point,
   ! equal to one at its own point and zero at the others, so its
   ! unisolvent points are the discrete manifold that contains it. The
-  ! enrich of the manifold calls the enrich of the basis.
+  ! minimization of a Lagrangian enriches the basis.
   !=====================================================================!
 
   type, abstract :: basis
@@ -409,7 +396,7 @@ module operation_field
   ! A field on the points of a manifold is the restriction of one on
   ! that manifold. What is not an operation on its numbers is that of
   ! the field prolonged onto the manifold that its points are on, the
-  ! origin of its manifold, restricted back. So its slope, its partial,
+  ! omega of its manifold, restricted back. So its slope, its partial,
   ! its value, the values that it provides and its restriction onto
   ! other points are written once here, and a kind on a manifold that
   ! is not the points of another states its own.
@@ -588,67 +575,6 @@ module operation_field
        integer(int64)             :: number_of_basis_functions
 
      end function number_of_basis_functions_interface
-
-     !----------------------------------------------------------------!
-     ! Interface for the points of this manifold at given coordinates.
-     ! There is one field for each coordinate of this manifold, in their
-     ! order. All are fields of one other manifold, whose coordinates
-     ! are the parameters: plane % parametrization(r cos(a), r sin(a))
-     ! is a circle, whose parameter is the angle a. The points take the
-     ! orientation of the parameters, so a mirror image has the opposite
-     ! one, and joins what it mirrors by -. Two parts of the parameters
-     ! may have the same points, as the two ends of the circle do; they
-     ! are added as two manifolds are.
-     !----------------------------------------------------------------!
-
-     impure function parametrization_interface(this, first, second, third, fourth) result(points)
-
-       import :: manifold, field
-
-       class(manifold), intent(in)           :: this
-       class(field)   , intent(in)           :: first
-       class(field)   , intent(in), optional :: second, third, fourth
-       class(manifold), allocatable          :: points
-
-     end function parametrization_interface
-
-     !----------------------------------------------------------------!
-     ! Interface for the boundary or the wireframe of the manifold, of
-     ! one dimension less. The boundary has no boundary of its own. The
-     ! wireframe has each of its parts once, however many pieces meet
-     ! there. Followed by the orientation of the boundary, the outward
-     ! normal gives that of the manifold.
-     !----------------------------------------------------------------!
-
-     impure function portion_interface(this) result(portion)
-
-       import :: manifold
-
-       class(manifold), intent(in)  :: this
-       class(manifold), allocatable :: portion
-
-     end function portion_interface
-
-     !----------------------------------------------------------------!
-     ! Interface for the structure of the pieces of the manifold, side
-     ! A, and the parts of its wireframe, side B: the faces of cells, or
-     ! the edges of surfaces. Two pieces that meet at a face have
-     ! opposite roles there, so what leaves one enters the other: the
-     ! face leaves its tail, of role +1, and enters its head, of role
-     ! -1. So a line has the role +1 at the point where it ends and -1
-     ! at the point where it starts. A face with one piece alone is on
-     ! the boundary. The mesh of a discrete manifold is a kind of
-     ! incidence graph.
-     !----------------------------------------------------------------!
-
-     impure function structure_interface(this) result(structure)
-
-       import :: manifold, incidence_graph
-
-       class(manifold)       , intent(in)  :: this
-       class(incidence_graph), allocatable :: structure
-
-     end function structure_interface
 
      !----------------------------------------------------------------!
      ! Interface for the law that an equation is zero on this manifold.
@@ -941,41 +867,6 @@ contains
   end function closure_error
 
   !=====================================================================!
-  ! Enriches the basis of the manifold once, where it leaves anything
-  ! out of the solution. The goal error is the projection error of the
-  ! Lagrangian at the solution: what the basis leaves out of the
-  ! solution of the basis of one degree more. The projection error of
-  ! the manifold cannot drive the enrichment, since a solution that is
-  ! on the basis is its own projection. True when the basis enriched
-  ! anywhere.
-  !
-  ! The fields of the solution on the enriched basis are stated by the
-  ! Lagrangian, whose laws give each field its degree and its
-  ! continuity, so the minimization takes the solution onto the enriched
-  ! basis, and checks the new unisolvent points there.
-  !
-  ! enrich does not loop over enrichments: the minimization is the only
-  ! loop over enrichments, and it stops on the projection error of the
-  ! Lagrangian.
-  !=====================================================================!
-
-  impure function enrich(this, solution) result(enriched)
-
-    class(manifold), intent(inout) :: this
-    class(field)   , intent(in)    :: solution
-    logical                        :: enriched
-
-    ! Nothing to enrich where the basis leaves nothing out: its
-    ! projection error is at the rounding of the objective
-    enriched = .false.
-
-    if (solution % outcome % projection_error <= solution % outcome % rounding) return
-
-    enriched = this % basis % enrich(solution % outcome % share)
-
-  end function enrich
-
-  !=====================================================================!
   ! The inner product of left and right over the manifold: the integral
   ! of left * right, by the integral of the manifold. It is a quadrature
   ! at points the inner product owns, enough to integrate exactly. These
@@ -992,9 +883,9 @@ contains
     class(field)   , intent(in) :: left, right
     real(dp)                    :: product
 
-    if (.not. allocated(this % origin)) error stop 'manifold_inner_product: that of a manifold that is not the points of another is its own'
+    if (.not. allocated(this % omega)) error stop 'manifold_inner_product: that of a manifold that is not the points of another is its own'
 
-    product = this % orientation * this % origin % inner_product(left % prolongation(this % origin), right % prolongation(this % origin))
+    product = this % orientation * this % omega % inner_product(left % prolongation(this % omega), right % prolongation(this % omega))
 
     if (allocated(this % joined)) product = product + this % joined % inner_product(left, right)
 
@@ -1023,24 +914,24 @@ contains
     class(manifold), intent(in)   , optional :: second_factor
     integer        , intent(in)   , optional :: end_law
 
-    if (.not. allocated(this % origin)) error stop 'manifold_bound: that of a manifold that is not the points of another is its own'
+    if (.not. allocated(this % omega)) error stop 'manifold_bound: that of a manifold that is not the points of another is its own'
 
-    if (allocated(this % laws)) this % origin % laws = this % laws % prolongation(this % origin)
+    if (allocated(this % laws)) this % omega % laws = this % laws % prolongation(this % omega)
 
-    this % origin % orientation = this % orientation
+    this % omega % orientation = this % orientation
 
     factors: if (.not. present(second_factor)) then
-       call this % origin % bound(end_law = end_law)
+       call this % omega % bound(end_law = end_law)
     else
 
-       if (.not. allocated(second_factor % origin)) error stop 'manifold_bound: that of points and a continuous manifold is not written yet'
+       if (.not. allocated(second_factor % omega)) error stop 'manifold_bound: that of points and a continuous manifold is not written yet'
 
-       call this % origin % bound(second_factor % origin)
+       call this % omega % bound(second_factor % omega)
 
     end if factors
 
-    this % orientation          = this % origin % orientation
-    this % origin % orientation = 1
+    this % orientation         = this % omega % orientation
+    this % omega % orientation = 1
 
   end subroutine manifold_bound
 
@@ -1055,9 +946,9 @@ contains
     character(len=*), intent(in)         :: name
     class(field)    , allocatable        :: coordinate, whole
 
-    if (.not. allocated(this % origin)) error stop 'manifold_coordinate: that of a manifold that is not the points of another is its own'
+    if (.not. allocated(this % omega)) error stop 'manifold_coordinate: that of a manifold that is not the points of another is its own'
 
-    allocate(whole, source = this % origin % coordinate(name))
+    allocate(whole, source = this % omega % coordinate(name))
     allocate(coordinate, source = whole % restriction(this))
 
   end function manifold_coordinate
@@ -1077,9 +968,9 @@ contains
     integer         , intent(in), optional :: num_components
     class(field)    , allocatable          :: quantity, whole
 
-    if (.not. allocated(this % origin)) error stop 'manifold_field: that of a manifold that is not the points of another is its own'
+    if (.not. allocated(this % omega)) error stop 'manifold_field: that of a manifold that is not the points of another is its own'
 
-    allocate(whole, source = this % origin % field(name, num_components))
+    allocate(whole, source = this % omega % field(name, num_components))
     allocate(quantity, source = whole % restriction(this))
 
   end function manifold_field
@@ -1091,11 +982,10 @@ contains
   ! that the boundary belongs to: that of the ends of a line lies along
   ! the line. In each case, the normal and then the orientation of the
   ! slice or of the boundary give the orientation of the manifold it was
-  ! taken from, and this rule also gives the normal of a parametrization
-  ! among the coordinates, of a negative, which is the opposite one, and
-  ! of a product: that of face * time points outward, and that of time *
-  ! face inward. That of the points of a manifold is that of the
-  ! manifold, restricted.
+  ! taken from, and this rule also gives the normal of a negative, which
+  ! is the opposite one, and of a product: that of face * time points
+  ! outward, and that of time * face inward. That of the points of a
+  ! manifold is that of the manifold, restricted.
   !=====================================================================!
 
   recursive impure function manifold_normal(this, coordinate) result(component)
@@ -1104,9 +994,9 @@ contains
     class(field)   , intent(in)         :: coordinate
     class(field)   , allocatable        :: component, whole
 
-    if (.not. allocated(this % origin)) error stop 'manifold_normal: that of a manifold that is not the points of another is its own'
+    if (.not. allocated(this % omega)) error stop 'manifold_normal: that of a manifold that is not the points of another is its own'
 
-    allocate(whole, source = this % origin % normal(coordinate % prolongation(this % origin)))
+    allocate(whole, source = this % omega % normal(coordinate % prolongation(this % omega)))
     allocate(component, source = whole % restriction(this))
 
   end function manifold_normal
@@ -1127,9 +1017,9 @@ contains
     class(field)   , intent(in)         :: integrand
     class(field)   , allocatable        :: total, whole
 
-    if (.not. allocated(this % origin)) error stop 'manifold_integral: that of a manifold that is not the points of another is its own'
+    if (.not. allocated(this % omega)) error stop 'manifold_integral: that of a manifold that is not the points of another is its own'
 
-    allocate(whole, source = this % origin % integral(integrand % prolongation(this % origin)))
+    allocate(whole, source = this % omega % integral(integrand % prolongation(this % omega)))
     allocate(total, source = whole % restriction(this))
 
     if (this % orientation /= 1) call total % multiply(real(this % orientation, dp))
@@ -1374,43 +1264,6 @@ contains
     end do portions
 
   end function manifold_negative
-
-  !=====================================================================!
-  ! A - B: B is added with the opposite orientation.
-  !=====================================================================!
-
-  impure function manifold_difference(this, other) result(difference)
-
-    class(manifold), intent(in)  :: this, other
-    class(manifold), allocatable :: difference
-
-    difference = this % sum(other % negative())
-
-  end function manifold_difference
-
-  !=====================================================================!
-  ! A ** n: the product of this manifold with itself, exponent times.
-  !=====================================================================!
-
-  impure function manifold_power(this, exponent) result(power)
-
-    class(manifold), intent(in)  :: this
-    integer        , intent(in)  :: exponent
-    class(manifold), allocatable :: power, longer
-    integer                      :: factor
-
-    if (exponent < 1) error stop 'manifold_power: a manifold is multiplied with itself once at least'
-
-    allocate(power, source = this)
-
-    factors: do factor = 2, exponent
-
-       longer = power % product(this)
-       call move_alloc(longer, power)
-
-    end do factors
-
-  end function manifold_power
 
   !=====================================================================!
   ! The cost of one exchange of the halo of a part of the share: one
@@ -1689,9 +1542,9 @@ contains
     class(field), allocatable :: slope
     class(field), allocatable :: prolonged, mapped
 
-    if (.not. allocated(this % manifold % origin)) error stop 'field_slope: that of a field on a manifold that is not the points of another is its own'
+    if (.not. allocated(this % manifold % omega)) error stop 'field_slope: that of a field on a manifold that is not the points of another is its own'
 
-    allocate(prolonged, source = this % prolongation(this % manifold % origin))
+    allocate(prolonged, source = this % prolongation(this % manifold % omega))
     allocate(mapped, source = prolonged % slope(coordinate % prolongation(prolonged % manifold)))
     allocate(slope, source = mapped % restriction(this % manifold))
 
@@ -1716,9 +1569,9 @@ contains
     class(field), allocatable :: gradient
     class(field), allocatable :: prolonged, mapped
 
-    if (.not. allocated(this % manifold % origin)) error stop 'field_partial: that of a field on a manifold that is not the points of another is its own'
+    if (.not. allocated(this % manifold % omega)) error stop 'field_partial: that of a field on a manifold that is not the points of another is its own'
 
-    allocate(prolonged, source = this % prolongation(this % manifold % origin))
+    allocate(prolonged, source = this % prolongation(this % manifold % omega))
     allocate(mapped, source = prolonged % partial(solution % prolongation(prolonged % manifold)))
     allocate(gradient, source = mapped % restriction(this % manifold))
 
@@ -1737,9 +1590,9 @@ contains
     class(field), allocatable :: value
     class(field), allocatable :: prolonged, mapped
 
-    if (.not. allocated(this % manifold % origin)) error stop 'field_value: that of a field on a manifold that is not the points of another is its own'
+    if (.not. allocated(this % manifold % omega)) error stop 'field_value: that of a field on a manifold that is not the points of another is its own'
 
-    allocate(prolonged, source = this % prolongation(this % manifold % origin))
+    allocate(prolonged, source = this % prolongation(this % manifold % omega))
     allocate(mapped, source = prolonged % value(solution % prolongation(prolonged % manifold)))
     allocate(value, source = mapped % restriction(this % manifold))
 
@@ -1759,9 +1612,9 @@ contains
     class(field), intent(inout) :: solution
     class(field), allocatable   :: prolonged
 
-    if (.not. allocated(this % manifold % origin)) error stop 'field_provide_values: those of a field on a manifold that is not the points of another are its own'
+    if (.not. allocated(this % manifold % omega)) error stop 'field_provide_values: those of a field on a manifold that is not the points of another are its own'
 
-    allocate(prolonged, source = this % prolongation(this % manifold % origin))
+    allocate(prolonged, source = this % prolongation(this % manifold % omega))
     call prolonged % provide_values(solution)
 
   end subroutine field_provide_values
@@ -1781,9 +1634,9 @@ contains
     class(field)   , allocatable        :: mapped
     class(field)   , allocatable        :: prolonged
 
-    if (.not. allocated(this % manifold % origin)) error stop 'field_restriction: that of a field on a manifold that is not the points of another is its own'
+    if (.not. allocated(this % manifold % omega)) error stop 'field_restriction: that of a field on a manifold that is not the points of another is its own'
 
-    allocate(prolonged, source = this % prolongation(this % manifold % origin))
+    allocate(prolonged, source = this % prolongation(this % manifold % omega))
     allocate(mapped, source = prolonged % restriction(omega))
 
   end function field_restriction
@@ -2166,7 +2019,7 @@ contains
   !=====================================================================!
   ! Gives the fields of the solution the values where these laws hold.
   ! A kind states its own. Those of laws on the points of a manifold
-  ! are those of the laws prolonged onto that manifold, the origin of
+  ! are those of the laws prolonged onto that manifold, the omega of
   ! the manifold of the solution, at the solution prolonged.
   !=====================================================================!
 
@@ -2176,9 +2029,9 @@ contains
     class(field)   , intent(inout) :: solution
     class(field)   , allocatable   :: laws, values
 
-    if (.not. allocated(solution % manifold % origin)) error stop 'residual_provide_values: those of laws on a manifold that is not the points of another are their own'
+    if (.not. allocated(solution % manifold % omega)) error stop 'residual_provide_values: those of laws on a manifold that is not the points of another are their own'
 
-    allocate(values, source = solution % prolongation(solution % manifold % origin))
+    allocate(values, source = solution % prolongation(solution % manifold % omega))
     allocate(laws, source = this % prolongation(values % manifold))
     call laws % provide_values(values)
     solution % numbers = values % values()

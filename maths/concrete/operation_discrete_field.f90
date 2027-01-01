@@ -23,14 +23,14 @@ module operation_discrete_field
   ! Type that models a discrete field, the restriction of a field onto
   ! points: its coefficients in a nodal basis. An expression has none
   ! until its fields have values, so the operators act on the
-  ! expression that was restricted, its origin. What is not an operation
-  ! on the numbers is that of the whole field, restricted back, which
-  ! is written once, in field.
+  ! expression that was restricted, its whole field. What is not an
+  ! operation on the numbers is that of the whole field, restricted
+  ! back, which is written once, in field.
   !=====================================================================!
 
   type, extends(field) :: discrete_field
 
-     class(field), allocatable :: origin                     ! the field that was restricted onto the points
+     class(field), allocatable :: whole_field                ! the field that was restricted onto the points
      logical                   :: differentiated = .false.   ! some numbers are derivatives there
 
    contains
@@ -52,7 +52,7 @@ module operation_discrete_field
   !=====================================================================!
   ! Type that models the discrete manifold: the points of a manifold,
   ! where its basis is unisolvent. Its own basis is nodal. What is asked
-  ! of the points is asked of the manifold that they are on, its origin,
+  ! of the points is asked of the manifold that they are on, its omega,
   ! and restricted, which is written once, in manifold.
   !=====================================================================!
 
@@ -60,9 +60,6 @@ module operation_discrete_field
    contains
      procedure :: projection_error => discrete_projection_error
      procedure :: residual         => discrete_law
-     procedure :: parametrization  => discrete_parametrization
-     procedure :: wireframe        => discrete_wireframe
-     procedure :: structure        => discrete_structure
   end type discrete_manifold
 
   !=====================================================================!
@@ -112,7 +109,7 @@ contains
        numbers: if (allocated(this % numbers) .or. allocated(other % numbers)) then
           call this % combine_numbers(1.0_dp, other)
        else
-          call this % origin % add(other % origin)
+          call this % whole_field % add(other % whole_field)
        end if numbers
 
     class default
@@ -133,7 +130,7 @@ contains
     numbers: if (allocated(this % numbers)) then
        call this % combine_numbers(factor)
     else
-       call this % origin % multiply(factor)
+       call this % whole_field % multiply(factor)
     end if numbers
 
   end subroutine discrete_multiply
@@ -179,7 +176,7 @@ contains
              operands = [this % numbers, other % numbers]
 
           else
-             call this % origin % transform(operation, other = other % origin)
+             call this % whole_field % transform(operation, other = other % whole_field)
           end if kinds
 
        class default
@@ -192,7 +189,7 @@ contains
 
        call formula % transform(operation, number)
 
-       if (.not. allocated(this % numbers)) call this % origin % transform(operation, number)
+       if (.not. allocated(this % numbers)) call this % whole_field % transform(operation, number)
 
     end if second_operand
 
@@ -220,7 +217,7 @@ contains
        if (allocated(this % numbers) .neqv. allocated(other % numbers)) return
 
        kinds: if (.not. allocated(this % numbers)) then
-          equals = this % origin % equals(other % origin)
+          equals = this % whole_field % equals(other % whole_field)
        else if (size(this % numbers) == size(other % numbers)) then
           equals = all(this % numbers == other % numbers)
        end if kinds
@@ -243,49 +240,6 @@ contains
     distance = 0.0_dp
 
   end function discrete_projection_error
-
-  !=====================================================================!
-  ! The points of the discrete manifold at given coordinates.
-  !=====================================================================!
-
-  impure function discrete_parametrization(this, first, second, third, fourth) result(points)
-
-    class(discrete_manifold), intent(in)           :: this
-    class(field)            , intent(in)           :: first
-    class(field)            , intent(in), optional :: second, third, fourth
-    class(manifold)         , allocatable          :: points
-
-    error stop 'discrete_parametrization: its body is not written yet; the interface states only its contract'
-
-  end function discrete_parametrization
-
-  !=====================================================================!
-  ! Where the cells of the discrete manifold end and meet: the faces of
-  ! volumes, the edges of surfaces, or the points of lines.
-  !=====================================================================!
-
-  impure function discrete_wireframe(this) result(portion)
-
-    class(discrete_manifold), intent(in)  :: this
-    class(manifold)         , allocatable :: portion
-
-    error stop 'discrete_wireframe: its body is not written yet; the interface states only its contract'
-
-  end function discrete_wireframe
-
-  !=====================================================================!
-  ! Which pieces of the discrete manifold meet at which part of its
-  ! wireframe.
-  !=====================================================================!
-
-  impure function discrete_structure(this) result(structure)
-
-    class(discrete_manifold), intent(in)  :: this
-    class(incidence_graph)  , allocatable :: structure
-
-    error stop 'discrete_structure: its body is not written yet; the interface states only its contract'
-
-  end function discrete_structure
 
   !=====================================================================!
   ! The law that an equation is zero on the discrete manifold.
